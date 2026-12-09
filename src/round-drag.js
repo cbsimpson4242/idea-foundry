@@ -1,55 +1,31 @@
-import { SNAP_PIXELS, snapLength, snapStep } from './drag-snap.js';
-
 // How a drag of a Fillet / Chamfer handle (round-gizmo.js) turns pointer travel into a size. Pure: no DOM.
 //
-// Why not the plain zoom-adaptive snapping every other length handle uses (drag-snap.js)? A round is small next to the part it
-// sits on: zoomed out on a 300 mm flange one pixel covers about 0.9 mm, so drag-snap picks a 10 mm step and a 6 px drag gives a
-// 10 mm fillet on a 40 mm counterbore, which the kernel refuses. Rounds are wanted in single millimetres at any zoom, so:
-//
-//   - the step is drag-snap's choice (decided at the press, kept for the drag, 0.1 / 0.2 / 0.5 mm when zoomed in close) but never
-//     coarser than ROUND_MAX_STEP (1 mm);
-//   - each step takes at least SNAP_PIXELS (8 px) of pointer travel, so zoomed out the size grows slower than the pointer moves
-//     (the handle is still drawn at its size, so it falls behind the pointer); zoomed in, where a step already spans 8 px or more,
-//     the size follows the pointer as before;
-//   - the first value off zero is ROUND_FIRST_SIZE (1 mm), then on by the step (1, 1.1, 1.2 ... or 1, 2, 3 ...): sizes below 1 mm
-//     are typed, not dragged;
-//   - the value is signed, as the original one-handle gizmo's was: positive a fillet, negative a chamfer, zero neither. The ladder
-//     is the same on both sides, so a drag goes ... -2, -1, 0, 1, 2 ... through zero without sticking there.
-//
-// A drag from an existing size continues from it (no jump on press); Alt gives free values (three decimals) at the same rate.
-export const ROUND_MAX_STEP = 1;
-export const ROUND_FIRST_SIZE = 1;
+// Pointer-true, as in Plasticity: the size follows the pointer 1:1 along the handle's line, so the handle stays under the pointer
+// at every zoom. `perPixel` is how many millimetres of size one screen pixel of pointer travel along the handle is worth at the
+// handle (drag-snap.js handlePerPixel: perspective-correct at the handle's depth, and bounded for a handle seen nearly end-on).
+// The value is rounded to ROUND_DRAG_STEP (0.1 mm) so the numbers stay tidy; Ctrl rounds to whole millimetres (ROUND_WHOLE_STEP);
+// Alt, as everywhere in the app, gives free values (three decimals). There is no minimum first value and no rate limit: a size
+// that is too large for the geometry is held at the largest one that fits (round-limit.js) instead of being kept from the drag.
+// The value is signed: positive a fillet, negative a chamfer, zero neither, so a drag runs through zero from one to the other.
+export const ROUND_DRAG_STEP = 0.1;
+export const ROUND_WHOLE_STEP = 1;
 
-// { step, rate } for a round handle whose size changes by `perPixel` mm per screen pixel along it (drag-snap.js handlePerPixel).
-// `rate` is mm of size per pixel of pointer travel along the handle; `previous` is the handle's step in its last drag.
-export function roundDragScale(perPixel, previous = 0) {
-  const step = Math.min(snapStep(perPixel, SNAP_PIXELS, previous), ROUND_MAX_STEP);
-  const along = Number.isFinite(perPixel) && perPixel > 0 ? perPixel : Infinity;
-  return { step, rate: Math.min(along, step / SNAP_PIXELS) };
-}
-
-// The ladder: `position` (mm along a straight scale on which one step is one rung) to a size. Rung 0 is zero, rung ±1 is
-// ±ROUND_FIRST_SIZE, every further rung one step more.
-export function ladderValue(position, step) {
-  const rung = Math.round(Math.abs(position) / step + 1e-9);
-  if (!rung) return 0;
-  return snapLength(Math.sign(position) * (ROUND_FIRST_SIZE + (rung - 1) * step), step);
-}
-// Where a size sits on that scale (the inverse of ladderValue on the rungs). A size between zero and the first rung (typed, say
-// 0.5 mm) sits proportionally between rungs 0 and 1, so a drag from it reaches 1 mm or zero after one step either way.
-export function ladderPosition(value, step) {
-  if (!Number.isFinite(value) || value === 0) return 0;
-  const size = Math.abs(value);
-  return Math.sign(value) * (size >= ROUND_FIRST_SIZE ? size - ROUND_FIRST_SIZE + step : (size / ROUND_FIRST_SIZE) * step);
+// The rounding a drag uses with these modifier keys: { step, decimals } (the gizmo publishes `step` as data-snap-step).
+export function roundDragRounding({ whole = false, free = false } = {}) {
+  if (free) return { step: 0.001, decimals: 3 };
+  return whole ? { step: ROUND_WHOLE_STEP, decimals: 0 } : { step: ROUND_DRAG_STEP, decimals: 1 };
 }
 
 // The signed size a drag from `start` gives after `travel` pixels of pointer travel along the handle (negative: back towards and
-// past zero). No travel gives `start` back untouched, so pressing a handle never moves a typed size.
-export function roundDragValue(start, travel, { step, rate }, free = false) {
+// past zero). No travel gives `start` back untouched, so pressing a handle never moves a typed size such as 2.37.
+export function roundDragValue(start, travel, perPixel, { whole = false, free = false } = {}) {
   const from = Number.isFinite(start) ? start : 0;
-  if (!travel || !Number.isFinite(travel)) return from;
-  if (free) return Math.round((from + travel * rate) * 1000) / 1000 + 0;
-  return ladderValue(ladderPosition(from, step) + travel * rate, step);
+  if (!travel || !Number.isFinite(travel) || !(perPixel > 0) || !Number.isFinite(perPixel)) return from;
+  const { step, decimals } = roundDragRounding({ whole, free });
+  const value = from + travel * perPixel;
+  // Halves rounded away from zero, so a signed size rounds the same either side of zero; no negative zero.
+  const rounded = Math.sign(value) * Math.round(Math.abs(value) / step + 1e-9) * step;
+  return Number(rounded.toFixed(decimals)) + 0;
 }
 
 // A handle dragged through zero turns the round into the other `kind`, as the panel's Type buttons do, keeping what it can.

@@ -49,6 +49,8 @@ import { buildHoleProxy } from './hole-preview.js';
 import { createEdgeLayer } from './edge-layer.js';
 import { createRoundGizmo } from './round-gizmo.js';
 import { roundKindSwitch } from './round-drag.js';
+import { roundHandleSpecs, roundShowsPair } from './round-handle.js';
+import { heldSize, limitFor, limitSettled, nextLimitProbe, recordLimit } from './round-limit.js';
 import { circleReference, cylinderReference, edgeReference, planeAnchor, planeHandle, referenceGeometry, referenceLabel, vertexReference } from './construction.js';
 import { createConstructionTool, methodResult, methodValueSpec } from './construction-tool.js';
 import { isConstruction } from './construction.js';
@@ -979,10 +981,13 @@ const roundPacer = createExactPacer({
   request: () => {
     const state = editor.state;
     if (!roundSession || roundSession.confirming || state.draft?.type !== 'round' || state.pending || !isRoundValid(roundSession)) return;
+    // While the drag is held and the largest size that fits is still being searched for, the search asks for the exact builds.
+    if (roundSession.held && !limitSettled(roundSession.limit, roundSession.held.wanted)) return;
     const candidate = candidateRound();
     // Already the exact picture of these sizes, and nothing else is being built: nothing to ask for.
     if (!state.previewPending && !state.error && state.previewFeature && roundEqual(state.previewFeature, candidate)) { render(state); return; }
-    void editor.preview(candidate);
+    // A drag asks quietly: a size the kernel refuses holds the drag at the largest size that fits (roundLimitResult).
+    roundExact({ quiet: true });
   },
 });
 // { kind, base, proxy } while the round session shows its instant preview, else null (instant-preview.js). The proxy is drawn over
@@ -2027,7 +2032,10 @@ try {
       if (!roundSession || !editor.state.draft || editor.state.pending) return false;
       letGoGizmoField();
       roundSession.fieldHandle = id;
+      // The handles shown at the press stay for the whole drag (one handle, or A and B), even when the sizes meet on the way.
+      roundSession.dragPair = roundPairShown(roundSession);
       roundSession.drag = id;
+      roundSession.limitHandle = id;
       roundSession.dragStart = roundDragStart(roundSession);
       roundPacer.begin();
       viewport.setNavigationEnabled(false);
@@ -2041,7 +2049,11 @@ try {
       const kind = value > 0 ? 'fillet' : value < 0 ? 'chamfer' : roundSession.kind;
       const switched = kind !== roundSession.kind;
       if (switched) switchRoundKind(roundSession, kind, id);
-      setRoundSize(id, formatMm(Math.abs(value)), { live: true });
+      // A size at or past the smallest one the kernel refused is held at the largest that fits (round-limit.js).
+      const wanted = Math.abs(value);
+      const { size, held } = heldSize(limitFor(roundSession.limit, roundLimitKey(roundSession, id)), wanted);
+      roundSession.held = held ? { wanted, size } : null;
+      setRoundSize(id, formatMm(held && size !== null ? size : wanted), { live: true, both: !roundSession.dragPair });
       // The Type buttons, title and field labels follow at once.
       if (switched) render(editor.state);
     },
@@ -2049,6 +2061,7 @@ try {
       if (!roundSession) return;
       roundSession.drag = null;
       roundSession.dragStart = null;
+      roundSession.dragPair = null;
       viewport.setNavigationEnabled(true);
       // The exact preview of where the drag let go (the instant preview holds until it arrives).
       roundPacer.end();
@@ -3126,7 +3139,7 @@ function render(state) {
     : libraryUI?.active ? libraryUI.statusText()
     : solidAnalysisUI?.active ? solidAnalysisUI.statusText()
     : planing ? (planeDraft ? `Preview · ${isValid(state.draft) ? describeFeature(state.draft) : 'enter a value'}` : `${planeToolState.state.label} · ${planeToolState.state.prompt}`)
-    : rounding ? (isRoundValid(roundSession) ? `${describeFeature(candidateRound())}${instant ? ' · refining…' : ''}` : `${roundSession.kind === 'chamfer' ? 'Chamfer' : 'Fillet'} · drag handle A or B, or type the sizes · click edges or faces to add or remove them`)
+    : rounding ? (isRoundValid(roundSession) ? `${describeFeature(candidateRound())}${roundHeldNote(roundSession)}${instant ? ' · refining…' : ''}` : `${roundSession.kind === 'chamfer' ? 'Chamfer' : 'Fillet'} · drag the handle out for a fillet, in for a chamfer, or type the size · click edges or faces to add or remove them`)
     : splitting ? splitUI.describe()
     : modifying ? modifyUI.describe()
     : forming ? formUI.describe()
@@ -3150,7 +3163,7 @@ function render(state) {
     : notice ? notice
     : mixedSelectionText ? mixedSelectionText
     : shownSelection.length ? selectionText(shownSelection, state)
-    : shownEdges.length ? `${shownEdges.length === 1 ? '1 edge' : `${shownEdges.length} edges`} selected · drag handle A or B to round them (Fillet or Chamfer in the panel) · Esc clears`
+    : shownEdges.length ? `${shownEdges.length === 1 ? '1 edge' : `${shownEdges.length} edges`} selected · drag the handle out for a fillet, in for a chamfer · Esc clears`
     : bodyCount ? `OCCT ${bodyCount} ${bodyCount === 1 ? 'body' : 'bodies'} · ${state.mesh.volume.toLocaleString('en-US', { maximumFractionDigits: 3 })} mm³${planeCount ? ` · ${planeCount} construction ${planeCount === 1 ? 'plane' : 'planes'}` : ''}${axisPointText ? ` · ${axisPointText}` : ''}${threadSummary}`
     : planeCount || axisPointText ? `${[planeCount ? plural(planeCount, 'construction plane', 'construction planes') : '', axisPointText].filter(Boolean).join(', ')} · no bodies`
     : 'Empty workspace · Create ▸ Box or Cylinder to begin')) + hint;
@@ -3729,8 +3742,11 @@ function gizmoFieldView() {
   if (roundSession) {
     if (state.draft?.type !== 'round' || roundGizmoState.disabled) return null;
     const set = activeRoundSet(roundSession);
-    return { gizmo: roundGizmo, session: roundSession, key: roundSession.fieldHandle, order: ['a', 'b'], live: Boolean(roundSession.drag), choose: (key) => { roundSession.fieldHandle = key; },
-      slots: (key) => { const input = key === 'b' ? roundSize2 : roundSize; return [{ input, text: set.texts[key] ?? '', unit: 'mm', letter: key.toUpperCase(), label: canvasLabel(input), invalid }]; } };
+    // The one bisector handle's field is the size (both sides of the edge); A and B have one each.
+    const pair = roundPairShown(roundSession);
+    const key = !pair && roundSession.fieldHandle === 'b' ? 'a' : roundSession.fieldHandle;
+    return { gizmo: roundGizmo, session: roundSession, key, order: ['a', 'b'], live: Boolean(roundSession.drag), choose: (next) => { roundSession.fieldHandle = next; },
+      slots: (next) => { const input = next === 'b' ? roundSize2 : roundSize; return [{ input, text: set.texts[next] ?? '', unit: 'mm', letter: pair ? next.toUpperCase() : '', label: canvasLabel(input), invalid }]; } };
   }
   if (shellSession) {
     if (state.draft?.type !== 'shell' || shellGizmoState.disabled) return null;
@@ -3880,7 +3896,7 @@ const selectedEdgeRecords = (mesh) => {
 const roundFromEdges = (records, kind = 'fillet') => ({
   type: 'round', body: records[0].body, edges: records.map(({ a, m, b, d }) => ({ a, m, b, d })), kind, size: 0,
 });
-const frameOfRecord = (record) => (Array.isArray(record?.u) && record.u.length === 2 ? { u: record.u, k: Number.isFinite(record.k) && record.k > 0 ? record.k : 1 } : null);
+const frameOfRecord = (record) => (Array.isArray(record?.u) && record.u.length === 2 ? { u: record.u, k: Number.isFinite(record.k) && record.k > 0 ? record.k : 1, ...(typeof record.convex === 'boolean' ? { convex: record.convex } : {}) } : null);
 // The edge set being edited: set 1 is the session itself, further sets live in `session.extra` (each { edges, frames, points,
 // texts, touched }). Handles, size fields and canvas picks act on the active set.
 const activeRoundSet = (session) => (session.active ? session.extra[session.active - 1] : session);
@@ -3916,22 +3932,22 @@ function isRoundValid(session) {
   if (!session) return false;
   try { validateFeature(roundOfSession(session, 'x')); return true; } catch { return false; }
 }
-// The two handles of the first edge that has a frame: anchored on that edge, running along each face.
-// A handle's value is signed, as round-gizmo.js drags it: a fillet's size, or minus a chamfer's (drawn beyond the edge).
-function roundHandles(edges, frames, kind, texts, single = false) {
-  const at = (frames ?? []).findIndex(Boolean);
-  const first = at >= 0 ? edges[at] : null;
-  if (!first?.m) return [];
-  const reach = kind === 'fillet' ? frames[at].k : 1;
-  return (single ? ['a'] : ['a', 'b']).map((id, index) => {
-    const size = texts ? toNumber(texts[id]) : 0;
-    const magnitude = Number.isFinite(size) ? Math.max(0, size) : 0;
-    return {
-      id, anchor: first.m, dir: frames[at].u[index].map((component) => component * reach), value: kind === 'chamfer' ? -magnitude : magnitude,
-      label: magnitude >= MIN_ROUND_SIZE ? `${id.toUpperCase()} · ${formatMm(magnitude)} mm` : '',
-    };
+// The handles of the active set (round-handle.js): one on the line bisecting the faces of its first edge, or A and B along each
+// face when the round has two different sizes or a Two Distances chamfer. A handle's value is signed, as round-gizmo.js drags it:
+// a fillet's size, or minus a chamfer's (drawn beyond the edge). `held`: the drag holds at the largest size that fits.
+function roundHandles(edges, frames, kind, texts, pair = false, held = null) {
+  const sizes = { a: texts ? toNumber(texts.a) : 0, b: texts ? toNumber(texts.b) : 0 };
+  return roundHandleSpecs({ edges, frames, kind, sizes, pair }).map((handle) => {
+    const amount = handle.size >= MIN_ROUND_SIZE ? `${formatMm(handle.size)} mm` : '';
+    const label = !amount ? '' : handle.single ? `${amount}${held && handle.id === held.handle ? ' · largest that fits' : ''}` : `${handle.id.toUpperCase()} · ${amount}${held && handle.id === held.handle ? ' · largest that fits' : ''}`;
+    return { ...handle, label, held: Boolean(held && handle.id === held.handle) };
   });
 }
+// Are A and B shown (round-handle.js roundShowsPair), for the active set's sizes? A drag keeps what its press showed.
+const roundPairShown = (session) => session.dragPair ?? roundShowsPair(session, activeRoundSet(session).texts, (a, b) => {
+  const x = toNumber(a), y = toNumber(b);
+  return Number.isFinite(x) && Number.isFinite(y) ? Math.abs(x - y) < 1e-9 : String(a ?? '').trim() === String(b ?? '').trim();
+});
 // What a handle drag needs to remember from its press to switch Fillet <-> Chamfer through zero and back (switchRoundKind).
 const roundDragStart = (session) => ({
   kind: session.kind, chamferType: session.chamferType,
@@ -4007,9 +4023,10 @@ function renderRound(state, { unavailable, rounding, shownEdges }) {
   // The handles: by the first edge of the active set of the open session, or of the idle edge selection.
   if (rounding) {
     const set = activeRoundSet(roundSession);
-    roundGizmoState = { handles: roundHandles(set.edges, set.frames, kind, set.texts, !roundShowsB(roundSession)), kind, disabled: state.pending || unavailable, fieldAt: roundSession.fieldHandle ?? null };
+    const held = roundSession.held && roundSession.held.size !== null ? { handle: roundSession.limitHandle } : null;
+    roundGizmoState = { handles: roundHandles(set.edges, set.frames, kind, set.texts, roundPairShown(roundSession), held), kind, disabled: state.pending || unavailable, fieldAt: roundSession.fieldHandle ?? null };
   } else if (shownEdges.length && shownEdges.every(edge => edge.roundable !== false) && new Set(shownEdges.map(edge => edge.body)).size === 1) {
-    roundGizmoState = { handles: roundHandles([shownEdges[0]], [frameOfRecord(shownEdges[0])], 'fillet', null), kind: 'fillet', disabled: state.pending || unavailable, fieldAt: null };
+    roundGizmoState = { handles: roundHandles([shownEdges[0]], [frameOfRecord(shownEdges[0])], 'fillet', null, false), kind: 'fillet', disabled: state.pending || unavailable, fieldAt: null };
   } else {
     roundGizmoState = { handles: [], kind: 'fillet', disabled: false, fieldAt: null };
   }
@@ -4100,18 +4117,22 @@ function startRound(kind = 'fillet') {
   beginRound(null, roundFromEdges(picked, kind), picked.map((edge) => edge.points), picked.map(frameOfRecord));
 }
 function refreshRound() {
-  if (isRoundValid(roundSession)) void editor.preview(candidateRound());
+  if (roundSession) roundSession.held = null;
+  if (isRoundValid(roundSession)) roundExact();
   else { editor.discardPreview(); render(editor.state); }
 }
 // One size changed by hand or by its handle. The other follows until it has been set on its own.
-function setRoundSize(id, text, { live = false } = {}) {
+// `both`: the one bisector handle was dragged, which sets both sides of the edge.
+function setRoundSize(id, text, { live = false, both = false } = {}) {
   if (!roundSession || !editor.state.draft || editor.state.pending) return;
   const set = activeRoundSet(roundSession);
   const other = id === 'a' ? 'b' : 'a';
   set.texts[id] = text;
   set.touched[id] = true;
   if (!set.touched[other] && Number.isFinite(toNumber(text)) && (id === 'a' || id === 'b')) set.texts[other] = text;
-  if (!roundShowsB(roundSession) && id === 'a') set.texts.b = text;
+  if ((!roundShowsB(roundSession) || both) && id === 'a') set.texts.b = text;
+  // A typed size is the user's: it is never held (a refused one shows the kernel's error).
+  if (!live) roundSession.held = null;
   if (live && !isRoundValid(roundSession)) { roundPacer.cancel(); editor.discardPreview(); return; }
   // A handle drag draws its instant preview at the next frame and asks for the exact build when the pointer rests or lets go; a
   // typed size, or a drag that has no instant preview, asks at once (the latest request wins).
@@ -4127,8 +4148,69 @@ function setRoundSize(id, text, { live = false } = {}) {
     return;
   }
   roundPacer.cancel();
-  void editor.preview(candidateRound());
+  roundExact({ quiet: live });
 }
+// The exact preview of the session's sizes, through the editor. A quiet one (a drag's) never shows a refusal: what the kernel says
+// teaches the session the largest size that fits (roundLimitResult). Every request, quiet or not, supersedes the earlier ones.
+function roundExact({ quiet = false, size = null } = {}) {
+  const session = roundSession;
+  if (!session || !isRoundValid(session)) return;
+  const serial = (session.exactSerial = (session.exactSerial ?? 0) + 1);
+  const handle = session.limitHandle ?? 'a';
+  const key = roundLimitKey(session, handle);
+  const feature = size === null ? candidateRound() : roundWithSize(session, handle, size);
+  const asked = size ?? Math.abs(toNumber(activeRoundSet(session).texts[handle]));
+  if (!quiet) { void editor.preview(feature); return; }
+  void editor.preview(feature, { quiet: true }).then((result) => {
+    if (roundSession !== session || session.exactSerial !== serial || result?.stale) return;
+    roundLimitResult(session, key, asked, result, size !== null);
+  });
+}
+// The round with the size of `handle` (and B too, when one handle sets both) replaced by `size`.
+function roundWithSize(session, handle, size) {
+  const set = activeRoundSet(session);
+  const saved = { ...set.texts };
+  set.texts[handle] = formatMm(size);
+  if (handle === 'a' && (!roundPairShown(session) || !roundShowsB(session))) set.texts.b = set.texts.a;
+  try { return candidateRound(); } finally { Object.assign(set.texts, saved); }
+}
+// What the largest-size search knows holds for the round without the dragged size: its edges, kind, type and other sizes.
+function roundLimitKey(session, handle) {
+  const set = activeRoundSet(session);
+  const saved = { ...set.texts };
+  set.texts[handle] = '';
+  if (handle === 'a' && !roundPairShown(session)) set.texts.b = '';
+  try { return JSON.stringify(roundOfSession(session)); } finally { Object.assign(set.texts, saved); }
+}
+// A quiet exact build of `asked` mm came back. Remember whether it fitted; while the drag wants more than the smallest refused
+// size, hold its handle at the largest that fitted and search between the two (one exact build at a time, the newest request
+// winning); when nothing fits at all, ask once more out loud so the kernel's reason shows, as for a typed size.
+function roundLimitResult(session, key, asked, result, probe) {
+  session.limit = recordLimit(limitFor(session.limit, key), asked, result.ok, { probe });
+  const handle = session.limitHandle ?? 'a';
+  const wanted = session.held?.wanted ?? asked;
+  const { size, held } = heldSize(session.limit, wanted);
+  if (!held) { if (session.held) { session.held = null; render(editor.state); } return; }
+  session.held = { wanted, size };
+  if (size !== null) {
+    const set = activeRoundSet(session);
+    const text = formatMm(size);
+    if (set.texts[handle] !== text) {
+      set.texts[handle] = text;
+      if (handle === 'a' && !roundPairShown(session)) set.texts.b = text;
+      else if (handle === 'a' && !roundShowsB(session)) set.texts.b = text;
+    }
+  }
+  const next = nextLimitProbe(session.limit, wanted);
+  if (next !== null) { roundExact({ quiet: true, size: next }); render(editor.state); return; }
+  if (size === null) { session.held = null; roundExact(); render(editor.state); return; }
+  // Settled: show the exact result of the largest size that fits, unless it is on screen already.
+  const state = editor.state;
+  if (!(state.previewFeature && roundEqual(state.previewFeature, candidateRound()) && !state.previewPending)) roundExact({ quiet: true });
+  render(state);
+}
+// The status bar's note while a drag is held at the largest size that fits.
+const roundHeldNote = (session) => (session?.held && session.held.size !== null ? ` · largest that fits${limitSettled(session.limit, session.held.wanted) ? '' : ' (searching…)'}` : '');
 // A click inside the round session adds or removes edges of the active set on the model before the round: an edge itself, every
 // edge of a face, and (from the Browser) every edge of the body. Edges of another body are refused.
 function roundToggleEdges(records) {
@@ -4174,7 +4256,8 @@ function roundPickBody(id) {
 roundButton.addEventListener('click', () => startRound());
 roundOk.addEventListener('click', () => { void confirm(); });
 roundCancel.addEventListener('click', cancelAll);
-roundSize.addEventListener('input', () => setRoundSize('a', roundSize.value));
+// With the one bisector handle shown (equal sizes), Radius / Distance A is the size of both sides, as the handle is.
+roundSize.addEventListener('input', () => setRoundSize('a', roundSize.value, { both: Boolean(roundSession) && !roundPairShown(roundSession) }));
 roundSize2.addEventListener('input', () => setRoundSize('b', roundSize2.value));
 roundEnd.addEventListener('input', () => setRoundSize('end', roundEnd.value));
 roundAngle.addEventListener('input', () => setRoundSize('angle', roundAngle.value));

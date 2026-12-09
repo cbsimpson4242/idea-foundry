@@ -4,7 +4,8 @@ import { expectTool, pickPlane, pointerTo } from './box-tool-browser.js';
 import { sectionConic } from '../src/round-section.js';
 
 // The case that motivated the two handles: a cylinder whose top rim is filleted and whose bottom rim is
-// chamfered. Real pointer events on both handles of the top rim give a fillet with an elliptical section,
+// chamfered. Real pointer events on the rim's one handle, then (a second size typed) on its handle B, give a fillet with an
+// elliptical section,
 // the blend and the flat top beside it are outlined, and the bottom rim takes a two-distance chamfer.
 const status = (page) => page.locator('#status');
 const features = async (page) => JSON.parse(await status(page).getAttribute('data-features') || '[]');
@@ -92,21 +93,25 @@ export async function exerciseRoundCylinder(page) {
   await volumeNear(page, 'volume', whole);
   assert.equal(await page.locator('canvas').getAttribute('data-round-outline'), '0', 'a plain cylinder has no round outline');
 
-  // The top rim: A runs across the flat top, B down the wall.
+  // The top rim: its one handle first (an equal fillet), then a second size typed brings A (across the flat top) and B (down
+  // the wall).
   await clickRim(page, [cylinder.u, cylinder.v], radius, height);
   await page.waitForFunction(() => JSON.parse(document.querySelector('#viewport').dataset.edges).length === 1, null, { timeout: 5000 });
   const gripA = await handle(page, 'a');
-  const gripB = await handle(page, 'b');
-  assert.ok(gripA && gripB && gripA.owner === 'round-a' && gripB.owner === 'round-b', 'both handles are on the rim');
-  // Small sizes on this 10 mm cylinder: Alt keeps the drags free of the zoom-adaptive snapping (src/drag-snap.js), whose step at
-  // this zoom (several millimetres) would take a fillet straight to the axis.
+  assert.ok(gripA && gripA.owner === 'round-a' && !await handle(page, 'b'), 'one handle is on the rim');
+  // Small sizes on this 10 mm cylinder: Alt keeps the drags free (three decimals).
   await page.mouse.move(gripA.x, gripA.y);
   await page.keyboard.down('Alt');
   await page.mouse.down();
   await page.mouse.move(gripA.x + gripA.dx * 8, gripA.y + gripA.dy * 8, { steps: 4 });
   await page.mouse.up();
   await settled(page);
+  const equal = await draft(page);
+  assert.ok(equal.size > 0 && equal.size2 === undefined, `an equal fillet (${equal.size})`);
+  await page.getByLabel('Radius B', { exact: true }).fill(String(Math.round(equal.size * 1.2 * 1000) / 1000));
+  await settled(page);
   const afterA = await handle(page, 'b');
+  assert.ok(afterA && afterA.owner === 'round-b', 'two sizes: handle B is on the wall');
   await page.mouse.move(afterA.x, afterA.y);
   await page.mouse.down();
   await page.mouse.move(afterA.x + afterA.dx * 18, afterA.y + afterA.dy * 18, { steps: 5 });

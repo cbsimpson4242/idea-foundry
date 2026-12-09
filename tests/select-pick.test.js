@@ -244,6 +244,16 @@ test('a box builds items only for the enabled kinds, and leaves out bodies the v
   assert.deepEqual(run(everything, only('bodies', 'faces', 'edges', 'vertices', 'sketch'), curves), ['body:f1', 'body:f2']);
 });
 
+test('a box never takes a hidden body, nor its faces, edges or corners, whatever the filters and Through say', () => {
+  // The viewport says f1 is hidden (its Browser eye, V or a hidden component): hidden-pick.js bodyPickable, bodyVisible.
+  const hiddenF1 = { ...fakeViewport(), bodyPickable: (body) => body !== 'f1', bodyVisible: (body) => body !== 'f1' };
+  assert.deepEqual(run(everything, defaultSelectOptions(), [], hiddenF1), ['body:f2']);
+  assert.deepEqual(run(everything, setThrough(defaultSelectOptions(), true), [], hiddenF1), ['body:f2']);
+  assert.deepEqual(run(whole, defaultSelectOptions(), [], hiddenF1), [], 'a box around the hidden body alone takes nothing');
+  const parts = run(everything, setThrough(only('faces', 'edges', 'vertices'), true), [], hiddenF1);
+  assert.ok(parts.length > 0 && parts.every((id) => id.split(':')[1].startsWith('f2|')), parts.join(' '));
+});
+
 test('hover and Browser previews use the faces of the bodies', () => {
   assert.equal(facesOfBodies(mesh, ['f2']).length, 6);
   assert.equal(facesOfBodies(mesh, ['f1', 'f2']).length, 12);

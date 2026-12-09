@@ -1253,6 +1253,15 @@ and **7**, with **Ctrl** for the opposite side; these are the ViewCube's face vi
 **Isolate Selected** (hides every other body, one Undo step) and **Show All Bodies**. The selection and
 visibility commands are available while clicking selects, when there is something to act on.
 
+**Hidden bodies are not pickable.** A body hidden by its Browser eye, **V**, the body menu, Isolate or a hidden
+component is treated as if it were not in the viewport by every pick: click, hover, window and crossing boxes,
+double-click, the canvas menu, Measure, Section Analysis and the picks of every command (Extrude / Press Pull,
+Fillet / Chamfer, Shell, Combine, Pattern, Split, the Modify commands, Move, Thread, Hole, joints, sketch on face).
+It hides nothing either: a visible face, edge or vertex behind a hidden body is hovered and picked through it, and
+nothing of a hidden body (the body, its faces, edges or vertices) stays in or enters the selection. One rule
+(`src/hidden-pick.js`) strips hidden bodies from the displayed mesh, from the model a command picks its input on,
+and from every edge or point list the viewport is asked to pick from; the document itself is unchanged.
+
 1. **Create ▸ Box** or **Create ▸ Cylinder** (ribbon icon or menu) opens the docked
    panel (Placement, dimensions, Operation, OK / Cancel) and prompts
    "Select a plane or face". Origin planes enlarge and highlight under the pointer, and

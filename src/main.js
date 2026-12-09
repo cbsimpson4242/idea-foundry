@@ -68,6 +68,7 @@ import { analysisFolderModel, analysisMenuCommands, commandForShiftShortcut, com
 import { applyComponentAction, assemblyOf, bodyColorMap, componentRows, featureOwners, hiddenBodySet, meshGroupColors, ownerOf as componentOfBody } from './component-model.js';
 import { isBodyHidden } from './components.js';
 import { filterMeshBodies } from './display-mesh.js';
+import { bodyPickable, hiddenPickBodies, keyBody, pickableSelection } from './hidden-pick.js';
 import { BODIES_MIME, createComponentUI, treeIndent } from './component-ui.js';
 import { isAssetFeature } from './asset-features.js';
 import { createAssetUI } from './asset-ui.js';
@@ -2594,7 +2595,8 @@ function render(state) {
   // depth-tested and snapped to), and present in the accepted document and in analyses of it.
   const assembly = assemblyOf(state.metadata);
   const acceptedIds = state.mesh?.bodies.map(({ id }) => id) ?? [];
-  const acceptedView = filterMeshBodies(state.mesh, hiddenBodySet(assembly, acceptedIds));
+  const acceptedHidden = hiddenBodySet(assembly, acceptedIds);
+  const acceptedView = filterMeshBodies(state.mesh, acceptedHidden);
   const viewOfState = state.mesh && acceptedView !== state.mesh ? { ...state, mesh: acceptedView } : state;
   selectView = { mesh: acceptedView, assembly };
   solidAnalysisUI?.sync(kernelState !== 'ready' || Boolean(viewportError));
@@ -2652,6 +2654,10 @@ function render(state) {
   // A body that is hidden (itself or through its component) can no longer be selected.
   const bodyIds = acceptedView?.bodies.map(({ id }) => id) ?? [];
   selection = selection.filter((id) => bodyIds.includes(id));
+  // Nor can its faces, edges or vertices, selected or under the pointer (hidden-pick.js), whatever command is open.
+  ({ faces: selectedKeys, edges: selectedEdgeKeys, vertices: selectedVertexKeys } = pickableSelection({ faces: selectedKeys, edges: selectedEdgeKeys, vertices: selectedVertexKeys }, acceptedHidden));
+  if (!bodyPickable(acceptedHidden, keyBody(preselectKey))) preselectKey = null;
+  if (!bodyPickable(acceptedHidden, keyBody(preselectEdgeKey))) preselectEdgeKey = null;
   // Reference geometry that rolled out of the model (future, suppressed or broken) can no longer be selected.
   if (selectedPlaneId && !geometryFeatures(state).some((feature) => feature.id === selectedPlaneId)) selectedPlaneId = null;
   const { phase, support, hover, size } = active.state;
@@ -2717,6 +2723,10 @@ function render(state) {
 
   const shownIds = mesh?.bodies.map(({ id }) => id) ?? [];
   let viewMesh = mesh === state.mesh ? acceptedView : filterMeshBodies(mesh, hiddenBodySet(assembly, shownIds));
+  // The model a command picks its input on (before the command), or null. Hidden bodies are never pickable, in it as on the
+  // displayed model: the viewport strips them from both and from every record list a pick is handed (hidden-pick.js).
+  const bodyPickSource = extrudePick ? extrudePick.mesh : extrudingEdit ? extrudeSession.inputMesh : rounding ? roundSession.inputMesh : modifying ? modifyUI.pickMesh() : splitting ? splitUI.pickMesh() : panelUI ? panelUI.pickMesh() : shelling ? shellSession.inputMesh : threading ? threadUI.inputMesh : combining ? inputMesh : pattering ? patternUI.session.inputMesh : null;
+  viewport?.setHiddenBodies(hiddenPickBodies(assembly, state.mesh, mesh, bodyPickSource));
   const dragTarget = moveDragTarget(state);
   if (dragTarget && dragTarget.base === mesh) viewMesh = draggedMesh(viewMesh, dragTarget.ids, dragTarget.from, dragTarget.to);
   if (viewport && viewMesh !== displayedMesh) {
@@ -2727,7 +2737,7 @@ function render(state) {
   }
   viewport?.setInstantPreview(instant && viewMesh ? instant.proxy : null);
   viewport?.setGhost(creating && createUI.kind === 'hole' ? createUI.ghost() : null);
-  viewport?.setBodyPickMesh(extrudePick ? extrudePick.mesh : extrudingEdit ? extrudeSession.inputMesh : rounding ? roundSession.inputMesh : modifying ? modifyUI.pickMesh() : splitting ? splitUI.pickMesh() : panelUI ? panelUI.pickMesh() : shelling ? shellSession.inputMesh : threading ? filterMeshBodies(threadUI.inputMesh,hiddenBodySet(assembly,threadUI.inputMesh?.bodies.map(b=>b.id)??[])) : combining ? inputMesh : pattering ? patternUI.session.inputMesh : null);
+  viewport?.setBodyPickMesh(bodyPickSource ?? null);
   viewport?.setDraft(editing || movingEdit || facingEdit || extrudingEdit || rounding || combining || shelling || splitting || modifying || forming || creating || (aligning && Boolean(state.draft)) || (isAssemblyFeature(state.draft) && Boolean(state.previewFeature)));
   viewport?.setSelectedBodies(aligning ? alignUI.selectedBodies() : assembling ? assembleUI.selectedBodies() : modifying ? modifyUI.targetBodies() : splitting ? splitUI.targetBodies() : combining ? [combineSession.target].filter(Boolean) : pattering ? patternUI.session.objects : creating ? createUI.selectedBodies() : measuring ? inspectUI.selectedBodies() : solidAnalysisUI?.active ? solidAnalysisUI.selectedBodies() : libraryUI?.active ? libraryUI.selectedBodies() : selection, splitting ? splitUI.toolBodies() : combining ? combineSession.tools : []);
   viewport?.setPlanePicking(Boolean(insertUI?.planePicking()) || Boolean(extrudePick) || phase === 'plane' || Boolean(sketchUI?.planePicking) || (planing && planeToolState.wantsAny().includes('plane')) || (splitting && splitUI.planePicking()) || (modifying && modifyUI.planePicking()) || (panelUI && panelUI.planePicking()) || Boolean(solidAnalysisUI?.planePicking()));
@@ -2789,8 +2799,8 @@ function render(state) {
   if (selectedFaces.length !== selectedKeys.length) selectedKeys = selectedFaces.map(faceKey);
   const shownSelection = selecting ? selectedFaces : [];
   // While a round is open, the faces it made are tinted on the model being shown.
-  const roundTint = rounding ? (mesh?.faces ?? []).filter((face) => face.round && face.round === state.draft.id) : [];
-  const tinted = threading ? threadUI.selectedFaces(mesh) : roundTint.length ? roundTint : shownSelection;
+  const roundTint = rounding ? (viewMesh?.faces ?? []).filter((face) => face.round && face.round === state.draft.id) : [];
+  const tinted = threading ? threadUI.selectedFaces(viewMesh) : roundTint.length ? roundTint : shownSelection;
   const tintShown = fx ? fx.tint : tinted;
   const componentBodyMap = new Map(componentRows(assembly, bodyIds).map((row) => [row.id, row.bodies]));
   // Shell tints its exact faces and the one under the pointer on the frozen model (the preview has already removed them).

@@ -147,7 +147,10 @@ export function gatherBoxItems({ viewport, mesh, assembly, sketch = [], options 
   // Sub-objects: a sketch-only document has curves (and perhaps edges) to box but no faces.
   if (!kind) return [...partItems({ viewport, mesh, partKinds, projected, partOf, centroid }), ...(partKinds.includes('sketch') ? sketchItems(viewport, sketch, projected) : [])];
   const groups = new Map();
+  // A hidden body is not in the viewport (hidden-pick.js): a box never takes it.
+  const pickable = (body) => viewport.bodyPickable?.(body) !== false;
   for (const face of mesh.faces) {
+    if (!pickable(face.body)) continue;
     if (!groups.has(face.body)) groups.set(face.body, []);
     const list = groups.get(face.body);
     for (let index = face.start; index < face.start + face.count; index++) list.push(index);
@@ -164,7 +167,8 @@ export function gatherBoxItems({ viewport, mesh, assembly, sketch = [], options 
 }
 // Faces, edges and vertices of the mesh, for the enabled kinds only. Hidden means what it means to a click: behind the model from
 // this view (pointHidden, as for bodies; a back-facing face is behind its own body), or cut away by a section analysis, which also
-// takes whole bodies out of picking (the viewport's pickFaceStack, pickEdges and pickPoints skip both).
+// takes whole bodies out of picking (the viewport's pickFaceStack, pickEdges and pickPoints skip both). A hidden body's parts are
+// never items (bodyVisible is false for it, hidden-pick.js).
 function partItems({ viewport, mesh, partKinds, projected, partOf, centroid }) {
   const items = [];
   const cut = (point) => viewport.pointVisible?.(point) === false;

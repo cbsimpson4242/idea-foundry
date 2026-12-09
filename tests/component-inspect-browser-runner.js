@@ -6,6 +6,7 @@ import { browserModes } from './browser-modes.js';
 const SUITES = {
   components: ['./component-browser.js', 'exerciseComponents'],
   bodyVisibility: ['./body-visibility-browser.js', 'exerciseBodyVisibility'],
+  hiddenPick: ['./hidden-pick-browser.js', 'exerciseHiddenPick'],
   bodyDrag: ['./body-drag-browser.js', 'exerciseBodyDrag'],
   analysis: ['./component-analysis-browser.js', 'exerciseComponentAnalysis'],
   mesh: ['./asset-mesh-browser.js', 'exerciseMesh'],

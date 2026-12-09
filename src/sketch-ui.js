@@ -756,7 +756,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  // Finished (not drafted) sketches are drawn from a cache, so that a camera change costs only a re-projection: `shownCache` holds the
  // shown sketches of one model state (resolved once per state, visibility and draft), and `sketchGroups` one SVG group per shown
  // sketch with the world points of its profiles, curves and point marks, built once per sketch content and plane, selection and
- // layer mode (groupKey) and re-projected only when the view changed (viewKey). Hidden sketches have no group. The sketch being
+ // layer mode (the group key in draw) and re-projected only when the view changed (viewKey). Hidden sketches have no group. The sketch being
  // drafted is rebuilt on every draw, as its handles, dimensions and glyphs follow every pointer move.
  let shownCache=null,sketchGroups=new Map(),noticeSignature='',patternGlyphCount=0;
  const sketchValueKeys=new WeakMap();
@@ -775,8 +775,8 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   shownCache={state,hiddenKey,excluded,items,number:new Map(all.map((f,i)=>[f.id,i+1]))};
   return shownCache;
  }
- // The view as five projected points and the canvas size: equal keys project every point alike.
- const viewKey=()=>`${container.clientWidth}x${container.clientHeight}:`+[[0,0,0],[1,0,0],[0,1,0],[0,0,1],[1,1,1]].map(p=>{const q=viewport.project(p);return `${q.x.toFixed(4)},${q.y.toFixed(4)}`;}).join(';');
+ // The view as six projected points (unrounded) and the canvas size: equal keys project every point alike.
+ const viewKey=()=>`${container.clientWidth}x${container.clientHeight}:`+[[0,0,0],[1,0,0],[0,1,0],[0,0,1],[1,1,1],[1,2,3]].map(p=>{const q=viewport.project(p);return `${q.x},${q.y}`;}).join(';');
  // World points (x, y, z flat) of plane points (their screen path: sketch-screen-path.js).
  const worldPoints=(frame,points)=>{const out=new Float64Array(points.length*3);points.forEach(([u,v],i)=>{for(let a=0;a<3;a++)out[i*3+a]=frame.origin[a]+frame.right[a]*u+frame.up[a]*v;});return out;};
  function reprojectGroup(entry,view){
@@ -786,7 +786,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   for(const item of entry.marks){const q=viewport.project(item.point);item.node.setAttribute('cx',q.x);item.node.setAttribute('cy',q.y);}
  }
  // A finished sketch's group: its closed profiles (picked on the idle canvas, in the open Extrude and in a profile Extrude of this
- // sketch), its curves and its point marks. `mode` is what the group's classes and pointer handling depend on (see groupKey).
+ // sketch), its curves and its point marks. `mode` is what the group's classes and pointer handling depend on (all in its key).
  function buildFinishedGroup(s,analysis,mode){
   const frame=frameOf(s.plane),entry={group:el('g',{'data-sketch':s.id,'data-draft':'false'}),paths:[],marks:[],view:null};
   const {group}=entry;

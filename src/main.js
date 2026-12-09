@@ -2051,6 +2051,7 @@ try {
       if (switched) switchRoundKind(roundSession, kind, id);
       // A size at or past the smallest one the kernel refused is held at the largest that fits (round-limit.js).
       const wanted = Math.abs(value);
+      roundSession.wanted = wanted;
       const { size, held } = heldSize(limitFor(roundSession.limit, roundLimitKey(roundSession, id)), wanted);
       roundSession.held = held ? { wanted, size } : null;
       setRoundSize(id, formatMm(held && size !== null ? size : wanted), { live: true, both: !roundSession.dragPair });
@@ -4117,7 +4118,7 @@ function startRound(kind = 'fillet') {
   beginRound(null, roundFromEdges(picked, kind), picked.map((edge) => edge.points), picked.map(frameOfRecord));
 }
 function refreshRound() {
-  if (roundSession) roundSession.held = null;
+  if (roundSession) { roundSession.held = null; roundSession.wanted = null; }
   if (isRoundValid(roundSession)) roundExact();
   else { editor.discardPreview(); render(editor.state); }
 }
@@ -4132,7 +4133,7 @@ function setRoundSize(id, text, { live = false, both = false } = {}) {
   if (!set.touched[other] && Number.isFinite(toNumber(text)) && (id === 'a' || id === 'b')) set.texts[other] = text;
   if ((!roundShowsB(roundSession) || both) && id === 'a') set.texts.b = text;
   // A typed size is the user's: it is never held (a refused one shows the kernel's error).
-  if (!live) roundSession.held = null;
+  if (!live) { roundSession.held = null; roundSession.wanted = null; }
   if (live && !isRoundValid(roundSession)) { roundPacer.cancel(); editor.discardPreview(); return; }
   // A handle drag draws its instant preview at the next frame and asks for the exact build when the pointer rests or lets go; a
   // typed size, or a drag that has no instant preview, asks at once (the latest request wins).
@@ -4188,7 +4189,8 @@ function roundLimitKey(session, handle) {
 function roundLimitResult(session, key, asked, result, probe) {
   session.limit = recordLimit(limitFor(session.limit, key), asked, result.ok, { probe });
   const handle = session.limitHandle ?? 'a';
-  const wanted = session.held?.wanted ?? asked;
+  // What the drag wants now (the pointer may have moved on since this was asked), or what was asked.
+  const wanted = session.wanted ?? asked;
   const { size, held } = heldSize(session.limit, wanted);
   if (!held) { if (session.held) { session.held = null; render(editor.state); } return; }
   session.held = { wanted, size };

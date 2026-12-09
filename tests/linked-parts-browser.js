@@ -469,19 +469,17 @@ export async function exerciseNoStoreLinks(page, { log }) {
   await page.waitForFunction(() => document.documentElement.dataset.store === 'off', null, { timeout: 60000 });
   for (const id of ['#insert-menu-part', '#insert-menu-save-part', '#insert-menu-linked']) assert.equal(await page.locator(id).evaluate((item) => item.hidden), true, `${id} is not offered without a store`);
   if (!lastHostText) return;
-  const { writeFileSync, mkdtempSync, rmSync } = await import('node:fs');
-  const { join } = await import('node:path');
-  const { tmpdir } = await import('node:os');
-  const dir = mkdtempSync(join(tmpdir(), 'linked-parts-'));
-  const file = join(dir, 'Frame.foundry.json');
-  writeFileSync(file, lastHostText);
+  // The file is handed over from memory. A path on disk would have to outlive the open: the page reads the picked File only
+  // after the change event, and a file deleted as soon as setFiles resolved was sometimes gone by then (the open failed with
+  // "A requested file or directory could not be found", leaving nothing to wait for).
   await armFileChooser(page);
   const chooser = page.waitForEvent('filechooser', { timeout: 15000 });
   await page.locator('#file-menu-button').click();
   await page.locator('#file-open').click();
-  await (await chooser).setFiles(file);
-  rmSync(dir, { recursive: true, force: true });
-  await page.waitForFunction(() => Boolean(document.documentElement.dataset.linkedParts), null, { timeout: 240000 });
+  await (await chooser).setFiles({ name: 'Frame.foundry.json', mimeType: 'application/json', buffer: Buffer.from(lastHostText) });
+  // Opened (its links published), or refused: a failed open says why on the status line and is reported at once.
+  await page.waitForFunction(() => Boolean(document.documentElement.dataset.linkedParts) || document.querySelector('#status').dataset.state === 'error', null, { timeout: 240000 });
+  assert.ok(await page.evaluate(() => Boolean(document.documentElement.dataset.linkedParts)), `the file did not open: ${await statusText(page)}`);
   await idle(page);
   const parts = await linked(page);
   assert.equal(parts[0].status, 'nostore');

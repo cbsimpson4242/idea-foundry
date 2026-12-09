@@ -92,6 +92,12 @@ try {
         await page.waitForSelector('#status[data-state="ready"]', { timeout: 240000 });
         await exerciseNoStoreLinks(page, { log: (text) => console.log(`PASS ${mode}: ${text}`) });
         if (plainErrors.length) throw new Error(plainErrors.join('\n'));
+      } catch (error) {
+        console.error(`FAILED ${mode} (no store):`, error.stack || error);
+        if (plainErrors.length) console.error(plainErrors.join('\n'));
+        try { console.error('STATUS no store', await page.locator('#status').evaluate((s) => JSON.stringify({ text: s.textContent, state: s.dataset.state, tool: s.dataset.tool }), { timeout: 5000 })); } catch { /* stuck */ }
+        await page.screenshot({ path: `.cache/linked-parts-${mode}-no-store-failure.png`, timeout: 10000 }).catch(() => {});
+        throw error;
       } finally {
         await context.close();
         if (mode === 'development') await plain.close(); else plain.stop();

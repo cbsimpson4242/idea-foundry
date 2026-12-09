@@ -10,7 +10,8 @@
 //              screen pick index) and the rest; the frame counters (raycasts, index rebuilds, hover updates, full renders);
 //   pick       a click on the model (pointerdown, pointerup, click dispatched and timed) and the frame after it;
 //   start      Fillet opened on every edge of the body with the most faces (its row clicked in the Browser), to the panel shown;
-//   drag       Fillet on one convex straight edge, then on one concave edge (no instant proxy), each dragged 30 steps 25 ms apart:
+//   drag       Fillet on one convex straight edge, on one concave edge, and on the convex edge with a variable radius (no instant
+//              proxy: BENCH_DRAGS picks among convex, concave, variable), each dragged 30 steps 25 ms apart:
 //              main-thread time per pointer event and to the next frame, how many events showed the instant proxy, kernel builds
 //              asked for and their stages, release to the exact preview, the exact preview's mesh change; a CPU profile of the
 //              drag's main thread (top functions by self time); then OK: to the accepted model on screen.
@@ -184,25 +185,33 @@ const edgeCandidates = (page) => page.evaluate(() => {
   return { body, faces: faces.get(body), edges };
 });
 
-async function dragRound(page, edges, label) {
+async function dragRound(page, edges, label, { radiusType = null } = {}) {
   let picked = null;
   for (const edge of edges.slice(0, 8)) {
     try { await pickEdge(page, edge, edge.m); picked = edge; break; } catch { /* try the next edge */ }
   }
   if (!picked) return { error: `no ${label} edge could be picked` };
   await startRound(page, 'fillet');
+  // A variable radius has no instant preview: every exact build the drag asks for is what the screen can show.
+  if (radiusType) {
+    await page.selectOption('#round-radius-type', radiusType);
+    await settled(page);
+  }
   const grip = await roundHandle(page, 'a');
   if (!grip) return { error: 'no handle' };
   await page.evaluate(() => {
     const canvas = document.querySelector('canvas');
     const status = document.querySelector('#status');
     globalThis.__drag = { events: [], frames: [], instant: 0, shown: new Set() };
-    window.addEventListener('pointermove', () => {
+    // One listener at a time: an earlier drag's would count every event twice.
+    if (globalThis.__dragListener) window.removeEventListener('pointermove', globalThis.__dragListener, true);
+    globalThis.__dragListener = () => {
       if (status.dataset.previewVolume) globalThis.__drag.shown.add(status.dataset.previewVolume);
       const t0 = performance.now();
       requestAnimationFrame(() => setTimeout(() => globalThis.__drag.frames.push(performance.now() - t0), 0));
       setTimeout(() => { globalThis.__drag.events.push(performance.now() - t0); if (canvas.dataset.instantPreview) globalThis.__drag.instant++; }, 0);
-    }, true);
+    };
+    window.addEventListener('pointermove', globalThis.__dragListener, true);
   });
   const timingsBefore = await timingCount(page);
   const requestsBefore = await requestCount(page);
@@ -229,6 +238,12 @@ async function dragRound(page, edges, label) {
   const exactMesh = await setMeshMs(page);
   const tasks = await longTasks(page);
   const state = await page.evaluate(() => ({ status: document.querySelector('#status').dataset.state, error: document.querySelector('#round-error')?.textContent?.trim() || '' }));
+  const dragRecord = { edge: { curve: picked.curve, convex: picked.convex },
+    drag: { pointerEvents: log.events.length, eventMs: stats(log.events), toFrameMs: stats(log.frames), instantEvents: log.instant, exactPicturesShownDuringDrag: log.shown, lastInstantViewportMs: log.instantMs, lastInstantBuildMs: log.instantBuildMs,
+      kernelRequestsDuringDrag: drag.requestsDuring, releaseToExactFrame: drag.releaseToExactFrame, kernelBuilds: builds, exactSetMesh: exactMesh, counters: frame, longTasks: tasks, state,
+      profileBusyMs: busyMs, profileTop: top, profileCallers: callers } };
+  // The typed sizes and OK may fail on an edge the kernel cannot round at those sizes: the drag's numbers are kept.
+  try {
   // Two typed sizes: the exact preview timed from the input event (no proxy pacing); the second is warm.
   const typed = [];
   const size = Number(await page.locator('#round-size').inputValue()) || 1;
@@ -244,13 +259,11 @@ async function dragRound(page, edges, label) {
   await settled(page);
   const okMs = await page.evaluate((t) => new Promise((resolve) => requestAnimationFrame(() => resolve(performance.now() - t))), okStarted);
   const ok = { toFrameMs: r1(okMs), kernel: await kernelTimings(page, okBefore), setMesh: await setMeshMs(page) };
-  return {
-    edge: { curve: picked.curve, convex: picked.convex },
-    drag: { pointerEvents: log.events.length, eventMs: stats(log.events), toFrameMs: stats(log.frames), instantEvents: log.instant, exactPicturesShownDuringDrag: log.shown, lastInstantViewportMs: log.instantMs, lastInstantBuildMs: log.instantBuildMs,
-      kernelRequestsDuringDrag: drag.requestsDuring, releaseToExactFrame: drag.releaseToExactFrame, kernelBuilds: builds, exactSetMesh: exactMesh, counters: frame, longTasks: tasks, state,
-      profileBusyMs: busyMs, profileTop: top, profileCallers: callers },
-    typed, ok,
-  };
+  return { ...dragRecord, typed, ok };
+  } catch (error) {
+    await page.keyboard.press('Escape').catch(() => {});
+    return { ...dragRecord, okError: error.message.split('\n')[0] };
+  }
 }
 
 const results = { startedAt: new Date().toISOString(), mode, isolation, models: {} };
@@ -365,9 +378,12 @@ try {
         // Drags.
         const convex = candidates.edges.filter((edge) => edge.convex && edge.curve === 'LINE');
         const concave = candidates.edges.filter((edge) => edge.convex === false);
-        for (const [name, list] of [['convex', convex], ['concave', concave]]) {
+        // BENCH_DRAGS=convex,concave,variable picks the drags (variable: the convex edge with a variable radius, no instant preview).
+        const drags = new Set((process.env.BENCH_DRAGS || 'convex,concave,variable').split(',').map((name) => name.trim()));
+        for (const [name, list, options] of [['convex', convex], ['concave', concave], ['variable', convex, { radiusType: 'variable' }]]) {
+          if (!drags.has(name)) continue;
           if (!list.length) { record[`drag-${name}`] = { error: `no ${name} edge` }; continue; }
-          try { record[`drag-${name}`] = await dragRound(page, list, name); }
+          try { record[`drag-${name}`] = await dragRound(page, list, name, options); }
           catch (error) { record[`drag-${name}`] = { error: error.message.split('\n')[0] }; await page.keyboard.press('Escape').catch(() => {}); }
           if (record[`drag-${name}`]?.ok) { await page.keyboard.press('Control+z'); await settled(page); }
           console.log(JSON.stringify({ [model.label]: { [`drag-${name}`]: record[`drag-${name}`] } }));

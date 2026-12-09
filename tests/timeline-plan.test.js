@@ -6,8 +6,9 @@ import { extrudeBodies, isExtrude } from '../src/extrude.js';
 import { resolveFeatures, validateFeature } from '../src/document.js';
 import { featureReferences, timelinePlan } from '../src/timeline.js';
 import { parseProject } from '../src/project.js';
+import { deepFreeze } from '../src/immutable.js';
 
-// timelinePlan resolves each step once (timeline.js). Its result must be
+// timelinePlan resolves each step once and takes over the unchanged steps of the plan before it (timeline.js). Its result must be
 // exactly that of the plan it replaced, which resolved the whole accepted prefix again for every step: that planner is kept here,
 // and both are compared over the project fixtures and over timelines generated from them and from a document with every kind of
 // reference (sketches on faces and construction planes, axes, points, holes at points, patterns, mirrors, splits, joints and a
@@ -154,9 +155,43 @@ test('the incremental planner equals the prefix-resolving planner on the fixture
   assert.ok(compared > 1000);
 });
 
+test('plans that take over the steps of the plan before them equal fresh plans', async () => {
+  // Frozen documents as the editor holds them: an edit makes new objects for the steps it changes and shares the rest, so each
+  // plan takes over the steps before the first one that differs from the last plan.
+  const bases = [...(await fixtures()).map(({ project }) => project.features), richDocument()].map((features) => deepFreeze(features.map((feature) => ({ ...feature }))));
+  const rand = random(42);
+  for (let run = 0; run < 600; run++) {
+    const base = pick(rand, bases);
+    let doc = deepFreeze(variant(base, rand));
+    const position = positionFor(doc, rand);
+    const failures = failuresFor(doc, rand);
+    same(doc, position, failures, `run ${run}`);
+    same(doc, position, new Map(failures), `run ${run} planned again`);
+    // The same document planned again with a different position or failures, then with one step edited.
+    same(doc, positionFor(doc, rand), failuresFor(doc, rand), `run ${run} other position`);
+    if (doc.length) {
+      const at = Math.floor(rand() * doc.length);
+      doc = deepFreeze(doc.map((feature, index) => (index === at ? { ...feature, ...(rand() < 0.5 ? { timelineSuppressed: true } : { name: 'edited' }) } : feature)));
+      same(doc, position, failures, `run ${run} edited at ${at}`);
+      doc = deepFreeze(variant(doc, rand));
+      same(doc, positionFor(doc, rand), failures, `run ${run} edited again`);
+    }
+  }
+});
+
+test('a document that is not frozen is planned afresh even when the same objects change between plans', () => {
+  const doc = richDocument();
+  same(doc, doc.length, new Map(), 'first');
+  doc[0].placement = { origin: 'XZ' };
+  doc[7].placement = { face: { feature: 'f1', normal: '-z' } };
+  same(doc, doc.length, new Map(), 'changed in place');
+  doc[3].distance = -5;
+  same(doc, doc.length, new Map(), 'an invalid step changed in place');
+});
+
 test('a step that fails after replacing earlier entries leaves the accepted steps as they were', () => {
   // The second sketch of the Move cannot be moved: the first was already replaced in the copy the step worked on.
-  const doc = ([...richDocument().slice(0, 9), move('f30', { sketches: ['f8', 'f1'], t: [1, 0, 0] }), { id: 'f31', type: 'profile-extrude', sketch: 'f8', profiles: ['e1+e2+e3+e4'], operation: 'new', distance: 2 }]);
+  const doc = deepFreeze([...richDocument().slice(0, 9), move('f30', { sketches: ['f8', 'f1'], t: [1, 0, 0] }), { id: 'f31', type: 'profile-extrude', sketch: 'f8', profiles: ['e1+e2+e3+e4'], operation: 'new', distance: 2 }]);
   const plan = same(doc, doc.length, new Map(), 'failed sketch move');
   assert.equal(plan.states[9].status, 'error');
   assert.equal(plan.resolved.find((item) => item.id === 'f8').movedBy, undefined);

@@ -1,0 +1,47 @@
+/* Linked parts (parts-ui.js): the Browser's chain mark, the notice in the canvas, the Linked Parts list and the Save as Part dialog. */
+.component-part { flex: none; display: inline-flex; align-items: center; gap: 1px; padding: 0 2px; border: 1px solid #5a7fa8; border-radius: 3px; color: #9cc3ec; font-size: 10px; line-height: 14px; }
+.component-part[data-state="behind"] { border-color: #e0a13a; color: #f1c06a; }
+.component-part[data-state="deleted"], .component-part[data-state="missing"] { border-color: var(--error); color: #f19a8a; }
+.component-part[data-state="unreachable"], .component-part[data-state="nostore"] { border-color: var(--line-soft); color: var(--muted); }
+
+#parts-notice { position: absolute; bottom: 44px; left: 50%; z-index: 2; transform: translateX(-50%); display: flex; gap: 6px; align-items: center; max-width: calc(100% - 24px); padding: 3px 4px 3px 12px; border: 1px solid #5a7fa8; border-radius: 3px; background: #151618e8; color: var(--text); font-size: 12px; white-space: nowrap; }
+#parts-notice[data-kind="failed"], #parts-notice[data-kind="refused"] { border-color: #e0a13a; }
+#parts-notice .parts-notice-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#parts-notice button { flex: none; padding: 1px 8px; font-size: 12px; }
+#parts-notice button.primary { background: var(--accent-soft); border-color: var(--accent); }
+
+.parts-dialog { max-width: 620px; }
+#linked-parts-dialog[open] { display: flex; flex-direction: column; width: 620px; max-height: calc(100vh - 80px); }
+#linked-parts-dialog header { display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: #1f2023; }
+#linked-parts-dialog h2 { margin: 0; font-size: 14px; text-transform: none; letter-spacing: 0; }
+.parts-close { margin-left: auto; padding: 0 6px; background: none; border: 0; font-size: 20px; line-height: 1; }
+.parts-scroll { padding: 8px 14px; overflow-y: auto; }
+.parts-scroll > p { margin: 0 0 8px; font-size: 12px; line-height: 1.4; }
+.parts-list, .parts-insertions { margin: 0; padding: 0; list-style: none; }
+.parts-list > li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.parts-head { display: flex; align-items: baseline; gap: 6px; font-size: 13px; }
+.parts-mark { padding: 0 3px; border: 1px solid #5a7fa8; border-radius: 3px; color: #9cc3ec; font-size: 10px; }
+.parts-mark[data-state="behind"] { border-color: #e0a13a; color: #f1c06a; }
+.parts-mark[data-state="deleted"], .parts-mark[data-state="missing"] { border-color: var(--error); color: #f19a8a; }
+.parts-insertions li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 0 4px 18px; font-size: 12px; }
+.parts-insertions li[data-state="behind"] .parts-status { color: #f1c06a; }
+.parts-problem { color: #f1b06a; }
+.parts-insertions button, .parts-actions button, .parts-saves button { padding: 2px 8px; font-size: 11px; }
+.parts-actions, .parts-saves { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 0 0 18px; }
+.parts-actions button.primary { background: var(--accent-soft); border-color: var(--accent); }
+.parts-saves select { min-height: 22px; color: var(--text); background: #0f0f11; border: 1px solid var(--line-soft); border-radius: 3px; font: inherit; }
+#linked-parts-dialog footer { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); }
+#linked-parts-dialog footer button.primary { background: var(--accent-soft); border-color: var(--accent); }
+#save-part-dialog { max-width: 520px; }
+.parts-warning { padding: 8px 10px; border: 1px solid #e0a13a; border-radius: 3px; background: #2a2214; }
+.parts-warning ul { margin: 6px 0; padding-left: 18px; font-size: 12px; line-height: 1.4; }
+.parts-history { padding: 8px 10px; border: 1px solid #3d6b45; border-radius: 3px; background: #15241a; }
+.parts-check { display: flex !important; grid-auto-flow: column; align-items: center; gap: 6px; color: var(--text) !important; }
+.projects-links { margin: 0; padding: 0; list-style: none; }
+.projects-links li { padding: 2px 0; }
+.projects-behind { color: #f1c06a; }
+/* A result to read in full (steps that now fail, a saved part): wraps instead of being cut off. */
+#parts-notice[data-kind="failed"], #parts-notice[data-kind="refused"], #parts-notice[data-kind="saved-part"] { white-space: normal; width: min(760px, calc(100% - 24px)); line-height: 1.35; padding: 6px 6px 6px 12px; }
+#parts-notice[data-kind="failed"] .parts-notice-text, #parts-notice[data-kind="refused"] .parts-notice-text, #parts-notice[data-kind="saved-part"] .parts-notice-text { overflow: visible; }
+.component-part .icon, .parts-mark .icon { width: 12px; height: 12px; }
+.parts-mark { display: inline-flex; align-items: center; gap: 1px; }

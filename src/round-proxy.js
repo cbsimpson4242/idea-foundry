@@ -1,0 +1,314 @@
+// The instant preview of a Fillet or Chamfer (see instant-preview.js for the contract): what the round will roughly look like,
+// worked out in the browser from the model before the round, with no kernel. Pure maths over the kernel mesh; no three.js, no DOM.
+//
+// Seen along a convex edge, a round only takes material away, and all of it lies in the corner region of the section: the
+// triangle between the edge (the corner P), T1 = sA·uA on face A and T2 = sB·uB on face B (round-section.js), and for a fillet
+// only the part of that triangle on the corner side of the blend conic. Swept along a straight edge (between its end planes) or
+// revolved round a circular one (in the (radial, axial) half-plane through each point), that region is a solid the viewport can
+// test every fragment against exactly (instant-clip.js): the body's own surface and crease lines inside it are discarded, so the
+// faces beside the edge stop at the setback lines whatever their tessellation (a cylinder's top disc is one fan of rim vertices).
+// The new surface is drawn as a strip on the region's boundary: the flat chamfer band, or the exact section conic swept or
+// revolved. The end faces of a straight edge lose exactly the region's section (the conic segment of a fillet, not the triangle),
+// because the region ends on the end face's own plane. Strips are clipped by the other regions of the round, so edges that meet at
+// a corner, or a tangent chain, show the body minus every region (a mitre where OpenCascade blends a corner patch).
+//
+// Supported, like the elliptical fillet (round-elliptic.js): convex straight edges between flat faces and convex circular edges
+// between flat, cylindrical or conical faces coaxial with them; chamfers (equal, two distances, distance and angle) and fillets
+// (one or two sizes, chord length). Anything else (a concave edge, a variable radius, another surface, more than
+// MAX_PROXY_REGIONS edges after the tangent chain) gives null with a reason: the session then previews as before, exactly only.
+import { chamferTypeOf, edgeMatches, radiusTypeOf, roundSets } from './round.js';
+import { add, conicPoint, cross, dot, length, scale, sectionConic, sub, unit } from './round-section.js';
+import { tangentChain } from './edge-chain.js';
+import { MAX_INSTANT_REGIONS, REGION_TYPE, packRegions } from './instant-preview.js';
+
+export const MAX_PROXY_REGIONS = MAX_INSTANT_REGIONS;
+const TWO_PI = Math.PI * 2;
+// How far outside its own faces a region still counts (mm): the faces beside a convex edge lie exactly on two sides of the
+// triangle, and a concave cylinder's chords (a hole's wall) sag out of it by up to the tessellation tolerance (0.1 mm).
+const FACE_TOLERANCE = 0.15;
+const LINE_SEGMENTS_PER_TURN = 192;
+
+// One strip triangle, wound counter-clockwise seen from where its normals point (three.js draws front faces only).
+function pushTriangle(strip, points, normals) {
+  const [p0, p1, p2] = points;
+  const facing = dot(cross(sub(p1, p0), sub(p2, p0)), add(add(normals[0], normals[1]), normals[2]));
+  const order = facing < 0 ? [0, 2, 1] : [0, 1, 2];
+  for (const at of order) { strip.positions.push(...points[at]); strip.normals.push(...normals[at]); }
+}
+// A quad of the strip from section sample i to i + 1 between two rails or rings.
+const pushQuad = (strip, [a0, b0, b1, a1], [n0, m0, m1, n1]) => {
+  pushTriangle(strip, [a0, b0, b1], [n0, m0, m1]);
+  pushTriangle(strip, [a0, b1, a1], [n0, m1, n1]);
+};
+const perpendicular = (vector, axis) => sub(vector, scale(axis, dot(vector, axis)));
+
+// The two setbacks of one edge for a set's sizes. `alpha` is the wedge between the faces, `k` the fillet setback factor.
+export function roundSetbacks(round, set, { alpha, k }) {
+  if (round.kind === 'chamfer') {
+    const type = chamferTypeOf(round);
+    if (type === 'angle') {
+      const angle = (set.angle * Math.PI) / 180;
+      if (!(angle > 0) || alpha + angle >= Math.PI - 1e-9) return null;
+      return [set.size, (set.size * Math.sin(angle)) / Math.sin(alpha + angle)];
+    }
+    return type === 'two' ? [set.size, set.size2 ?? set.size] : [set.size, set.size];
+  }
+  const radius = radiusTypeOf(round);
+  if (radius === 'variable') return null;
+  if (radius === 'chord') { const r = set.size / (2 * Math.cos(alpha / 2)); return [r * k, r * k]; }
+  return [set.size * k, (set.size2 ?? set.size) * k];
+}
+
+function fitCircle(points) {
+  const count = Math.floor(points.length / 3);
+  const at = (i) => [points[i * 3], points[i * 3 + 1], points[i * 3 + 2]];
+  const [p, q, r] = [0, Math.floor(count / 3), Math.floor((2 * count) / 3)].map(at);
+  const ab = sub(q, p), ac = sub(r, p);
+  const n = cross(ab, ac);
+  const nn = dot(n, n);
+  if (!(nn > 1e-18)) return null;
+  const toCentre = scale(add(scale(cross(n, ab), dot(ac, ac)), scale(cross(ac, n), dot(ab, ab))), 1 / (2 * nn));
+  return { center: add(p, toCentre), axis: unit(n), radius: length(toCentre) };
+}
+
+// The plane a straight edge's region ends in at its end `vertex` (`outward`: the edge's direction leaving the region there):
+// the plane of another flat face of the body through that vertex when one meets the edge at an angle (the region then ends on
+// that face exactly, as the round does), else the plane across the edge. -> { normal (pointing out of the region), offset }.
+function endPlane(mesh, body, vertex, outward, skip) {
+  let best = null;
+  for (const face of mesh.faces) {
+    if (face.body !== body || !face.plane || skip.has(face.index) || !face.count) continue;
+    const first = mesh.triangles[face.start * 3];
+    const normal = unit([mesh.normals[first * 3], mesh.normals[first * 3 + 1], mesh.normals[first * 3 + 2]]);
+    const origin = [mesh.vertices[first * 3], mesh.vertices[first * 3 + 1], mesh.vertices[first * 3 + 2]];
+    const reach = Math.max(1, ...vertex.map(Math.abs));
+    if (Math.abs(dot(sub(vertex, origin), normal)) > 1e-4 * reach) continue;
+    const { min, max } = face.bounds ?? { min: [-Infinity, -Infinity, -Infinity], max: [Infinity, Infinity, Infinity] };
+    if (vertex.some((value, axis) => value < min[axis] - 1e-3 || value > max[axis] + 1e-3)) continue;
+    const facing = Math.abs(dot(normal, outward));
+    if (facing > 0.2 && (!best || facing > best.facing)) best = { facing, normal };
+  }
+  const normal = best ? (dot(best.normal, outward) < 0 ? scale(best.normal, -1) : best.normal) : outward;
+  return { normal, offset: dot(normal, vertex) };
+}
+
+// The section curve of a round from T1 to T2 in the section plane spanned by u1 and u2 (vectors from the corner), with its normals
+// pointing out of the material (towards the corner). -> { points, normals } (arrays of 3-vectors).
+export function sectionCurve(kind, u1, u2, s1, s2) {
+  const t1 = scale(u1, s1), t2 = scale(u2, s2);
+  if (kind === 'chamfer') {
+    const run = sub(t2, t1);
+    const inPlane = cross(cross(u1, u2), run);
+    let normal = unit(inPlane);
+    if (dot(normal, scale(t1, -1)) < 0) normal = scale(normal, -1);
+    return { points: [t1, t2], normals: [normal, normal] };
+  }
+  const conic = sectionConic(u1, u2, s1, s2);
+  const plane = unit(cross(conic.major, conic.minor));
+  const segments = Math.max(4, Math.min(24, Math.ceil(conic.theta / (Math.PI / 32))));
+  const points = [], normals = [];
+  for (let step = 0; step <= segments; step++) {
+    const w = conic.start + ((conic.end - conic.start) * step) / segments;
+    const point = step === 0 ? t1 : step === segments ? t2 : conicPoint(conic, w);
+    const tangent = add(scale(conic.major, -conic.a * Math.sin(w)), scale(conic.minor, conic.b * Math.cos(w)));
+    let normal = unit(cross(tangent, plane));
+    if (dot(normal, sub(point, conic.centre)) < 0) normal = scale(normal, -1);
+    points.push(point);
+    normals.push(normal);
+  }
+  return { points, normals };
+}
+
+// Barycentric rows of the corner triangle (corner, T1, T2) in a 2-D or 3-D section basis: tau0 = q·g0 is the weight of T1,
+// tau2 = q·g2 that of T2 (q from the corner, in the plane of u1 and u2).
+function dualRows(u1, u2, s1, s2) {
+  const c = dot(u1, u2);
+  const d = 1 - c * c;
+  return { g0: scale(sub(u1, scale(u2, c)), 1 / (d * s1)), g2: scale(sub(u2, scale(u1, c)), 1 / (d * s2)) };
+}
+
+// One edge's region and strip. -> { region, strip } or { reason }.
+function edgeProxy(mesh, record, round, set, index, circles) {
+  if (!record.convex) return { reason: 'concave edge' };
+  if (!Array.isArray(record.u) || record.u.length !== 2) return { reason: 'edge without face directions' };
+  const faces = (record.faces ?? []).map((at) => mesh.faces.find((face) => face.body === record.body && face.index === at));
+  if (faces.length !== 2 || faces.some((face) => !face)) return { reason: 'edge faces not found' };
+  const [uA, uB] = record.u.map(unit);
+  const alpha = Math.acos(Math.max(-1, Math.min(1, dot(uA, uB))));
+  if (!(Math.sin(alpha) > 1e-3)) return { reason: 'faces meet tangentially' };
+  const setbacks = roundSetbacks(round, set, { alpha, k: record.k });
+  if (!setbacks || !setbacks.every((value) => Number.isFinite(value) && value > 0)) return { reason: 'sizes this preview cannot draw' };
+  const [sA, sB] = setbacks;
+  const conicWeight = round.kind === 'fillet' ? 2 * (1 - Math.cos(alpha)) : 0; // 4 sin²(alpha/2)
+  const tolerance = Math.max(FACE_TOLERANCE, 0.02 * Math.max(sA, sB));
+  const e0 = tolerance / (sA * Math.sin(alpha));
+  const e2 = tolerance / (sB * Math.sin(alpha));
+  const own = index + 1;
+  if (record.curve === 'LINE') {
+    if (!faces.every((face) => face.surface === 'PLANE' || (face.surface == null && face.plane))) return { reason: 'straight edge on a curved face' };
+    const tangent = unit(sub(record.b, record.a));
+    const middle = scale(add(record.a, record.b), 0.5);
+    const { g0, g2 } = dualRows(uA, uB, sA, sB);
+    const skip = new Set(record.faces);
+    const start = endPlane(mesh, record.body, record.a, scale(tangent, -1), skip);
+    const end = endPlane(mesh, record.body, record.b, tangent, skip);
+    const span = length(sub(record.b, record.a));
+    const section = sectionCurve(round.kind, uA, uB, sA, sB);
+    const region = {
+      type: REGION_TYPE.line, origin: middle, dir: tangent, radius: 0, g0, g2, e0, e2,
+      start: { normal: start.normal, offset: start.offset + tolerance }, end: { normal: end.normal, offset: end.offset + tolerance },
+      c: conicWeight, bound: span / 2 + 6 * Math.max(sA, sB) + 1,
+    };
+    // Each section point runs along the edge from the start plane to the end plane.
+    const reachOf = (plane, point) => { const facing = dot(plane.normal, tangent); return Math.abs(facing) < 1e-9 ? 0 : (plane.offset - dot(plane.normal, point)) / facing; };
+    const rails = section.points.map((offset) => { const point = add(middle, offset); return [add(point, scale(tangent, reachOf(start, point))), add(point, scale(tangent, reachOf(end, point)))]; });
+    const strip = { positions: [], normals: [], own, lines: [] };
+    for (let i = 0; i + 1 < rails.length; i++) {
+      const [a0, a1] = rails[i], [b0, b1] = rails[i + 1];
+      const [n0, n1] = [section.normals[i], section.normals[i + 1]];
+      pushQuad(strip, [a0, b0, b1, a1], [n0, n1, n1, n0]);
+    }
+    const last = rails.length - 1;
+    strip.lines.push(...rails[0][0], ...rails[0][1], ...rails[last][0], ...rails[last][1]);
+    for (let i = 0; i < last; i++) strip.lines.push(...rails[i][0], ...rails[i + 1][0], ...rails[i][1], ...rails[i + 1][1]);
+    return { region, strip };
+  }
+  if (record.curve !== 'CIRCLE') return { reason: 'edge that is neither straight nor circular' };
+  if (!faces.every((face) => ['PLANE', 'CYLINDRE', 'CONE'].includes(face.surface ?? (face.plane ? 'PLANE' : null)))) return { reason: 'circular edge on a face that is not flat, cylindrical or conical' };
+  const circle = circles.get(record.key) ?? fitCircle(record.points ?? []);
+  if (!circle || !(circle.radius > 1e-6)) return { reason: 'circle not found' };
+  const centre = circle.center;
+  const axis = unit(circle.axis);
+  const R = circle.radius;
+  for (const face of faces) {
+    if (face.surface !== 'CYLINDRE' && face.surface !== 'CONE') continue;
+    const line = face.axis;
+    if (!line?.dir || !line.point) return { reason: 'curved face without an axis' };
+    const off = perpendicular(sub(centre, line.point), unit(line.dir));
+    if (length(cross(unit(line.dir), axis)) > 1e-6 || length(off) > 1e-5 * Math.max(1, R)) return { reason: 'curved face not coaxial with the edge' };
+  }
+  const radialAt = (point) => unit(perpendicular(sub(point, centre), axis));
+  const radialMid = radialAt(record.m);
+  const in2d = (vector) => [dot(vector, radialMid), dot(vector, axis), 0];
+  const [a2, b2] = [in2d(uA), in2d(uB)];
+  if (Math.abs(length(a2) - 1) > 1e-3 || Math.abs(length(b2) - 1) > 1e-3) return { reason: 'faces do not run in the section plane' };
+  const section = sectionCurve(round.kind, unit(a2), unit(b2), sA, sB);
+  // A revolved section must stay on the near side of the axis it turns about (round-elliptic.js refuses it too).
+  if (section.points.some((point) => R + point[0] <= 1e-6 * R)) return { reason: 'the round reaches the axis of the edge' };
+  const { g0, g2 } = dualRows(unit(a2), unit(b2), sA, sB);
+  const points = record.points ?? [];
+  const count = Math.floor(points.length / 3);
+  const first = [points[0], points[1], points[2]];
+  const lastPoint = [points[(count - 1) * 3], points[(count - 1) * 3 + 1], points[(count - 1) * 3 + 2]];
+  const closed = count < 2 || length(sub(first, lastPoint)) <= 1e-6 * Math.max(1, R);
+  let xd = closed ? radialMid : radialAt(first);
+  let yd = unit(cross(axis, xd));
+  let sweep = TWO_PI;
+  if (!closed) {
+    const angleOf = (point) => { const radial = perpendicular(sub(point, centre), axis); const angle = Math.atan2(dot(radial, yd), dot(radial, xd)); return angle < 0 ? angle + TWO_PI : angle; };
+    sweep = angleOf(lastPoint);
+    if (angleOf(record.m) > sweep) { yd = scale(yd, -1); sweep = angleOf(lastPoint); }
+    if (!(sweep > 1e-6)) return { reason: 'degenerate arc' };
+  }
+  const region = {
+    type: closed ? REGION_TYPE.circle : REGION_TYPE.arc, origin: centre, dir: axis, radius: R,
+    g0: [g0[0], g0[1]], g2: [g2[0], g2[1]], e0, e2, xd, yd, sweep, angleTolerance: tolerance / R,
+    c: conicWeight, bound: R + 6 * Math.max(sA, sB) + 1,
+  };
+  // Stations round the axis fine enough that the strip's chords stay within 5 µm of the exact circle the fragments are cut by.
+  const outer = R + Math.max(0, ...section.points.map((point) => point[0]));
+  const perTurn = Math.min(LINE_SEGMENTS_PER_TURN * 2, Math.max(48, Math.ceil(Math.PI / Math.sqrt((2 * 0.005) / outer))));
+  const stations = Math.max(2, Math.ceil((perTurn * sweep) / TWO_PI));
+  const placed = (step) => {
+    const angle = closed ? (TWO_PI * step) / stations : (sweep * step) / stations;
+    const radial = add(scale(xd, Math.cos(angle)), scale(yd, Math.sin(angle)));
+    return {
+      points: section.points.map(([x, y]) => add(centre, add(scale(radial, R + x), scale(axis, y)))),
+      normals: section.normals.map(([x, y]) => unit(add(scale(radial, x), scale(axis, y)))),
+    };
+  };
+  const rings = [];
+  for (let step = 0; step <= stations; step++) rings.push(placed(step));
+  const strip = { positions: [], normals: [], own, lines: [] };
+  const lastSample = section.points.length - 1;
+  for (let step = 0; step < stations; step++) {
+    const here = rings[step], next = rings[step + 1];
+    for (let i = 0; i < lastSample; i++) {
+      pushQuad(strip, [here.points[i], next.points[i], next.points[i + 1], here.points[i + 1]], [here.normals[i], next.normals[i], next.normals[i + 1], here.normals[i + 1]]);
+    }
+    strip.lines.push(...here.points[0], ...next.points[0], ...here.points[lastSample], ...next.points[lastSample]);
+  }
+  if (!closed) {
+    for (const ring of [rings[0], rings[stations]]) for (let i = 0; i < lastSample; i++) strip.lines.push(...ring.points[i], ...ring.points[i + 1]);
+  }
+  return { region, strip };
+}
+
+// The edge records a round's sets name on the model before it, with each edge's tangent chain when Tangent Chain is on
+// (OpenCascade rounds the whole chain), each with the set it takes its sizes from. -> { edges: [{ record, set }] } or { reason }.
+export function roundEdges(mesh, round) {
+  const records = (mesh?.edges ?? []).filter((edge) => edge.body === round.body);
+  const chainSource = (mesh?.selectionEdges?.length ? mesh.selectionEdges : mesh?.edges ?? []).filter((edge) => edge.body === round.body);
+  const byKey = new Map(records.map((edge) => [edge.key, edge]));
+  const taken = new Set();
+  const edges = [];
+  for (const set of roundSets(round)) {
+    for (const reference of set.edges ?? []) {
+      const matches = records.filter((edge) => edgeMatches(edge, reference));
+      if (matches.length !== 1) return { reason: 'edge not found on the model' };
+      const keys = round.chain === false ? [matches[0].key] : tangentChain(chainSource, matches[0].key);
+      for (const key of keys.length ? keys : [matches[0].key]) {
+        if (taken.has(key)) continue;
+        const record = byKey.get(key);
+        if (!record) return { reason: 'the tangent chain runs over an edge that cannot be rounded' };
+        taken.add(key);
+        edges.push({ record, set });
+      }
+    }
+  }
+  return { edges };
+}
+
+// The instant preview of `round` on `mesh` (the model before it). -> { kind: 'round', body, count, regions: Float32Array,
+// surface: { positions, normals, own }, lines: { positions, own } } or { reason } when it cannot be drawn.
+export function buildRoundProxy(mesh, round) {
+  if (!mesh?.faces?.length || !round || !['fillet', 'chamfer'].includes(round.kind)) return { reason: 'nothing to round' };
+  const found = roundEdges(mesh, round);
+  if (found.reason) return found;
+  if (!found.edges.length) return { reason: 'no edges' };
+  if (found.edges.length > MAX_PROXY_REGIONS) return { reason: `more than ${MAX_PROXY_REGIONS} edges` };
+  const circles = new Map((mesh.selectionEdges ?? []).filter((edge) => edge.body === round.body && edge.circle).map((edge) => [edge.key, edge.circle]));
+  const regions = [];
+  const strips = [];
+  for (const [index, { record, set }] of found.edges.entries()) {
+    const made = edgeProxy(mesh, record, round, set, index, circles);
+    if (made.reason) return { reason: made.reason };
+    regions.push(made.region);
+    strips.push(made.strip);
+  }
+  const join = (key) => Float32Array.from(strips.flatMap((strip) => strip[key]));
+  const surfaceOwn = Float32Array.from(strips.flatMap((strip) => new Array(strip.positions.length / 3).fill(strip.own)));
+  const lineOwn = Float32Array.from(strips.flatMap((strip) => new Array(strip.lines.length / 3).fill(strip.own)));
+  return {
+    // The round session tints the faces a round made (main.js roundTint); the proxy's new faces are tinted the same.
+    kind: 'round', body: round.body, count: regions.length, regions: packRegions(regions), shapes: regions, tint: true,
+    surface: { positions: join('positions'), normals: join('normals'), own: surfaceOwn },
+    lines: { positions: join('lines'), own: lineOwn },
+  };
+}
+
+// The instant-preview provider of a round session (instant-preview.js), from what main.js knows of it.
+//   base(): the model before the round, or null while it is not known or the round is not the last step shown (a later step
+//           would be missing from a picture drawn over the input).
+export function roundInstantProvider({ candidate, base, committed = null, roundEqual }) {
+  return {
+    kind: 'round',
+    candidate,
+    base,
+    exact(state, feature) {
+      if (state.previewFeature) return state.previewFeature.type === 'round' && roundEqual(state.previewFeature, feature);
+      return Boolean(committed) && roundEqual(committed, feature);
+    },
+    build(mesh, feature) { const proxy = buildRoundProxy(mesh, feature); return proxy.reason ? null : proxy; },
+  };
+}

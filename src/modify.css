@@ -1,0 +1,41 @@
+/* Modify > Offset Face, Draft, Scale, Split Face, Delete, Remove: docked panel in the same look as the other command panels. */
+#modify-panel { position: absolute; z-index: 3; top: 138px; right: 8px; width: 252px; background: #16171aef; border: 1px solid var(--line); border-radius: 3px; box-shadow: 0 4px 14px #0007; font-size: 12px; max-height: calc(100% - 150px); overflow-y: auto; }
+#modify-panel[hidden] { display: none; }
+#modify-panel > header { padding: 5px 8px; background: #1f2023; border-bottom: 1px solid var(--line); border-radius: 3px 3px 0 0; font-size: 11px; letter-spacing: 0.04em; }
+#modify-panel .panel-row[hidden] { display: none; }
+#modify-panel .placement { display: flex; gap: 2px; align-items: center; }
+#modify-panel .placement > button:first-child { min-width: 74px; padding: 1px 8px; height: 22px; border-color: var(--line-soft); background: #0f0f11; font-size: 12px; text-align: left; }
+#modify-panel .placement > button[data-active="true"] { border-color: var(--accent); background: #17314b; color: #bfe0ff; }
+#modify-panel .placement > button[id$="-clear"], #modify-origin { width: 20px; height: 20px; padding: 0; border: 0; background: transparent; color: var(--muted); }
+#modify-panel input[type="checkbox"] { justify-self: start; }
+#modify-panel input[type="number"]::-webkit-inner-spin-button, #modify-panel input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
+#modify-panel input[aria-invalid="true"] { color: var(--error); }
+#modify-panel .modify-hint { margin: 0; padding: 0 8px 4px; color: var(--muted); font-size: 11px; }
+#modify-panel .modify-note { margin: 0; padding: 2px 8px 4px; color: #f1d4a6; font-size: 11px; }
+#modify-panel footer { display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 6px 8px 8px; }
+#modify-panel .info { display: grid; place-items: center; width: 16px; height: 16px; margin-right: auto; border: 1px solid var(--muted); border-radius: 50%; color: var(--muted); font-size: 10px; }
+#modify-panel footer button { min-width: 62px; }
+#modify-panel .primary:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); }
+#modify-panel .primary:disabled { opacity: 0.5; }
+@media (max-width: 700px) { #modify-panel { top: auto; bottom: 46px; left: 8px; right: 8px; width: auto; } }
+#modify-gizmo { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+#modify-gizmo .rg-guide { stroke: #f4f7fa; stroke-width: 1.5px; stroke-dasharray: 4 3; opacity: 0.85; pointer-events: none; }
+#modify-gizmo .rg-anchor { fill: #f4f7fa; stroke: #0d0d0f; stroke-width: 1.2px; pointer-events: none; }
+#modify-gizmo .rg-handle { cursor: grab; }
+#modify-gizmo[data-dragging="true"] .rg-handle { cursor: grabbing; }
+#modify-gizmo[data-disabled] .rg-handle { cursor: default; opacity: 0.5; }
+#modify-gizmo .rg-hit { fill: transparent; pointer-events: all; }
+#modify-gizmo .rg-disc { fill: #f4f7fa; stroke: #0d0d0f; stroke-width: 1.2px; pointer-events: none; }
+#modify-gizmo .rg-arrows { fill: none; stroke: #0d0d0f; stroke-width: 1.6px; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+#modify-gizmo .rg-handle:hover .rg-disc, #modify-gizmo .rg-handle[data-dragging="true"] .rg-disc { fill: #ffd54f; }
+#modify-gizmo .rg-label { fill: #e8eef5; font-size: 12px; paint-order: stroke; stroke: #070708; stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
+#modify-gizmo .rg-letter { fill: #0d0d0f; font-size: 11px; font-weight: 700; pointer-events: none; user-select: none; }
+#modify-gizmo .rg-b.rg-guide { stroke: #9ad7ff; }
+#modify-panel select { height: 22px; background: #0f0f11; color: inherit; border: 1px solid var(--line-soft); }
+/* Fillet / Chamfer: option rows and edge-set buttons. */
+#round-panel .panel-row[hidden] { display: none; }
+#round-panel select { height: 22px; background: #0f0f11; color: inherit; border: 1px solid var(--line-soft); }
+#round-panel input[type="checkbox"] { justify-self: start; }
+.round-sets { display: flex; flex-wrap: wrap; gap: 2px; }
+.round-sets button, #round-add-set { min-width: 26px; height: 20px; padding: 0 5px; border-color: var(--line-soft); background: #0f0f11; font-size: 11px; }
+.round-sets button[aria-pressed="true"] { border-color: var(--accent); background: #17314b; color: #bfe0ff; }

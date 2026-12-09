@@ -1,0 +1,93 @@
+{
+ "format": "idea-foundry-project",
+ "version": 14,
+ "app": "Idea Foundry 3.0",
+ "name": "Frame",
+ "savedAt": "2026-12-01T10:00:00.000Z",
+ "summary": {
+  "steps": 3
+ },
+ "document": {
+  "features": [
+   {
+    "id": "f1",
+    "type": "box",
+    "operation": "new",
+    "placement": {
+     "origin": "XY"
+    },
+    "u": 0,
+    "v": 0,
+    "length": 10,
+    "width": 10,
+    "height": 10
+   },
+   {
+    "id": "f2",
+    "type": "import",
+    "name": "Bracket",
+    "geometry": [
+     "(test fixture: not real BRep text)"
+    ],
+    "link": {
+     "kind": "project",
+     "id": "bracketpart0000000001",
+     "version": 2,
+     "name": "Bracket"
+    },
+    "bodyNames": [
+     "Body1"
+    ],
+    "source": {
+     "format": "Linked part"
+    }
+   },
+   {
+    "id": "f3",
+    "type": "move",
+    "bodies": [
+     "f2"
+    ],
+    "t": [
+     30,
+     0,
+     0
+    ],
+    "r": [
+     0,
+     0,
+     0
+    ],
+    "pivot": [
+     0,
+     0,
+     0
+    ]
+   }
+  ],
+  "metadata": {
+   "assembly": {
+    "version": 1,
+    "components": [
+     {
+      "id": "root",
+      "name": "Root",
+      "parent": null
+     },
+     {
+      "id": "c1",
+      "name": "Bracket",
+      "parent": "root"
+     }
+    ],
+    "owners": [
+     {
+      "body": "f2",
+      "component": "c1"
+     }
+    ]
+   }
+  },
+  "timelinePosition": 3
+ }
+}

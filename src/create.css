@@ -1,0 +1,42 @@
+/* Create > Pipe / Hole / Mirror (same look as Revolve, Sweep and Loft): docked panel in the same look as Split Body and Shell, and the on-canvas pick layer. */
+#create-panel { position: absolute; z-index: 6; top: 138px; right: 8px; width: 262px; background: #16171aef; border: 1px solid var(--line); border-radius: 3px; box-shadow: 0 4px 14px #0007; font-size: 12px; max-height: calc(100% - 150px); overflow-y: auto; }
+#create-panel[hidden] { display: none; }
+#create-panel > header { padding: 5px 8px; background: #1f2023; border-bottom: 1px solid var(--line); border-radius: 3px 3px 0 0; font-size: 11px; letter-spacing: 0.04em; }
+#create-panel [data-form-row][hidden] { display: none; }
+#create-panel .placement { display: flex; gap: 2px; align-items: center; min-width: 0; }
+#create-panel .placement > button:first-child { flex: 1; min-width: 74px; padding: 1px 8px; height: 22px; border-color: var(--line-soft); background: #0f0f11; font-size: 12px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#create-panel .placement > button[data-active="true"] { border-color: var(--accent); background: #17314b; color: #bfe0ff; }
+#create-panel .placement > button[id$="-clear"] { width: 20px; height: 20px; padding: 0; border: 0; background: transparent; color: var(--muted); }
+#create-panel input[type="checkbox"] { justify-self: start; }
+#create-panel input[aria-invalid="true"] { color: var(--error); }
+#create-panel .form-note { margin: 0; padding: 2px 8px 4px; color: #f1d4a6; font-size: 11px; }
+#create-panel footer { display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 6px 8px 8px; }
+#create-panel .info { display: grid; place-items: center; width: 16px; height: 16px; margin-right: auto; border: 1px solid var(--muted); border-radius: 50%; color: var(--muted); font-size: 10px; }
+#create-panel footer button { min-width: 62px; }
+#create-panel .primary:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); }
+#create-panel .primary:disabled { opacity: 0.5; }
+@media (max-width: 700px) { #create-panel { top: auto; bottom: 46px; left: 8px; right: 8px; width: auto; } }
+
+/* Pick layer: sketch profiles, curves and points the command can take, and its angle / distance handles. */
+#create-layer { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 4; pointer-events: none; overflow: visible; }
+#create-layer [data-create-pick] { pointer-events: auto; cursor: pointer; }
+#create-layer .form-profile { fill: #8cc4f0; fill-opacity: 0.08; stroke: none; }
+#create-layer .form-profile[data-state="hover"] { fill-opacity: 0.28; }
+#create-layer .form-profile[data-state="selected"] { fill: #4da3ff; fill-opacity: 0.45; }
+#create-layer .form-curve { fill: none; stroke: transparent; stroke-width: 10; }
+#create-layer .form-curve-line { fill: none; stroke: #8fa2b8; stroke-width: 1.2; pointer-events: none; }
+#create-layer .form-curve[data-state="hover"] + .form-curve-line { stroke: #bfe0ff; stroke-width: 2.4; }
+#create-layer .form-curve[data-state="selected"] + .form-curve-line { stroke: #4da3ff; stroke-width: 3; }
+#create-layer .form-point { fill: #0f0f11; stroke: #8fa2b8; stroke-width: 1.4; }
+#create-layer .form-point[data-state="hover"] { stroke: #bfe0ff; fill: #17314b; }
+#create-layer .form-point[data-state="selected"] { stroke: #4da3ff; fill: #4da3ff; }
+#create-layer .form-order { fill: #ffffff; font-size: 11px; font-weight: 600; paint-order: stroke; stroke: #070708; stroke-width: 3; pointer-events: none; }
+#create-layer .form-arc { fill: none; stroke: #e8a23a; stroke-width: 1.6; stroke-dasharray: 4 3; pointer-events: none; }
+#create-layer .form-handle { fill: #e8a23a; stroke: #070708; stroke-width: 1.5; pointer-events: auto; cursor: grab; }
+#create-layer .form-handle[data-dragging="true"] { cursor: grabbing; fill: #ffd28a; }
+#create-layer .form-handle-hit { fill: transparent; pointer-events: auto; cursor: grab; }
+#create-layer .form-handle-leader { stroke: #e8a23a; stroke-width: 1px; stroke-dasharray: 3 3; pointer-events: none; }
+#create-layer .form-handle-label { fill: #fff; font-size: 11px; paint-order: stroke; stroke: #070708; stroke-width: 3; pointer-events: none; }
+#create-panel .boundary-cells-row { align-items: start; }
+#create-panel .boundary-cells { display: grid; gap: 3px; max-height: 160px; overflow: auto; }
+#create-panel .boundary-cell { display: flex; align-items: center; gap: 4px; font-size: 11px; white-space: nowrap; }

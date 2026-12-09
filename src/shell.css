@@ -1,0 +1,37 @@
+/* Modify > Shell: docked panel (same look as the other command panels) and the inside/outside thickness handles. */
+#shell-panel { position: absolute; z-index: 3; top: 138px; right: 8px; width: 252px; background: #16171aef; border: 1px solid var(--line); border-radius: 3px; box-shadow: 0 4px 14px #0007; font-size: 12px; max-height: calc(100% - 150px); overflow-y: auto; }
+#shell-panel[hidden] { display: none; }
+#shell-panel > header { padding: 5px 8px; background: #1f2023; border-bottom: 1px solid var(--line); border-radius: 3px 3px 0 0; font-size: 11px; letter-spacing: 0.04em; }
+#shell-panel .panel-row[hidden] { display: none; }
+#shell-panel .placement { display: flex; gap: 2px; align-items: center; }
+#shell-faces, #shell-body { padding: 1px 8px; height: 22px; border-color: var(--line-soft); background: #0f0f11; font-size: 12px; }
+#shell-faces[data-active="true"], #shell-body[data-active="true"] { border-color: var(--accent); background: #17314b; color: #bfe0ff; }
+#shell-faces-clear, #shell-body-clear { width: 20px; height: 20px; padding: 0; border: 0; background: transparent; color: var(--muted); }
+#shell-panel .move-types button { width: auto; min-width: 26px; padding: 0 8px; font-size: 12px; }
+#shell-panel input[type="number"]::-webkit-inner-spin-button, #shell-panel input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
+#shell-panel input[aria-invalid="true"] { color: var(--error); }
+#shell-panel .row-hint { color: var(--muted); font-size: 11px; }
+#shell-panel .shell-note { margin: 0; padding: 2px 8px 4px; color: #f1d4a6; font-size: 11px; }
+#shell-panel footer { display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 6px 8px 8px; }
+#shell-panel .info { display: grid; place-items: center; width: 16px; height: 16px; margin-right: auto; border: 1px solid var(--muted); border-radius: 50%; color: var(--muted); font-size: 10px; }
+#shell-panel footer button { min-width: 62px; }
+#shell-panel .primary:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); }
+#shell-panel .primary:disabled { opacity: 0.5; }
+@media (max-width: 700px) { #shell-panel { top: auto; bottom: 46px; left: 8px; right: 8px; width: auto; } }
+
+#shell-gizmo { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+#shell-gizmo .sg-guide { stroke: #f4f7fa; stroke-width: 1.5px; stroke-dasharray: 4 3; opacity: 0.85; pointer-events: none; }
+#shell-gizmo .sg-anchor { fill: #f4f7fa; stroke: #0d0d0f; stroke-width: 1.2px; pointer-events: none; }
+#shell-gizmo .sg-handle { cursor: grab; }
+#shell-gizmo[data-dragging="true"] .sg-handle { cursor: grabbing; }
+#shell-gizmo[data-disabled] .sg-handle { cursor: default; opacity: 0.5; }
+#shell-gizmo .sg-hit { fill: transparent; pointer-events: all; }
+#shell-gizmo .sg-disc { fill: #f4f7fa; stroke: #0d0d0f; stroke-width: 1.2px; pointer-events: none; }
+#shell-gizmo .sg-arrows { fill: none; stroke: #0d0d0f; stroke-width: 1.6px; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+#shell-gizmo .sg-handle:hover .sg-disc, #shell-gizmo .sg-handle[data-dragging="true"] .sg-disc { fill: #ffd54f; }
+#shell-gizmo .sg-label { fill: #e8eef5; font-size: 12px; paint-order: stroke; stroke: #070708; stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
+#shell-gizmo .sg-letter { fill: #0d0d0f; font-size: 11px; font-weight: 700; pointer-events: none; user-select: none; }
+#shell-gizmo .sg-outside.sg-guide { stroke: #9ad7ff; }
+#shell-gizmo .sg-outside.sg-anchor { fill: #9ad7ff; }
+#shell-gizmo .sg-handle.sg-outside .sg-disc { fill: #9ad7ff; }
+#shell-gizmo .sg-handle.sg-outside:hover .sg-disc, #shell-gizmo .sg-handle.sg-outside[data-dragging="true"] .sg-disc { fill: #ffd54f; }

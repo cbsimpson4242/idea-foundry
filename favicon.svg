@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-labelledby="title">
+  <title id="title">Idea Foundry 3.0</title>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#14202b"/>
+  <path d="M31 14 51 25 31 37 11 25Z" fill="#c4b5fd"/>
+  <path d="M11 25 31 37V58L11 46Z" fill="#8b5cf6"/>
+  <path d="M31 37 51 25V46L31 58Z" fill="#6d28d9"/>
+  <path d="M11 25 31 37 51 25M31 37V58" fill="none" stroke="#14202b" stroke-width="3" stroke-linejoin="round"/>
+  <path d="m48 5 2.5 6.5L57 14l-6.5 2.5L48 23l-2.5-6.5L39 14l6.5-2.5Z" fill="#ffc56b" stroke="#14202b" stroke-width="2" stroke-linejoin="round"/>
+</svg>

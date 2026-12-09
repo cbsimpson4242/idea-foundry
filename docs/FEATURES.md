@@ -1,0 +1,1703 @@
+# Feature reference
+
+A detailed description of what each command does and how it behaves. See the [README](../README.md) for setup and the other files in `docs/` for design contracts of individual tools.
+
+## Projects and export (File menu)
+
+The **File** menu saves and reopens projects and exports printable meshes
+(`src/project-ui.js`, `src/project.js`, `src/threemf.js`, `src/stl-transfer.js`, `src/export-quality.js`, `src/export-mesh.js`).
+Where the app is served with a project store (see *Projects in the project store* below), the store is every project's home and
+files become import and export; everything in this list then works as described there. Without a store the File menu works with
+local files exactly as follows:
+
+- **New Project**, **Open Project…** (Ctrl+O), **Save Project** (Ctrl+S), **Save Project As…**
+  (Ctrl+Shift+S) and **Rename Project…**. New and Open open the project in a tab of its own
+  (see *Document tabs* below); Save, Save As, Rename and the exports act on the shown tab.
+  **Ctrl+R** or **F5** reloads the app and brings every
+  open project back, saved or not (see *Reload with Ctrl+R* below). A project is one versioned JSON file
+  (`<name>.foundry.json`) holding the complete editable recipe: every timeline step with its
+  parameters (sketches, extrudes, moves, patterns, construction planes, imported STL/STEP and
+  library data), the component metadata and the timeline marker. Evaluated geometry is not
+  stored in the file; the kernel rebuilds it on open, unless this computer still has the shapes
+  of that exact document (see *Shapes kept on this computer* below). Files are validated before
+  the editor is touched. While a long build runs, the status line counts the steps (see
+  *Status line*).
+- The document tab shows the project name with `*` while there are unsaved changes (Undo back
+  to the saved state is clean again). An open command (a sketch being drawn, a feature being
+  created or edited) is not in the file: Save says so, and the browser asks before leaving
+  with unsaved changes or an open command.
+- **Recovery copies.** Unsaved work is kept as a recovery copy in this browser's own storage
+  (IndexedDB) on this PC, one per open document tab, written a second or two after each accepted
+  change and every few seconds while a sketch is being drawn, and deleted when the project is
+  saved or its tab is closed. After a crash,
+  a reload or a closed browser tab, the next start offers each in a bar over the canvas (**Recover** /
+  **Discard**; with several copies, **Next** and **Discard all**). Recover loads it through
+  the same validation as Open Project, with an open sketch restored as a finished sketch step
+  when it validates, and leaves the project unsaved. It opens in the shown tab while that is an
+  untouched empty Untitled document, else in a new tab, so nothing open is ever replaced. A copy is not a substitute for saving:
+  it does not follow you to another PC or browser, and clearing site data removes it (with a project store, the draft kept in the
+  store does follow you; see *Projects in the project store*). If the
+  browser refuses storage (private window, blocked site data, no room), the status line says
+  once that recovery copies are off and everything else keeps working.
+- **Reload with Ctrl+R.** Ctrl+R, Ctrl+Shift+R, F5 and Ctrl+F5 (Cmd on a Mac keyboard) are
+  handled by the app, in any state: with a text field focused, a panel, menu or dialog open, or
+  the geometry engine busy (`src/reload.js`, `src/recovery-ui.js`). They write the recovery copy
+  of every open tab's newest accepted state at once, wait for the writes, and reload without the browser's
+  "Reload site?" question; the new page opens the same tabs in the same order (empty Untitled tabs
+  included) with the same tab shown, and restores each copy by itself, through the same load as
+  **Recover** (all at once, each in its own engine, the shown tab first), and shows no offer bar for them. This is the quick way to pick up a newly installed
+  version without losing the model. What comes back is exactly what Recover gives: every
+  timeline step, the timeline marker, component metadata (hidden bodies, colours, appearances),
+  the project name and the unsaved mark. A project that is saved in a file comes back too, still
+  without the unsaved mark (its copy is written only for the reload and is not kept afterwards).
+  An open sketch comes back as a finished sketch step;
+  any other open command is dropped with its unaccepted input (the accepted model before it
+  comes back). Undo history, the selection, hidden sketches and the camera do not come back (the
+  view is fitted to the model), and neither does the file Save writes to: the first Save after a
+  reload asks where to save, as for a project that was never saved. With a project store, a tab linked to a store project comes
+  back linked to it (see *Projects in the project store*). A one-time note in this
+  tab's session storage names the copy; it is removed before the restore starts, so a restore
+  that fails, or a tab that dies on the way, leaves the copy in the ordinary offer bar, and a
+  restore that fails says so in the status line. When the copy cannot be written (recovery
+  copies are off, the write fails, or it does not finish within two seconds) the keys reload
+  like the browser's own reload: the browser asks first if there is unsaved work, and the next
+  start only offers copies. A reload any other way (the browser's menu or button, a crash) keeps
+  the ordinary behaviour: empty workspace and the offer bar.
+- **Shapes kept on this computer** (`src/geometry-cache.js`). Opening a large project rebuilds
+  every step, which can take minutes. So the geometry engine keeps the finished exact shapes of
+  recent documents in this browser's storage (IndexedDB, separate from the recovery copies):
+  after Ctrl+R, after closing and reopening the app, or when the same unchanged project file is
+  opened again in this browser, the model comes back in seconds instead of being rebuilt, and
+  the status line says "Opened "Name" · 309 steps · shapes kept from last time" (or "Reloaded ·
+  … · shapes kept from last time"). What comes back is exactly what a rebuild gives (the same
+  bodies, faces, failed steps and messages); the engine then continues from those shapes, so an
+  edit at the end of the timeline costs that step alone. Only a whole document is kept, never
+  the intermediate states: editing an early step afterwards replays the steps from there, as
+  after any open. Shapes are kept for a document whose rebuild took at least 3 seconds, written
+  in the background once the engine has been idle for a second (a request that arrives first
+  is never delayed by it; a Ctrl+R before the write finished simply rebuilds), for at most
+  4 documents and 512 MB in all, the least recently used going first. They belong to one exact
+  build of the engine: a new release of the app rebuilds each document once. Anything that does
+  not check out when read (another format or engine build, a step that differs, a shape that
+  does not read back, sizes that do not fit) is deleted and the project rebuilt. The development
+  server keeps nothing. **Restart Geometry Engine** (command palette, and the status line's
+  button after an engine failure) deletes all kept shapes; use it if a model ever looks wrong after a
+  reopen. Without browser storage (a private window, no room) nothing is kept and everything
+  else works as before.
+- **Export 3MF…** writes every solid body in millimetres; **Export STL…** writes a binary STL
+  of the selected bodies or the whole model, in a chosen unit. Both export the complete model
+  (every step, whatever the timeline marker shows), reached from the File menu or the command
+  palette (the ribbon can be hidden).
+- **Mesh quality.** Exports do not write the screen mesh: the kernel meshes the exact solids
+  again for the file (`src/kernel.js` `exportBodies`, on a copy, so what is drawn and cached is
+  untouched). Both export dialogs offer **Fine** (the default: 0.01 mm chord, 0.1 rad),
+  **Standard** (0.05 mm, 0.15 rad) and **Draft, same as screen** (0.1 mm, 0.2 rad); the chord
+  is the largest gap between the true surface and its triangles, so Fine keeps holes and
+  bearing bores true to size. Bodies with modeled threads keep their finer mesh, imported
+  meshes are written as they are. The last quality and the STL unit are remembered in this
+  browser. Meshing a large model can take a few seconds; the status line says so and no
+  command starts meanwhile. The result message gives the quality and the triangle count.
+- **The check before saving.** When something about the file would surprise you, one dialog
+  lists only what applies before anything is written: steps that failed and are left out
+  (then Cancel is the default, so Enter does not export without them), hidden bodies in a
+  whole-model export (choose all bodies or visible bodies only; an export of selected bodies
+  is not affected), a rolled-back timeline (the file still has every step), and bodies that
+  are not watertight. STL and 3MF weld and check each body the same way
+  (`src/export-mesh.js`: open and non-manifold edges, degenerate triangles dropped and
+  counted). Esc cancels. With nothing to report the export goes straight through.
+- **Projects in the project store.** See the next section.
+
+## Projects in the project store
+
+When the app is served with a project store (`deploy/serve.py --store`, see [PROJECT_STORE.md](PROJECT_STORE.md)), every project
+lives in the store and every computer that opens the app's address sees the same projects, as in Autodesk Fusion's data panel
+(`src/store-ui.js`, `src/store-panel.js`, `src/store-client.js`, `src/store-model.js`, `src/store-drafts.js`). The app looks for the
+store when it starts, without holding anything up. When the server says there is no store, the app behaves exactly as described
+above. When a store should be there but does not answer (it is restarting, or slower than usual), or an address where this browser
+has seen a store before answers anything but the store, the app keeps the store's File menu, says that the store cannot be reached,
+keeps every tab linked to its project, asks again in the background, and works with the store again the moment it answers. The store
+copies everything to a second folder by itself (the backup copy); the app only talks to the store.
+
+- **Save** (Ctrl+S) sends the document as a new numbered save of its project. Every save is kept. A document that is not in the store
+  yet (a new design, or one opened from a file) asks for its name the first time and becomes a new project. The very first save from a
+  browser also asks for this computer's name ("Desk PC", "Laptop"): every save says which computer made it. It is kept in this browser
+  and can be changed in the Projects panel. **Save As…** (Ctrl+Shift+S) makes a new project from the document and the tab works on
+  that one from then on; the old project stays as it was last saved. **Rename Project…** renames the project in the store, for every
+  computer (earlier saves keep the name they had).
+- **A save conflict.** When the project was saved again elsewhere since this tab opened or last saved it, Save says so (the newer
+  save's number, the computer and when) and offers: *save mine as the newest* (it becomes the next save; the other save and every
+  earlier one are kept), *save mine as a new project*, *open the newer save in another tab*, or *cancel*. Nothing is written until
+  you choose. A newer save that is this tab's own (a save that was cancelled, timed out or cut off by a reload after it was sent, and
+  was kept after all) is recognised by its content and simply becomes the tab's save, without a question. Questions are asked one at a
+  time, and each names the project it is about: two saves that meet a conflict at once ask one after the other.
+- **File ▸ Open Project…** (Ctrl+O) opens the **Projects panel**: every project with when and on which computer it was last saved
+  (relative and exact time), its size, its number of saves and whether the backup copy is current. Type to filter (by name or
+  computer), sort by last saved or name, use the arrow keys and Enter to open, Esc to close. A project that is already open shows its
+  tab. The selected project can be renamed, duplicated (a new project whose first save is its newest save) or deleted: a deleted
+  project moves to the store's Deleted Projects with every save and export, nothing is destroyed, and the **Deleted** view restores
+  it. **Earlier saves** lists every save (number, time, computer, note, size): *open as a copy* opens one in a new tab as
+  "<name> (save N)", not linked to the project; *make this the newest* saves that content again as the newest save after asking,
+  keeping every save. A save the store found and kept when it started (see *Start-up* in [PROJECT_STORE.md](PROJECT_STORE.md)) is labelled
+  *recovered*. **Import Files…** (also **File ▸ Import Files into the Store…**) brings several `.foundry.json` files in at
+  once, each checked like Open and reported one by one: this is how existing project files come in. The foot of the panel says
+  whether the store is reachable, how the backup copy is doing (current, changes waiting, the backup folder cannot be reached, not
+  working) and when the store's disk is low, how many problems the store has reported, with **Show problems** to read them as a
+  plain list (damaged saves, files set aside, the backup copy...; harmless ones grouped per project with how many there are), says
+  so plainly when the store could not put its status together, and shows this computer's name with **Change…**. A project the
+  store reports a problem with shows a warning with the store's words on its row and in its details. A project the store is
+  holding until its service restarts says so; it cannot be opened or saved until then, but its saves are listed by number and
+  each still opens as a copy. The panel follows changes made on other computers while it is open.
+- **Files are import and export.** **Open from File…** opens a `.foundry.json` file in a new tab; it is not in the store until you
+  save it, and then it becomes a new project. **Save a Copy to File…** writes the project to a file on this computer; the document
+  itself is not changed (it stays unsaved if it was). This always works, also when the store cannot be reached.
+- **Each document's save state** is one short line next to the tabs (and in the tab's tooltip): *Unsaved changes*, *Saving…*,
+  *Saved*, *Saved · backup copy pending* (the store has the save; its backup copy is not made yet), *Saved · backup copy not
+  working* (the store's copying has stopped; the save is safe in the store), *Saved · a newer save N exists*, *Not in the store
+  yet*, *Store unreachable · changes are kept in this browser*, *Saved · the store is unreachable right now*, *Save not confirmed ·
+  changes are kept in this browser*, *The save may not have been kept · checking with the store* (a save cancelled or timed out
+  after it was sent: the store is asked whether it has it, and the tab is linked to that save if it does), or *Not loaded yet · the
+  store is unreachable* (a tab back from a reload while the store was away; it loads by itself when the store is back). Long saves
+  and opens show their progress beside the status line with **Cancel**; Cancel works at once, also while a save is being prepared.
+  Changes made while a save is on its way stay unsaved (the save is what was sent), and Rename waits until the save is done.
+- **Other computers.** While a project is open, a newer save of it made elsewhere marks its tab and shows a quiet notice over the
+  canvas with **Open the newer save** (in place when the tab has no unsaved changes, in a new tab when it has). A rename made
+  elsewhere renames the tab. A project deleted elsewhere is said so, and its tab keeps the work as unsaved changes (Save puts it in
+  the store as a new project). Following stops while the page has been hidden for a minute and starts again when it is shown.
+- **Unsaved work on another computer.** A few seconds after you stop changing a document (longer for a large project or a slow
+  connection, never while a command is being dragged, and never in the way of a save), its unsaved state is also kept in the store as
+  a draft, so a crash on one computer does not trap the work there. When a project is opened and the store has unsaved work of it from
+  another session edited from its latest save, the app says whose and when and offers *open the unsaved work*, *open the last save*
+  or *discard the unsaved work*. Unsaved work edited from an older save (another computer saved again later) is never offered in
+  place of the newer save: the Projects panel lists it under the project, saying whose it is, when, and which save it was edited
+  from, with *open as a copy* (a tab of its own, not linked to the project) and *discard*. Discarding unsaved work always asks first,
+  naming the computer and the time, with Cancel as the default. Unsaved work of designs that were never saved is listed in the
+  Projects panel under **Unsaved work**, to open or discard. A save removes its own draft; closing a tab with **Don't Save** removes it
+  too; closing the browser keeps it, on purpose. The recovery copies in this browser are kept exactly as before, and work recovered
+  from them after a crash (**Recover** in the bar over the canvas) is linked to its store project again and keeps its draft.
+- **Exports.** For a project in the store, **Export STL…** and **Export 3MF…** save the file into the project's Exports in the store
+  by default (a file of the same name is replaced), or to a file on this computer as before; the result says where it went, and
+  the Projects panel lists a project's exports with download links. A document that is not in the store exports to a file, with a
+  hint that saving it first keeps its exports with it. **Cancel** on an export into the store cancels it: nothing is written to a file
+  instead.
+- **Failures lose nothing.** A store that cannot be reached, answers with an error, is full or too slow is said in plain words; the
+  document stays unsaved, its recovery copy stays, and **Save a Copy to File…** still works. Save again once the store is back.
+  When the store could not confirm that a save was kept (its disk did not confirm it), the app says so, keeps the document unsaved
+  and suggests **Save a Copy to File…**; the store then holds that project until its service is restarted, and the next save after
+  the restart may meet the kept save as a conflict. A save whose file in the store is damaged does not open: the app says so and
+  shows that project's earlier saves in the Projects panel.
+- **Reload** (Ctrl+R / F5) brings tabs back linked to their store projects: one with unsaved work from its recovery copy, one without
+  from its save in the store. A project the store says is gone then comes back as unsaved work (or, when it had nothing unsaved, as
+  an empty tab), and the status line says why. When the store cannot be reached at that moment, every tab keeps its link: one with
+  unsaved work has it back from its copy (the store's answer to its next save is the check), and one without waits, saying it could
+  not be loaded yet, and loads by itself when the store answers. Meanwhile Save says plainly that the store cannot be reached and
+  offers **Save a Copy to File…**, and Open Project offers **Open from File…**; neither ever saves or opens a file by itself. Nothing
+  that arrives after a wait (a reload's restore, an open, the newer save) replaces a tab that was changed meanwhile: it opens in a
+  new tab instead.
+
+For developers: `IDEA_FOUNDRY_STORE=http://127.0.0.1:<port> npm run dev` makes the Vite dev (and preview) server forward
+`/api/store/` to a store started with `python3 deploy/store.py --data <folder> --port <port>`; without the variable nothing is
+forwarded and the app finds no store. `npm run test:browser:project-store` (`tests/project-store-browser-runner.js`) starts
+`store.py` on a free port with temp folders and a mirror folder that does not exist yet (it is created later with its
+`.idea-foundry-mirror` marker; `tests/store-helpers.js` passes `--mirror-same-device`), serves the production build through
+`serve.py --store` (production mode) or the dev server's proxy (development mode), and drives two browser contexts as two
+computers; `tests/store-app-helpers.js` has the start-up code. It also covers what a slow, failing or absent store must never do
+(a reload while it is down, a save cut off after it was sent, two conflicts at once, a busy or silent worker, a feed reset whose
+re-sync fails, a bare 404 from a proxy), more computers each in a browser context of its own, and first the app without a store
+(`serve.py` without `--store`, or the plain dev server), whose status answer may be 404 or 200 `{"store": false}`: nothing waits
+for it at start-up and Ctrl+S / Ctrl+O take the file paths. Test seams exist only for it: `window.__foundryStoreTest.beforeLoad`
+(awaited just before a downloaded project is loaded into its tab), `.offloadTimeout` (the worker's answer timeout, in ms) and
+`.silentWorker` (workers that never answer).
+`tests/store-client.test.js` runs the client against a real `store.py`, `tests/project-offload.test.js` the worker rules (a save's
+own worker, Cancel, the timeout), `tests/dialog-queue.test.js` the one-question-at-a-time rule, and `tests/store-model.test.js`
+covers the pure rules.
+
+## Document tabs (several projects at once)
+
+Several projects can be open at once, one per tab in the app bar, the way Autodesk Fusion's document tabs work
+(`src/documents.js` has the tab order and its rules, `src/document-tabs.js` draws the strip, `src/project-ui.js` drives it and
+`src/main.js` keeps the documents). Each tab shows a document icon, the project name and `*` while it has unsaved changes; the
+shown tab joins the ribbon below it. **+** after the last tab, or **File ▸ New Project**, opens an empty Untitled design in a
+new tab; **File ▸ Open Project…** opens the file in a new tab, except that an untouched empty Untitled tab is used instead, and a
+file that is already open (the same file, as the browser's file handles tell) shows its tab rather than a second copy. Click a
+tab to show it, middle-click or its **×** (always on the shown tab, on hover on the others) to close it, drag it along the strip
+to reorder, double-click the shown tab to rename it. Long names are cut short and tabs shrink before the strip scrolls. Closing a
+tab with unsaved changes asks **Save / Don't Save / Cancel**; closing the last tab leaves a fresh Untitled one. With a project store, File ▸ Open
+Project opens the Projects panel, and a project that is already open (the same store project) shows its tab. **Next
+Document** (Ctrl+Tab) and **Previous Document** (Ctrl+Shift+Tab) are in the File menu and the command palette, so they work
+with the ribbon hidden and can be given a key of their own; Chromium usually keeps Ctrl+Tab for its own tabs, and the app does
+not fight that. **Close Document** is there too. Every document has its own editor (Undo/Redo history, timeline marker), file and
+saved state, camera, hidden construction geometry and sketches, and expanded Browser nodes; body and component visibility are
+part of the document anyway. Each also has its own geometry engine, kept warm while its tab is not shown, so switching never
+rebuilds the model: a large assembly that takes minutes to build appears at once. A tab that is not shown never draws: its
+changes and its engine's reports only update its tab (an Open can finish in the background), and its engine's crash restart is
+handled as for the shown one and reported when you return to it. The selection, hover, the open command panel and the
+temporary analyses (Section Analysis, Measure, Interference…) belong to the session: switching tabs first accepts the open
+command or sketch, as starting another command does (an input that cannot be applied keeps you on the tab and the status line
+says why), then clears the selection and closes the analyses. Each open tab costs the memory of one geometry engine.
+
+## Inspect > Measure
+
+Open **Inspect > Measure**, the Measure ribbon button, or press **I**. Select vertices, edges,
+faces, bodies or finished sketch geometry to inspect dimensions and exact geometry properties.
+Two selections show their minimum distance and supported angles; circular selections also show
+centre and maximum distances where supported. Hover a result to highlight it, or click it to copy.
+The panel remembers precision and secondary display units. Measure never adds a modeling-history
+step, and closing it restores the editor selection.
+
+The Inspect menu also provides **Section Analysis**, **Interference**, **Center of Mass**, **Curvature Comb**, **Curvature Map**, **Environment Map**, **Isocurve**, **Zebra**, **Draft Analysis**, **Accessibility Analysis**, **Minimum Radius Analysis** and **Design Advice**. Section, Center of Mass, surface analyses and manufacturing maps retain Browser items with visibility, Edit and Delete; Interference and Design Advice are transient. Plastic Rules uses explicit material/process thresholds and remembers its library separately from model history. A finished Design Advice review stays open during modeling and requires explicit Reanalyze after changes. Center of Mass is volume-weighted (uniform density, no mass) or, when chosen, mass-weighted by each component's plastic-rule density. These analyses run in their own worker, which takes the modeling engine's exact bodies instead of rebuilding the model. Opening a panel starts that preparation. While it waits, the panel says which of three steps it is on (start the engine, prepare the exact model, compute) and how far it has got. Offset, Angle, Flip and OK reuse the prepared model, and Cancel computation stops the work. Section cuts only the bodies that are shown. See [INSPECT.md](INSPECT.md), [SURFACE_ANALYSIS.md](SURFACE_ANALYSIS.md) and [MANUFACTURING_ANALYSIS.md](MANUFACTURING_ANALYSIS.md) for controls, geometry contracts, display composition and limits.
+
+## Components, imports, hardware and the local library
+
+The Inspect catalog is complete (seventeen commands) with real prerequisites: Browser > **Components** (nested components, visibility, colors,
+Move, plastic-rule assignment; **Shift+N** colors the canvas by component), **Insert** > Import Mesh (STL) / Import STEP / Generate Mesh Face
+Groups (**Shift+F** colors face groups) / Custom Bolt, Nut and Washer / Component Library, contextual **Inspect > Validate Imported Body**,
+**Fastener Stack Analysis** and **Find Similar Components** over a browser-local component library (IndexedDB; no cloud). Details, rules and
+limits: [COMPONENT_INSPECT.md](COMPONENT_INSPECT.md).
+Run the browser suites with `npm run test:browser:component-inspect` (set `CHROMIUM_PATH`; `INSPECT_DEV_ONLY=1` skips production, `COMPONENT_ONLY=library,step` picks suites).
+
+**With the timeline.** Everything Inspect asks the kernel about (Measure picks, Section, Center of Mass, Interference, manufacturing and surface maps, library capture and search, STEP import, Validate) is about the model on screen: the steps before the marker that are not suppressed and could be built. A step rolled back, suppressed or broken is not pickable, measurable or captured, and retained analyses and Design Advice follow it: they go stale when their geometry leaves the model and recover by their original references when the marker returns or Undo brings the step back. Component metadata (ownership, colors, names, visibility) is part of the same global Undo/Redo history, restores the marker it was made at, and never retargets a later body onto a deleted step's component (feature ids are never reused). Inserting an STL, STEP, fastener or library component while rolled back puts one asset step and its new component at the marker in a single transaction and keeps the later steps. An asset's name is its identity: it can be renamed from the timeline, never cleared. Timeline tiles show one swatch per owning component. While an Inspect, component-library or asset command is running the timeline is locked like any other command. `npm run test:browser:timeline` runs these integration cases in both builds. Fillet and Chamfer rounds (two handles, two sizes, elliptical fillets) are ordinary timeline steps: Inspect measures, sections and weighs the true blend, the outline drawn along its faces is display only (not pickable, not a model triangle, gone with the step), and the round handles are hidden while Inspect owns the pointer.
+
+## Linked parts (Insert Part, Get Latest, Save as Part)
+
+With a project store (see *Projects in the project store*), any project can be put into another one as a **linked part**, the way
+Autodesk Fusion's *Insert into Current Design* works, and a component can be saved out as a part of its own (`src/parts-ui.js`,
+`src/part-model.js`, `src/part-geometry.js`). Every store project is insertable: saving a whole project as a part needs no command.
+
+- **Insert ▸ Insert Part…** (also in the command palette, and *Insert into the open project* in a project's details in the Projects
+  panel) shows the store's projects, without the open one. The chosen project's latest save comes in as **one** step in the timeline
+  ("Bracket · Linked part, save 3") and one new component named after it (`Bracket`, then `Bracket (2)` …), holding its solids where its
+  own origin puts them. The part's own history is never merged in. The Move command starts at once on the new component (Fusion's
+  initial position step): place it, or press Esc to leave it at the origin; one Undo removes the move, the next the insert. The same
+  part can be inserted any number of times; each insertion is its own step and component with its own copy of the solids.
+- The part's solids at a save are built once and kept by the store beside that save. The first time they are needed the app builds
+  them itself, in a hidden document with its own geometry engine (never a tab; progress shows and Cancel stops it), or takes them from
+  a tab that has exactly that save open and built (that tab's analysis engine is let go again unless the tab is shown), and uploads
+  them; after that they come straight from the store. When a project that other projects use (its *Used in* is not empty) is saved,
+  its new save's solids are made in the background as soon as its tab is idle, so the next Get Latest is immediate. A part is its
+  model at the end of its own timeline, wherever its marker was left when it was saved.
+- Solids are kept only when every step of the part was rebuilt. When steps of the part fail, a dialog says how many and asks whether
+  to insert (or update to) the incomplete part or cancel; **Cancel** is the default. An incomplete part is used for that one command
+  only, its message says so, and it is never kept in the store, so the next request builds it again. A kept copy is used only when it
+  says it was built whole from exactly the content the store lists for that save (the save's sha256); any other copy (an older format,
+  built from other content, or with failed steps) is built again and replaced. Each solid of a part is one body: the app checks after
+  every insert and update that the part's solids made exactly that many bodies, and undoes the step otherwise.
+- A linked part shows a **chain mark** in the Browser (a chain icon, not the library's `lib` badge; with `!` in amber when a newer
+  save exists, `x` when the part was deleted from the store, `?` when its source cannot be checked), with its state in words in the tooltip: *Uses save 3; save 5 is available*.
+  **Linked Parts…** (Insert menu, palette, the Browser root's menu) lists every linked part of the document, its insertions and their
+  state, with **Get Latest**, **Get All Latest**, **Use Save…** (any save of the part), **Open Part** and **Break Link…**. When a part
+  the open document uses gets a newer save (in another tab here or on another computer) a quiet notice in that tab says so.
+- **Get Latest** updates every insertion of the part in one Undo step. Each update is a step placed right after its insertion's own
+  step, so everything later in the timeline (the placing Move, joints, patterns, sketches and features on its faces) is rebuilt on the
+  new solids, as Fusion recomputes after Get Latest. Get Latest, Get All Latest and Use Save need the timeline marker at the end
+  (every later step is rebuilt and checked); with the marker rolled back they say so and offer **Move Marker to End**. Steps that
+  used faces or edges of the part may then fail (faces are found by their place and order): the message names each of them, and
+  **Undo** in the message restores the previous version (offered only while the update is still the document's latest step).
+- Bodies are matched **by name**: each insertion remembers the names of the part's bodies it holds, and when the names are unique in
+  the insertion and in the new save, every body keeps its place in the host (its joints, Moves, features, visibility and looks) even
+  when the part lists its bodies in another order. Bodies left over on both sides (a renamed body), and every body when names are
+  missing or repeated, are matched by position; the message then says exactly which bodies were matched by position (to check the
+  features on them) and which are new (added to the component) or gone (removed). An insertion whose bodies were changed in the host
+  (cut, joined, moved one by one) has no single placement to keep: it is named and left as it was, and the others are updated.
+- Looks: the appearance and material the part gives a body are replaced by the new save's; a look or material assigned to that body in
+  the host since the insert (or the last update) is the host's and is kept.
+- **Open Part** opens the part's own project in its tab (or shows that tab). **Break Link…** makes an insertion an ordinary component
+  with an imported solid: it keeps the solid, not the part's history (Undo puts the link back).
+- A project cannot be inserted into itself, and an insert that would make a loop through the parts' own parts (Frame uses Bracket uses
+  Frame) is refused, naming the loop. Use Save checks the chosen save's own links, and the links of other open tabs count even before
+  they are saved. A save the store recovered at start-up does not say what it uses: it may use anything, so a loop through it is
+  refused until that project is saved again. A document that is not in the store yet can still insert parts; what it uses is
+  recorded once it is saved to the store. The Projects panel shows each project's **Uses** and **Used in** (with the save each uses and whether it is
+  behind), and deleting a project that others use says how many and which first: their copies keep working, but cannot be updated
+  unless it is restored.
+- **Save Component as Part…** (a component's Browser menu, the Insert menu, the palette) saves a component as a new store project and,
+  by default, replaces the component with a link to it ("Replace this component with a link to the new part"; Fusion's *Save Copy As*
+  leaves the original unlinked). When the component is **self-contained**, the new project gets its history: exactly the steps that make
+  and edit its bodies (and the steps those depend on, from the timeline's own dependency rules), in their order and coordinates, with
+  the user parameters they use and its looks and materials; it is rebuilt in a hidden document and compared exactly with the component
+  before anything is saved. A component that depends on other components' geometry, holds sub-components, joints or bodies that are
+  not plain solids, uses parameters of other steps, or does not rebuild to the same solid is saved as a **plain solid without history**,
+  and the dialog says so, naming what it depends on, before anything is saved. When the rebuilt history does not give the same solid
+  (a step of it fails on its own, for example), the dialog comes again as a solid without history. The whole command works on the
+  document it started in, whichever tab is shown, and the document is checked again just before the project is created: if it
+  changed, nothing is saved. Once the new project's body is on its way it is not stopped; if the store's answer is lost, the app asks
+  the store whether it kept it before saying anything. The link step is checked like an update (it must build and make exactly the
+  part's bodies; otherwise it is undone and the message says the part was saved but the component was not replaced). The new project
+  does not open a tab; the message offers **Open Part**. One Undo removes the link (the new project stays in the store). The document
+  is then changed, not saved.
+- The **Component Library** (Insert ▸ Component Library) stays as it was: per browser, outside the store. The store is where parts
+  shared between computers and projects live.
+- A file with linked parts is project file version 14; older builds refuse it, and documents without links are written exactly as
+  before. Without a store none of these commands appear; a file with linked parts still opens with its solids, shows its parts as
+  "source cannot be checked", and Break Link works.
+
+**Limits.** There are no instances: each insertion carries its own copy of the solids (several insertions of one part share the link
+and update together). The part's components are flattened into the one new component. Solids cross the link, not history. After
+Save as Part the component's original steps stay in the host's timeline; its bodies come from the part from the link on (removing
+those steps could break later ones). Faces and edges of a part are identified by place and order, so steps that used them may fail
+after Get Latest; bodies are matched by name only when names are unique (else by position, said in the message). Insertions made by
+an earlier build of this version did not record which looks came from the part: their next Get Latest gives every body the part's
+looks. The store keeps a part's solids for its latest save and for every save a live project's latest save uses; other saves'
+solids are pruned and built again when needed. Not built: Edit In Place, Derive, configurations, occurrences, and carrying history
+across on Break Link.
+
+## Editing an imported STL
+
+Import an STL, select its body in the Browser, and choose **Insert > Convert Mesh to Solid…**.
+Check the solid preview and click **Convert**. The body keeps its name, placement and component;
+conversion is one timeline step and Undo restores the mesh. The original mesh remains in the
+project recipe. Conversion can also be reopened from its timeline tile.
+
+Conversion detail can be set before building the solid: **Balanced** (0.05 mm estimated
+error, 1,500 target triangles), **Faster editing** (0.2 mm, 500 target triangles),
+**Preserve original**, or **Custom**. Choose settings, then **Preview**; changing a
+setting invalidates the preview until you rebuild it. The report distinguishes source
+triangles, retained triangles and actual solid faces, and shows estimated error,
+volume change and conversion time. The target is a goal: the error limit or topology
+may retain more triangles. The error is approximate, not a certified dimensional
+bound, and small details may change. Preserve original retains the imported boundary.
+
+The complete original mesh remains in the project recipe. Conversion settings are saved,
+can be edited from the timeline and are undoable. Changing detail after adding face
+edits can require selecting those faces again. Simplification checks closure, winding,
+connected shell count and through-opening topology before exact solid validation;
+it does not silently repair invalid meshes. Simplified modes may reduce a mesh over
+20,000 source triangles into the supported exact-conversion budget.
+
+The converted body uses the existing solid tools: add or cut geometry, extrude planar faces,
+Split Body, Move and Combine. To lengthen a part without scaling the details at its ends:
+
+1. Split at an origin or construction plane through the desired cross section.
+2. Move one piece along the cut normal by the desired added length.
+3. Select the other piece's cut face and Extrude that distance as **New Body**.
+4. Combine the connecting body and both end pieces with **Join**, without keeping tools.
+
+Select one face to extrude, including when other faces share its plane: each compartment floor
+keeps its own exact face reference. The reference is saved with Extrude and Move Face; a stale
+reference is refused and requires reselecting the face. The extrusion follows the cut profile, including holes. Choose a cut through a suitable region
+of the part; a changing cross section needs a deliberately designed connection. Coplanar STL
+triangles merge into single selectable faces, while curved surfaces remain faceted. Conversion
+does not recover original sketches, dimensions or design history, or make a faceted cylinder
+into an analytic cylinder. Existing solid-tool restrictions still apply.
+
+Conversion requires a closed, consistently oriented manifold boundary forming one solid, with
+at most 20,000 triangles. Nested closed shells can define cavities; disconnected parts must be
+imported separately. Conversion checks exact solid validity, nearby face intersections, and material volume. Spatial bounds and supporting-plane
+certificates exclude separated planar faces and valid shared boundaries before exact checks;
+the conversion budget permits up to 20,000 ambiguous face pairs. Open, ambiguous or over-budget meshes are
+refused without changing the accepted document. No holes are silently filled and no triangles
+are automatically reduced. Project files preserve the import and conversion recipe; STL export
+writes the evaluated modified geometry.
+
+Validation: `npm test`, `npm run build`, then `npm run test:browser:mesh-solid` (Chromium at
+`/usr/bin/chromium`). The dedicated browser runner exercises development and production builds.
+
+## The Browser panel
+
+The Browser on the left lists the document: Origin, Analysis, Joints, Bodies, components, Canvases and Decals, Sketches and
+Construction.
+
+- **Width.** Drag the thin handle on its right edge to make it wider or narrower; the model view resizes as you drag and keeps
+  its camera. It stays between 150 px and 640 px, and never leaves the model view less than 360 px. Double-click the handle to
+  go back to the default (206 px, or 150 px in a window narrower than 900 px). With the handle focused (Tab), the arrow keys
+  change the width by 10 px (Shift: 50 px), Home and End go to the narrowest and widest, and Enter resets it.
+- **Hide and show.** The « button on the Browser's header hides it, and a slim BROWSER tab at the left edge brings it back at its
+  last width. The command palette has **Hide Browser** / **Show Browser** too (no single-key shortcut).
+- Both the width and whether the Browser is hidden are remembered on this computer (browser storage, not the project). Below a
+  700 px window the Browser is not shown, as before.
+- Names that do not fit end in an ellipsis and show in full in their tooltip; the checkboxes, eyes and buttons at the ends of
+  rows always stay whole.
+- **Sketches folder.** One checkbox on the Sketches row shows or hides every sketch at once: checked when all are shown,
+  unchecked when none is, and a mixed mark when some are hidden (a click then shows them all). It follows the same rules as each
+  sketch's own checkbox: visibility is kept for this session only, it is not an Undo step, opening a project shows every sketch
+  again, and a sketch that is hidden drops its profile selection. A sketch you are editing stays shown. The caret folds the list
+  away. The command palette has **Show All Sketches** and **Hide All Sketches**.
+
+## Planar sketches and profile Extrude
+
+**Create Sketch** (ribbon or Create menu) accepts an origin/construction plane or any planar face,
+including tilted faces. Preselecting one planar face uses it immediately. The camera
+faces the sketch square-on, with local X right and local Y up; Finish/Cancel restores
+the prior view. DESIGN stays unchanged; entering or reopening a sketch activates the
+contextual **SKETCH** tab and top ribbon, laid out like Fusion's: **CREATE**, **MODIFY** and
+**CONSTRAINTS** groups, each with its most used tools as buttons and the full list in a
+drop-down menu (the same floating popups as the SOLID ribbon; the constraint buttons are icons
+with tooltips, as in Fusion), then Delete / Draft Undo /
+Redo and prominent **Finish Sketch** with reachable **Cancel Sketch**. Either exit restores
+SOLID. The right panel contains options and properties only.
+
+- **Create**: Line (chains), 2-Point / 3-Point / Center Rectangle, Center / 2-Point /
+  3-Point Circle, 3-Point / Center Point / Tangent Arc, Circumscribed / Inscribed / Edge
+  Polygon (3–64 sides), Center to Center / Overall / Center Point Slot, Ellipse, Fit Point
+  Spline, Point and **Project** (P).
+  A Center Point Arc sweeps the way the pointer travels (a typed sweep is signed); a
+  Tangent Arc starts on the end of a line or arc and stays tangent to it.
+- **Fit Point Spline**: click fit points (typed Local X/Y works too); Enter, a double-click or Esc
+  ends it, clicking the first point again closes it. It is the C2 cubic spline through its fit
+  points (chord-length parameter, natural ends unless an end tangent is set), made of exact cubic
+  Bezier spans: the same curve is drawn, cut and built in OCCT (one Bezier edge per span piece), so
+  profiles and extrusions are exact. Selected, it shows a handle per fit point (dragging one moves
+  it the natural way) and a tangent handle at each end of an open spline. Fit points are ordinary
+  sketch points: they take constraints and dimensions.
+- **Project** (P): click a body edge, face (its outer and inner loops) or vertex. The projection is
+  linked reference geometry (drawn purple, held fixed by the solver) that is found again in the
+  bodies before the sketch whenever the model rebuilds, so it follows upstream edits and the
+  sketch re-solves around it; a source that cannot be found any more is an error on the sketch in
+  the timeline, never stale geometry. Straight edges project to lines (a point when seen end-on);
+  circles, arcs and full ellipses project exactly to circles, arcs, ellipses, ellipse arcs or (seen
+  edge-on) lines; other curves become fit-point splines through 25 samples. **Break link** (panel,
+  with projected geometry selected) turns it into ordinary geometry. Projected geometry takes part
+  in profiles and in constraints and dimensions. The edge / face is found again by position, then
+  by its signature (curve or surface type and the normals of the plane faces at it), the nearest
+  one when several share it; an ambiguous tie is refused as an error.
+- **Modify**: Fillet and Chamfer (pick two curves or click their shared corner, or two
+  crossing lines; typed radius / distances, live preview, Enter applies), Trim (hover shows
+  the span that goes, up to the nearest intersections; a curve with none is deleted),
+  Extend (a free end of a line or arc to the next curve), Break (split at the nearest
+  intersections), Offset (click a curve to take its connected chain, move to the side and
+  click or type the distance), Mirror (objects, then a mirror line), Move/Copy (objects,
+  then base point and target, or typed ΔX/ΔY/Angle; Create copy keeps the original) and
+  Sketch Pattern.
+- Fusion's automatic relations are added and held: a polygon keeps its vertices on a construction
+  circle with equal sides (so it stays regular), a slot keeps equal end arcs tangent to both sides,
+  a centre rectangle keeps its centre at the midpoint of a construction diagonal, a fillet is
+  tangent to both curves with a driving radius dimension, a tangent arc stays tangent to the
+  curve it starts from, an offset keeps one editable distance dimension (lines parallel, arcs
+  concentric, round joints tangent), and a mirrored copy is held symmetric to its source about
+  the mirror line (points on the line stay on it). Sketches saved with the older constructions
+  (polygon spokes, halved diagonals, parallel slot sides) open and solve exactly as before.
+- Trim, Extend, Break, Fillet and Chamfer keep the sketch consistent: direction
+  constraints stay on (and are copied to) every remaining piece of a line, a split arc
+  keeps one circle through Equal, a circle trimmed to an arc keeps its size as a radius,
+  and lengths, line equalities and relations on removed or moved points are removed and
+  reported. Sketch pattern sources and copies cannot be modified.
+
+- Click to draw, with live pointer previews. Enter a first point as exact Local X/Y if you like.
+- **Typed sizes become dimensions** (Fusion's way; `src/sketch-typed.js`). Once a tool has its first point, value
+  fields at the pointer show the live size(s) of the next click: a line its **Length** and **Angle** (degrees
+  counter-clockwise from the sketch X axis), a 2-Point or Center Rectangle its **Width** and **Height**, a Center or
+  2-Point Circle its **Diameter**, a polygon its **Radius** (inscribed) or **Apothem** (circumscribed) and Angle, a
+  Center Point Arc its **Radius** and Start angle and then its Sweep, a Tangent Arc its **Radius** and Sweep, a
+  3-Point Rectangle, Edge Polygon or slot its edge **Length** and **Angle** and then the **Height** / side / slot
+  **Width**, an Ellipse **Radius 1** and Angle and then **Radius 2**. Type a digit, minus or point and it goes into
+  the first field without clicking it (the numpad digits stay view keys); **Tab** moves to the next field (round
+  to the first after the last). A typed value is locked: it holds while the pointer still steers the others, and for
+  a width, height or length the pointer still picks the side. **Enter** or a click places the entity. Every value
+  typed becomes a driving dimension on the new entity, exactly as the Sketch Dimension tool would add it (line and
+  edge lengths, rectangle edges, circle diameter, arc / polygon radius, apothem as the centre-to-edge distance, slot
+  width as its end diameter, ellipse radii); a typed angle of a whole quarter turn (0, 90, 180, 270) is a
+  Horizontal or Vertical constraint instead, any other an angle dimension to the X axis. Values not typed get
+  none, and a few only place the entity (a polygon's or ellipse's angle, an arc's start angle and sweep, an
+  Overall or Center Point slot's length, an Edge Polygon's side). Numbers, expressions and parameters work as in
+  the Dimension tool (`2*d1` keeps its expression, `fx:`). The panel's size fields show the same values; a value
+  typed there places the click exactly, as Local X/Y does, but adds no dimension (and no inferred direction).
+  **Esc** while typing clears what was typed first. Placing the entity with everything it brought is one draft
+  Undo step; a typed dimension the sketch cannot take (it would over-constrain) is left out with a note.
+- Esc ends what a tool is doing (a line chain, picks), a second
+  Esc ends the tool (the Select tool is active), a third clears the selection. As in Fusion, Esc
+  never leaves the sketch: after that it only says so in the status bar. Shortcuts: L Line, R Rectangle, C Circle, A Arc, S Select, T Trim,
+  O Offset, M Move/Copy, D Sketch Dimension, P Project (Fusion's keys; Sketch Pattern is on the
+  ribbon and in the Modify menu), X Normal/Construction of the selection, and **E**, which finishes the sketch
+  and starts Extrude on it (with the profile picked when the sketch has exactly one closed profile; with several,
+  Extrude opens empty with the sketch's profiles ready to pick) when nothing
+  is half drawn and no field is being typed in (E is whatever key Extrude has been given, see *Custom keys*).
+  Other keys are the sketch's too, except the view keys (numpad 1/3/7/0), the radial menu key (**`**), Space and
+  Ctrl+K (the command palette) and Alt+Z (X-Ray): no other Solid shortcut starts a command from a sketch. The view
+  keys and the radial menu key work during Pattern too.
+- Live on-canvas controls appear on the shape being drawn (handles; its sizes are the typed fields above) and on
+  placed/selected/reopened geometry: circle center and rim, rectangle corners/edges with Width/Height,
+  line endpoints/Length, and arc center/endpoints/radius/curvature. Circle movement
+  preserves radius; resizing preserves center. Rectangles remain rectangular.
+  Type into a canvas size field and press Enter to resize, **not** finish the sketch.
+  Existing driving dimensions can be intentionally edited there; incompatible handle
+  drags are explicitly locked/refused rather than silently breaking constraints.
+  Each drag is one draft Undo step. Escape during a drag restores the press state.
+  Handles retain screen-size hit areas; crowded controls are offset with leaders to
+  stay clear of panels, dimensions and each other, including compact/tilted views.
+- A new or dragged point snaps to what is within 9 px of the pointer, and a marker names the snap before the click:
+  an existing **Point**, an **Intersection** of two curves, the **Midpoint** of a line or arc, or a circle's
+  **Quadrant** (a centre is a point already); a new point with none of those near lands **On curve** on the nearest
+  line, circle or arc. Otherwise it snaps to the plane grid.
+- **Inferred constraints** (`src/sketch-infer.js`): the point a click places keeps what it snapped to: a Midpoint
+  constraint on a midpoint, a point-on-curve Coincident on a curve or a quadrant, one on each curve at an
+  intersection (on an existing point it is that point, as before). A line, and the first edge of a 3-Point
+  Rectangle, Edge Polygon or slot, within **3°** of horizontal or vertical snaps onto it and gets Horizontal or
+  Vertical; a line chained from a slanted line within 3° of perpendicular to it snaps perpendicular and gets
+  Perpendicular. The constraint's glyph (H, V, ⊥) shows beside the pointer before the click. An inferred constraint
+  that would over-constrain the sketch or conflict with a typed dimension is silently left out. Tangent is not
+  inferred (the Tangent Arc keeps its own). **Alt** bypasses snapping and inference
+  (`src/sketch-snap.js`, `npm run test:browser:sketch-snap`, `npm run test:browser:sketch-typed`). Construction geometry
+  is dashed and does not create a solid profile. Select entities or points (Ctrl/Shift
+  adds), Delete selected, or drag a point. Middle-button camera navigation still works
+  over the sketch geometry and does not modify it.
+- **Constraints** (SKETCH ribbon, CONSTRAINTS group and menu): Coincident (two points, or a point
+  on a line, circle, arc or ellipse), Collinear, Concentric, Midpoint (line or arc), Fix/Unfix,
+  Horizontal, Vertical, Parallel, Perpendicular, Tangent (line–circle/arc, circle/arc–circle/arc,
+  inside or outside), Equal (lines, circles/arcs, ellipses) and Symmetry (two points or two curves
+  about a line). Click the button, then the geometry (Fusion's way), or select first and click the
+  button. The sketch origin and its axes can be picked like any point or line. Each constraint has
+  a glyph beside its geometry; a glyph (or its chip in the panel) selects it and Delete removes it.
+- **Sketch Dimension** (D): one tool for every dimension. Pick a line (its length; horizontal or
+  vertical instead when the label is dragged beside it), a circle (diameter), an arc (radius), an
+  ellipse (the radius of the nearer axis), two points (aligned, horizontal or vertical distance by
+  where the label is), a point and a line, two parallel lines (their distance) or two other lines
+  (the angle in the label's quadrant); circles and arcs stand for their centres in distances. Click
+  where the label goes; the value editor opens on it (Enter applies). Labels drag, double-click to
+  edit, and select for Delete; a selected radius can be shown as a diameter and back, and any
+  dimension can be made driven. Arc length and offset distances are dimensions too. The panel's
+  **Set dimension** still dimensions the selection with the typed value.
+- **Over-constraint**: a constraint or driving dimension that conflicts with what is there, or that
+  is already determined by it, is refused with a message naming those constraints, and the last
+  valid draft stays. For a dimension the panel offers **Add as driven dimension**: a driven
+  (reference) dimension only measures and is shown in parentheses.
+- **Constraint state**: fully constrained geometry is drawn in a light neutral colour, the rest in
+  blue, and the panel says *Fully constrained* or how many degrees of freedom are left (rigid
+  motion included, as in Fusion: anchor the sketch to the origin, an axis, a fixed or a projected
+  item). Dragging moves under-constrained geometry the natural way (the smallest change that keeps
+  every constraint), fixed and projected geometry does not move, and an edit (a new constraint or a
+  changed dimension) moves the geometry it names and keeps everything else where it was whenever
+  it can. Dragging a point in a sketch of 312 entities and 336 constraints took a median of 46–112 ms
+  per step across runs on the shared, loaded test VM (see tests/sketch-constraints.test.js).
+- **Draft Undo/Redo** (or Ctrl+Z / Ctrl+Shift+Z outside inputs) stays inside the sketch.
+  **Finish Sketch** commits the entire session as one document-history step;
+  **Cancel Sketch** discards it, asking first (**Discard** or **Keep Sketching**; Esc and Enter keep
+  sketching) when the sketch was changed: a new sketch with anything drawn, or an edited one. An
+  unchanged sketch closes at once. Choosing the plane and the profile Extrude are ordinary commands:
+  Esc cancels them. Finished sketches stay visible, have Browser visibility
+  checkboxes (and one on the Sketches folder for all of them; see **The Browser panel**), and can be edited from the Browser
+  or their timeline icon.
+- Click a closed filled profile, Ctrl/Shift-click to collect more in the same sketch,
+  then **Extrude** / E (straight after Finish Sketch, with nothing selected, Extrude takes the sketch's profile when
+  it has exactly one). Or start **Extrude** / E with nothing selected, as in Fusion: it opens empty, its Profile chip
+  waiting for a pick (OK unavailable), closed profiles of the shown sketches and flat faces highlighting under the
+  pointer; a click on a profile continues as this profile Extrude, a click on a flat face as the face Extrude, and Esc,
+  Cancel or starting another command closes it with nothing changed. While a profile Extrude is open a click on another
+  closed profile of the same sketch adds it and a click on a chosen one removes it (the last one stays); × beside the
+  Profile chip clears the pick and waits for a new one (a new extrude only; a timeline re-edit keeps its sketch).
+  Drag the arrow at the extruded end in either direction, or
+  type a signed distance in the canvas field or panel; geometry and fields update live.
+  The panel has Fusion's options (Start, Direction, Extent, Taper, Operation; see
+  **Extrude options** below). Exact solid overlap defaults to Cut, valid touching to
+  Join, and detached profiles to New Body. A manually chosen operation (New Body, Join,
+  Cut or Intersect) stays selected; timeline re-edit preserves the stored operation and options. Release never commits; OK/Enter commits one Undo step and
+  Cancel/Escape restores the accepted model. This
+  uses exact OCCT lines/arcs/circles and supports nested holes and islands. Editing a
+  source sketch rebuilds its downstream solids; a missing downstream profile remains
+  in the timeline as a repairable error. Extrusion re-edit is available from its timeline tile.
+- Profiles come from a planar arrangement of the non-construction lines, arcs, circles, ellipses,
+  ellipse arcs, splines and projected geometry:
+  curves are split where they cross, touch (tangent) or end on another curve
+  (T-junctions), including several curves through one point, and every enclosed region is
+  an independently selectable, extrudable profile bounded by exact OCCT lines, circular and
+  elliptic arcs and Bezier spline pieces, never polygons. A group of curves inside a region is a hole in it, and
+  each region inside that group is again its own profile; a circle touching a region's
+  boundary from inside is a touching hole. Dangling lines and lines bridging two loops
+  are ignored; open/construction-only geometry has no profile. Duplicate or overlapping
+  curves (a shared stretch of boundary) are refused explicitly, naming both curves and
+  the place, including a visible warning on finished sketches. A free-standing ellipse
+  is an exact elliptic profile, and ellipses, ellipse arcs and splines share regions with other
+  curves: their pieces are exact (ellipse arcs between two angles, cubic Bezier pieces of a
+  spline), while their intersections are numeric, refined until the two curves are within
+  1e-9 × max(1 mm, curve size) of each other (tangent touches are found by minimising the gap).
+- Region keys: a region bounded only by whole curves keeps the key it always had (its
+  curve ids); any other region is keyed by its boundary topology (curve pieces between
+  named crossings), which follows dimension edits and is independent of drawing order.
+  Crossing-circle keys are unchanged from before. A region whose topology disappears is
+  never remapped: its extrude stays in the timeline as a repairable error. Sketch
+  support is evaluated where the sketch appears in history; extrusion Boolean targets are
+  evaluated where the extrusion appears in history.
+
+- Trim and Break also cut ellipses (into exact ellipse arcs) and splines (each piece is re-fitted
+  through the fit points it keeps with the original tangents at the cut ends: close to, not exactly,
+  the original shape). Mirror and Move/Copy work on splines and ellipses; Offset works on lines,
+  arcs and circles (a spline or ellipse is refused). Sketch Pattern copies splines and ellipse arcs
+  and refuses projected geometry as a source.
+
+Bounded scope: planar sketches only; no true 3D sketches, Curvature constraint, control-point
+splines, spline tangency constraints or offsets of splines and ellipses. Sketches are saved with
+the project file (File menu); they are not exported as DXF/SVG. Point and ellipse entities make a
+project file version 3, and anything only the full solver describes (the constraint and dimension
+kinds above, driven dimensions, splines, ellipse arcs, projections) version 5 (see `src/project.js`;
+version 4 is reserved); a sketch with only the original lines, arcs, circles and constraints stays
+version 1. Planar
+faces of moved/edited bodies use fixed frames (the existing placement convention).
+Profile Extrude has its own normal-aligned drag arrow, including tilted and end-on
+views, synchronized editable distance fields and exact geometry-aware defaults.
+Zero/invalid transient text remains recoverable but cannot commit. Face Extrude keeps its
+own push arrow (the face gizmo: in the colour of the axis it runs along, with the typed field
+at the arrow and the taper grip, see *The face gizmo* under Move / Rotate), and in its plain
+one-sided Distance form its convention (Join pushes out, Cut pushes in, the operation follows
+the sign); it has the same options as profile Extrude.
+
+## Extrude options (Fusion-style)
+
+Profile Extrude and face Extrude (select a flat face, then Extrude, or pick it in the open Extrude) are one command with
+one panel (`#extrude-panel`): a **Profile** chip that says what is picked (*Select* while nothing is, *2 sketch profiles*,
+*1 sketch curve (thin)*, *3 faces*; `data-pick` on the panel is `none`, `profiles`, `curves` or `faces`) with × to clear
+it, then the option rows, in Fusion's order; with nothing picked only the chip and its prompt show. Every option previews live as exact OCCT geometry; OK/Enter commits one
+timeline feature and one Undo step, Cancel/Esc restores the accepted model, releasing a drag
+commits nothing, and a timeline tile reopens with every option restored. In a narrow window every
+on-canvas handle stays reachable: an arrow or grip whose point a panel, the ViewCube or the
+navigation bar covers sits at the nearest clear spot (with a leader back to its point), and is
+re-placed when the window, a panel or the banner changes size (`npm run test:browser:narrow-handles`
+checks each handle at 598 and 420 px).
+
+- **Start**: *Profile Plane*; *Offset* (a signed distance along the profile normal); *From
+  Object* (click an origin/construction plane or a flat face). A parallel plane acts as an
+  offset; a plane at an angle projects the profile onto it along the normal (the exact section
+  of the profile's column) and sweeps from there. Curved faces and bodies cannot start an
+  extrusion.
+- **Direction**: *One Side* (signed distance); *Two Sides* (side 1 along the normal, side 2
+  against it, each with its own Extent, Distance and Taper; a second arrow drives side 2);
+  *Symmetric* with *Half Length* (each side is the distance) or *Whole Length* (the distance is
+  the total). Two Sides and Symmetric distances are positive.
+- **Extent**: *Distance*; *To Object* (choosing it starts picking: click a plane, a flat face or
+  a curved face; tick **Body** to use the picked face's whole body); *All* (through every body
+  in that direction, ending at the farthest point of the farthest body; **Flip** reverses a One
+  Side All). A flat face acts as its infinite plane; a curved face or a body ends the extrusion
+  exactly where the profile's column meets it, on the side the object is on. An object that does
+  not cover the whole profile, lies on the other side of a Two Sides side, crosses the profile,
+  or runs parallel to the extrusion is refused. Symmetric offers Distance and All.
+- **Taper angle** (degrees, per side; Symmetric uses one angle both ways): positive widens the
+  section along the extrusion, negative narrows it. It is OCCT's draft
+  (`BRepOffsetAPI_DraftAngle`) of every side face about the start plane: straight sides stay
+  planes, circles and arcs become cones. A taper that makes the sides meet before the end is
+  refused (no approximation). Limits: ±89°; flat and circular sides only (all sketch profiles
+  are; a face Extrude of a face bounded by other curves is refused); a taper needs a start
+  parallel to the profile (not a From Object plane at an angle). The amber diamond beside each
+  Distance arrow drags the taper of that side (Symmetric: the shared one): moving it away from the
+  shaft widens the section, towards it narrows it; the angle follows the side wall (moving the grip
+  w mm sideways at length d gives atan((d tan(start) + w) / d)), in 0.5° steps, 0.01° with Alt.
+- **Thin extrude** (tick it; *Wall thickness*, *Wall location* Side 1 / Side 2 / Center): a wall
+  along the profile's boundary instead of the filled profile. For a closed profile every loop gets
+  a wall (Side 1 inside the profile, Side 2 outside, Center half each way, sharp corners): each loop
+  is offset in its plane (`BRepOffsetAPI_MakeOffset`) and the band kept with planar Booleans. An
+  open chain of sketch lines and arcs (select the curves on the canvas, then E) is always extruded
+  thin: Side 1 is left of the chain's direction (from the first selected curve's free end), Side 2
+  right; its sides are exact parallel lines and concentric arcs met at their exact corner
+  intersections (`src/thin-chain.js`), closed by straight caps. Every other option (directions,
+  extents, taper) applies to the wall. Ellipses and splines are refused (their offsets are not
+  ellipses or splines), as are walls thicker than the profile is wide and chains that branch or
+  close. Stored as `thin: { thickness, location }` (and `curves` for an open chain).
+- **Operation**: New Body, Join, Cut, **Intersect** (keeps only the overlap with the bodies the
+  extrusion reaches; no overlap is refused), **New Component** (a new body in a new component of
+  its own, created in the same Undo step).
+
+Objects are picked on the model as it was before the extrude, and are stored as references
+(origin/construction planes by id, faces as guarded exact references like Split's), so they
+follow upstream edits; a reference that disappears turns the step into a repairable error.
+Solid Pattern (Features) repeats the exact tool of an extrude with any of these options
+(identical compute). Unchanged Extrude steps store no option fields, and projects without the
+new options or Intersect are still written as file version 1 (see `src/project.js`); Thin and
+New Component need file version 10.
+
+Run `npm run test:browser:extrude-options` after `npm run build` for the real-pointer suite in
+development and production; `tests/extrude-options*.test.js` check exact volumes.
+
+Run `npm run test:browser:sketch` after `npm run build` for the dedicated real-pointer
+sketch suite in development and production. Like the existing browser suite, it uses
+`CHROMIUM_PATH` when Chromium is not installed at `/usr/bin/chromium`, owns loopback
+servers only, closes them, and saves screenshots under ignored `.cache/`.
+
+## Revolve, Sweep and Loft (Fusion-style)
+
+**Revolve** and **Sweep** (ribbon icons or the Create menu) and **Loft** (Create menu) build exact OCCT solids from closed
+sketch profiles or planar body faces (`src/form-features.js` recipes, `src/form-kernel.js` solids, `src/form-ui.js` command).
+They share one docked panel in Fusion's dialog order. Each selection field (Profile, Axis, Path, Object, Profiles) shows
+what is picked, is re-armed by clicking it, cleared with ×, and is filled from a selection made before the command (a
+selected sketch profile or planar face, selected sketch lines/curves, selected edges). Picking happens on the model and the
+sketches as they were before the step. Every change previews live as exact OCCT geometry; OK/Enter commits one timeline step
+and one Undo step; Cancel/Esc restores the accepted model; releasing a handle drag commits nothing. Each has its own
+timeline tile and reopens with every option restored. Operation is New Body, Join, Cut or Intersect, with Extrude's
+geometry-aware default (overlap: Cut, touching: Join, apart: New Body) until one is chosen.
+
+- **Revolve**: *Profile* (closed sketch profiles of one sketch, each click adds or removes one, or one planar face); *Axis* (a sketch
+  line, construction lines included, a straight body edge, or the X/Y/Z origin axis); *Type* *Angle* (signed for One Side;
+  typed or dragged with the amber rotation handle about the axis), *To Object* (the profile turns, the way the angle's sign
+  says: to a plane or flat face through the axis, until it lies in it; to a plane off the axis, a flat or curved face of a
+  body, or the whole body (tick *Whole body*), until it meets it, exactly: each half turn is an exact revolve split by the
+  face or cut by the body, keeping the part that starts at the profile; pick on the canvas or a Browser plane row) or *Full*
+  (360°); *Direction* One Side, Two Sides (Angle and Angle 2, each with a handle) or Symmetric (the angle each way). A profile
+  that crosses the axis, an axis off the profile plane or at an angle to it, a curved axis, an object that touches the profile
+  where it starts, one it never meets and one that covers only part of the profile as it turns are refused with a message.
+  OCCT: `BRepPrimAPI_MakeRevol`, `BRepAlgoAPI_Splitter`.
+- **Sweep**: Type *Single Path*; *Profile* as above; *Path* (connected sketch lines, arcs and circles, or body edges, picked in
+  order, click again to remove; the first curve may run either way); *Distance* along the path as a fraction 0–1 (typed or
+  dragged on the path); *Taper Angle* (±45°, the profile scales linearly along the path so its farthest point from the path
+  start moves out or in at that angle: a centred circle makes an exact cone); *Orientation* Perpendicular (the profile turns
+  with the path) or Parallel (it keeps its orientation). Profile holes are swept and removed. A disconnected path, a path
+  that starts along the profile plane and a taper that shrinks the profile to nothing are refused. OCCT:
+  `BRepOffsetAPI_MakePipeShell` (corrected Frenet or fixed trihedron, `Law_Linear` for taper).
+- **Loft** (ribbon icon or the Create menu): *Profiles* is an ordered list (▲/▼ reorder, × remove, click a profile again to remove it): closed sketch profiles
+  on different planes, planar body faces, and a sketch point as the first or last profile; *Closed* continues from the last
+  profile back to the first (three or more profiles). OCCT's compatibility pass matches different vertex counts (a circle to
+  a square) and the start of each wire; the result must be one valid closed solid of positive volume that a Boolean with
+  its own bounding box returns unchanged, otherwise it is refused (twisted or self-intersecting results are never committed).
+  Profiles with holes loft their holes too when every profile has the same number of holes: each hole goes on to the hole of
+  the next profile at the same place relative to its profile, the hole lofts are cut from the outer loft, and the volume must
+  be exactly the outer loft's less the hole lofts' (a hole that breaks through, a pairing two holes could claim, and holes
+  at a point end are refused). OCCT: `BRepOffsetAPI_ThruSections`.
+
+**Limits** (refused with a message, never approximated): Sweep *Twist Angle* and *Path + Guide Rail / Guide Surface* are not
+offered. This build compiles `BRepOffsetAPI_MakePipeShell::SetMode(AuxiliarySpine, …)`, the only route to either, and a
+concrete attempt showed it is not exact: a 10 × 10 square swept 40 mm with a 90° twist (helical auxiliary spine) comes back
+with fitted B-spline side faces (ErrorOnSurface 4.8e-6 mm, volume off the exact 4000 by 7.5e-4 mm³) while the untwisted
+control is exact planes; a guide rail (`BRepFill_ContactOnBorder`) fails to build on a straight rail and returns
+ErrorOnSurface 13.6 mm on an arc. A partial sweep Distance must end on a straight or circular path curve; sketch ellipses
+cannot be a path; Loft per-profile end conditions (Direction/Tangent), rails and centrelines are not supported:
+`BRepOffsetAPI_ThruSections` has no guide curves, and the build's only guided sweep is the inexact one above (Fusion has no
+ruled/smooth switch, so neither does this). Sketches and body faces are references: editing an upstream sketch rebuilds the step, and a profile, axis,
+path curve or face that disappears turns it into a repairable timeline error. Solid Pattern (Features) repeats these steps
+exactly. Projects that use them are file version 4 (see `src/project.js`); a Revolve To Object onto a curved face or a body
+is version 10; older files open unchanged.
+
+Run `npm run test:browser:revolve-sweep-loft` after `npm run build` for the real-pointer suite in development and production;
+`tests/form-kernel.test.js` checks exact volumes (Pappus, cylinders, torus segments, cones, prisms, frustums, pyramids).
+
+## Sphere, Torus, Coil, Pipe, Hole and Mirror (Fusion-style)
+
+The rest of Fusion's Create group. **Sphere**, **Torus** and **Coil** are primitives (Create menu, `src/primitives.js`, `src/coil.js`):
+they are placed exactly like Box and Cylinder (pick an origin plane, a construction plane or a flat face, click the centre, then
+the size; *Reposition while creating*, the Position X/Y/Z fields and the Move gizmo work the same; Operation New Body / Join / Cut /
+Intersect). **Hole** (ribbon and Create menu), **Pipe** (Create menu) and **Mirror** (ribbon and Create menu) share one docked panel
+with named selection fields, like Revolve (`src/hole.js`, `src/pipe.js`, `src/mirror.js`, `src/create-ui.js`). All six are exact
+OCCT solids (`src/create-kernel.js`, `src/kernel.js`), preview live, commit one timeline step and one Undo step on OK/Enter, restore
+the accepted model on Cancel/Esc, commit nothing when a handle drag is released, have their own timeline tile and reopen with
+every option restored. Invalid values and kernel failures are refused with a message (the primitive panel's red line, or the
+command panel's note) and leave the accepted model untouched.
+
+- **Sphere**: centre on the plane, *Diameter* (typed, or the diameter arrow on the rim). OCCT `BRepPrimAPI_MakeSphere`.
+- **Torus**: centre on the plane, the torus lying in it; *Inner Diameter* and *Torus Diameter* (typed or dragged: the torus-diameter
+  arrow sits on the tube's free edge); *Position* Inside (the tube within the inner-diameter circle, the default), On Center or
+  Outside. A tube that would reach the axis is refused. OCCT `BRepPrimAPI_MakeTorus`.
+- **Coil**: centre and *Diameter* (the base diameter); *Type* Revolution and Height (default), Revolution and Pitch, Height and
+  Pitch, or Spiral (Revolution and Pitch in the plane); *Revolutions*, *Height* (signed: negative runs below the plane; the height
+  arrow is shown for the types that have one) and *Pitch* as the type names them (the third is shown derived, so switching type
+  keeps the shape); *Angle* (taper, ±60°, positive widens the coil along its length; not for Spiral); *Rotation* Clockwise
+  (right-handed about the direction the coil advances, the default) or Counterclockwise; *Section* Circular, Square, Triangular
+  (External) or Triangular (Internal); *Section Position* Inside (default), On Center or Outside the base diameter; *Section Size*.
+  The section lies in the plane through the coil axis and is swept by `BRepOffsetAPI_MakePipeShell` along a helix built the way
+  replicad's `makeHelix` (and the Thread tool) builds one: an exact straight pcurve on a cylinder (a cone when tapered), from which
+  OCCT computes the 3D curve; the binormal is held on the axis. An untapered coil's volume is exactly Pappus for a screw motion,
+  n · 2π · x̄ · A. A pitch not larger than the section (the turns would touch or intersect), a section reaching the axis, a taper
+  that narrows onto the axis and more than 100 revolutions are refused.
+- **Pipe**: *Path* (connected sketch lines, arcs and circles or body edges, picked in order, exactly as Sweep's path); *Distance*
+  along the path as a fraction 0–1 (typed or dragged on the path); *Section* Circular, Square or Triangular (equilateral),
+  centred on the path start and perpendicular to it; *Section Size* (diameter or side); *Hollow* with *Section Thickness* (the same
+  shape offset inward); Operation with Extrude's geometry-aware default. A section too large for a bend of the path is refused.
+- **Hole**: *Placement* Single Hole (click a flat face: the hole goes where it was clicked; drag the centre handle to move it; pick
+  *Reference 1* and *Reference 2* straight edges and type their distances to dimension it) or From Sketch (Multiple Holes) (one
+  hole at each selected point of one sketch: point entities, circle and arc centres, line ends); *Extents* Distance (*Depth* to the
+  shoulder, typed or dragged with the depth arrow), To (a plane or flat face) or All (through every body); *Flip Direction*; *Hole
+  Type* Simple, Counterbore (*Counterbore Ø*, *Depth*) or Countersink (*Countersink Ø*, *Angle*, 90° default); *Hole Tap Type*
+  Simple (*Diameter*), Clearance (ISO 273 metric clearance holes M1.6–M36, Close / Normal / Loose fit) or Tapped (the Thread tool's
+  size tables: the bore is the internal minor diameter and the Thread kernel threads its whole wall, *Modeled* cuts the grooves,
+  off leaves a cosmetic thread); *Drill Point* Flat or Angle (118° default). One timeline step cuts every hole; the stored point is
+  carried onto its face as it is when upstream features change, and dimensioned holes follow their reference edges (an edge that
+  moved with its face is found again as the face's own parallel edge through the stored line). A centre off its face, a head
+  deeper than the hole, parallel references and a tapped bore with no complete wall are refused. Solid Pattern (Features) repeats a
+  hole exactly, its cosmetic threads included.
+- **Mirror**: *Type* Bodies (*Objects*: bodies on the canvas or in the Browser; Operation New Body, or Join with the bodies the
+  image touches) or Features (*Objects*: timeline tiles before the step, or a face such a feature made; *Compute Option*
+  Identical); *Mirror Plane* an origin or construction plane (canvas or Browser row) or a flat face. A mirrored body follows its
+  source when it changes; mirrored features replay their exact tools (as Solid Pattern does), and a mirrored tapped hole's thread
+  becomes left-handed, as a mirror image does.
+
+**Choices and limits** (refused with a message, never approximated): Mirror's *Faces* and *Components* types are not offered,
+and Features mode has no *Adjust* compute (Solid Pattern has only Identical, so a mirrored feature is never re-evaluated on the
+far side). Hole's *Taper Tapped* is not offered, the clearance table is ISO metric only, and a hole's depth is measured to the
+shoulder. A tapered or spiral coil's section keeps its angle to the helix's own frame, so it leans slightly off the axial plane as
+the radius changes (within 0.5 % of the axial-section volume for the tested spiral). The Spiral is a straight pcurve on a cone whose
+half-angle is 90° − 1e-9 rad, so it lies in its plane within 1e-8 mm. Solid Pattern (Features) repeats a Mirror step by the exact
+material it added (and the bodies a Mirror of bodies made); a Mirror that merges bodies is refused. Projects that use any of these are file version 6 (`src/project.js`; version 5 is
+reserved); older files open unchanged.
+
+Run `npm run test:browser:solid-create` after `npm run build` for the real-pointer suite in development and production;
+`tests/create-kernel.test.js` checks exact volumes (sphere, torus per position, coil by Pappus, pipes along a line and an arc, hollow
+pipes, each hole type, tapped holes, holes from sketch points and edge references, a patterned hole, mirrored bodies and features)
+and `tests/create-features.test.js` the recipes.
+
+## Rib, Web and Boundary Fill (Fusion-style)
+
+All three are in the Create menu, use the shared Create panel (named selection fields, live exact OCCT preview, OK/Enter one
+timeline step and one Undo step, Esc restores the accepted model, timeline tile with its icon and re-edit), follow upstream edits
+(sketches and bodies are references) and are repeated by Solid Pattern (Features) by their exact material change. Projects that
+use them are file version 10.
+
+- **Rib** (`{ type: 'rib', sketch, curves, thickness, thicknessSide, flip?, extent, depth?, depthFlip? }`): pick an open chain of
+  sketch lines and arcs in the *Path* field. *Thickness Options* Symmetric (half each side of the sketch plane) or One Direction
+  (*Flip Thickness* for the other side); *Depth Options* To Next (the rib grows across the sketch plane, square to the curves, until
+  the bodies stop it) or Depth; *Flip Direction* grows it to the curves' other side. The chain's ends are extended straight along
+  their tangents to the body. Built exactly: the chain's offsets are parallel lines and concentric arcs (`src/thin-chain.js`), the
+  outline is one planar face swept across the plane, and the bodies cut it; the piece holding the curves is joined. A rib the
+  bodies never stop, or whose curve lies inside the body, is refused.
+- **Web** (`{ type: 'web', sketch, curves, thickness, extent, depth?, flip? }`): every picked sketch line or arc becomes a wall of
+  the thickness centred on it, grown along the sketch normal (*Flip Direction* against it) To Next or by a Depth, its ends
+  extended to the body; crossing walls are fused, then joined to the body.
+- **Boundary Fill** (`{ type: 'boundary-fill', tools, cells, operation }`): *Tools* are bodies (canvas or Browser) and origin or
+  construction planes (Browser rows, or the canvas); at least one body. A box around the tool bodies is divided by every tool
+  (`BRepAlgoAPI_Splitter`, planes as faces reaching past the box) and the pieces that do not reach the box's sides are listed as
+  *Cells* with their exact volume and an inside point; tick the cells to fill. Each chosen cell is stored as a point inside it, so
+  it stays chosen while the tools around it change; a point that no longer lies in any cell turns the step into a repairable
+  error. *Operation* New Body (one body per separate piece), Join, Cut or Intersect. OK needs at least one cell.
+
+**Not built, and why.** *Thicken* needs OCCT's thickening mode for faces and open shells (`BRepOffset_MakeOffset` with
+`Thickening`), which this build does not compile; the offset classes it does compile ignore it: a concrete attempt
+(`BRepOffsetAPI_MakeThickSolid::MakeThickSolidByJoin` with no closing faces) on a box's top face, on an open shell of two box faces
+and on a cylinder wall returns only the offset shell, never a solid. Composing it from parts as Offset Face does would need side
+walls swept along the face normals from each boundary edge; those are planes or cylinders only for flat faces (which face Extrude
+already covers), and in general have no exact representation, while the ruled-surface builders that would make them
+(`BRepFill`, `GeomFill::Surface`) are not compiled either. *Emboss* on a planar face is the existing Extrude From Object / To Object
+of a profile; wrapping profiles onto a cylinder needs edges defined by 2D curves on the cylinder and side walls swept along its
+radius, which are elementary surfaces only for straight lines along the axis and circles around it (a wrapped arc or a slanted line
+is neither), so it cannot be built exactly from what this build offers.
+
+Run `npm run test:browser:solid-create` for the real-pointer suite (Rib, Web and Boundary Fill included); `tests/rib-kernel.test.js`
+and `tests/boundary-fill.test.js` check exact volumes (a gusset triangle on an L-bracket, web walls in a pocket, a plane-divided box,
+a pocket closed by a plane).
+
+## Pattern tools
+
+**Modify ▸ Rectangular Pattern / Circular Pattern / Pattern on Path**, the Pattern
+ribbon button, or **Q** opens one provisional command. Select **Bodies** on the
+canvas or in the Browser; select **Features** from earlier timeline tiles to
+repeat operations rather than their resulting stock. Removable object chips
+retain selected identities. A face with unique provenance can choose its feature;
+ambiguous faces ask for a timeline tile instead of substituting the owning body.
+
+- Rectangular: one/two independent references, quantities, signed distances,
+  Spacing/Extent and One Direction/Symmetric. Choose origin axes, straight body
+  edges, construction axes or finished sketch lines (the same picker as the circular
+  Axis; a face or circular edge is refused as a direction with a reason).
+- Circular: the **Axis** field takes what Fusion's axis selector takes: a cylindrical,
+  conical or toroidal face of any body (its axis), a circular or arc edge (the axis
+  through its centre, normal to its plane), a straight edge, a sketch line/circle/arc, a
+  construction axis and the origin X/Y/Z axes (canvas or the panel's X/Y/Z buttons).
+  Selection fields are separate modes: clicking a field (Objects, Axis, Direction, Path)
+  arms it and it stays armed until another field is clicked, so a click on a body while
+  the Axis field is armed picks the axis, never adds the body to Objects; the next pick
+  replaces the axis. Hovering pre-selects the face or edge a click would take and draws
+  the axis it gives; the Axis chip names the pick (*Cylindrical face · Body1*, *Circular
+  edge · Body1*, *Z axis*) with **×** to clear it, and the preview updates at once. OK
+  without an axis says *Select an axis: a cylindrical face, a circular edge, a straight
+  edge, a construction axis or an origin axis* and arms the Axis field. Face and edge
+  picks are stored parametrically: the face's centre or the edge's coordinates plus its
+  exact face or edge index, the body's face/edge count and the axis when picked (the
+  guarded topology Move and joints use, resolved as their `face-axis` / `edge` LineRefs),
+  so the pattern follows a resized or moved body, survives timeline re-edit, Undo/Redo
+  and project files, and a face that disappears turns the step into a repairable timeline
+  error. An older version reads the same file by the stored centre/coordinates (the same
+  pattern until the body moves, then a repairable error), so no new file version. Full/Partial sweep, signed angle, quantity and direction
+  distribution are explicit controls. 25 copies about a cup's wall preview in about
+  1 s (Bodies, Features as new bodies) and 3.5 s (Features joined into the cup).
+- Path: ordered connected sketch/body edges (analytic lines/arcs/circles), quantity,
+  Spacing/Extent, start percentage/absolute distance, reverse, symmetric distribution
+  and Identical/Follow Path orientation. Source-to-path offset is retained.
+- Typed controls and actual press-relative canvas handles preview exact OCCT.
+  Per-instance canvas/panel checkboxes suppress copies, never the seed. **OK/Enter**
+  accepts one history step; **Cancel/Esc** restores accepted geometry. Releasing a
+  drag, Tab, click-away and camera navigation do not accept. Timeline icons reopen
+  using pre-pattern bodies. Missing references/invalid geometry refuse visibly.
+- Features mode also repeats Offset Face, Draft, Delete Face, Replace Face, Move Face and Mirror by
+  their exact material change (the step runs once, and each body's before/after Boolean difference is
+  added and removed at every instance, like fillets and face edits); Split Face (no material change),
+  Scale (whole bodies) and Remove are refused with a reason. Patterns of those steps are file version 10.
+- Features repeat exact operation tools, including actual Cut/Join, not the already
+  cut stock. Generated bodies remain usable by downstream modeling.
+
+In the contextual **SKETCH** ribbon, **Pattern / P** collects sources or uses current
+selection. Rectangular/Circular provide linked live geometry, direction/center picks,
+typed/drag controls, suppression and retryable solver diagnostics. **Create Pattern /
+Enter** accepts one local draft operation; **Cancel/Esc** discards only that pattern
+session. An offset blue glyph reopens the recipe; Delete Pattern keeps the sources.
+Source dimensions and point/radius edits drive copies; closed loops feed exact profile
+Extrude. Draft Undo/Redo is separate from Finish Sketch and document Undo/Redo.
+
+**Limits/qualification:** Identical compute only, no Faces/Components mode or sketch
+Path Pattern. Exact body-edge/face references require repair when their geometry is
+lost. Solid symmetric quantities count total slots, alternating seed-first sides
+(even totals are not centered); sketch symmetric quantities count each side including
+the source. These are explicit semantics, **not verified Fusion numeric
+equivalence**. See [PATTERNS.md](PATTERNS.md) and the backend contracts
+([PATTERN_CONTRACT.md](PATTERN_CONTRACT.md), [SKETCH_PATTERN_CONTRACT.md](SKETCH_PATTERN_CONTRACT.md)) for coverage and gaps.
+Patterns are saved with the project file (File menu).
+
+Run `npm run build` then `npm run test:browser:pattern` for real-pointer development
+and production passes. `CHROMIUM_PATH` selects an existing browser;
+`PATTERN_EVIDENCE` selects a screenshot directory (default ignored `.cache/pattern`).
+Keep `npm test`, `npm run test:browser` and `npm run test:browser:sketch` as regressions.
+
+## Construction planes
+
+**Construct** offers Offset, Angle, Midplane, Through Two Edges, Through Three
+Points, Tangent, Perpendicular to Plane and Along Path. Pick references in the
+viewport or Browser, type a value or drag the arrow/arc, then OK/Enter to accept
+one Undo step or Cancel/Esc to discard. The arrow and arc are the face gizmo's (coloured by the
+world axis they are drawn in, faded when they cannot be dragged from the view); after a drag the
+value can be typed at the handle, in the panel's unit. Planes can be hidden independently and
+re-edited from the timeline; plane-only documents have no bodies or volume.
+
+Boxes, cylinders and planar sketches can use `{ construction: id }` supports. Symbolic primitive
+and plane references replay their dependents when edited; picks on modified
+bodies are fixed snapshots. Construction and Combine coexist with the bounded
+exact-history/display cache. A successful empty downstream Cut preview stays
+empty, while a terminal reference-only plane preview retains accepted solids
+without a worker replay. Invalid edited features are refused; failed downstream steps remain visible in the timeline for repair.
+
+See [CONSTRUCTION_PLANES.md](CONSTRUCTION_PLANES.md) for all eight methods and
+their geometry limits, and *Construction axes and points* below. This is not full Autodesk Fusion parity: there are no
+path-chain references, Offset To Object or arbitrary-point entry (planes, axes and points are saved with the project file and can
+be renamed in the Browser).
+
+## Construction axes and points
+
+**Construct ▸** lists, after the eight planes, Fusion's six axes and six points. They use the same CONSTRUCTION GEOMETRY panel
+as planes: pick the references in any order on the canvas or in the Browser, see the result live (a dashed orange axis whose
+dashes keep their size on screen, or a small round point marker of constant pixel size), OK/Enter makes one timeline step and
+one Undo step, Esc/Cancel discards it, a tile re-opens it, and a refused result (parallel planes, skew edges, coincident points)
+keeps the command open with the reason. Browser ▸ Construction lists planes, axes and points with an eye (view only) and an
+inline rename (double-click or F2; the same undoable rename as the timeline). The Select tool picks them behind the new
+**Construction** filter (and selectable canvases behind **Canvases**).
+
+| Type | References | Result |
+| --- | --- | --- |
+| Axis Through Cylinder/Cone/Torus | a cylindrical, conical or toroidal face | its axis (drawn along a cylinder's height) |
+| Axis Perpendicular at Point | a click on a flat face, origin or construction plane | the normal at that point (stored as the point's plane coordinates, so it rides with the face) |
+| Axis Through Two Planes | two planes / flat faces | their line of intersection |
+| Axis Through Two Points | two vertices, sketch points, construction points or the origin | the line through them |
+| Axis Through Edge | a straight edge, sketch line, origin or construction axis | that line |
+| Axis Perpendicular to Face at Point | a plane / flat face and a point | the face normal through the point |
+| Point at Vertex | a vertex, sketch point or the origin | that point |
+| Point Through Two Edges | two straight edges / sketch lines / axes that meet | their intersection (skew or parallel is refused) |
+| Point Through Three Planes | three planes / flat faces | their common point |
+| Point at Center of Circle/Sphere/Torus | a circular edge (any body), sketch circle, arc or ellipse, sphere, torus | its centre |
+| Point at Edge and Plane | a straight edge / axis and a plane | where it crosses the plane |
+| Point Along Path | an edge (straight or circular) or any sketch curve; *Proportional* 0–1 or *Physical distance* (mm) | the point that far along (ellipses and splines by exact numeric arc length) |
+
+**References follow upstream edits.** Box faces, edges and vertices, cylinder caps and walls, tori and spheres of unmoved
+primitives, sketch points, lines and curves, origin geometry and other construction planes, axes and points are stored
+symbolically, so editing them moves the axis or point and everything built from it in the same replay. A pick on a body that no
+primitive owns any more (a Revolve's cone, a moved or combined body) is stored as an exact fixed snapshot of that curve or surface
+that names its body, so deleting that body's feature is a repairable timeline error; it does not follow later edits of that body
+(the same rule as construction planes). A reference that disappears is always an error on the step (and on its dependents),
+never a nearest guess; Delete lists the dependents.
+
+**Where axes and points are accepted** (`{ construction: id }` in a line or point slot):
+plane types (Plane at Angle about an axis, Plane Through Two Edges with axes, Plane Through Three Points with construction or
+sketch points, Plane Perpendicular to Plane, Tangent Plane through an optional point, Plane Along Path on sketch curves and any
+circular edge); Revolve's Axis (which, like Circular Pattern's Axis and Move/Copy's Rotate axis, also takes a cylindrical, conical
+or toroidal face's axis and a circular edge's axis through the shared picker `src/axis-pick.js` and resolver
+`src/move-kernel.js resolveRefGeometry`); Rectangular Pattern directions and Circular Pattern axis; Split Body's axis tool; Hole (Single
+Hole: click a construction point while the face field is armed, the centre then follows the point); Measure (construction points,
+as exact points); sketch Project (an axis projects as a linked line, a point as a linked point; constraints and dimensions can use
+them); Move/Copy's Rotate axis and Point to Point / Point to Position points, and Align's geometry (`construction-axis` and
+`construction-point` references, resolved through `src/move-construction-adapter.js`, so the move follows the axis or point and a
+deleted one is a repairable error); Scale's point (the scale point then follows the construction point). Browser rows of axes and
+points feed whichever field is armed. Not wired: Draft's pull direction and neutral plane take construction *planes* (Draft's
+Fixed Plane model needs a plane; an axis as the pull direction is not offered), axes in Measure (points only), Move's Set Pivot
+snapping (it snaps to model geometry), and Mirror (it takes planes; build the plane from axes first).
+Point Along Path is typed, it has no drag handle. Projects that use axes or points are file version 8 (or 9 when they also use the Move/Align additions).
+
+## Insert Canvas and Decal
+
+**Insert ▸ Insert Canvas…** (or the ribbon's canvas button, or drop a picture on the canvas) reads a PNG, JPEG or WebP picture
+(an SVG picture is rasterised to PNG at up to 2048 px), at most **4 MB** and 8192 px a side, locally. Pick an origin or
+construction plane (canvas or Browser row) or a flat face; the CANVAS panel then sets X / Y, Rotation, Scale (uniform, or Scale X
+and Y), Flip horizontal / vertical, Opacity, Display Through (drawn over the bodies), Selectable and Renderable (stored for Fusion's
+render workspace, which this app does not have). On-canvas handles move (centre), scale (corner), stretch (edge midpoints) and
+rotate (the handle above the top edge); releasing a handle commits nothing. **Calibrate…** (panel, or the ⇔ button of its
+Browser row): click two points on the picture, type their real distance, Apply: both axes scale by the same factor about the
+first point. One pixel is 0.1 mm at scale 1. Browser ▸ Canvases lists them with an eye, rename, Edit Canvas, Calibrate and
+Delete; right-click a row to edit. A canvas is a timeline step that follows its plane or face, never geometry: not in bodies,
+volume, exports, Measure or analyses, and not picked by anything unless Selectable.
+
+**Insert ▸ Decal…** puts a picture on one flat face or one cylindrical face (wrapped round its axis: X is the arc length) of a
+body, with the same placement, flip, rotation and opacity values; Chain Faces is shown off and is not available. The decal paints
+the face's own triangles (so it stops at the face's edges), follows a primitive's face symbolically, and is a repairable error
+when its face is gone (checked by the kernel). Other curved faces are refused. Browser ▸ Decals lists them. Canvases and decals
+keep their picture in the project file (file version 8).
+
+## Insert SVG and Insert DXF
+
+**Insert ▸ Insert SVG… / Insert DXF…** (also on the SKETCH ribbon's INSERT group, or drop the file on the canvas) put a drawing
+into the sketch being edited (one draft step; Finish Sketch commits it) or, with no sketch open, into a new sketch on a picked
+plane or flat face (one timeline step). The panel sets X / Y, Rotation, Scale and Flip horizontal / vertical (with a green
+preview on the plane) and says what will be created and what was skipped. Everything stays exact: lines are lines, circles and
+circular arcs are circles and arcs, ellipses and elliptical arcs (and circles under a stretching transform) are the sketcher's
+ellipses and ellipse arcs, and quadratic and cubic Béziers are two-point fit-point splines whose end tangents make them exactly
+that Bézier (the sketcher's spline is made of cubic Bézier spans); a Bézier handle of zero length is given a 1e-6 handle.
+Coincident end points are shared, so closed outlines become extrudable profiles. Inserted geometry is ordinary sketch data.
+
+- **SVG** (parser written for this app): `path` (all commands, relative and absolute, arcs with radius correction), `rect`
+  (rounded corners as quarter ellipses), `circle`, `ellipse`, `line`, `polyline`, `polygon`, nested `g` / `svg` / `symbol` and
+  `use`, every `transform`, and `width` / `height` / `viewBox` / `preserveAspectRatio` to millimetres (96 px per inch).
+  Text, images, CSS style sheets, clip paths, masks, markers, patterns and gradients are skipped with a count; fills and strokes
+  are never turned into outlines (a path is its centre line). Limit 20 MB.
+- **DXF** (ASCII only; binary is refused; parser written for this app): LINE, CIRCLE, ARC, ELLIPSE, LWPOLYLINE and POLYLINE
+  (bulges as exact arcs), SPLINE (non-rational degree 1–3, converted span by span to exact Béziers; rational splines and splines
+  given only by fit points are refused with a count), POINT, and INSERT of blocks (base point, scale, rotation, arrays, nesting).
+  Entities whose extrusion is −Z are mirrored exactly; others tilted out of XY are skipped. Units from `$INSUNITS` (override in
+  the panel; unitless files default to millimetres), and a Layers list filters what is inserted. Limit 50 MB.
+
+Run `npm run test:browser:construct-insert` after `npm run build` for the real-pointer suite (every axis and point type, Revolve
+and circular Pattern about a construction axis, Canvas with a drag and Calibrate, SVG and DXF to an extrude, a Decal, Browser
+visibility and rename, timeline re-edit, Undo/Redo, save and reopen) in development and production; `tests/construction-axes.test.js`,
+`tests/insert-import.test.js` and `tests/construction-insert-kernel.test.js` hold the exact cases.
+
+## Combine / Merge (Fusion-style)
+
+**Modify ▸ Combine** (or the Combine ribbon icon) operates on bodies that already
+exist. Pick one **Target Body**, then one or more **Tool Bodies** on the canvas or
+in the Browser. Click either selection field to change it; clear a field with ×
+or remove an individual tool with its chip. Preselected bodies fill the fields
+in selection order; with exactly two bodies and no preselection both are filled.
+
+- **Join** fuses the selected bodies into one connected solid. A later-picked tool
+  may bridge earlier disconnected tools; unrelated touching bodies are not absorbed.
+- **Cut** removes all tool volumes from the target. A split becomes separate bodies;
+  a fully consumed target disappears.
+- **Intersect** keeps the target's overlap with the union of the tools, including
+  separate overlap pieces. No overlap is refused rather than accepted as empty.
+- **Keep Tools** preserves the original tool bodies; otherwise successful operations
+  consume them.
+
+The worker previews exact OCCT geometry. **OK/Enter** accepts the whole command
+as one Undo step; **Cancel/Esc** restores the input, and navigation never confirms.
+Double-click its timeline icon, or choose **Edit Feature** from its context menu, to
+re-edit the operation, target, tools or Keep Tools using the bodies before the operation.
+Later features replay; steps whose references break remain in the timeline marked as errors. The first result retains
+the target's body id. Changed target faces use fixed placement planes.
+
+## Modeling timeline
+
+Click a tile to select it. Double-click or right-click **Edit Feature** to open its editor.
+Use the beginning/back/forward/end controls, drag the amber marker, or focus the marker and
+press the arrow keys or Home/End to view earlier model stages. Future tiles remain dimmed;
+future bodies, sketches and planes are absent from the viewport and picking lists.
+Navigation is separate from Undo/Redo. Finish or cancel an active command before navigating.
+The tiles span the whole bottom bar; when they overflow, the mouse wheel anywhere over the bar
+(or a horizontal trackpad swipe) scrolls them sideways without moving the marker or the selection.
+A tile's tooltip names its step.
+
+Creating while rolled back inserts the feature at the marker and advances it past the new
+step, preserving the later recipes. Rolling forward rebuilds those steps. Right-click also
+offers **Rename**, **Suppress/Unsuppress**, **Roll Here** and **Delete**. Keyboard alternatives:
+Shift+F10 opens the menu, F2 renames, Delete opens deletion, and Alt+Enter edits.
+
+Deletion lists transitive dependents and requires an explicit choice to delete them together
+or keep their recipes for repair. Independent features stay. Suppression retains the recipe
+and temporarily omits its geometry; unsuppressing replays it. Failed downstream steps have
+red tiles and an explanatory tooltip. Fix their settings or sources, or delete them; Undo
+restores the complete transaction. For example, an orphaned Move can select a surviving body
+as its new source. A sketch with a missing support requires repairing its support first.
+Boolean tools without a named target conservatively depend on preceding stock operations;
+the deletion dialog shows those possible dependencies before any cascade.
+
+Names, suppression, parameter edits and deletion are undoable transactions. Pattern instance
+suppression remains independent of whole-feature suppression. Names, suppression and the marker are saved with the project file.
+
+Run `npm test`, `npm run build`, and `npm run test:browser:timeline` for focused verification.
+The timeline browser checks run against both development and production builds.
+
+## Box workflow (Fusion-style)
+
+The workspace follows Autodesk Fusion's layout in a near-black theme (charcoal chrome over a black canvas): a **Design** shell with the
+**SOLID** ribbon tab (a contextual **SKETCH** tab appears only while a sketch is being edited;
+there are no other tabs, and tools whose prerequisites are missing are listed but disabled, their tooltip saying why),
+a **File** menu, a **Browser** tree, a ViewCube, canvas controls, a recovery bar (shown only when unsaved work from an earlier session is found) and a **Timeline**.
+
+The ribbon is optional: the app-bar button beside Undo/Redo, or **Ctrl+F1**, hides and shows it, and the
+choice is remembered on this computer. The Timeline and Browser always stay. While the ribbon is hidden,
+commands are reached through the command palette or their keys, and the sketch palette shows its own
+**Finish Sketch** / **Cancel Sketch** (`src/ribbon-toggle.js`, `npm run test:browser:ribbon-toggle`).
+
+**Command palette.** **Space**, **Ctrl+K**, **S** outside a sketch (inside one S is the Select tool), or the
+magnifier in the app bar opens a search box over the workspace. Space keeps its usual meaning in a text field
+and on a control reached with the keyboard (Tab), where it presses that control. It lists every command in the ribbon menus of the tab that
+is showing (SOLID, or SKETCH while a sketch is edited), the File menu, Undo/Redo, Finish/Cancel Sketch and the
+view controls, each with its group, its shortcut and whether it is available now. Type part of a name, a group
+or a description (`fil`, `modify offset`, `rvl`); ↑/↓ move, Enter or a click runs the command, Esc closes.
+Running a command clicks its ribbon button, so it behaves exactly as from the ribbon; an unavailable command
+is shown dimmed, does not run, and its row says why instead of its description ("Not available now · Needs a body
+with edges", "Not available now · Fillet can't be applied: …"). With nothing typed the last eight commands used come first (remembered on
+this computer). While it is open no key reaches a modeling shortcut
+(`src/command-palette.js`, `npm run test:browser:command-palette`).
+
+**Your own keys.** In the palette, **Tab** (or a right-click) on a command asks for a key; the next key pressed
+becomes that command's shortcut, shown on its row in the accent colour. A custom key wins over a built-in key of
+the same name (the built-in returns when the custom one is removed), a key moves if it is given to another
+command, **Backspace** in the key request removes it, and keys with a fixed meaning (Esc, Enter, Tab, Space,
+Delete, Ctrl+K/Z/Y/S/O, Ctrl+F1, Ctrl+Tab and Ctrl+Shift+Tab (Next / Previous Document), and the reload keys Ctrl+R and F5) are refused. Keys are remembered on this computer. A custom key does nothing
+while a text field has focus or a size is being typed (`src/keymap.js`).
+
+**Available now.** **Shift+Space** opens the palette listing only the commands that would run right now with
+the current selection, without the File, Edit and View entries.
+
+**Moving between commands (Fusion's way).** Starting a Solid command while another is open, by its key, the
+ribbon, a menu, the palette, the radial menu or Repeat, does what **OK** would do to the open command and then
+starts the new one, in one action: Fillet open with a valid size, **M** puts the fillet in the timeline (its own
+Undo step) and opens Move. An open command with nothing picked yet (an empty Move, a primitive still choosing its
+plane, a Combine without tools) is cancelled quietly instead. One that cannot be applied stays open and does not
+start the new one: while its error shows, the other tool buttons are unavailable and say why, and a key or a commit
+that fails in the geometry engine puts "Fillet can't be applied: <reason>. Fix it or press Esc." in the status
+line (and in the panel's note line where it has one). Starting the open command itself again changes nothing
+(Measure's button still closes Measure, a joint tool still toggles its command). Read-only and metadata commands
+(Measure, an Inspect analysis, Appearance, Physical Material) are closed, keeping an analysis whose OK is
+available. Measure itself never ends an open command: Fusion runs Measure inside the command, which this app cannot,
+so Measure stays unavailable (and says so) until the open command ends. Not ended this way: a sketch (finish or cancel it; its profile Extrude does take part), a joint being
+dragged, the Component Library and anything while the engine is busy (an Undo, a timeline marker move, an Open, an
+Apply: "Wait for Undo to finish (Esc stops it)"). The Insert menu keeps its old rule (its file pickers need the
+click itself), and view, file and selection commands are never affected. A command that cannot start says why
+wherever it is started: in the status line after its key or Repeat, in its palette row, in the radial centre and in
+the ribbon tooltip (engine loading or stopped, an operation running, a sketch open, an open command that cannot be
+applied or may not be ended, or what the command needs: "Needs two bodies", "Needs an exact solid body").
+
+**Errors where you are looking.** Every command panel shows its own failures in its note or error line (Fillet/Chamfer, Box
+and the other primitives and Construction geometry have one of their own; Shell, Combine, Move and Press Pull show the geometry
+engine's refusal there too), the same sentence as the status line and the strip at the bottom of the canvas. A failure reads in
+plain words, without the engine's "OCCT … failed:" prefix, and says what to try, with advice that fits the command: "The shell
+cannot be made at this thickness: the offset walls would cross each other or split the body. Try a smaller thickness, a different
+selection, or another offset type." The engine's own words stay available as the line's tooltip (and `data-raw-error`). One
+table in `src/kernel-failure.js` (`plainFailure`) turns the raw texts into sentences; `tests/failure-text.test.js` lists them.
+Clicking a blocked ribbon button says why in the status line, as its key does ("Needs a body with edges", "Fillet can't be
+applied: …").
+
+**Status line.** It says what the geometry engine is doing from the moment it starts ("Undoing… · Esc stops it", "Fillet ·
+Updating preview…", "Confirming shell…"); once that has taken longer than a moment (about 300 ms) a small spinning ring joins
+it, so quick previews never flicker, and after a second the Stop button. A long rebuild (Open, a recovery restore, Undo, Redo,
+a marker move, Suppress, Delete, a parameter change) also says how far it is once it has run for a second: "Opening the
+project… step 161 of 309 · Esc stops it", or "step 3 of the last 9" when the first steps came from a checkpoint the engine
+already held; a step that has been running for a second and a half is named ("step 161 of 309 (Pattern 2)"), so a slow step
+can be found; after the last step it says "preparing the display", and while kept shapes are read "reading the shapes kept from
+last time" (`src/evaluation-progress.js`). Previews never show counts. An error has a small mark in the error colour before
+it. The last error stays in the line until your next click, key or typing, or until the model moves on without it (a newer
+preview, a committed change): a redraw for something else (the camera, a resize) no longer wipes it. The whole text is in the
+line's tooltip when it does not fit.
+
+**Remembered values.** The last value committed in a command's field is its default the next time the command opens: Fillet
+radius and Chamfer distance, Shell thickness (inside and outside) and direction, face Extrude distance (the taper always starts at none), the Box and
+Cylinder height, Hole diameter and depth, the Offset Plane distance (and every other construction method's value), Offset Face
+distance, Draft angle and the uniform Scale factor. An expression is remembered as typed, and used only while it still reads as
+a value in the open document. Grid visibility survives a reload (the selection mode and Select Through do not: a reload starts with everything selectable), as the
+export quality and STL units, thread settings, Measure settings, the ribbon, keys and display style already did. They are kept
+in this browser's storage under `idea-foundry.last-values` and `idea-foundry.view-preferences` (per PC and browser profile,
+never in a project); nothing about the document is stored, and missing or unreadable storage simply gives the built-in defaults
+(10 mm extrude, 2 mm shell, an empty fillet size, 25 mm box height, the grid shown, everything selectable).
+
+**Tall panels.** A command panel is never taller than the canvas below it: its rows scroll inside and the footer with OK and
+Cancel stays in view at its bottom (checked at 1280 × 720).
+
+**Repeat.** **Repeat <command>** starts the last command started this session again (Solid commands only, not
+view, file or selection commands). It is in the palette (Edit group), so it can be given a key there (it has no
+default key), and it always has the first slot of the radial menu.
+
+**Delete.** **Delete** (not Backspace) with nothing open removes what is selected on the canvas or by a Browser
+body row: selected bodies run **Remove**, selected faces **Delete Face**, a selected construction plane, axis or
+point opens the timeline's delete dialog (which lists dependents). Each is the existing command, so it is one
+timeline step and one Undo. Edges, vertices and sketch curves have no Delete of their own and the status line says
+so; a component is deleted from its Browser row. A focused timeline tile, Browser row or field keeps its own Delete.
+
+**Browser body menu.** Right-click a body row: **Properties**, **Physical Material…**, **Appearance…**, **Hide
+Body**, **Show All Bodies**, **Isolate** (hides every other body, one Undo step; Show All Bodies brings them back),
+**Edit Feature** (opens the timeline step that made the body, as activating its tile does; a pattern or mirror copy
+opens its pattern or mirror) and **Remove** (Modify ▸ Remove of that body, or of the whole body selection when the
+row is part of it). Each acts on the selected bodies when the clicked row is one of them.
+
+**Radial menu.** A **right-click on the canvas**, or the **`** key, opens a ring of up to eight commands
+around the pointer: **Repeat <command>** in the first slot (top), then, while a command is open, **OK · <command>**
+and **Cancel** (what the panel's own OK and Cancel do), then the pinned commands. An unavailable item says why in
+the centre of the ring. Point in a command's direction (any distance) and click; or keep the right button or the key
+held, move, and release over the command (this one-gesture form works when nothing is in progress and inside a
+sketch; while another command is open the menu waits for a click, so a stray drag cannot replace that command). Keys 1 to 8, the arrows and Enter pick as well; Esc, a right-click or a
+click in the middle dismisses. Commands are pinned and unpinned in the palette with **Ctrl+Enter** or the dot at
+the end of a row. The ring shows the pins the showing tab offers, so solid commands appear outside a sketch and
+sketch commands inside one; the defaults are Create Sketch, Extrude, Press Pull, Fillet, Move/Copy, Box, Shell
+and Measure, and in a sketch Line, 2-Point Rectangle, Center Circle, 3-Point Arc, Trim, Offset, Sketch Dimension
+and Finish Sketch. Panels, the Browser and the timeline keep their own right-click (`src/radial-menu.js`; the command
+flow is `src/command-flow.js`, `npm run test:browser:command-flow`).
+
+**Selection modes.** The strip in the top-left corner of the canvas and the keys **1** to **5** set what a click
+on the model takes: 1 vertices, 2 edges and sketch curves, 3 faces, 4 bodies, 5 everything. **Shift** with a key
+or a button adds that kind to the current ones or takes it out. A mode is a preset of the SELECT filters, which
+show the same state. The keys apply while clicking selects, not inside a command or a sketch
+(`src/selection.js`, `npm run test:browser:command-access`).
+
+**Box selection in a mode.** Dragging on the canvas draws a box: left to right takes only what lies entirely
+inside it, right to left anything it touches. While Bodies or Components is on, a box takes whole bodies (or
+components) as before. With both off, as in the Vertices, Edges and Faces modes, it takes the enabled vertices,
+edges, sketch curves and faces instead, leaving out what the model hides from the current view unless Through is
+on. Shift adds to the selection and Ctrl toggles, as for a body box (`src/select-pick.js`,
+`npm run test:browser:select`).
+
+**Double-click selects a chain.** Double-clicking an edge selects its tangent chain: the edges of the same body that
+run on from it end to end without a corner, so a rounded outline comes as one loop and a line ending at a sharp
+corner stays a single edge. Double-clicking a face selects the faces of the same body that meet it smoothly, and
+the faces that meet those smoothly, and so on: on a box with rounded vertical edges any side gives the four sides
+and the four fillets, while the top, which meets them all at a sharp edge, stays a single face. Which faces meet
+smoothly is asked of the kernel, which compares the two faces' exact normals along the edge they share, so the
+answer can take a moment on a large body. **Shift**+double-click adds the chain to the selection. Ctrl, Alt and
+Through clicks never chain, and a plain click on a fillet or chamfer face still reopens that round
+(`src/edge-chain.js`, `src/face-chain.js`, `src/face-adjacency-kernel.js`).
+
+**Display styles.** The half-shaded circle in the canvas controls, the palette, or **Alt+Z** (X-Ray on and off)
+change how bodies are drawn, never the model: **Shaded** (the lit view with appearances and component colours),
+**X-Ray** (see-through bodies with every edge visible), **Ceramic** and **Dark Gloss** (matcaps: one studio
+shading for every body, which turns with the view and shows form without colour) and **Hidden Line** (edges
+only). Selection, Combine tools and analysis overlays keep their colours in every style, and section clipping
+applies to all of them. The style is remembered on this computer
+(`src/display-style.js`, `npm run test:browser:display-style`).
+
+**Views and whole-body selection by name.** The palette also lists commands that have no button on screen, and
+each can be given a key like any other: **Front / Back / Right / Left / Top / Bottom View** (numpad **1**, **3**
+and **7**, with **Ctrl** for the opposite side; these are the ViewCube's face views) and **Home View** (numpad
+**0**); **Select All Bodies**, **Invert Selection** and **Deselect All**; **Hide Selected** (the V key's command),
+**Isolate Selected** (hides every other body, one Undo step) and **Show All Bodies**. The selection and
+visibility commands are available while clicking selects, when there is something to act on.
+
+1. **Create ▸ Box** or **Create ▸ Cylinder** (ribbon icon or menu) opens the docked
+   panel (Placement, dimensions, Operation, OK / Cancel) and prompts
+   "Select a plane or face". Origin planes enlarge and highlight under the pointer, and
+   so does any flat face of an existing body (box sides and ends, cylinder end caps;
+   curved walls are not selectable); click one, or click an origin-plane row in the
+   Browser tree. Create stays available, so any number of bodies can be made.
+2. **Click the first corner** (a cylinder's centre; snaps to the grid, hold Alt to
+   disable snapping), then **size the footprint** (a cylinder's diameter follows the
+   pointer): move and click, press-drag-release, or just type a
+   Length, Tab, a Width and Enter. Live length/width labels follow the edges, and a
+   rectangle can be sized in any direction (negative values flip it). The first label
+   holds the cursor with its text selected, so a typed number replaces the size.
+3. The box appears with the height last committed for a box (25 mm the first time). Drag the blue **height arrow**
+   or the four white **corner arrows**, or type in the panel / the on-canvas Length,
+   Width and Height labels: Height holds the cursor, and **Tab / Shift+Tab go round the
+   on-canvas labels only** (a Cylinder's Diameter and Height, a Box's Length, Width and
+   Height), each with its text selected, never on to the panel. Everything previews live
+   through OCCT; the camera never moves.
+4. **OK or Enter** confirms the whole session as one Undo step. **Cancel or Escape**
+   discards it. The Placement **×** returns to plane selection. Clicking away,
+   Tab, releasing a drag, orbiting and Fit never confirm or discard. Enter on a panel
+   button reached with Tab presses that button (Cancel cancels, an option toggles)
+   instead of meaning OK. After OK or Cancel the keys go to the viewport (Space opens the
+   command palette, a letter starts a command), never to a timeline step. While a dialog
+   is open (project name, export, rename, delete, Cancel Sketch) its keys reach only the
+   dialog, never the command or sketch underneath.
+5. Edit later from any feature in the **Timeline** (same panel, placement fixed).
+   Undo / Redo (Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z or Y) walk accepted changes, one
+   feature (or one edit) per step.
+6. **Operation**: New Body (default) makes a separate body; **Join** fuses the shape
+   into every body it touches or overlaps; **Cut** removes it from every body it
+   reaches (a body split in two becomes two bodies, one fully consumed disappears).
+   **Intersect** keeps only the part of each body the shape overlaps (bodies it misses
+   stay as they are). Join, Cut and Intersect need an existing body and are refused with
+   a message when they would change nothing (Intersect: no overlap with any body).
+7. **Selecting faces.** With no command running (the **Select** tool is active),
+   faces pre-highlight under the pointer and a left click selects one (flat or
+   curved). Ctrl/Shift/Cmd+click adds or removes faces, a click on empty space or
+   **Esc** clears, and a left drag is not a click. The status bar names the selection.
+   With exactly one flat face selected, **Create ▸ Box/Cylinder** uses it as the
+   placement straight away. No other tool consumes a selection yet.
+
+## Reposition while creating
+
+Until OK/Enter, a Box or Cylinder (new, or re-edited from the timeline when no Move follows it) can be moved: drag the translate gizmo's arrows or plane handles, or type Position X/Y/Z (the sketch anchor in world millimetres). The position is stored on the feature (`u`, `v` and a `lift` along its plane's normal), so creating-and-placing is one Undo step, features sitting on its faces follow it, and Esc discards everything. Rotation is not offered during creation; use Move/Copy afterwards.
+
+## Drag snapping
+
+Every handle drag that changes a length snaps to a step that follows the zoom: 0.1 mm when zoomed in close on a detail, 1, 2 or
+5 mm at an ordinary view of a part, 10 mm and more far out, so a drag never lands on a sub-pixel value such as 81.9 mm when one
+pixel covers half a millimetre. It covers a new primitive's height, diameter and corner arrows, the Move gizmo's arrows and plane
+squares (Move/Copy and a new primitive's position), the face gizmo's push arrow (Press Pull, face Extrude, a construction plane's
+offset), a profile Extrude's arrows, the Fillet / Chamfer, Offset Face and Shell handles, a Hole's depth arrow, a sketch circle's
+radius and a pattern's spacing. The step is the smallest of 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50 and 100 mm that spans at least
+8 screen pixels of pointer travel at the grabbed handle (perspective-correct at the handle's own depth, and twice as coarse for a
+diameter, which grows twice as fast as its arrow moves). It is decided when the drag starts and kept until it ends, so the value
+never flickers between two steps, and the next drag of the same handle keeps it while it still spans 6 to 25 px (so a body
+dragged away and back at one zoom returns exactly); the handle (or its gizmo) carries it as `data-snap-step`. Values that are set, not offsets
+(sizes, an Extrude distance, a plane offset), land on a multiple of the step even when they started on a typed 12.3; Move
+distances are offsets from where the drag started. **Alt** turns the snapping off (three decimals) and typing gives any value.
+Rotations keep their 5° steps; placing points (a primitive's first corner, sketch points) still snaps to the visible grid.
+`src/drag-snap.js`, `tests/drag-snap.test.js`, `npm run test:browser:adaptive-snap`.
+
+## Fillet and chamfer
+
+**Modify ▸ Fillet** (ribbon icon or **F**) and **Modify ▸ Chamfer** (ribbon icon) are separate commands that open the same FILLET / CHAMFER panel; the Fillet/Chamfer buttons in the panel still switch between them. With nothing selected the command opens empty and waits for edges (the first edge picked decides the body), as Shell does. Or select edges first (Ctrl/Shift-click adds more of the same body), or select a face to take all its edges, or a body in the Browser to take all of its edges. Inside the session a click on an edge adds or removes it, a click on a face adds or removes all its edges, and a Browser body row adds all edges of that body, always on the model before the round. Two handles, **A** and **B**, appear beside the first edge of the active edge set. Each handle sits on one of the two faces that meet at the edge and sets the size along that face (A: the face that leaves the edge more horizontally, B: the other), so on a cylinder's top rim A runs across the flat top and B down the wall. B follows A until you drag it on its own. The model previews live through OCCT; **Enter/OK** makes one timeline feature (one Undo step), **Esc** discards, and releasing the drag commits nothing. Click a rounded face, or double-click its timeline tile, to bring the handles back and edit every option. The faces a round makes are outlined with thin dark lines.
+
+- **Edges.** Any edge OpenCascade can blend: straight, circular, elliptical and spline edges, between flat or curved faces, outside (convex) and inside (concave). Seams and the tangent edges of an existing blend are not offered. A size too large for the edge is refused with a message and the last good value stays; when a flat face beside the edge is narrower than the blend needs and ends at a sharp edge, the message gives its measured width and the largest radius that fits (for example *a 3 mm radius needs 3 mm of the flat face beside the edge at (-25, -5, 0), but that face is only 3 mm wide there. Use a radius below 3 mm*).
+- **Blends that run onto a neighbouring round, with open ends.** A constant (or chord) fillet whose blend is wider than the flat face beside the edge carries on over the rounded face that continues it tangentially, as a rolling ball does: the edge where a foot pad meets a body, with the pad's own bottom rim filleted just below, takes a 2.3 mm fillet on a 1.5 mm straight wall. OpenCascade computes such a blend but cannot close it at an open end (where the picked edges stop at a corner of the pad; it reports the end vertices as faulty), although the same edges as a closed loop work. The kernel then completes the chain across each such end with the edge that continues it (same convexity, sharing a face), fillets that with OpenCascade, and keeps the new blend only in the picked edges' zone: each open end is cut off flush on the plane of the face that closes it (as OpenCascade ends a blend when it can) and on the mitre plane to the next edge; corners between picked edges keep OpenCascade's own corner. The result is checked (one valid solid, volume between the body and the completed fillet, every picked blend present, no extra blend left) and is exact B-rep; nothing is stored differently (`src/round-ends.js`).
+- **Fillet Radius Type.** *Constant*: one radius; two different sizes (A ≠ B) make a fillet with a true elliptical section (below). *Variable*: Start Radius at one end of each edge and End Radius at the other, linear along the edge (OpenCascade's two-radius law). *Chord Length*: the size is the straight width of the blend; it is turned into the exact radius from the angle between the faces, so the faces must meet at one angle along the whole edge (refused otherwise).
+- **Chamfer Type.** *Equal Distance* (one distance), *Two Distances* (A along face A, B along face B; OpenCascade's two-distance chamfer) and *Distance and Angle* (a distance along face A and the angle of the chamfer face to face A; `BRepFilletAPI_MakeChamfer::AddDA`).
+- **Edge sets.** **+** starts another edge set with its own sizes in the same feature; the numbered buttons pick the set that clicks and the size fields act on. All sets are built in one OpenCascade fillet or chamfer.
+- **Tangent Chain.** On (default), an edge that runs on tangentially into others is blended along the whole chain, as Fusion does. OpenCascade always blends the whole tangent chain, so with Tangent Chain off such an edge is refused rather than silently extended.
+- **Corner Type.** Rolling Ball only: OpenCascade has no setback corner, so Setback is listed but disabled.
+
+**Instant preview.** Dragging handle A or B (or typing a size) redraws the round at once, before OpenCascade has rebuilt anything: the model before the round is drawn with the round's corner cut away exactly (per pixel, on the GPU) and the new chamfer band or fillet surface drawn in, from the same section maths the kernel uses. The exact OpenCascade preview is built when the pointer rests and when it is let go, and replaces the instant picture when it arrives; meanwhile the status bar adds a quiet *refining…*. A size the kernel refuses shows its error and the instant picture goes away. OK/Enter always commits the exact OpenCascade result, whatever is on screen, and nothing instant is ever saved or exported. Covered: convex straight edges between flat faces and convex circular edges between flat, cylindrical or conical faces (equal, two-distance and distance-and-angle chamfers; one- or two-size and chord-length fillets; tangent chains; up to 16 edges). Other edges (concave ones, variable radius) preview exactly as before.
+
+**Instant preview of Press Pull, Extrude, Box / Cylinder and Shell.** The same applies to the other drag-driven commands: the picture follows the handle (or a typed value) at once and the exact OpenCascade preview replaces it when the pointer rests or lets go. *Press Pull* (Move with one flat face) moves the face onto its new plane and lengthens or shortens the walls beside it, tilts included; that is exact while the face does not pass the far end of a wall. *Face Extrude* Join (outwards) and Cut (inwards) of a face whose walls run along its normal is drawn the same way; otherwise, and for *sketch profile Extrude* and a new *Box* or *Cylinder*, the prism is drawn over the model (Join, New Body) or cut out of it per pixel with its walls and floor drawn inside (Cut; a profile Extrude whose operation is still the inferred default is drawn as the Cut or Join the geometry suggests). *Shell* leaves out the removed faces and offsets the rest of the body's surface in (and out) with a rim at each opening (a Rounded shell's rounded corners show sharp until the exact preview arrives). Taper, Thin, To/From Object, All, Intersect and the other primitives are not drawn instantly and preview exactly as before. OK/Enter always commits the exact result; nothing instant is saved or exported.
+
+OpenCascade only makes circular fillets, so a fillet with two different sizes is built from the exact elliptical section, swept along a straight edge between flat faces or revolved round a circular edge between flat, cylindrical or conical faces, and is available on outside (convex) edges; other edges or sizes that do not fit are refused rather than approximated. A round without any of the new options is stored exactly as before (`{ type: 'round', body, edges, kind, size, size2? }`), so older projects and their round features open, rebuild and re-edit unchanged. The options are optional fields (`chamferType: 'angle'` with `angle`, `radiusType: 'variable' | 'chord'` with `endSize`, `chain: false`, `sets: [{ edges, size, size2?, endSize?, angle? }]`) and make a project file version 7.
+
+## Shell
+
+**Modify ▸ Shell** hollows one solid: faces picked are removed as openings (none: a closed hollow body), **Inside**, **Outside** or **Both** with their own thicknesses, **Sharp** or **Rounded** offset corners, **Tangent Chain** (details, selection and the session in [SHELL.md](SHELL.md)). The walls are made by OpenCascade's thick-solid offset (`BRepOffsetAPI_MakeThickSolid`, or two `BRepOffsetAPI_MakeOffsetShape` offsets for a closed body). Where that refuses or returns something that fails the checks, exact fallbacks are tried in turn (`src/shell-kernel.js`, `src/shell-skin.js`):
+
+1. the same offset with OpenCascade's face-intersection pass on;
+2. Sharp Inside: the Rounded offset with the region between each sharp inside corner's two flat faces and their offsets added, which turns the round inside corners into the sharp ones exactly;
+3. blends no larger than the thickness taken off first (Delete's defeaturing): convex ones for Inside, concave ones for Outside. An offset by t of a sharp corner and of a blend of radius ≤ t round it coincide, so the offset of the defeatured body is used for the original one and the original's blends stay on the outside. This is what lets a body with 3–5 mm corner and pad-rim fillets be shelled 5 mm inward;
+4. Inside: the walls built directly as the body within t of the kept faces, the union of a slab per face (a prism for a flat face, the exact region between a curved face and its offset otherwise), a cylinder or torus round every concave edge and a ball at its ends (Rounded), or the region between the two faces and their offsets at each concave edge (Sharp, straight edges between flat faces).
+
+A fallback result is used only after an exactness check: one valid solid; for Inside a non-empty cavity at least the thickness from every kept face; every new wall face on the right side of the body, at least the thickness from the kept faces and exactly the thickness at one of its points (or on the plane of a kept flat face moved by the thickness, for Sharp corners); just past the wall behind every kept face there is cavity wherever that point is farther than the thickness from all kept faces (so no pocket of the cavity is silently left out); and every removed face is open. The cavity is the exact offset, so features on the far side of a wall show up in it: a 5 mm foot pad under a body shelled 5 mm inward makes a 5 mm deep pocket in the cavity floor over the pad, with walls of exactly 5 mm round it. When everything fails the message names the limit: a blend smaller than the thickness that could not be removed (with its radius, position and the largest thickness), a body too thin for the cavity, or what the exact construction cannot handle. Not covered: Outside offsets OpenCascade refuses on a body whose convex corners are not sharp edges between flat faces (the exact construction is Inside only), and offsets where the walls of two features would only touch (two pads 2t apart shelled t outward). Shell features are stored exactly as before.
+
+## Press Pull, Offset Face, Draft, Scale, Split Face, Replace Face, Delete and Remove
+
+These Modify commands share one docked panel whose rows follow the command. Each selection field is a button: click it to make it active, click on the canvas (or a Browser row) to pick into it, click again to deselect, **×** clears. Faces, bodies, planes and points are picked on the model as it was before the step, so a face stays pickable while the live preview has already changed it. The preview is the exact OCCT result; **OK/Enter** commits one timeline feature and one Undo step, **Cancel/Esc** restores the accepted model, and a refused input or kernel failure shows its reason in the panel and leaves the accepted model untouched (the step stays open to fix). Each step has its own timeline icon and re-edits from the timeline with every option restored; rollback, suppress, delete with dependents and Undo/Redo work as for every feature. Faces are stored as Shell stores them: a primitive's flat face follows upstream edits of the Box/Cylinder; any other face is found again by its exact index and centre, and if it no longer matches the step turns into a red, repairable error asking for the faces to be selected again (never a nearest-face guess). Solid Pattern in Features mode repeats Offset Face, Draft, Delete, Replace Face and Move Face by their exact material change, and refuses Split Face, Scale and Remove with a reason (pattern the body instead).
+
+**Move Face** (`{ type: 'move-face', body, faces, translation, rotation? }`). Several faces of one solid, flat or curved, moved rigidly: *X/Y/Z Distance* and an optional turn (*Rotate About* the X, Y or Z direction through the faces' centre, *Angle*); the neighbours extend or trim to follow, as Fusion's Move does with faces selected. Start it from Move/Copy with several faces selected (Ctrl/Shift click), or with Move Object *Faces* and a click on a curved face (or a Ctrl/Shift click); one flat face alone keeps Move's push/pull and tilt. It divides the space around the body by the old faces, the extended neighbours and the extended moved faces, and every cell touching an old or moved face becomes material exactly when it lies on the material side of the nearest moved surface (exact projection onto that surface): a hole moved sideways fills where it was and stays empty where old and new overlap. Refused when the neighbours cannot follow, when every face is selected, or when nothing moves; file version 10.
+
+**Press Pull (Q).** One command that does what the selection calls for, as in Fusion: a face (flat or curved) starts **Offset Face** with that face, an edge starts **Fillet**, a closed sketch profile starts **Extrude**. With nothing selected, Q waits for the next selection and routes it (Esc cancels). Press Pull stores no feature of its own, so there are not three ways to store the same thing: Offset Face (surface offset, neighbours extended), Extrude (a prism joined, cut or kept) and the existing flat-face Move (push/tilt a flat face; `type: 'face'`) stay distinct commands with distinct recipes. Q used to start Rectangular Pattern; it is now Press Pull, as in Fusion.
+
+**Offset Face** (`{ type: 'offset-face', body, faces, distance }`). Moves one or more faces of one solid along their own normals by a signed distance (positive out of the body) and extends or trims the neighbouring faces to keep it closed. Planar, cylindrical, conical, spherical and toroidal faces are offset exactly (planes stay planes, radii change); spline faces too where OCCT can offset them. The distance handle on the first face drags the distance (releasing commits nothing). The other half of a face divided with Split Face gets a wall along the face normal, so offsetting part of a face makes a step. Refused: an offset that collapses the body or a face, one that would split it, and a face that blends tangentially into a curved neighbour (a fillet): select the blend too, or delete it first.
+
+**Draft** (`{ type: 'draft', body, faces, pull, angle, flip?, sides, angle2? }`). Type Fixed Plane: pick the **Pull Direction** (an origin plane, a construction plane, or a flat face; its normal is the pull direction and it is the neutral plane where the faces stay put), then the faces. A positive angle leans the faces in along the pull direction; **Flip Pull Direction** reverses it. **One Side**, **Two Sides** (the faces are split exactly at the neutral plane and the far side leans by Angle 2) and **Symmetric** (both sides by Angle). Uses OCCT's `BRepOffsetAPI_DraftAngle`, the same algorithm as Extrude's taper. A face that faces the pull direction, or one OCCT cannot draft, is refused by name. The Parting Line type is not offered.
+
+**Scale** (`{ type: 'scale', bodies, point, kind, factor | factors }`). Bodies (canvas or Browser), a point (a vertex, or the origin with ⌖; stored as fixed coordinates), Scale Type **Uniform** (one exact similarity: analytic faces stay analytic). **Non Uniform** X/Y/Z factors are refused unless they are equal: OCCT does an affinity with `BRepBuilderAPI_GTransform` (which turns analytic surfaces into B-splines), and the replicad OpenCascade build used here does not include GTransform, `BRepBuilderAPI_NurbsConvert` or `Geom_RectangularTrimmedSurface`, so it cannot be done exactly. Sketches and components are not scaled. Every scaled body is checked for validity and for the exact scaled volume.
+
+**Split Face** (`{ type: 'split-face', body, faces, tool, extend }`). Divides faces of a solid into several selectable faces without changing the body or its volume: by an origin or construction plane (Browser row or canvas), by a flat or curved face of any body (Extend Splitting Tool grows it past its edges), or by all curves of a sketch projected along the sketch normal (the Sketch Curves list). Each face is divided by the exact section of the tool with it. Refused when the tool misses a face, only touches it, or ends inside it. Closest-point projection of sketch curves is not offered. Split lines survive this group's later steps; a later Join, Cut or Combine on the body still merges faces that lie on one surface (replicad's Boolean clean-up), as it always has.
+
+**Replace Face** (`{ type: 'replace-face', body, faces, tool }`). Replaces faces of a solid by a target, an origin or construction plane (Browser row or canvas) or a face of any body (extended past its edges), and extends or trims the neighbouring faces to meet it: material between the faces and the target is added where it lies outside the body and removed where it lies inside. Refused when the neighbours never reach the target (for example a plane parallel to the side walls). Built with the same exact method as Offset Face (below).
+
+**Delete** (`{ type: 'delete-face', body, faces }`). Deletes faces of a solid and heals the gap by extending their neighbours (defeaturing): a fillet or chamfer (the sharp edge comes back exactly), a hole, a boss (select all its faces). Refused when the neighbours cannot close the gap (for example a box's top face alone).
+
+**Remove** (`{ type: 'remove', bodies }`). Takes bodies (solid, surface or mesh) out of the model from this step of the timeline on, as a feature; unlike deleting the step that made a body, its history stays and the Remove step can be suppressed or deleted to bring the body back.
+
+**Silhouette Split** is not implemented: this OpenCascade build only computes silhouettes through hidden-line removal (`HLRBRep`), which approximates them on general surfaces, so it would not be exact.
+
+**How Offset Face, Replace Face and Delete are built.** The OpenCascade build has neither `BRepOffset_MakeOffset` (per-face offsets) nor `BRepAlgoAPI_Defeaturing`, so both are made from exact operations it does have (`src/face-ops-kernel.js`): the neighbours of the faces are extended (`BRepLib::ExtendFace`), each offset face is the exact offset of its face (`BRepOffsetAPI_MakeOffsetShape` on that face), a box round the body is divided by those faces and the chosen faces (`BRepAlgoAPI_Splitter`), and the bounded cells lying against a chosen face (found with exact point-in-solid queries just off the face) are fused into or cut from the body; faces left on one surface are merged again (`ShapeUpgrade_UnifySameDomain`), keeping edges that separated faces of one surface before (a Split Face line stays). The result must be one valid solid and, for an offset, reach every offset surface.
+
+These steps work on bodies from every creating tool (Box, Cylinder, Extrude, Revolve, Sweep, Loft, imported STEP and converted mesh solids); unit tests check them on boxes, cylinders, a revolved tube and a lofted frustum against closed-form volumes. Project files that contain them are version 7.
+
+## Move / Rotate (Fusion-style Move/Copy)
+
+**Modify ▸ Move/Copy** (or the **M** key) moves and rotates one or more bodies with Fusion's
+manipulator:
+
+1. Select bodies: click **Body1…** rows in the Browser (Ctrl/Shift-click adds or removes), then
+   start the command; or start it first and click bodies on the canvas (inside the command every
+   click adds or removes a body). Selected bodies turn blue. Outside the command a canvas click
+   selects faces, as before.
+2. The gizmo appears at the centre of the whole selection and stays a constant size on screen, in
+   three colours: X red, Y green, Z blue. Inside, around a white **pivot ring**, are three **arrows**
+   (translate along a world axis) and three small **plane squares** (translate within a plane; a
+   square has the colour of the axis it is square to, so it lies in the plane of the ring of that
+   colour). Outside, on a larger circle, are three **rings** (rotate about a world axis), each drawn
+   as the half of its circle facing you, so together they read as the outline of a ball; a ring
+   seen nearly face-on shows its whole circle. Inside is move, outside is rotate. The handle the
+   pointer would take is lit, brighter and thicker in its own colour, before you press: the pointer
+   takes the nearest handle within a few pixels, not whichever is drawn on top, and an arrow drawn
+   over a square wins where the pointer is on the arrow. A handle that cannot be dragged from the
+   current view (an arrow pointing within about 17° of straight at or away from you, a square or a
+   ring seen within about 14° or 12° of edge-on) is faded and takes nothing, so in Front, Top or
+   Right view the axis facing you and the two edge-on rings and squares step aside for the rest.
+   While a handle is dragged the others are hidden, a thin guide line in the axis colour runs through
+   the pivot along the dragged arrow (a square: along its two axes), and a dragged ring shows its
+   whole circle and the wedge it has swept. Drags snap to the zoom-adaptive length step (see *Drag
+   snapping*) / 5° (hold Alt to disable snapping) and the camera stays put. All selected bodies move together as one rigid group.
+   `npm run test:browser:move-gizmo` checks the colours, the picking and the hard views by pointer.
+3. The **MOVE/COPY** panel mirrors Fusion: Move Object (**Bodies**, **Faces**, **Components**, **Sketch Objects**), Selection
+   (with ×), Move Type (**Free Move**, **Translate**, **Rotate**, **Point to Point**, **Point to Position**), **Set Pivot**,
+   X/Y/Z Distance, X/Y/Z Angle, **Create Copy** and OK / Cancel. Typing moves the objects live.
+4. **Set Pivot** turns the arrows and plane handles into pivot controls: they relocate the rotation centre without moving the
+   bodies. A click on the model snaps the pivot: a vertex, an edge midpoint, a sketch point or the origin keep the pivot axes;
+   a straight edge snaps to its midpoint and a circular edge to its centre with the gizmo's Z along the edge or axis; a face
+   snaps to its centre with Z along a flat face's normal. Turned axes are stored with the move (`pivotAxes`, display only: the
+   typed X/Y/Z values stay world values); **⟲** resets them to the world axes.
+5. **OK or Enter** adds one **Move · n bodies · …** timeline entry (one Undo step); **Cancel or
+   Escape** discards. A Move that moves nothing adds no history.
+
+**Typed handles.** While an arrow, plane handle or ring is dragged, a small dark pill beside it shows the value: the arrow's
+X/Y/Z Distance, the plane handle's two distances, the ring's X/Y/Z Angle, exactly as the panel shows them, the axis letter in
+the axis colour. When the drag ends
+(or the handle is just clicked) the pill stays there as a field, focused with its text selected, so typing a number replaces
+it; a plane handle has two fields. The field is the panel field seen on the canvas: typing in either changes the other, the
+preview and the checks exactly as typing in the panel does, numbers and expressions alike. Enter and Esc are OK and Cancel; Tab
+goes from a plane handle's first field to its second (and back), and from an arrow's field to the next arrow and on to the
+rings, then round to the X arrow again: it stays on the canvas (the panel is a click away). A faded handle keeps its field (typing is the way to set the value along the axis facing you). Using another handle moves the field there. With the pivot axes turned onto an edge or a face
+the fields read along the turned axes (marked X′, Y′, Z′) and write the world X/Y/Z values that make them. Set Pivot moves the
+pivot, which no field shows, so it has no pill; Rotate about a picked axis, Point to Point and Point to Position have no gizmo
+and keep their panel fields. A new Box, Cylinder or other primitive being placed shows the same pill and field at its arrows
+and plane handles, holding Position X/Y/Z: the world coordinates the panel shows, not the distance dragged. The pill keeps
+clear of the gizmo, the panels and the ViewCube and stays inside the canvas in a narrow window. Fillet / Chamfer (handles A
+and B: the size fields) and Shell (Inside and Outside: the thickness fields) use the same pill and field, which takes the place
+of the handle's text label while it is shown. Commands with one value to type first open their field by themselves, focused
+with its text selected, the moment their handle first shows: Fillet / Chamfer once an edge is picked (A), Shell once a face is
+(Inside, or Outside when it is the only one), Press Pull and face Extrude at once (Distance), so the value is typed and Enter
+applies it. It happens once per command: clicking more faces or edges, or going to a panel field, is left alone, and a field
+already being typed in keeps the cursor. Offset Face (Q on a face) has its panel Distance ready the same way. Move waits for a
+handle to be used: six values, none of them first.
+
+**The face gizmo.** One flat face in Move/Copy (push/pull and tilt), face Extrude and the construction plane handle share a
+second gizmo, drawn the same way. Its directions are the face's own, so each handle takes the colour of the world axis it is
+drawn in: the push arrow the axis the face normal is parallel to, each tilt arc the axis it turns about (either sense, within
+1°), and white when it is parallel to none; a box's top face shows a blue arrow with a red and a green arc, a face at an angle a
+white arrow. The arrow is the size of a Move arrow; the two tilt arcs are short arcs with a grip dot on a circle of the Move
+rings' size, outside the arrow's reach (inside is move, outside is turn), each in a plane through the arrow, so they never
+cross it. Extrude's taper grip beside the arrow tip stays amber. As with Move, the pointer takes the nearest handle within a few
+pixels, lit before you press; the arrow pointing within about 17° of straight at or away from you, or an arc seen within about
+12° of edge-on, is faded and takes nothing (from Top, a top face's arrow and both arcs step aside). While a handle is dragged the
+others are hidden, a thin guide line runs along the arrow, a dragged arc shows its whole circle faintly and the wedge it has
+swept, and the pill shows the value. When the drag ends (or the handle is clicked) the pill stays as a field, the panel field
+seen on the canvas: Press Pull's arrow is Distance and its arcs Tilt Horizontal and Tilt Vertical; face Extrude's arrow is the
+panel's Distance (the number the panel shows, for Symmetric and Two Sides too) and its grip the Taper angle, which the field
+shows in place of the grip's own label; the construction plane's arrow or arc is the panel's number, in the panel's unit (mm,
+degrees, or the 0–1 position). Tab goes push, tilt, tilt (Extrude: arrow, taper), then round to push again; a faded handle
+keeps its field. The second arrow of a two-sided face Extrude, and the sketch profile Extrude arrows, are drawn in the same
+colours and proportions, lit under the pointer and faded end-on (they stay draggable end-on along a stand-in vertical
+direction, as before), and keep their own editable distance labels. `npm run test:browser:face-gizmo` checks it by pointer.
+
+A Move is a feature `{ id, type: 'move', bodies: [ids], t: [x, y, z], r: [rx, ry, rz], pivot }`:
+a point `p` of a named body lands at `pivot + R(p − pivot) + t`, with `R = Rz·Ry·Rx` (X, then Y, then
+Z about the world axes through the pivot). The OCCT kernel replays the features in order, so Join and
+Cut after a Move act on the moved geometry and bodies keep their ids. A downstream Move that loses its body remains as a repairable error; the edited step itself must be valid. A Move can be re-edited from the timeline even when later operations touch its bodies. Its panel fields remain available when historical gizmos would be misplaced. Editing an earlier Box/Cylinder replays every Move; because its
+on-canvas handles live in its own frame, they give way to the panel fields once a Move follows it.
+
+**Faces of moved bodies are placement planes, at any angle.** Placement planes are now either
+axis-aligned (`{ axis, sign, offset }`, unchanged) or free frames `{ origin, right, up }` for a flat
+face at any orientation. A face of a moved or rotated body can be picked for Box / Cylinder; a body
+built there stands square on that face. Such a placement is stored as a fixed plane, so editing the
+original feature afterwards does not carry the new body along (faces of unmoved bodies still follow).
+The other move types and objects (file version 9; a plain Free Move or Translate of bodies is stored exactly as before):
+
+- **Rotate**: pick an axis (a straight edge, a circular edge's axis, or the X/Y/Z origin axis buttons) and type the angle
+  (right-handed about the edge from its start to its end). Until an axis is picked, Rotate turns about the world axes by the
+  X/Y/Z angles and the arcs, as before. Stored as `moveType: 'rotate', axis, angle`.
+- **Point to Point**: pick the origin point, then the target point: a vertex, an edge midpoint, a circle or arc centre, a
+  sketch point or the origin. Stored as `moveType: 'point', from, to`; the move is the translation between them.
+- **Point to Position**: pick a point, then type an **Offset** (X/Y/Z added to it) or an **Absolute** position. Stored as
+  `moveType: 'position', from, position, positionMode`.
+- **Create Copy**: the selected bodies stay and moved copies are added, with stable ids `<move>:copy:<source>` (like Mirror
+  and Pattern instances). The copies are rebuilt from their sources on every rebuild, so they follow upstream edits; later steps
+  reference them by id. Copying components also creates one new component per copied component, "<name> (Copy)", in the same
+  Undo step. A copy that is not moved is still made (Fusion allows a coincident copy).
+- **Components**: a click on a body (or a component row in the Browser) adds or removes its whole component, nested components
+  included. The bodies are stored with the component ids (`components`), so re-editing shows Components.
+- **Sketch Objects**: whole sketches (a click on any of their curves, or their Browser rows). The sketch is carried rigidly:
+  its plane turns and moves and its coordinates are re-expressed on the new plane, so every later step (profile extrudes,
+  revolves, holes on its points) and the sketch display use the moved sketch, while steps between the sketch and the move keep
+  the old one. A sketch with projected (linked) geometry is refused (its links tie it to the bodies it projects). Individual
+  sketch entities are moved inside the sketcher (Sketch > Move/Copy).
+- **Faces**: one flat face is pushed, pulled and tilted as before (`type: 'face'`). A curved face, or several faces, are
+  refused with a message pointing to Offset Face / Replace Face: moving them rigidly with their neighbours healed is not built
+  (see the limits below).
+
+Point, axis and face references name exact topology by index into the body's OCCT edge or face list, with the picked geometry
+and the body's edge (face) count: on a rebuild the entity at that index is used when it is still where it was picked, or when
+the body's topology count is unchanged (an upstream dimension edit moved it); otherwise the step fails with a repairable error
+("the vertex on f1 that this step references no longer exists"), never a nearby guess. Re-editing the step and picking again
+repairs it. Construction axes and points are accepted through `src/move-construction-adapter.js`, which is not yet connected.
+
+## Align
+
+**Modify ▸ Align** moves bodies or components so that a piece of geometry on them (**From**) coincides with one on a target
+(**To**), the way Fusion does it: click the From geometry on the part to move, then the To geometry on the target. Align opens
+with **From** armed; the body the From pick is on becomes the moving object by itself (with **Objects = Components**, its
+component), and **To** is armed next. Picking From again on another body (re-arm From, or clear it with ×) swaps the moving
+object. The **Moving** row shows what moves (a body's or component's name, or "N selected"); it is optional: click it, then
+bodies on the canvas or in the Browser, to move several together (clicking a Browser body row does the same at any time).
+Bodies selected before Align starts are the moving objects too. When the objects were chosen like that, From must be on one of
+them.
+
+From and To can each be a point (vertex, edge midpoint, circle centre, sketch point), a straight or circular edge, a flat face,
+or a **cylindrical, conical or toroidal face**, which counts as its axis (through the point of the axis nearest the face centre;
+hovering such a face draws that axis). To may also be origin geometry. Points and edges near the pointer come before faces,
+except a circle centre on the axis of the curved face under the pointer (it floats in the hole, over its far wall on screen);
+the face taken is always the one in front, and a click on the model takes the model, not an origin plane's pick area in front
+of it (origin planes are picked off the model). So a click on the wall inside a hole and then on the side of a rod seats the hole on
+the rod: the hole's axis turns onto the rod's axis and the middle of the hole lands on the middle of the rod (Flip turns it end
+for end; picking the two circular rim edges instead seats rim on rim). The pairings:
+
+- point → point: the points meet; point → line / plane: the point moves onto its foot on the line / plane;
+- line → line: the From direction turns onto the To direction and the From anchor (an edge's midpoint, a circle's centre, a curved
+  face's axis point) lands on the To anchor; line → plane: the line turns into the plane and drops onto it; line → point: the line moves through the point;
+- plane → plane: the face normals become opposite (face to face) and the face centres meet; plane → line: the plane turns to
+  contain the line; plane → point: the plane moves through the point.
+
+**Flip** reverses the direction (for planes: same side instead of face to face); **Angle** turns the result about the To line or
+the To normal (⟳ cycles the four 90° orientations; any angle can be typed). The preview is live; OK/Enter adds one **Align N**
+step (one Undo step), stored as a Move with `align: { from, to, flip?, angle? }` whose transform is re-made from both references
+on every rebuild, so it follows upstream edits of either body. A reference that disappears makes the step a repairable error. The
+To geometry may not be on a moving body. A line perpendicular to the plane it should lie in (or a plane perpendicular to the line
+it should contain) is refused.
+
+## Assemble (joints)
+
+The **ASSEMBLE** ribbon group has New Component, **Joint (J)** and **As-built Joint (Shift+J)** as buttons, and a menu with every
+command: New Component, Joint, As-built Joint, Joint Origin, Rigid Group, Drive Joints, Joint Limits and Motion Link (Enable
+Contact Sets and Motion Study are listed but disabled: not built). Each command opens one docked panel whose rows follow it;
+selection fields show the pick, re-arm on click and clear with ×; the model previews through OpenCascade; **OK/Enter** is one
+timeline step (or one re-edit) and one Undo; **Esc/Cancel** leaves the model as it was. Code: `src/joint-math.js` (recipes and the
+motion maths), `joint-graph.js` (which joint moves what), `joint-kernel.js` (the exact solve, in the CAD worker),
+`assemble-session.js` / `assemble-ui.js` (panels, picking, drag, Ground), `joint-pick.js` (snaps), `assemble-glyphs.js` and
+`assemble-browser.js`.
+
+- **New Component**: Empty Component or From Bodies (the selected bodies, or pick them), a name and a parent. Components are
+  metadata (one Undo step), as with the Browser's + button.
+- **Joint**: pick a joint origin on the component that moves (**Component 1**), then one on the component it goes to
+  (**Component 2**, or fixed geometry: the origin, a construction point or axis, a body of the root component). Snaps: vertices and
+  edge midpoints (Z along the edge), circle and arc centres (Z along the circle's axis), face centres (Z along a flat face's normal,
+  or along a cylindrical face's axis), construction points and axes, and stored Joint Origins. Component 1 moves so its origin meets
+  the second, the two Z axes facing each other (faces mate face to face); **Flip** keeps Z the same way, **Angle** turns about Z,
+  **Offset X/Y/Z** shifts along the second origin's axes. **Motion Type** and its axis: **Rigid** (no motion), **Revolute** (turn
+  about Z, X or Y), **Slider** (slide along Z, X or Y), **Cylindrical** (turn and slide on one axis), **Pin-slot** (turn about one
+  axis, slide along another), **Planar** (slide in the plane normal to the axis and turn about it), **Ball** (pitch, yaw, roll). The
+  panel shows the value of each free motion; typing one previews it. Everything already jointed to Component 1 moves with it.
+- **As-built Joint**: pick the two components where they already are, a motion type and (except Rigid) the joint **Position**
+  (same snaps). Nothing moves; a value of 0 is the as-built pose.
+- **Joint Origin**: a stored, named origin (Browser and timeline) snapped like a joint origin, **Simple** or **Between Two Faces**
+  (moved to the mid-plane of two parallel flat faces), with Angle, Offset X/Y/Z and Flip. It sits on its geometry: it follows the
+  face, edge or point, and a joint that uses it follows it.
+- **Rigid Group**: pick two or more components (canvas or Browser); they keep their relative positions from then on: a later drive
+  of a joint that carries one of them carries the others.
+- **Drive Joints**: pick a joint (Browser row, its glyph, or a jointed component on the canvas), type the angle or distance of
+  each free motion; **Go to Rest** uses the joint's rest values. **Dragging** a jointed component on the canvas (no command running)
+  drives the joint that carries it along its free motion (Shift switches a Cylindrical or Pin-slot joint to sliding, a Planar joint
+  to turning); every component jointed to it follows; release is one Undo step; a press that does not move is a normal click.
+- **Joint Limits**: minimum, maximum and rest per free motion (blank = none). Drive Joints refuses a value outside them with a
+  message; a drag stops at them; limits that the current value violates are refused.
+- **Motion Link**: two joints, the linked motion of each and two values (for example 360° and 10 mm), optionally reversed; the
+  second joint's value follows the first's (Drive Joints refuses driving the second directly). It is a timeline step after both.
+- **Ground** (Browser component menu): the component is never moved by a joint or a drag. Grounding a component that a joint has
+  already moved keeps it where it is: those joints now move their other side instead (stored as the side that moves and the
+  transform the fixed side keeps), in the same Undo step. A new joint whose first component is grounded moves the second one.
+- **Browser > Joints** lists every joint, as-built joint, joint origin, rigid group and motion link (also rolled-back, suppressed
+  and broken ones) with an eye for its canvas glyph (the folder eye hides them all) and a menu: Edit, Drive Joints, Edit Joint
+  Limits, Suppress/Unsuppress, Rename, Delete (with the dependents dialog of the timeline). Glyphs are round badges with the motion
+  symbol and the free axis (dashed), drawn in screen pixels; joint origins are small X/Y/Z triads. Clicking a glyph selects the
+  joint; double-clicking edits it.
+
+**How joints are solved.** Joints are timeline steps and are solved in timeline order: at its step a joint resolves both origins
+on the exact bodies (so an origin on a face follows that face through upstream edits and earlier joints) and moves the moving
+group, the first component and everything connected to it by earlier joints and rigid groups. A chain or a tree is therefore solved
+by composing the joints; a later joint whose origin is on a component an earlier joint moved follows it when that earlier joint is
+driven. **Closed loops are not solved numerically**: a joint (or as-built joint) whose two components are already connected
+through other joints is accepted only when the current positions already satisfy it (its own free values are then read back from
+the poses); otherwise it is an error on that step naming it ("closes a loop…"), and a drive that would break a closed loop is
+refused, never half-applied. A rigid group of components that are already connected is refused for the same reason. A reference
+that disappears (a deleted body, a face index that no longer exists) makes the joint a repairable timeline error. Drive Joints and
+drags are re-edits of the joint (one Undo step); a drive that would break any later step is refused with that step's message.
+
+Joint positions are geometry: display, picking, Measure, Section, Interference (for example between jointed components after a
+drive), Center of Mass, sketches placed on faces of moved components, 3MF and STL exports and saved projects all see the assembled
+positions. Project files that use any Assemble step or a grounded component are **version 12** (`{ type: 'joint' | 'joint-origin'
+| 'rigid-group' | 'motion-link', … }`, `grounded: true` on a component); older files open and rebuild unchanged.
+
+**Differences from Fusion, and limits.** There are no component occurrences (linked parts, too, are copies: see *Linked parts*): a component is a set of bodies, and joints move the
+bodies themselves at their timeline step. Consequently a body or sketch added to a component *after* a joint is modelled where it
+is and does not follow a later drive of that earlier joint (as with Move); a joint lists its components' bodies when it is made or
+edited. A joint origin's X axis is the world X axis carried by its body's motion (world Y when Z is along X), not the face's own
+parametrisation. The axis choices are the joint origin's X, Y and Z (no custom axis pick). Joints are driven by typed values and
+drags; there is no animation of the motion, no contact sets and no motion study. A drag drives one joint (the nearest one that moves
+the dragged component), not a whole-assembly solve; dragging an unjointed component does nothing (use Move).
+
+## Appearance
+
+**Modify ▸ Appearance** (**A**) opens the appearance dialog: a library (Plastic glossy and matte in ten colours, Metal: aluminium,
+steel, stainless, chrome, brass, copper, gold, titanium; Anodized aluminium colours; Paint gloss and matte; Rubber; Glass and
+transparent plastic; Wood as flat colours) and a custom editor (colour, roughness, metalness, opacity). **Apply To** chooses
+Bodies/Components or Faces. Drag a swatch onto a body or face, or click a swatch to arm it and then click bodies, faces or Browser
+rows; with bodies, faces or components already selected, clicking a swatch applies it to them. **In This Design** lists what the
+design uses, with ⇄ (replace every use by the next swatch clicked), × (remove) and ✎ (edit a custom appearance).
+
+Precedence, most specific first: face > body > the body's physical material > component (nearest ancestor) > the component's
+physical material > default. Split pieces, copies, Mirror and Pattern instances inherit their source body's appearance (copies
+keep its face appearances too). Appearances are document metadata (`metadata.appearance`, file version 9): Undo-able, saved with
+the project, no timeline step (as in Fusion). Faces are named by the same guarded exact reference as Move (index, centre, face
+count), so they survive rebuilds that keep the topology. They are drawn with three.js standard materials (metals reflect a small
+studio environment that only appearance materials use); selection, pre-selection, the round outlines, section and analysis
+displays draw over them, and **Display Component Colors** shows component colours instead. 3MF export writes each body's
+appearance colour (base materials) and face appearances per triangle.
+
+## Physical Material
+
+**Modify ▸ Physical Material** assigns a material to bodies or components (same interactions as Appearance): PLA 1.24, PETG 1.27,
+ABS 1.04, ASA 1.07, Nylon PA12 1.01, Nylon 6 1.14, TPU 1.21, Polycarbonate 1.20, Aluminum 6061 2.70, Steel 7.87, Stainless 304
+8.00, Brass 8.50, Copper 8.96, Titanium Ti-6Al-4V 4.43 g/cm³, each with a default appearance. **Manage Materials** adds and edits
+custom materials (name, density, appearance) stored in the project. A body's right-click **Properties** shows its material,
+density, exact OCCT volume and mass; Inspect ▸ Measure body and component rows and Center of Mass (Material density) use the same
+density.
+
+**One source of truth for density** (`bodyDensity` in `src/materials.js`): the body's own physical material (or that of the body it
+was split, copied, mirrored or patterned from), else its component's or the nearest ancestor component's. Only when no physical
+material applies anywhere does the density of the body's Plastic Rule count (Plastic Rules predate physical materials and live in
+the browser's local library); Properties says when that fallback is used. Mass is the exact volume times that density.
+
+The document is an ordered list of features
+`{ id, type, operation, placement, u, v, ...parameters }`. A box has
+`length, width, height` (signed, non-zero); a cylinder has `diameter` (positive) and a
+signed `height`. `placement` is an origin plane, a face of an earlier feature
+(`{ feature, normal }`, so the new body follows that face when the earlier feature is
+edited) or, for faces no feature owns such as a Cut's floor, a fixed plane. Sketch
+coordinates are measured from the world origin projected onto the plane, so a body
+follows its face along the face normal but keeps its own sideways position; an edit
+that would leave a later Join with nothing to touch is refused as a whole. Invalid
+values or kernel failures leave the accepted features untouched and stay retryable. Escape during a calculation replaces the worker
+and fences late replies; rapid previews coalesce to the latest values.
+
+## Parameters (Change Parameters)
+
+**Modify ▸ Change Parameters** opens Fusion's Parameters dialog: a docked, non-modal table (collapse it to its title bar with **−**
+to keep it open beside the model) with the columns Parameter, Name, Unit, Expression, Value and Comments, grouped as **Favorites**,
+**User Parameters** and **Model Parameters** (one group per timeline feature). Every cell is edited in place and validated as you
+type (the Value cell shows the value or what is wrong); **Enter** (or leaving the cell) commits, **Esc** restores the cell. **+** adds
+a user parameter (name, unit, expression, comment, checked live); each user row has favourite ☆, move up/down and delete. The
+filter box matches names, labels, expressions, comments and feature names. **Import CSV / Export CSV** read and write user parameters
+in Fusion's column order (Name, Unit, Expression, Value, Comments, Favorite; a header row is recognised, existing names are updated).
+Focusing a model parameter selects its feature on the timeline. Fusion has no default shortcut for Change Parameters and none is added.
+
+**User parameters** have a name (a letter or `_`, then letters, digits and `_`; not a unit, function, `PI` or a model name `d1`…),
+a unit (mm, cm, m, in, ft, deg, rad or No Units), an expression and a comment. Renaming one rewrites every expression that uses it;
+deleting one that is used is refused, listing who uses it. **Model parameters** are every numeric input of every feature (`src/
+parameters.js` `modelParameterSpecs`: primitive sizes and offset, Extrude distance/start/taper/side 2/Thin wall thickness, face edit, Move Face distances and angle,
+Rib and Web thickness and depth, Joint angle/offsets/motion values/limits and Joint Origin angle/offsets, fillet/chamfer
+sizes of every edge set, shell thicknesses, Split angle, Offset Face/Draft/Scale values, Pattern quantities, distances and angle,
+Thread offset/length, Revolve/Sweep/Pipe/Hole values, construction plane/axis/point values, canvas/decal placement, Move/Rotate/
+Position/Align values, every driving sketch dimension and sketch pattern quantity/distance/angle). They are named `d1`, `d2`, … in
+creation order and keep their name for the life of the input: editing, inserting or deleting other features never renames one, and a
+new input gets a number above every name in use or still referenced. Names are stored (`metadata.parameters.names`) only once they
+differ from creation order. Editing a model parameter in the table is the same as re-editing that feature: one Undo step, and a
+failure is refused with the feature's own message.
+
+**Expressions** (`src/expressions.js`): numbers with units (`10 mm`, `1 in`, `45 deg`, `PI rad`), `+ - * / ^` (^ binds tightest and
+is right associative; `-2^2` is −4), parentheses, unary minus, `PI` and `sqrt abs sin cos tan asin acos atan floor ceil round min max
+pow log ln exp sign` (log is base 10, ln natural; trigonometric functions take an angle or a unitless number in radians, and
+asin/acos/atan return an angle), and parameter names. A unit binds to the number or parenthesised group before it (`(2 + 3) in`;
+`PI/2 rad` is π ÷ (2 rad)). Lengths evaluate to millimetres and angles to degrees, which is what features store. As in Fusion a bare
+number takes the unit it is used in (`width + 5` adds 5 mm; `20` in an inch parameter is 20 in), but a parameter's own unit is never
+converted: adding an angle to a length, a length in an angle field or a unitless parameter in a length field is a clear error. Unknown
+names, division by zero, circular references (`Circular reference: w → d1 → w`) and references to a parameter of a later feature
+are errors naming the parameter.
+
+**Every dimension field takes an expression** through one shared helper (`src/expression-field.js`): the Box/Cylinder/Sphere/Torus/
+Coil panels and their on-canvas fields, face and profile Extrude with all options including Thin (and the canvas distance fields), face edit, Move Face, Rib, Web, Joint and As-built Joint, Joint Origin, Drive Joints, Revolve,
+Sweep, Pipe, Hole (sizes, depth, angles, reference distances), Fillet/Chamfer (every size and angle of every set), Shell, Split Body,
+Offset Face, Draft, Scale, Move/Copy, Rotate, Point to Position, Align, solid Pattern (quantities, distances, angle, start), sketch
+Pattern, Thread, construction planes/axes/points, sketch dimensions (the label shows `fx:`), the sketch's typed coordinates, sizes,
+live dimensions and Modify values, and canvas/decal placement. A field holding an expression shows it in amber with an `fx: value`
+badge beside it (or what is wrong, in red); the feature stores the expression beside the evaluated number
+(`feature.expressions[path]`), a timeline re-edit shows the expression again, and dragging a handle writes a plain number and so
+replaces the expression, as in Fusion. Typed values that only position geometry are evaluated but not stored as expressions: the
+Box Position X/Y/Z fields (world coordinates turned into the placement; the Offset model parameter takes an expression), the
+sketch's typed coordinates and sizes while drawing (an expression typed into a dimension is kept), SVG/DXF placement, and
+Joint Limits and Motion Link values (evaluated, stored as numbers; limits are model parameters, link values are not, because their
+unit belongs to the joints they link).
+
+**Rebuild rules.** Every commit re-evaluates every expression in timeline order and rebuilds once. A parameter change (from the
+dialog) is one Undo step; if any step that builds now would fail, or a parameter would get an error, the whole change is refused
+with a message naming the feature ("Pattern 1: … quantity must be 1–100. Nothing was changed.") and the accepted model is untouched.
+Sketch dimensions driven by expressions go through the sketch solver; an unsolvable value is a refusal. Solid Pattern (Features),
+Mirror (Features) and Create Copy replay the features' current values, so a patterned extrude driven by `depth` follows `depth`.
+Deleting a feature removes its model parameters; an expression elsewhere that used one becomes a timeline error on its feature
+(`"d3" does not exist (its feature or input was deleted)`) instead of a stale number, repaired by re-editing that feature. Re-editing
+a feature from its panel keeps the usual rule (later steps that can no longer build become timeline errors).
+
+**Stored format.** A feature's `expressions` and `metadata.parameters` (`user`, `names`, `favorites`, `comments`). Project file
+version 11 is written only when a document has user parameters or a stored expression; a document without them is written exactly
+as before (version 10 is Thin Extrude, Rib, Web, Boundary Fill and the other Solid tab additions). An older app refuses a version 11 file instead of dropping the
+expressions on its next save.
+

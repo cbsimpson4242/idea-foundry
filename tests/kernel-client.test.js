@@ -1,0 +1,371 @@
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, test } from 'node:test';
+import { createKernelClient } from '../src/kernel-client.js';
+
+// A scripted stand-in for the module worker: the test plays the worker's side of the protocol.
+class FakeWorker {
+  static all = [];
+  constructor(url, options) {
+    this.url = String(url);
+    this.options = options;
+    this.sent = [];
+    this.terminated = false;
+    FakeWorker.all.push(this);
+  }
+  postMessage(message) { this.sent.push(message); }
+  terminate() { this.terminated = true; }
+  reply(data) { this.onmessage?.({ data }); }
+}
+
+let realWorker;
+beforeEach(() => { realWorker = globalThis.Worker; FakeWorker.all = []; globalThis.Worker = FakeWorker; });
+afterEach(() => { globalThis.Worker = realWorker; });
+
+function ready() {
+  const states = [];
+  const client = createKernelClient((state, error) => states.push([state, error]));
+  const [worker] = FakeWorker.all;
+  worker.reply({ type: 'ready' });
+  return { client, worker, states };
+}
+const settle = (promise) => promise.then((value) => ({ value }), (error) => ({ error }));
+
+test('inspect and evaluate share the worker but never each other\'s replies, whatever order they arrive in', async () => {
+  const { client, worker } = ready();
+  const mesh = client.evaluate([{ id: 'a' }], { preview: true });
+  const measured = client.inspect([{ id: 'a' }], { op: 'measure', entities: [] });
+  const [evaluateMessage, inspectMessage] = worker.sent;
+  assert.deepEqual(Object.keys(evaluateMessage).sort(), ['features', 'id', 'options']);
+  assert.deepEqual(inspectMessage, { id: inspectMessage.id, kind: 'inspect', features: [{ id: 'a' }], request: { op: 'measure', entities: [] } });
+  assert.notEqual(evaluateMessage.id, inspectMessage.id);
+  worker.reply({ id: inspectMessage.id, inspect: { details: [1] } });
+  worker.reply({ id: evaluateMessage.id, mesh: { volume: 3 } });
+  assert.deepEqual(await measured, { details: [1] });
+  assert.deepEqual(await mesh, { volume: 3 });
+});
+
+test('an inspect refusal rejects only that request and carries the stale flag', async () => {
+  const { client, worker } = ready();
+  const evaluating = client.evaluate([]);
+  const first = settle(client.inspect([], { op: 'measure' }));
+  const second = settle(client.inspect([], { op: 'topology' }));
+  const [evaluate, one, two] = worker.sent;
+  worker.reply({ id: one.id, error: 'OCCT measure failed: The selected face no longer exists.', stale: true });
+  worker.reply({ id: two.id, inspect: { edges: [] } });
+  worker.reply({ id: evaluate.id, mesh: null });
+  const refused = (await first).error;
+  assert.equal(refused.stale, true);
+  assert.match(refused.message, /no longer exists/);
+  assert.deepEqual((await second).value, { edges: [] });
+  assert.equal(await evaluating, null);
+  const generic = settle(client.inspect([], { op: 'measure' }));
+  worker.reply({ id: worker.sent.at(-1).id, error: 'OCCT measure failed: boom' });
+  assert.equal((await generic).error.stale, undefined);
+});
+
+test('inspect before the worker is ready is refused without sending anything', async () => {
+  const states = [];
+  const client = createKernelClient((state) => states.push(state));
+  const [worker] = FakeWorker.all;
+  const refused = await settle(client.inspect([], { op: 'topology' }));
+  assert.match(refused.error.message, /not ready/);
+  assert.deepEqual(worker.sent, []);
+  worker.reply({ type: 'ready' });
+  assert.deepEqual(states, ['loading', 'ready']);
+});
+
+test('Cancel rejects in-flight inspects together with the evaluate but keeps the worker; their late replies are dropped and the same worker serves fresh requests', async () => {
+  const { client, worker } = ready();
+  const evaluating = settle(client.evaluate([{ id: 'slow' }]));
+  const measuring = settle(client.inspect([{ id: 'slow' }], { op: 'measure' }));
+  const [slow, measure] = worker.sent;
+  client.cancel();
+  assert.equal(worker.terminated, false, 'cancelling keeps the worker and its checkpoints');
+  assert.equal(FakeWorker.all.length, 1);
+  const cancelled = (await evaluating).error;
+  assert.match(cancelled.message, /cancelled/);
+  assert.equal(cancelled.cancelled, true);
+  assert.equal(cancelled.featureId, undefined);
+  assert.match((await measuring).error.message, /cancelled/);
+
+  // The worker still delivers the abandoned answers: nothing it says reaches a caller or a newer request.
+  const topology = client.inspect([], { op: 'topology' });
+  const message = worker.sent.at(-1);
+  assert.notEqual(message.id, measure.id);
+  worker.reply({ id: measure.id, inspect: { details: ['stale'] } });
+  worker.reply({ id: slow.id, mesh: { volume: 999 } });
+  worker.reply({ id: message.id, inspect: { edges: ['new'] } });
+  assert.deepEqual(await topology, { edges: ['new'] });
+  client.dispose();
+});
+
+test('a reply for an unknown or already answered request is ignored', async () => {
+  const { client, worker } = ready();
+  const measured = client.inspect([], { op: 'topology' });
+  const [{ id }] = worker.sent;
+  worker.reply({ id: id + 100, inspect: { wrong: true } });
+  worker.reply({ id, inspect: { right: true } });
+  worker.reply({ id, inspect: { duplicate: true } });
+  assert.deepEqual(await measured, { right: true });
+});
+
+test('cancelling a read-only analysis leaves the modeling worker and its live evaluation untouched', async () => {
+  const {client,worker,states}=ready();
+  const modeling=client.evaluate([{id:'live'}]);
+  const analysis=settle(client.analyze([{id:'live'}],{op:'centerOfMass'}));
+  assert.equal(FakeWorker.all.length,2);
+  const other=FakeWorker.all[1];
+  other.reply({type:'ready'});
+  // The modeling worker is asked for its exact bodies first; it has none here, so the analysis worker rebuilds.
+  await new Promise(resolve=>setTimeout(resolve,0));
+  const handover=worker.sent.find(message=>message.kind==='exact-bodies');
+  assert.ok(handover,'the modeling engine is asked to hand its bodies over');
+  worker.reply({id:handover.id,inspect:null});
+  await new Promise(resolve=>setTimeout(resolve,0));
+  assert.equal(other.sent[0].kind,'analysis');
+  assert.equal(other.sent[0].bodies,undefined);
+  client.cancelAnalysis();
+  assert.equal(other.terminated,true);
+  assert.equal(worker.terminated,false);
+  assert.match((await analysis).error.message,/cancelled/);
+  worker.reply({id:worker.sent[0].id,mesh:{volume:8}});
+  assert.deepEqual(await modeling,{volume:8});
+  assert.deepEqual(states.map(item=>item[0]),['loading','ready']);
+  client.dispose();
+});
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+function quick(graceMs = 30) {
+  const states = [];
+  const client = createKernelClient((state, error, detail) => states.push([state, error, detail]), { graceMs });
+  FakeWorker.all.at(-1).reply({ type: 'ready', execution: 'parallel-cpu' });
+  return { client, states, worker: FakeWorker.all.at(-1) };
+}
+
+test('within the grace period a request made after Cancel waits behind the abandoned one on the same worker, and is served', async () => {
+  const { client, worker, states } = quick();
+  const abandoned = settle(client.evaluate([{ id: 'slow' }]));
+  client.cancel();
+  assert.match((await abandoned).error.message, /cancelled/);
+  const next = client.evaluate([{ id: 'next' }]);
+  client.endSession('e1');
+  assert.deepEqual(worker.sent.map((message) => message.kind ?? message.features[0].id), ['slow', 'next', 'end-session'], 'sent in order to the same worker');
+  worker.reply({ id: worker.sent[0].id, mesh: { volume: 1 } });
+  worker.reply({ id: worker.sent[1].id, mesh: { volume: 2 } });
+  assert.deepEqual(await next, { volume: 2 });
+  await wait(60);
+  assert.equal(worker.terminated, false, 'the abandoned evaluation finished in time: the worker stays');
+  assert.equal(FakeWorker.all.length, 1);
+  assert.deepEqual(states.map(([state]) => state), ['loading', 'ready']);
+  client.dispose();
+});
+
+test('a later reply proves an abandoned request finished (the worker answers in order), even if its own reply never arrives', async () => {
+  const { client, worker } = quick();
+  void settle(client.evaluate([{ id: 'slow' }]));
+  client.cancel();
+  const next = client.evaluate([{ id: 'next' }]);
+  worker.reply({ id: worker.sent[1].id, mesh: { volume: 2 } });
+  assert.deepEqual(await next, { volume: 2 });
+  await wait(60);
+  assert.equal(worker.terminated, false);
+  client.dispose();
+});
+
+test('an abandoned request still running after the grace period gets the worker replaced; the request waiting behind it moves to the new worker', async () => {
+  const { client, worker, states } = quick();
+  void settle(client.evaluate([{ id: 'stuck' }]));
+  client.cancel();
+  await wait(10);
+  assert.equal(worker.terminated, false, 'not within the grace period');
+  const waiting = client.evaluate([{ id: 'next' }]);
+  await wait(50);
+  assert.equal(worker.terminated, true, 'replaced once the grace period is over');
+  assert.equal(FakeWorker.all.length, 2);
+  const fresh = FakeWorker.all[1];
+  assert.deepEqual(fresh.sent, [], 'nothing is sent before the new worker is ready');
+  const later = client.inspect([], { op: 'topology' });
+  fresh.reply({ type: 'ready', execution: 'parallel-cpu' });
+  assert.deepEqual(fresh.sent.map((message) => message.kind ?? message.features[0].id), ['next', 'inspect'], 'the waiting requests follow, in order');
+  worker.reply({ id: worker.sent[1].id, mesh: { volume: 'old' } });
+  fresh.reply({ id: fresh.sent[0].id, mesh: { volume: 3 } });
+  fresh.reply({ id: fresh.sent[1].id, inspect: { edges: [] } });
+  assert.deepEqual(await waiting, { volume: 3 });
+  assert.deepEqual(await later, { edges: [] });
+  assert.deepEqual(states.map(([state]) => state), ['loading', 'ready', 'ready'], 'a deliberate replacement never shows the engine as loading');
+  client.dispose();
+});
+
+test('an abandoned request that outlives the grace period keeps the worker while nothing is waiting for it', async () => {
+  const { client, worker, states } = quick();
+  void settle(client.evaluate([{ id: 'slow' }]));
+  client.cancel();
+  await wait(60);
+  assert.equal(worker.terminated, false, 'nobody is waiting: the worker is left to finish and keep its checkpoints');
+  worker.reply({ id: worker.sent[0].id, mesh: { volume: 'late' } });
+  const next = client.evaluate([{ id: 'next' }]);
+  assert.equal(worker.terminated, false, 'the abandoned request has finished: the same worker serves the next one');
+  worker.reply({ id: worker.sent[1].id, mesh: { volume: 2 } });
+  assert.deepEqual(await next, { volume: 2 });
+  assert.equal(FakeWorker.all.length, 1);
+  assert.deepEqual(states.map(([state]) => state), ['loading', 'ready']);
+  client.dispose();
+});
+
+test('a request made after the grace period, while the abandoned one is still running, gets a new worker at once', async () => {
+  const { client, worker } = quick();
+  void settle(client.evaluate([{ id: 'stuck' }]));
+  client.cancel();
+  await wait(60);
+  assert.equal(worker.terminated, false);
+  const next = client.evaluate([{ id: 'next' }]);
+  assert.equal(worker.terminated, true, 'the request does not wait behind work abandoned long ago');
+  assert.equal(FakeWorker.all.length, 2);
+  const fresh = FakeWorker.all[1];
+  fresh.reply({ type: 'ready', execution: 'parallel-cpu' });
+  assert.deepEqual(fresh.sent.map((message) => message.features[0].id), ['next']);
+  fresh.reply({ id: fresh.sent[0].id, mesh: { volume: 4 } });
+  assert.deepEqual(await next, { volume: 4 });
+  client.dispose();
+});
+
+test('stop replaces the worker at once; a request made while the new one starts waits for it', async () => {
+  const { client, worker } = quick();
+  const running = settle(client.evaluate([{ id: 'long undo' }]));
+  client.stop();
+  assert.equal(worker.terminated, true);
+  assert.equal((await running).error.cancelled, true);
+  const next = client.evaluate([{ id: 'next' }]);
+  const fresh = FakeWorker.all[1];
+  fresh.reply({ type: 'ready', execution: 'parallel-cpu' });
+  fresh.reply({ id: fresh.sent[0].id, mesh: { volume: 5 } });
+  assert.deepEqual(await next, { volume: 5 });
+  client.dispose();
+});
+
+test('a crash after start-up rejects what was waiting with a clear message, names no step, and restarts the worker once by itself', async () => {
+  const { client, worker, states } = quick();
+  const evaluating = settle(client.evaluate([{ id: 'a' }]));
+  worker.onerror({ message: 'boom' });
+  const crash = (await evaluating).error;
+  assert.match(crash.message, /stopped unexpectedly/);
+  assert.match(crash.message, /model on screen is unchanged/);
+  assert.equal(crash.featureId, undefined, 'no step is blamed');
+  assert.equal(crash.crashed, true);
+  assert.equal(worker.terminated, true);
+  assert.deepEqual(states.at(-1).slice(0, 2), ['loading', '']);
+  const fresh = FakeWorker.all[1];
+  fresh.reply({ type: 'ready', execution: 'parallel-cpu' });
+  assert.deepEqual(states.at(-1), ['ready', '', { execution: 'parallel-cpu', single: '', restarted: 'crash' }]);
+  const next = client.evaluate([{ id: 'b' }]);
+  fresh.reply({ id: fresh.sent[0].id, mesh: { volume: 7 } });
+  assert.deepEqual(await next, { volume: 7 });
+  client.dispose();
+});
+
+test('fatal during an evaluation (an unusable instance) is not attributed to the step being built', async () => {
+  const { client, worker } = quick();
+  const evaluating = settle(client.evaluate([{ id: 'f1' }, { id: 'f2' }]));
+  worker.reply({ type: 'fatal', error: 'The geometry engine failed: memory access out of bounds' });
+  const failure = (await evaluating).error;
+  assert.equal(failure.featureId, undefined);
+  assert.equal(failure.crashed, true);
+  assert.equal(FakeWorker.all.length, 2, 'the worker is restarted');
+  client.dispose();
+});
+
+test('a second failure ends in the error state with Restart, and restart() brings the engine back', async () => {
+  const { client, states } = quick();
+  FakeWorker.all[0].onerror({ message: 'first' });
+  FakeWorker.all[1].reply({ type: 'fatal', error: 'OCCT initialization failed: second' });
+  await wait(10);
+  const [state, error, detail] = states.at(-1);
+  assert.equal(state, 'error');
+  assert.match(error, /could not be restarted/);
+  assert.match(error, /Restart geometry engine/);
+  assert.equal(detail.restartable, true);
+  assert.match((await settle(client.evaluate([]))).error.message, /not ready/, 'no request is accepted in the error state');
+  client.restart();
+  assert.equal(FakeWorker.all.length, 3);
+  FakeWorker.all[2].reply({ type: 'ready', execution: 'parallel-cpu' });
+  assert.deepEqual(states.at(-1), ['ready', '', { execution: 'parallel-cpu', single: '', restarted: 'manual' }]);
+  client.dispose();
+});
+
+test('a restarted worker that crashes again before it answers anything ends in the error state instead of a restart loop', async () => {
+  const { client, states } = quick();
+  FakeWorker.all[0].onerror({ message: 'first' });
+  FakeWorker.all[1].reply({ type: 'ready', execution: 'parallel-cpu' });
+  FakeWorker.all[1].onerror({ message: 'again' });
+  assert.equal(FakeWorker.all.length, 2, 'no second automatic restart');
+  assert.equal(states.at(-1)[0], 'error');
+  assert.match(states.at(-1)[1], /stopped unexpectedly again/);
+  // Once a restarted engine has answered, a later crash is restarted again.
+  client.restart();
+  FakeWorker.all[2].reply({ type: 'ready', execution: 'parallel-cpu' });
+  const answered = client.evaluate([]);
+  FakeWorker.all[2].reply({ id: FakeWorker.all[2].sent[0].id, mesh: null });
+  await answered;
+  FakeWorker.all[2].onerror({ message: 'much later' });
+  assert.equal(FakeWorker.all.length, 4);
+  client.dispose();
+});
+
+test('a worker script that is gone after a release replaced the app says so', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ status: 404 });
+  try {
+    const { states } = quick();
+    FakeWorker.all[0].onerror({ message: 'boom' });
+    FakeWorker.all[1].onerror({});
+    await wait(10);
+    assert.deepEqual(states.at(-1), ['error', 'The app was updated. Save your work, then press Ctrl+R to reload.', { restartable: false, updated: true }]);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test('start-up fails only when it stalls: download progress keeps it alive', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const states = [];
+  const client = createKernelClient((state, error, detail) => states.push([state, error, detail]));
+  const [worker] = FakeWorker.all;
+  for (let i = 1; i <= 5; i++) {
+    t.mock.timers.tick(25000);
+    worker.reply({ type: 'progress', loaded: i * 4e6, total: 22.5e6 });
+  }
+  assert.deepEqual(states.at(-1), ['loading', '', { progress: { loaded: 20e6, total: 22.5e6 }, restarting: false }]);
+  worker.reply({ type: 'compiled' });
+  t.mock.timers.tick(15000);
+  worker.reply({ type: 'ready', execution: 'single-cpu' });
+  assert.deepEqual(states.at(-1), ['ready', '', { execution: 'single-cpu', single: 'isolation', restarted: '' }], 'a page without cross-origin isolation runs single-threaded, and says why');
+  assert.equal(worker.terminated, false);
+  const stalled = createKernelClient((state, error, detail) => states.push([state, error, detail]));
+  FakeWorker.all[1].reply({ type: 'progress', loaded: 1, total: 10 });
+  t.mock.timers.tick(31000);
+  assert.equal(FakeWorker.all[1].terminated, true, 'no progress for 30 s ends the start-up');
+  t.mock.timers.reset();
+  await Promise.resolve();
+  client.dispose();
+  stalled.dispose();
+});
+
+test('a hidden document\'s engine gets a read-only geometry cache before any request; a tab\'s engine keeps the default (or the test settings)', () => {
+  const hidden = createKernelClient(() => {}, { cacheWrites: false });
+  const [worker] = FakeWorker.all;
+  worker.reply({ type: 'ready' });
+  void hidden.evaluate([{ id: 'a' }]).catch(() => {});
+  assert.deepEqual(worker.sent[0], { kind: 'cache-config', config: { readOnly: true } }, 'the setting comes first');
+  assert.equal(worker.sent[1].features[0].id, 'a');
+  const tab = createKernelClient(() => {});
+  const second = FakeWorker.all[1];
+  second.reply({ type: 'ready' });
+  assert.deepEqual(second.sent, [], 'a tab\'s engine is told nothing');
+  globalThis.__geometryCacheOptions = { worthMs: 0 };
+  try {
+    const both = createKernelClient(() => {}, { cacheWrites: false });
+    const third = FakeWorker.all[2];
+    third.reply({ type: 'ready' });
+    assert.deepEqual(third.sent[0], { kind: 'cache-config', config: { worthMs: 0, readOnly: true } });
+    both.dispose();
+  } finally { delete globalThis.__geometryCacheOptions; }
+  hidden.dispose(); tab.dispose();
+});

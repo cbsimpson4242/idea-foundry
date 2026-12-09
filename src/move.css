@@ -1,0 +1,89 @@
+/* Move/Copy panel: rows for the Rotate axis, Point to Point and Point to Position references, Set Pivot. */
+#move-panel:not([data-type="rotate"]) [data-kind="rotate-axis"],
+#move-panel:not([data-type="rotate"]) [data-kind="rotate-angle"],
+#move-panel[data-type="rotate"][data-axis="none"] [data-kind="rotate-angle"],
+#move-panel[data-type="rotate"][data-axis="set"] [data-kind="angle"],
+#move-panel[data-type="rotate"][data-axis="set"] [data-kind="pivot"],
+#move-panel:not([data-type="point"]):not([data-type="position"]) [data-kind="from"],
+#move-panel:not([data-type="point"]) [data-kind="to"],
+#move-panel:not([data-type="position"]) [data-kind="position"],
+#move-panel[data-type="point"] [data-kind="distance"], #move-panel[data-type="point"] [data-kind="angle"], #move-panel[data-type="point"] [data-kind="pivot"],
+#move-panel[data-type="position"] [data-kind="distance"], #move-panel[data-type="position"] [data-kind="angle"], #move-panel[data-type="position"] [data-kind="pivot"],
+#move-panel[data-mode="face"] [data-kind="rotate-axis"], #move-panel[data-mode="face"] [data-kind="rotate-angle"], #move-panel[data-mode="face"] [data-kind="from"],
+#move-panel[data-mode="face"] [data-kind="to"], #move-panel[data-mode="face"] [data-kind="position"], #move-panel[data-mode="face"] [data-kind="pivot"] { display: none; }
+#move-panel .placement button[data-active="true"] { border-color: var(--accent); background: #17314b; color: #bfe0ff; }
+#move-panel .move-note { margin: 4px 8px 0; color: var(--muted); font-size: 11px; line-height: 1.35; }
+#move-panel .move-note[data-tone="error"] { color: var(--error); }
+#move-panel select { min-width: 0; }
+/* The point a Move / Align reference pick would take under the pointer, and the picked references. */
+#move-markers { position: absolute; inset: 0; pointer-events: none; z-index: 2; overflow: visible; }
+#move-markers .mm-dot { fill: #2f8cff; stroke: #fff; stroke-width: 1.5; }
+#move-markers .mm-dot[data-role="hover"] { fill: #8cc4ff; }
+#move-markers .mm-dot[data-role="to"] { fill: #e8a23a; }
+#move-markers .mm-line { stroke: #2f8cff; stroke-width: 3; stroke-linecap: round; }
+#move-markers .mm-line[data-role="hover"] { stroke: #8cc4ff; }
+#move-markers .mm-line[data-role="to"] { stroke: #e8a23a; }
+#move-markers .mm-label { fill: #e6edf3; font-size: 11px; paint-order: stroke; stroke: #0c0c0d; stroke-width: 3px; }
+/* Align, Appearance, Physical Material and Properties: docked panels in the same look as the other command panels. */
+.tool-panel { position: absolute; z-index: 3; top: 138px; right: 8px; width: 268px; background: #16171aef; border: 1px solid var(--line); border-radius: 3px; box-shadow: 0 4px 14px #0007; font-size: 12px; max-height: calc(100% - 150px); overflow-y: auto; }
+.tool-panel[hidden] { display: none; }
+.tool-panel > header { padding: 5px 8px; background: #1f2023; border-bottom: 1px solid var(--line); border-radius: 3px 3px 0 0; font-size: 11px; letter-spacing: 0.04em; }
+.tool-panel .placement { display: flex; gap: 2px; align-items: center; }
+.tool-panel .placement > button:first-child { min-width: 74px; max-width: 150px; overflow: hidden; text-overflow: ellipsis; padding: 1px 8px; height: 22px; border-color: var(--line-soft); background: #0f0f11; font-size: 12px; text-align: left; }
+.tool-panel .placement > button[data-active="true"] { border-color: var(--accent); background: #17314b; color: #bfe0ff; }
+.tool-panel .placement > button[id$="-clear"] { width: 20px; height: 20px; padding: 0; border: 0; background: transparent; color: var(--muted); }
+.tool-panel .move-types button { width: auto; min-width: 26px; padding: 0 6px; font-size: 12px; }
+.tool-panel .field button { margin-left: 4px; width: 24px; height: 22px; padding: 0; }
+.tool-panel footer { display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 6px 8px 8px; }
+.tool-panel footer button { min-width: 62px; }
+.tool-panel .info { display: grid; place-items: center; width: 16px; height: 16px; margin-right: auto; border: 1px solid var(--muted); border-radius: 50%; color: var(--muted); font-size: 10px; }
+.tool-panel .primary:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); }
+.tool-panel .primary:disabled { opacity: 0.5; }
+.tool-panel .tool-note { margin: 0; padding: 2px 8px 4px; color: #f1d4a6; font-size: 11px; line-height: 1.35; }
+.tool-panel .tool-note[data-role="readout"] { color: #cfe3f7; }
+.tool-panel .tool-subhead { margin: 6px 8px 2px; font-size: 10px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.tool-panel details { margin: 4px 8px; }
+.tool-panel summary { cursor: pointer; color: var(--muted); }
+.tool-panel .tool-actions { display: flex; gap: 4px; justify-content: flex-end; padding: 2px 0 4px; }
+.tool-panel input[type="range"] { width: 120px; }
+.swatch-list { list-style: none; margin: 0 8px; padding: 0; display: grid; gap: 2px; }
+.swatch-list:empty::before { content: 'None yet'; color: var(--muted); font-size: 11px; }
+.swatch-list li { display: flex; align-items: center; gap: 6px; min-height: 22px; }
+.swatch-list li[data-armed="true"], .material-list button[data-armed="true"] { outline: 1px solid var(--accent); }
+.swatch-list .swatch-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.swatch-list li button { width: 20px; height: 20px; padding: 0; border: 0; background: transparent; color: var(--muted); }
+.swatch-chip { display: inline-block; flex: none; width: 16px; height: 16px; border: 1px solid #0006; border-radius: 3px; }
+.swatch-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; margin: 4px 8px; }
+.swatch-grid button { aspect-ratio: 1; min-width: 0; padding: 0; border: 1px solid #0007; border-radius: 3px; cursor: grab; }
+.swatch-grid button[data-armed="true"] { outline: 2px solid var(--accent); outline-offset: 1px; }
+.material-list { display: grid; gap: 2px; margin: 4px 8px; }
+.material-list button { display: flex; align-items: center; gap: 6px; padding: 2px 6px; text-align: left; border-color: var(--line-soft); background: #0f0f11; cursor: grab; }
+.material-list button .density { margin-left: auto; color: var(--muted); font-size: 11px; }
+.properties-list { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 6px 8px; }
+.properties-list dt { color: var(--muted); }
+.properties-list dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.context-menu { position: fixed; z-index: 20; margin: 0; padding: 3px 0; list-style: none; background: #16171a; border: 1px solid var(--line); border-radius: 3px; box-shadow: 0 4px 14px #0008; }
+.context-menu[hidden] { display: none; }
+.context-menu button { display: block; width: 100%; padding: 4px 14px; border: 0; background: transparent; text-align: left; }
+.context-menu button:hover, .context-menu button:focus-visible { background: #17314b; }
+@media (max-width: 700px) { .tool-panel { top: auto; bottom: 46px; left: 8px; right: 8px; width: auto; } }
+/* Typed handles (gizmo-field.js): the value beside the gizmo handle being dragged, then a field to type it exactly. A small dark
+   pill; while dragging it only reads (and lets every pointer event through), afterwards it is a field with the accent focus ring. */
+.gizmo-field { position: absolute; z-index: 2; display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 9px; box-sizing: border-box; background: #111214f2; border: 1px solid var(--line-soft); border-radius: 12px; box-shadow: 0 2px 10px #000a; color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gizmo-field[hidden], .gizmo-field .gf-slot[hidden] { display: none; }
+.gizmo-field[data-mode="live"] { pointer-events: none; }
+.gizmo-field[data-mode="edit"]:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 2px 10px #000a; }
+.gizmo-field .gf-slot { display: flex; align-items: baseline; gap: 3px; }
+.gizmo-field .gf-axis { color: var(--muted); font-size: 10px; font-weight: 600; letter-spacing: 0.02em; }
+.gizmo-field .gf-axis:empty { display: none; }
+.gizmo-field .gf-axis[data-axis="0"] { color: var(--axis-x); }
+.gizmo-field .gf-axis[data-axis="1"] { color: var(--axis-y); }
+.gizmo-field .gf-axis[data-axis="2"] { color: var(--axis-z); }
+.gizmo-field .gf-unit { color: var(--muted); font-size: 11px; }
+.gizmo-field input { min-width: 0; height: 18px; padding: 0 3px; border: 0; border-radius: 3px; background: transparent; color: inherit; font: inherit; text-align: right; }
+.gizmo-field[data-mode="edit"] input { background: #0a0a0c; box-shadow: inset 0 0 0 1px var(--line-soft); cursor: text; }
+.gizmo-field input:focus, .gizmo-field input:focus-visible { outline: none; background: #0d2238; box-shadow: inset 0 0 0 1px var(--accent); }
+.gizmo-field input::selection { background: var(--accent-soft); color: #fff; }
+.gizmo-field input[aria-invalid="true"] { color: var(--error); }
+/* A value typed while drawing a sketch holds: an accent bar under the slot. */
+.gizmo-field .gf-slot[data-locked="true"] input { box-shadow: inset 0 -2px 0 var(--accent), inset 0 0 0 1px var(--line-soft); color: #fff; }

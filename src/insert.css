@@ -1,0 +1,23 @@
+/* Insert ▸ Canvas, Decal, SVG and DXF (insert-ui.js). */
+#insert-panel { position: absolute; right: 12px; top: 12px; width: 280px; z-index: 30; }
+#insert-panel .insert-file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 160px; color: var(--muted, #9aa6b2); }
+#insert-panel .insert-layer-list { display: flex; flex-direction: column; gap: 2px; max-height: 120px; overflow: auto; font-size: 12px; }
+#insert-panel .insert-summary { margin: 6px 10px; font-size: 12px; line-height: 1.35; color: var(--muted, #9aa6b2); }
+#insert-panel .insert-note { margin: 6px 10px; font-size: 12px; color: #ff8f7a; }
+#insert-panel [data-row="distance"] button { margin-left: 6px; }
+.insert-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 12; overflow: visible; }
+.insert-overlay .insert-preview { fill: none; stroke: #7fd47f; stroke-width: 1.4; vector-effect: non-scaling-stroke; }
+.insert-overlay .insert-handle { pointer-events: all; cursor: grab; fill: #e8a23a; stroke: #070708; stroke-width: 1.4; }
+.insert-overlay .insert-handle:hover { fill: #4da3ff; }
+.insert-overlay .insert-handle[data-handle="move"] { cursor: move; }
+.insert-overlay .insert-calibration { fill: #4da3ff; stroke: #fff; stroke-width: 1.5; }
+.image-row { display: flex; align-items: center; gap: 2px; }
+.image-row .image-row-name { flex: 1; text-align: left; background: none; border: 0; color: inherit; font: inherit; padding: 2px 4px; display: flex; align-items: center; gap: 4px; }
+.image-row .image-row-name[data-selected="true"] { background: rgba(47, 140, 255, 0.25); }
+.image-row .image-action { font-size: 12px; min-width: 20px; }
+.cplane-row .plane-row { display: flex; align-items: center; gap: 4px; }
+.cplane-row .plane-row svg.icon { width: 14px; height: 14px; }
+.browser-rename { flex: 1; min-width: 60px; font: inherit; }
+.insert-overlay[hidden] { display: none; }
+/* Icons of the Insert menu entries this group adds (the other entries are text only): sized like every ribbon menu's icons. */
+#insert-menu button > svg { width: 18px; height: 18px; flex: none; }

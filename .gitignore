@@ -1,0 +1,25 @@
+# Local environment and credentials
+.env
+.env.*
+*.local
+!.env.example
+
+# Dependencies
+node_modules/
+.venv/
+__pycache__/
+
+# Generated output and caches
+dist/
+build/
+out/
+coverage/
+.cache/
+*.log
+
+# Operating-system metadata
+.DS_Store
+Thumbs.db
+
+# Local tool settings
+.claude/settings.local.json

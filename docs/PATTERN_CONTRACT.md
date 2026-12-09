@@ -1,0 +1,98 @@
+# Solid pattern backend contract
+
+A pattern is one timeline edit; `resolveFeatures` preserves its record and the kernel resolves all references against its exact input state. No display meshes are copied.
+
+```js
+{ id:'p', type:'pattern', kind:'rectangular'|'circular'|'path',
+  objectType:'bodies'|'features', objects:['body-or-feature-id'],
+  compute:'identical', suppressed:[],
+  booleans:'combined', // optional, Features only: see "Combined Booleans" below
+  // rectangular:
+  directions:[{reference:{origin:'X'},count:3,spacing:20}], // 1 or 2 directions
+  // circular:
+  axis:{origin:'Z'}, count:6, angle:360,
+  // path:
+  path:[{sketch:'s',entity:'line-id'}], count:4, spacing:10,
+  startOffset:0, reverse:false, orientation:'identical'|'path'
+}
+```
+
+Counts include the original seed (index zero), bounded to 100 total lattice positions and 256 selected objects, with a second limit of 1000 generated solid/tool applications per pattern. Exact geometrically coincident copied solids are refused (overlap without full coincidence is allowed). Rectangular instance keys are `i,j` (one-direction uses j=0); circular/path keys are `i`. Seed keys `0,0` / `0` cannot be suppressed. Suppression omits instances without renumbering others. Body copy IDs are `pattern-id:instance-key:seed-body-id`, collision checked. Circular full turns use angle/count; partial sweeps use angle/(count-1). Rectangular spacing is signed mm. Angles are signed degrees. Path spacing is positive arc length in mm; startOffset is nonnegative distance from the directed start. Seed remains unchanged; copy displacement is path(startOffset+i*spacing)-path(startOffset). Path-following orientation rotates about the start sample using the minimal tangent-aligning rotation, then translates; corners use the outgoing tangent. Reverse reverses chain order and each curve. Closed paths may wrap once but repeated seam instances are refused. Only `compute:'identical'` (or omitted) is supported; optimized/adjust modes are explicitly rejected.
+
+References:
+- `{origin:'X'|'Y'|'Z'}` world axes, origin at world zero.
+- `{vector:[x,y,z],point:[x,y,z]}` explicit fixed world direction/axis (point defaults to zero).
+- `{sketch:'id',entity:'id'}` associative sketch line direction or circle/arc centerline, resolved on its evaluated plane, including tilted planes.
+- `{body:'id',edge:{a:[...],m:[...],b:[...]}}` exact selected edge using existing round-edge selector coordinates. Straight edges supply directions; circular edges supply rotation axes. Paths accept straight/circular body edges.
+- `{body:'id',face:{center:[x,y,z]}}` unique cylindrical face by geometric center; its analytic centerline supplies the axis.
+- A parametric topology axis, the `LineRef` of `src/move-refs.js`: `{kind:'face-axis',body,face,n,at:{point,dir}}` (the axis of a cylindrical, conical or toroidal face, through the point of the axis nearest the face centre), `{kind:'edge',body,edge,n,at:{point,dir}}` (a straight edge's line, or a circular/arc edge's axis through its centre), `{kind:'axis',axis:'x'|'y'|'z'}` and `{kind:'construction-axis',construction,at}`. `face`/`edge` index the body's exact OCCT face/edge list at the pattern's step, `n` is the list's length and `at` the line when picked: the entity at the index is used when it is still there or the count is unchanged (an upstream resize or move carried it), otherwise the reference has gone (a repairable step error). Resolved by `resolveRefGeometry` in `src/move-kernel.js`, the same resolver as Move's Rotate axis, Revolve's axis and joint axes. Directions accept straight edges only. The UI stores a picked face or edge as the older shape extended with that guarded topology, `{body,face:{center,index,n,axis:{point,dir}}}` / `{body,edge:{a,m,b,index,n,axis:{point,dir}}}` (`asLineReference` in `src/pattern.js` turns it into the LineRef the resolver uses); without `index` the shapes keep their older exact-geometry meaning, so existing files rebuild identically and an older app reads a new file by its centre/coordinates (same result until the body moves, then a repairable refusal). Origin and construction axes keep `{origin}` / `{construction}`. Revolve's axis takes the same shapes.
+
+Path is an explicitly ordered, connected, unbranched array of sketch line/arc/circle and/or body-edge references. Each segment may set `reversed:true`. Curves are exact analytic geometry; line and circular arc distances are analytic, not tessellation distances. Missing/ambiguous/nonanalytic references and disconnected chains fail visibly instead of choosing a nearest replacement.
+
+Feature object selection uses earlier timeline IDs. Supported geometry operations are primitive New/Join/Cut, flat-face and sketch-profile extrusions, Combine Join/Cut/Intersect, and round/face edits. Extrusions and Booleans replay transformed exact operation tools, including cut tools, on existing bodies; they do not duplicate the resulting stock. Round/face edits in Identical mode replay their exact OCCT added/removed material deltas (not a fresh radius or face-target solve per instance). Combine tools are fused as one operation, allowing late bridging tools. Grouped Move features carry selected operation tools with their affected bodies. Move alone, sketch/plane features as solid objects, and nested pattern-feature selection are rejected explicitly. Intersect replays intersection against the union of the transformed tools, preserving the original target identity and refusing an empty final result atomically. Original selected operations remain in place; each nonseed transform replays selected operations in timeline order. New-body operation results receive the stable pattern instance namespace. Non-new operations preserve normal target IDs and fail when they affect no material / cannot join. Pattern instances do not add UI feature records.
+
+## UI adapter API (concrete exports)
+
+`src/pattern.js` exports `isPattern`, `validatePattern`, `patternEqual`, `describePattern`, `patternKeys(feature)`, `patternInstanceId(featureOrId,key,seedId)`, `transformPatternPoint(transform,worldPoint)`, and `patternTransforms(feature,context)`.
+
+`src/pattern-references.js` exports plain-descriptor constructors:
+```js
+originPatternReference('X')
+vectorPatternReference([1,0,0], [0,0,0])
+sketchPatternReference('sketch-id', 'entity-id')
+edgePatternReference(meshEdgeRecord) // {body,a,m,b,...} from existing mesh.edges
+cylindricalPatternReference('body-id', [worldCenterX,worldCenterY,worldCenterZ])
+```
+References may have `reversed:true`. The exact resolver `createPatternReferenceResolver(resolvedPrefix,exactBodies)` is kernel-only (it requires BRep shapes); always dispose it. `patternTransforms` takes `{axis(reference,mode),path(references,reverse)}` supplied by that resolver. Each instance descriptor is `{key,seed,suppressed,translation:[x,y,z],rotation:{degrees,axis:[x,y,z],point:[x,y,z]},anchor:[x,y,z],point:[x,y,z],tangent:null|[x,y,z]}`. Apply rotation around rotation.point first, then translation. `anchor` is the rotation axis point / directed path start sample / world zero for rectangular; `point` is its transformed position. UI may apply `transformPatternPoint` to its source-body center to place suppression labels.
+
+Mesh face records also expose their exact OCCT `center` as a world tuple, their `index` and `faceCount`, and the surface `axis`. The UI picks axes through `src/axis-pick.js` (`pickAxisCandidate`, built on `pickReference` of `src/move-pick.js`): a face record gives `faceAxisRef(mesh, face)`, a selection edge record `edgeLineRef(edge)`, both from the model before the pattern's step (`viewport.pickInputFace`), never from a clicked wall point or tessellation bounds. `cylindricalPatternReference` remains for code that builds the older centre shape.
+
+Feature picks (Object Type = Features) ask the modeling worker which step made a face: `kernel.faceFeature(features, query)` (`src/kernel-client.js`; worker message `kind:'face-feature'`; evaluator method `faceFeature` in `src/kernel.js`). `features` is the resolved document before the pattern (the model the input mesh shows). `query` is `{ body, face, n, center }` (a face record of that mesh: its exact face index, the body's face count and its exact centre, which must agree; a face whose index moved is found again by its centre) or `{ feature }`, or `{ op:'prepare' }` to build the answers ahead. The answer is `{ feature, faces:[{body,index}] }` (the step that made the face and every face it made) or `{ reason:'several'|'none'|'stale', features:[ids] }` (`several` names the steps whose shapes hold part of the face). It is read-only: no checkpoint or preview cache changes; the evaluator keeps the last asked document's records until another is asked or it is disposed. Display mesh face records are unchanged (`ref` still describes flat primitive faces for placement only).
+
+Successful pattern mesh output additionally carries `patterns:[{id,instances:[...]}]` including seed and suppressed layout entries; body IDs and ordinary mesh fields are unchanged. Prefer that authoritative preview layout for handles and suppression.
+
+### Distribution controls
+
+Top-level `mode:'spacing'|'extent'` defaults to spacing. Each rectangular direction can override it with its own `mode`. For extent, spacing fields carry overall distance and the engine divides by count-1. `distribution:'one-direction'|'symmetric'` defaults to one-direction. Each rectangular direction may override it with `directions[i].distribution` using the same two values; omitted direction values retain the top-level fallback (and then one-direction). Invalid overrides fail validation. Distance mode and direction distribution are independent; mixed one-direction/symmetric, signed distances and per-direction extent are supported. The current legacy symmetric layout uses stable seed-first signed slots `0,+1,-1,+2,-2,...` with the same step. Thus the total extent spans count-1 steps; even counts have one extra positive-side slot. Circular full/partial is inferred from `abs(angle)===360`, and `distribution:'symmetric'` works for both. Path supports `startPercent:0..100` instead of `startOffset` (do not set both), plus the same extent/symmetric controls; an open symmetric path must have enough room on both sides of the chosen start.
+
+Patterns are associative to upstream parameters and input geometry. Fresh and cached evaluators must agree. Failure must leave the accepted evaluator checkpoint unchanged. Copied bodies are exact OCCT solids and participate in existing Move, Combine, face Extrude and round paths. Sketch-pattern backend/API is separate; document sketch equality includes optional `patterns` so pattern-only sketch changes are retained.
+
+## Combined Booleans (Features)
+
+Without `booleans`, each instance of a Features pattern is applied with its own Boolean, in order, so a body that many instances
+change is cut (or joined) again and again while it gains faces: a belt pulley with 100 grooves took 39 s that way. With
+`booleans:'combined'` each body is cut or joined once with every instance that changes it (`combinedPatternBodies` in
+`src/kernel.js`). The solid is the same (the same bodies and ids, volume, area, faces and edges), but OpenCascade numbers the
+faces and edges of one Boolean's result differently from those of many. Face and edge references (face Extrude and edits, Shell,
+face steps, joints, pattern axes) and face appearances name faces by index, guarded by their centre or the body's face count, so
+switching an existing step would leave references made after it pointing at other faces or refused. That is why the choice is
+stored on the step and never made for it: a step without it (every existing one, and a new one unless asked) keeps one Boolean
+per instance, and the Pattern panel's Booleans row (Features only) switches it. A file using it is version 15, which an older app
+refuses to open.
+
+The combined result is used only when it provably equals the one-by-one result apart from that numbering. Otherwise the step
+falls back to one Boolean per instance and gives exactly its usual result or error: when the selected operations are not all Cut
+or all Join, an instance carries a thread, two instances' tools touch or overlap (within 1e-4 mm), an instance removes no material
+(or less than 1e-7 of a body's volume while not clearly none) or touches other than exactly one body to join, a changed body
+would split or vanish, or the combined body is not a valid solid with the volume its instances remove or add (1e-6). Every check
+uses non-destructive Booleans, so a fallback starts from the step's untouched input. `setPatternBooleans` (tests, benchmarks)
+overrides the step's choice; `patternBooleanReport` says what each combined pattern did.
+
+Independently of that choice, a Cut, Join or Intersect skips the Boolean for a body whose bounding box is apart from the tool's
+(nothing can change there), and the pieces a cut leaves keep their body's box, so a pattern measures each body once. That alone
+halved the time to open a large assembly, with every body and face exactly as before.
+
+## Deliberate limits
+
+- Only Identical compute; no Optimized or Adjust (combined Booleans give Identical results; they are not Fusion's Optimized). Dress-ups use their exact material delta, not a per-instance target solve.
+- Curved paths are analytic circular arcs/circles only; no splines, ellipses, helixes or surface-following frames. Path-following is minimal start-tangent alignment, not a transported Frenet frame.
+- The older body edge/cylindrical-face selectors (`{body,edge:{a,m,b}}`, `{body,face:{center}}`) are exact geometric references, not invented persistent OCCT topology IDs. If upstream changes destroy their selected coordinates/center or make them ambiguous, selection must be repaired; the backend refuses instead of drifting to a nearby edge. New picks store the guarded topology LineRefs above, which follow resizes and moves. Symbolic sketch/entity references update with the stored solved sketch geometry and plane.
+- A later Move carrying only some of the bodies changed by a selected operation is ambiguous and refused. Move alone has no material operation to repeat. Pattern-of-pattern is available through body selection; selecting a pattern feature as an operation is not supported.
+- Feature-tool capture reconstructs the complete prefix when needed for correctness, including cached starts; no new feature-pattern latency claim is made.
+- The core implementation is not UI/browser interaction qualification, persistence or export.
+
+## Independent backend review notes
+
+- Reversal now operates on the connected, orientation-reconciled path, so a native backward edge does not disconnect an otherwise valid reversed chain.
+- Target-scoped feature patterns use actual Boolean body lineage, never a textual body-ID prefix. Split body IDs are allocated against all active bodies, including bodies outside the operation scope. Downstream rigid edits retain that lineage; body copies start their own identity.
+- The current solid symmetric layout and sketch symmetric quantity/extent conventions differ. This review **does not establish Fusion parity** for either convention: solid even quantities are visibly unbalanced (`count:4` gives `0,+1,-1,+2`); sketches count each side including the seed and extend to each extreme. No speculative quantity migration was made. The unresolved acceptance gate is listed under "Open numerical equivalence gate" in `PATTERNS.md`.

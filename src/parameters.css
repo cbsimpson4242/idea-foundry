@@ -1,0 +1,52 @@
+/* Change Parameters dialog and the expression fields of every command panel (expression-field.js). */
+.parameters-panel { left: 8px; right: auto; width: min(720px, calc(100% - 300px)); min-width: 420px; display: flex; flex-direction: column; overflow: hidden; }
+.parameters-panel[hidden] { display: none; }
+.parameters-panel .param-content { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.parameters-panel[data-collapsed] .param-content { display: none; }
+.parameters-panel .param-collapse { width: 18px; height: 16px; padding: 0; border: 0; background: transparent; color: inherit; font-size: 13px; line-height: 1; }
+.parameters-panel .param-toolbar { display: flex; gap: 4px; align-items: center; padding: 6px 8px 4px; }
+.parameters-panel .param-toolbar input[type="search"] { flex: 1; min-width: 80px; }
+.parameters-panel .param-toolbar button { width: auto; padding: 0 8px; height: 22px; }
+.parameters-panel #parameters-add { width: 24px; padding: 0; font-size: 15px; font-weight: 600; }
+.parameters-panel .param-new { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px 6px; padding: 4px 8px 6px; border-bottom: 1px solid var(--line); }
+.parameters-panel .param-new[hidden] { display: none; }
+.parameters-panel .param-new label { display: flex; flex-direction: column; gap: 2px; color: var(--muted); font-size: 10px; }
+.parameters-panel .param-new input, .parameters-panel .param-new select { width: 100%; min-width: 0; }
+.parameters-panel .param-new-value { grid-column: 1 / 4; align-self: center; color: #cfe3f7; font-size: 11px; }
+.parameters-panel .param-new-value[data-error="true"] { color: #ff9b8f; }
+.parameters-panel .param-new .tool-actions { grid-column: 4; }
+.parameters-panel .param-scroll { overflow: auto; flex: 1; min-height: 80px; }
+.parameters-panel table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.parameters-panel th, .parameters-panel td { padding: 2px 4px; border-bottom: 1px solid #ffffff10; text-align: left; vertical-align: middle; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.parameters-panel thead th { position: sticky; top: 0; background: #1f2023; font-weight: 600; font-size: 11px; color: var(--muted); z-index: 1; }
+.parameters-panel thead th:nth-child(1) { width: 26%; }
+.parameters-panel thead th:nth-child(2) { width: 13%; }
+.parameters-panel thead th:nth-child(3) { width: 10%; }
+.parameters-panel thead th:nth-child(4) { width: 21%; }
+.parameters-panel thead th:nth-child(5) { width: 14%; }
+.parameters-panel tr.param-group th { background: #1a1b1e; color: #dfe6ee; font-size: 11px; letter-spacing: 0.03em; text-transform: uppercase; }
+.parameters-panel tr.param-feature th { padding-left: 10px; color: #bfe0ff; font-weight: 500; cursor: pointer; }
+.parameters-panel tr.param-feature[data-error="true"] th, .parameters-panel .param-feature-error { color: #ff9b8f; }
+.parameters-panel tr.param-empty td { color: var(--muted); font-style: italic; }
+.parameters-panel tr[aria-selected="true"] td { background: #17314b; }
+.parameters-panel td input, .parameters-panel td select { width: 100%; min-width: 0; height: 20px; box-sizing: border-box; }
+.parameters-panel td[data-cell="value"] { color: #cfe3f7; font-variant-numeric: tabular-nums; }
+.parameters-panel td[data-cell="value"][data-error="true"] { color: #ff9b8f; white-space: normal; font-size: 11px; }
+.parameters-panel td[data-cell="name"] { font-family: ui-monospace, monospace; }
+.parameters-panel .param-label { display: flex; align-items: center; gap: 4px; }
+.parameters-panel .param-label > span:not(.param-actions) { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.parameters-panel .param-star { width: 18px; height: 18px; padding: 0; border: 0; background: transparent; color: #e8a23a; font-size: 13px; line-height: 1; }
+.parameters-panel .param-actions { display: inline-flex; gap: 1px; }
+.parameters-panel .param-actions button { width: 16px; height: 18px; padding: 0; font-size: 9px; }
+.parameters-panel input[aria-invalid="true"], .parameters-panel select[aria-invalid="true"] { border-color: #e5534b; }
+.parameters-panel .tool-note[data-kind="ok"] { color: #b7e4b0; }
+.parameters-panel .tool-note[data-kind="error"] { color: #ff9b8f; }
+.parameters-panel[data-busy] .param-scroll { opacity: 0.7; }
+
+/* An expression in a dimension field: the field shows the expression, the fx badge its value (or what is wrong). */
+input.has-expression { color: #f4d38b; font-style: italic; }
+input[data-expression-error] { border-color: #e5534b !important; }
+.fx-badge { display: inline-block; margin-left: 4px; padding: 0 4px; border-radius: 2px; background: #3b3520; color: #f4d38b; font-size: 10px; line-height: 16px; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; pointer-events: none; }
+.fx-badge.error { background: #4a2523; color: #ff9b8f; }
+.fx-badge[hidden] { display: none; }
+.sk-dimension.expression { fill: #f4d38b; }

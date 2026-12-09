@@ -1,0 +1,280 @@
+import assert from 'node:assert/strict';
+import { createProjector } from './projection.js';
+import { expectTool, pickPlane, pointerTo } from './box-tool-browser.js';
+
+// Fillet and chamfer with the real mouse and keyboard: click an edge and two handles appear, A and B,
+// one along each of the faces that meet there; drag either (B follows A until it is dragged on its own);
+// switch Fillet / Chamfer; type the sizes; Enter makes one `round` feature; clicking a face the round
+// made (or its timeline tile) brings the handles back.
+// Read-only hooks: `#viewport[data-edges]`, `[data-preselect-edge]`, `#status[data-rounding]`,
+// `[data-round-draft]`, `[data-preview-volume]`, `[data-volume]` and `[data-features]`.
+const status = (page) => page.locator('#status');
+const viewport = (page) => page.locator('#viewport');
+const features = async (page) => JSON.parse(await status(page).getAttribute('data-features') || '[]');
+const draft = async (page) => JSON.parse(await status(page).getAttribute('data-round-draft') || 'null');
+const edges = async (page) => JSON.parse(await viewport(page).getAttribute('data-edges') || '[]');
+const settled = (page) => page.waitForFunction(() => {
+  const s = document.querySelector('#status');
+  return s.dataset.state === 'ready';
+}, undefined, { timeout: 10000 });
+const volumeNear = (page, name, expected, tolerance = 1e-3) => page.waitForFunction(([key, value, tol]) => {
+  const s = document.querySelector('#status');
+  return s.dataset.state === 'ready' && Math.abs(Number(s.dataset[key]) - value) <= tol * Math.max(1, value);
+}, [name, expected, tolerance], { timeout: 10000 });
+const accepted = (page, count) => page.waitForFunction((expected) => {
+  const s = document.querySelector('#status');
+  return s.dataset.state === 'ready' && !s.dataset.rounding && JSON.parse(s.dataset.features || '[]').length === expected;
+}, count, { timeout: 10000 });
+const fieldValue = (page, name) => page.getByLabel(name, { exact: true }).inputValue();
+
+// Where one handle is, the screen direction its size grows in, and what owns its pixels.
+async function handle(page, id) {
+  return page.evaluate((which) => {
+    const host = document.querySelector('#round-gizmo');
+    if (host.hasAttribute('hidden')) return null;
+    const handleElement = host.querySelector(`.rg-handle.rg-${which}`);
+    if (!handleElement || handleElement.hasAttribute('hidden')) return null;
+    const disc = handleElement.querySelector('.rg-disc');
+    const guide = host.querySelector(`.rg-guide.rg-${which}`);
+    const x = Number(disc.getAttribute('cx'));
+    const y = Number(disc.getAttribute('cy'));
+    const box = document.querySelector('#viewport').getBoundingClientRect();
+    const [x1, y1, x2, y2] = ['x1', 'y1', 'x2', 'y2'].map((name) => Number(guide.getAttribute(name)));
+    const length = Math.hypot(x2 - x1, y2 - y1) || 1;
+    const owner = document.elementFromPoint(box.left + x, box.top + y)?.closest('[data-handle]')?.dataset.handle;
+    return { x: box.left + x, y: box.top + y, dx: (x2 - x1) / length, dy: (y2 - y1) / length, owner, label: host.querySelector(`.rg-label.rg-${which}`).textContent };
+  }, id);
+}
+async function moveBy(page, from, along, steps = 6) {
+  await page.mouse.move(from.x + from.dx * along, from.y + from.dy * along, { steps });
+}
+const close = (a, b, tolerance = 1e-3) => Math.abs(a - b) <= tolerance * Math.max(1, Math.abs(b));
+
+async function makeBox(page) {
+  await page.getByRole('button', { name: 'Create Box', exact: true }).click();
+  await pickPlane(page, 'XY');
+  const a = await pointerTo(page, 'XY', [0, 0]);
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.click(a.x, a.y);
+  await expectTool(page, 'size');
+  const b = await pointerTo(page, 'XY', [30, 20]);
+  await page.mouse.move(b.x, b.y, { steps: 3 });
+  await page.mouse.click(b.x, b.y);
+  await expectTool(page, 'edit');
+  await page.keyboard.press('Enter');
+  await accepted(page, 1);
+  await page.mouse.move(8, 8);
+}
+
+// A 30 x 20 x 25 box. The edge used throughout is the top edge on the x = 30 side, 20 mm long: face A
+// is the flat top (it runs away from the edge along -x) and face B the side wall (down, along -z).
+export async function exerciseRound(page) {
+  await makeBox(page);
+  const box = 30 * 20 * 25;
+  const length = 20;
+  await volumeNear(page, 'volume', box);
+  assert.equal(await page.locator('#tool-round').isEnabled(), true, 'the Fillet / Chamfer button is available once the model has edges');
+  assert.equal(await page.locator('#round-gizmo').isHidden(), true, 'no handles before an edge is chosen');
+
+  // 1. Hover pre-selects an edge; clicking selects it and both handles come up at once.
+  let project = await createProjector(page);
+  const near = project([30, 10, 25]);
+  await page.mouse.move(near.x + 4, near.y);
+  await page.mouse.move(near.x, near.y);
+  await page.waitForFunction(() => document.querySelector('#viewport').dataset.preselectEdge !== '', null, { timeout: 5000 });
+  await page.mouse.click(near.x, near.y);
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#viewport').dataset.edges).length === 1, null, { timeout: 5000 });
+  assert.match(await status(page).innerText(), /1 edge selected/);
+  let gripA = await handle(page, 'a');
+  let gripB = await handle(page, 'b');
+  assert.ok(gripA && gripB, 'both handles are visible');
+  assert.equal(gripA.owner, 'round-a', 'handle A owns its pixels');
+  assert.equal(gripB.owner, 'round-b', 'handle B owns its pixels');
+  assert.ok(Math.hypot(gripA.x - gripB.x, gripA.y - gripB.y) > 20, 'the handles do not sit on top of each other');
+  assert.ok(Math.abs(gripA.dx * gripB.dy - gripA.dy * gripB.dx) > 0.2, 'they run along different faces');
+  assert.equal(await status(page).getAttribute('data-features').then((value) => JSON.parse(value).length), 1, 'selecting an edge adds no feature');
+
+  // 2. Drag A: an equal fillet previews live (B follows A); the camera stays still and nothing is committed.
+  const camera = await page.locator('canvas').getAttribute('data-camera');
+  await page.mouse.move(gripA.x, gripA.y);
+  await page.mouse.down();
+  await moveBy(page, gripA, 40);
+  await settled(page);
+  let round = await draft(page);
+  assert.equal(round.type, 'round');
+  assert.equal(round.kind, 'fillet');
+  assert.ok(round.size > 0.5, `size grew with the drag (${round.size})`);
+  assert.equal(round.size2, undefined, 'B followed A, so it is the plain equal round');
+  assert.equal(await page.locator('#round-panel').isVisible(), true);
+  assert.equal(await page.locator('#round-title').innerText(), 'FILLET');
+  assert.equal(await fieldValue(page, 'Radius B'), await fieldValue(page, 'Radius A'));
+  const equalVolume = Number(await status(page).getAttribute('data-preview-volume'));
+  assert.ok(close(equalVolume, box - (1 - Math.PI / 4) * round.size ** 2 * length, 1e-3), `the kernel previews the circular fillet (${equalVolume})`);
+  assert.equal(await page.locator('canvas').getAttribute('data-camera'), camera, 'the camera stays fixed during the gesture');
+  assert.equal(await page.locator('#round-gizmo').getAttribute('data-dragging'), 'true');
+  assert.match((await handle(page, 'a')).label, /^A · [\d.]+ mm$/);
+  await page.mouse.up();
+  await settled(page);
+  assert.equal(await page.locator('#round-gizmo').getAttribute('data-dragging'), null);
+  assert.equal((await features(page)).length, 1, 'releasing the drag does not commit');
+
+  // 3. Drag B on its own: the sizes now differ, the section is an ellipse, and the volume says so.
+  const sizeA = round.size;
+  gripB = await handle(page, 'b');
+  assert.equal(gripB.owner, 'round-b');
+  await page.mouse.move(gripB.x, gripB.y);
+  await page.mouse.down();
+  await moveBy(page, gripB, 30);
+  await settled(page);
+  round = await draft(page);
+  assert.equal(round.size, sizeA, 'dragging B leaves A alone');
+  assert.ok(round.size2 > sizeA, `B grew independently (${round.size2} vs ${sizeA})`);
+  const ellipseVolume = Number(await status(page).getAttribute('data-preview-volume'));
+  assert.ok(close(ellipseVolume, box - (1 - Math.PI / 4) * round.size * round.size2 * length, 1e-3), `the elliptical fillet is previewed by the kernel (${ellipseVolume})`);
+  assert.match((await handle(page, 'b')).label, /^B · [\d.]+ mm$/);
+  await page.mouse.up();
+  await settled(page);
+
+  // 4. Fillet / Chamfer changes the type and keeps both sizes: a chamfer with unequal legs.
+  await page.getByRole('button', { name: 'Chamfer', exact: true }).click();
+  await settled(page);
+  assert.equal(await page.locator('#round-title').innerText(), 'CHAMFER');
+  assert.equal(await page.locator('#round-size-label').innerText(), 'Distance A');
+  assert.equal(await page.locator('#round-size2-label').innerText(), 'Distance B');
+  const chamfer = await draft(page);
+  assert.deepEqual([chamfer.kind, chamfer.size, chamfer.size2], ['chamfer', round.size, round.size2]);
+  const chamferVolume = Number(await status(page).getAttribute('data-preview-volume'));
+  assert.ok(close(chamferVolume, box - 0.5 * round.size * round.size2 * length, 1e-3), `the unequal chamfer removes the exact wedge (${chamferVolume})`);
+
+  // 5. Typed sizes drive the same preview, for both types.
+  await page.getByLabel('Distance A', { exact: true }).fill('3');
+  await page.getByLabel('Distance B', { exact: true }).fill('5');
+  await volumeNear(page, 'previewVolume', box - 0.5 * 3 * 5 * length);
+  await page.getByRole('button', { name: 'Fillet', exact: true }).click();
+  await volumeNear(page, 'previewVolume', box - (1 - Math.PI / 4) * 3 * 5 * length);
+  assert.equal(await fieldValue(page, 'Radius A'), '3');
+  assert.equal(await fieldValue(page, 'Radius B'), '5');
+  assert.deepEqual(((d) => [d.size, d.size2])(await draft(page)), [3, 5]);
+
+  // 6. A size that cannot work shows its reason, keeps the last good one and stays retryable.
+  await page.getByLabel('Radius B', { exact: true }).fill('99');
+  await page.waitForFunction(() => /(too large|reaches past)/.test(document.querySelector('#dimension-error').textContent), null, { timeout: 10000 });
+  await page.getByLabel('Radius B', { exact: true }).fill('5');
+  await volumeNear(page, 'previewVolume', box - (1 - Math.PI / 4) * 3 * 5 * length);
+  assert.equal(await page.locator('#dimension-error').isHidden(), true);
+
+  // 7. Enter makes exactly one round feature with both sizes; the selection and the handles are done.
+  await page.keyboard.press('Enter');
+  await accepted(page, 2);
+  const [, made] = await features(page);
+  assert.deepEqual([made.type, made.kind, made.size, made.size2, made.edges.length, made.body], ['round', 'fillet', 3, 5, 1, 'f1']);
+  await volumeNear(page, 'volume', box - (1 - Math.PI / 4) * 3 * 5 * length);
+  assert.equal(await page.locator('#round-gizmo').isHidden(), true);
+  assert.equal(await page.locator('#round-panel').isHidden(), true);
+  assert.deepEqual(await edges(page), []);
+  const tile = page.locator('.timeline-feature').nth(1);
+  assert.match(await tile.getAttribute('title'), /^Fillet · 3 × 5 mm · 1 edge$/);
+  assert.equal(await tile.locator('svg').count(), 1, 'the tile is an icon, like the others');
+  assert.ok(Number(await page.locator('canvas').getAttribute('data-round-outline')) >= 4, 'the blend and the flat face beside it are outlined');
+
+  // 8. Clicking the face the fillet made reopens that round, both handles included.
+  project = await createProjector(page);
+  // The ellipse is centred at (27, 20) in x/z with semi-axes 3 (across the top) and 5 (down the wall).
+  const blend = project([27 + 3 * Math.SQRT1_2, 10, 20 + 5 * Math.SQRT1_2]);
+  await page.mouse.move(blend.x + 3, blend.y);
+  await page.mouse.move(blend.x, blend.y);
+  await page.mouse.click(blend.x, blend.y);
+  await page.waitForFunction(() => document.querySelector('#status').dataset.rounding === 'true', null, { timeout: 5000 });
+  assert.equal(await fieldValue(page, 'Radius A'), '3', 'the panel shows the stored sizes');
+  assert.equal(await fieldValue(page, 'Radius B'), '5');
+  gripA = await handle(page, 'a');
+  gripB = await handle(page, 'b');
+  assert.ok(gripA && gripA.owner === 'round-a' && gripB && gripB.owner === 'round-b', 'both handles are back');
+  assert.match(gripA.label, /^A · 3 mm$/);
+  assert.match(gripB.label, /^B · 5 mm$/);
+  assert.equal((await features(page)).length, 2, 'reopening adds no feature');
+
+  // 9. Drag A to a new size without disturbing B, then Esc: the accepted fillet is untouched.
+  await page.mouse.move(gripA.x, gripA.y);
+  await page.mouse.down();
+  await moveBy(page, gripA, 30);
+  await settled(page);
+  round = await draft(page);
+  assert.ok(round.size > 3 && round.size2 === 5, `A grew (${round.size}) and B stayed 5`);
+  await page.mouse.up();
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('#status').dataset.rounding, null, { timeout: 5000 });
+  assert.deepEqual(((f) => [f.size, f.size2])((await features(page))[1]), [3, 5], 'Esc discards the whole session');
+  await volumeNear(page, 'volume', box - (1 - Math.PI / 4) * 3 * 5 * length);
+
+  // 10. The timeline tile reopens it too; typing a size and Enter is one Undo step.
+  await tile.dblclick();
+  await page.waitForFunction(() => document.querySelector('#status').dataset.rounding === 'true', null, { timeout: 5000 });
+  await page.getByLabel('Radius A', { exact: true }).fill('4');
+  await volumeNear(page, 'previewVolume', box - (1 - Math.PI / 4) * 4 * 5 * length);
+  await page.keyboard.press('Enter');
+  await accepted(page, 2);
+  assert.deepEqual(((f) => [f.size, f.size2])((await features(page))[1]), [4, 5]);
+  assert.match(await page.locator('.timeline-feature').nth(1).getAttribute('title'), /Fillet · 4 × 5 mm/);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await volumeNear(page, 'volume', box - (1 - Math.PI / 4) * 3 * 5 * length);
+  assert.deepEqual(((f) => [f.size, f.size2])((await features(page))[1]), [3, 5], 'one Undo restores the previous sizes');
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await accepted(page, 1);
+  await volumeNear(page, 'volume', box);
+  await page.getByRole('button', { name: 'Redo' }).click();
+  await accepted(page, 2);
+
+  // 11. Re-edit can switch the type, and making the sizes equal again saves the plain round older documents hold.
+  await page.locator('.timeline-feature').nth(1).dblclick();
+  await page.waitForFunction(() => document.querySelector('#status').dataset.rounding === 'true', null, { timeout: 5000 });
+  await page.getByRole('button', { name: 'Chamfer', exact: true }).click();
+  await page.getByLabel('Distance B', { exact: true }).fill('3');
+  await volumeNear(page, 'previewVolume', box - 0.5 * 3 * 3 * length);
+  await page.keyboard.press('Enter');
+  await accepted(page, 2);
+  const equalised = (await features(page))[1];
+  assert.deepEqual([equalised.kind, equalised.size, equalised.size2], ['chamfer', 3, undefined]);
+  assert.match(await page.locator('.timeline-feature').nth(1).getAttribute('title'), /^Chamfer · 3 mm/);
+  assert.equal((await features(page)).length, 2, 'editing never adds a feature');
+  // Its flat face reopens it as well.
+  project = await createProjector(page);
+  const flat = project([28.5, 10, 23.5]);
+  await page.mouse.move(flat.x, flat.y);
+  await page.mouse.click(flat.x, flat.y);
+  await page.waitForFunction(() => document.querySelector('#status').dataset.rounding === 'true', null, { timeout: 5000 });
+  assert.equal(await page.locator('#round-title').innerText(), 'CHAMFER');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('#status').dataset.rounding, null, { timeout: 5000 });
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await accepted(page, 1);
+
+  // 12. Several edges share one pair of handles: Ctrl/Shift adds, Esc clears, a body click moves on.
+  project = await createProjector(page);
+  const first = project([30, 10, 25]);
+  const second = project([30, 0, 12.5]);
+  await page.mouse.move(first.x, first.y);
+  await page.mouse.click(first.x, first.y);
+  await page.keyboard.down('Control');
+  await page.mouse.move(second.x, second.y);
+  await page.mouse.click(second.x, second.y);
+  await page.keyboard.up('Control');
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#viewport').dataset.edges).length === 2, null, { timeout: 5000 });
+  assert.match(await status(page).innerText(), /2 edges selected/);
+  await page.keyboard.press('f');
+  await page.waitForFunction(() => document.querySelector('#status').dataset.rounding === 'true', null, { timeout: 5000 });
+  await page.getByLabel('Radius A', { exact: true }).fill('1.5');
+  await page.getByLabel('Radius B', { exact: true }).fill('1.5');
+  await settled(page);
+  assert.equal((await draft(page)).edges.length, 2);
+  assert.equal((await draft(page)).size2, undefined);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('#status').dataset.rounding, null, { timeout: 5000 });
+  assert.equal((await edges(page)).length, 2, 'Esc ends the session but keeps the edges selected');
+  assert.ok(await handle(page, 'a'), 'and the handles are still there');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#viewport').dataset.edges).length === 0, null, { timeout: 5000 });
+  assert.equal(await page.locator('#round-gizmo').isHidden(), true);
+  assert.equal((await features(page)).length, 1, 'nothing was committed');
+}

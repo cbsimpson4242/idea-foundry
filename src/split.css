@@ -1,0 +1,20 @@
+/* Modify > Split Body: docked panel in the same look as the other command panels. */
+#split-panel { position: absolute; z-index: 3; top: 138px; right: 8px; width: 252px; background: #16171aef; border: 1px solid var(--line); border-radius: 3px; box-shadow: 0 4px 14px #0007; font-size: 12px; max-height: calc(100% - 150px); overflow-y: auto; }
+#split-panel[hidden] { display: none; }
+#split-panel > header { padding: 5px 8px; background: #1f2023; border-bottom: 1px solid var(--line); border-radius: 3px 3px 0 0; font-size: 11px; letter-spacing: 0.04em; }
+#split-panel .panel-row[hidden] { display: none; }
+#split-panel .placement { display: flex; gap: 2px; align-items: center; }
+#split-body, #split-tool { min-width: 74px; padding: 1px 8px; height: 22px; border-color: var(--line-soft); background: #0f0f11; font-size: 12px; text-align: left; }
+#split-body[data-active="true"], #split-tool[data-active="true"] { border-color: var(--accent); background: #17314b; color: #bfe0ff; }
+#split-body-clear, #split-tool-clear { width: 20px; height: 20px; padding: 0; border: 0; background: transparent; color: var(--muted); }
+#split-panel input[type="checkbox"] { justify-self: start; }
+#split-panel input[type="number"]::-webkit-inner-spin-button, #split-panel input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
+#split-panel input[aria-invalid="true"] { color: var(--error); }
+#split-panel .split-hint { margin: 0; padding: 0 8px 4px; color: var(--muted); font-size: 11px; }
+#split-panel .split-note { margin: 0; padding: 2px 8px 4px; color: #f1d4a6; font-size: 11px; }
+#split-panel footer { display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 6px 8px 8px; }
+#split-panel .info { display: grid; place-items: center; width: 16px; height: 16px; margin-right: auto; border: 1px solid var(--muted); border-radius: 50%; color: var(--muted); font-size: 10px; }
+#split-panel footer button { min-width: 62px; }
+#split-panel .primary:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); }
+#split-panel .primary:disabled { opacity: 0.5; }
+@media (max-width: 700px) { #split-panel { top: auto; bottom: 46px; left: 8px; right: 8px; width: auto; } }

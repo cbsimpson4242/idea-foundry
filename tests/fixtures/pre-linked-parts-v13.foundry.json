@@ -1,0 +1,96 @@
+{
+ "format": "idea-foundry-project",
+ "version": 13,
+ "app": "Idea Foundry 3.0",
+ "name": "Fins",
+ "savedAt": "2026-11-20T10:00:00.000Z",
+ "summary": {
+  "steps": 3
+ },
+ "document": {
+  "features": [
+   {
+    "id": "f1",
+    "type": "box",
+    "operation": "new",
+    "placement": {
+     "origin": "XY"
+    },
+    "u": 0,
+    "v": 0,
+    "length": 10,
+    "width": 10,
+    "height": 10
+   },
+   {
+    "id": "f2",
+    "type": "box",
+    "operation": "new",
+    "placement": {
+     "origin": "XY"
+    },
+    "u": 20,
+    "v": 0,
+    "length": 10,
+    "width": 10,
+    "height": 10
+   },
+   {
+    "id": "f3",
+    "type": "extrude",
+    "body": "f1",
+    "plane": {
+     "axis": "z",
+     "sign": 1,
+     "offset": 10
+    },
+    "pivot": [
+     5,
+     5,
+     10
+    ],
+    "extraFaces": [
+     {
+      "body": "f2",
+      "plane": {
+       "axis": "z",
+       "sign": 1,
+       "offset": 10
+      },
+      "pivot": [
+       25,
+       5,
+       10
+      ]
+     }
+    ],
+    "distance": 5,
+    "operation": "join"
+   }
+  ],
+  "metadata": {
+   "assembly": {
+    "version": 1,
+    "components": [
+     {
+      "id": "root",
+      "name": "Root",
+      "parent": null
+     },
+     {
+      "id": "c1",
+      "name": "Fins",
+      "parent": "root"
+     }
+    ],
+    "owners": [
+     {
+      "body": "f2",
+      "component": "c1"
+     }
+    ]
+   }
+  },
+  "timelinePosition": 3
+ }
+}

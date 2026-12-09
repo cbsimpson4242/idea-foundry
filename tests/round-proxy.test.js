@@ -138,16 +138,89 @@ test('an end face at an angle: the region and the strip end on that face', () =>
   assert.ok(ends.some((p) => close(p[0] - p[1], 30, 1e-6)), 'the strip reaches the chamfer face');
 });
 
-test('what the proxy cannot draw falls back (null reason): concave, variable radius, too many edges, unsupported faces', () => {
-  const mesh = run([box]);
-  const edge = topFront(mesh);
-  assert.match(buildRoundProxy(mesh, round([edge], { radiusType: 'variable', endSize: 3 })).reason, /sizes/);
-  // An L of two joined boxes: the inside edge is concave.
+// Triangles of the proxy's surface: { points, normal } (the three vertex normals agree on a flat cap; the first is kept).
+const triangles = (proxy) => {
+  const p = points(proxy.surface.positions), n = points(proxy.surface.normals);
+  return Array.from({ length: p.length / 3 }, (_, i) => ({ points: p.slice(i * 3, i * 3 + 3), normal: n[i * 3] }));
+};
+// The area of the section of a straight concave round at x = `x`: the cap triangles lying in that plane.
+const capArea = (proxy, x) => triangles(proxy).filter((t) => t.points.every((q) => close(q[0], x, 1e-6)))
+  .reduce((sum, t) => sum + length(cross(sub(t.points[1], t.points[0]), sub(t.points[2], t.points[0]))) / 2, 0);
+
+test('concave straight edge (inside of an L): material is added, nothing cut, the section capped at the open ends', () => {
+  // An L of two joined boxes: the inside edge runs along x at y = 10, z = 20, between the low top and the tall wall.
   const step = { id: 'f2', type: 'box', operation: 'join', placement: { origin: 'XY' }, u: 0, v: 0, length: 40, width: 10, height: 40 };
   const ell = run([box, step]);
   const inside = ell.edges.find((e) => e.curve === 'LINE' && close(e.a[1], 10) && close(e.b[1], 10) && close(e.a[2], 20) && close(e.b[2], 20));
   assert.ok(inside && !inside.convex, 'the inside edge of the L');
-  assert.match(buildRoundProxy(ell, round([inside])).reason, /concave/);
+  for (const [extra, area] of [[{ size: 4.3 }, (1 - Math.PI / 4) * 4.3 * 4.3], [{ kind: 'chamfer', size: 3.7 }, 3.7 * 3.7 / 2], [{ kind: 'chamfer', chamferType: 'two', size: 2.2, size2: 5.1 }, 2.2 * 5.1 / 2]]) {
+    const feature = round([inside], extra);
+    const proxy = buildRoundProxy(ell, feature);
+    assert.equal(proxy.reason, undefined, `${JSON.stringify(extra)}: ${proxy.reason}`);
+    assert.equal(proxy.count, 0, 'an inside round cuts nothing away');
+    // The caps at x = 0 and x = 40 close the added section (a fillet's arc as a fine polygon); its area times the length is what
+    // OpenCascade adds.
+    assert.ok(close(capArea(proxy, 0), area, 0.01 * area) && close(capArea(proxy, 40), area, 0.01 * area), `${JSON.stringify(extra)}: caps ${capArea(proxy, 0)} vs ${area}`);
+    const added = run([box, step, feature]).volume - ell.volume;
+    assert.ok(Math.abs(area * 40 - added) / added < 0.01, `${JSON.stringify(extra)}: ${area * 40} vs ${added}`);
+    // The caps face out of their ends; the surface stays within the corner's empty wedge and faces away from the corner.
+    for (const t of triangles(proxy)) {
+      const [y, z] = [t.points[0][1], t.points[0][2]];
+      if (t.points.every((q) => close(q[0], 0, 1e-6))) { assert.ok(t.normal[0] < -0.99, 'the x = 0 cap faces -x'); continue; }
+      if (t.points.every((q) => close(q[0], 40, 1e-6))) { assert.ok(t.normal[0] > 0.99, 'the x = 40 cap faces +x'); continue; }
+      assert.ok(y >= 10 - 1e-9 && z >= 20 - 1e-9, `in the empty wedge: ${t.points[0]}`);
+      assert.ok(t.normal[1] + t.normal[2] > 0, `facing away from the corner: ${t.normal}`);
+    }
+  }
+  // Two different fillet sizes are refused on an inside edge by the kernel (round-elliptic.js): nothing is drawn either.
+  assert.match(buildRoundProxy(ell, round([inside], { size: 2.4, size2: 3.9 })).reason, /inside edge/);
+  // A fillet's surface is the circle 4.3 mm from both faces.
+  const fillet = buildRoundProxy(ell, round([inside], { size: 4.3 }));
+  for (const t of triangles(fillet)) for (const q of t.points) {
+    if (close(q[0], 0, 1e-6) || close(q[0], 40, 1e-6)) continue;
+    assert.ok(close(Math.hypot(q[1] - 14.3, q[2] - 24.3), 4.3, 1e-6), `on the circle: ${q}`);
+  }
+  assert.ok(fillet.lines.positions.length >= 4 * 6, 'the tangent lines and the section at each end');
+});
+
+test('concave edge running into walls (a pocket floor): no caps where the walls cover the ends', () => {
+  const pocket = { id: 'f2', type: 'box', operation: 'cut', placement: { origin: 'XY' }, u: 10, v: 10, length: 20, width: 10, height: 10, lift: 10 };
+  const mesh = run([box, pocket]);
+  const floor = mesh.edges.find((e) => e.curve === 'LINE' && close(e.a[1], 10) && close(e.b[1], 10) && close(e.a[2], 10) && close(e.b[2], 10));
+  assert.ok(floor && !floor.convex, 'the pocket floor edge along the y = 10 wall');
+  const feature = round([floor], { size: 2.6, chain: false });
+  const proxy = buildRoundProxy(mesh, feature);
+  assert.equal(proxy.reason, undefined, proxy.reason);
+  assert.ok(triangles(proxy).every((t) => Math.abs(t.normal[0]) < 1e-6), 'no cap: the end walls of the pocket cover both ends');
+  const xs = points(proxy.surface.positions).map((q) => q[0]);
+  assert.ok(close(Math.min(...xs), 10, 1e-6) && close(Math.max(...xs), 30, 1e-6), 'the surface runs from wall to wall');
+});
+
+test('concave circular edge (a boss on a plate): the revolved section adds what OpenCascade adds', () => {
+  const boss = { id: 'f2', type: 'cylinder', operation: 'join', placement: { origin: 'XY' }, u: 20, v: 15, diameter: 10, height: 10, lift: 20 };
+  const mesh = run([box, boss]);
+  const foot = mesh.edges.find((e) => e.curve === 'CIRCLE' && close(e.m[2], 20) && !e.convex);
+  assert.ok(foot, 'the concave circle where the boss meets the top');
+  for (const [extra, area, centroid] of [[{ size: 2.3 }, (1 - Math.PI / 4) * 2.3 * 2.3, 5 + 2.3 * (10 - 3 * Math.PI) / (3 * (4 - Math.PI))], [{ kind: 'chamfer', size: 1.9 }, 1.9 * 1.9 / 2, 5 + 1.9 / 3]]) {
+    const feature = round([foot], extra);
+    const proxy = buildRoundProxy(mesh, feature);
+    assert.equal(proxy.reason, undefined, `${JSON.stringify(extra)}: ${proxy.reason}`);
+    assert.equal(proxy.count, 0);
+    for (const q of points(proxy.surface.positions)) {
+      const r = Math.hypot(q[0] - 20, q[1] - 15);
+      assert.ok(r >= 5 - 1e-6 && q[2] >= 20 - 1e-6, `outside the boss, above the plate: r ${r}, z ${q[2]}`);
+    }
+    // Pappus: the section revolved about the boss axis.
+    const added = run([box, boss, feature]).volume - mesh.volume;
+    const drawn = 2 * Math.PI * centroid * area;
+    assert.ok(Math.abs(drawn - added) / added < 0.01, `${JSON.stringify(extra)}: ${drawn} vs ${added}`);
+  }
+});
+
+test('what the proxy cannot draw falls back (null reason): variable radius, too many edges, unsupported faces', () => {
+  const mesh = run([box]);
+  const edge = topFront(mesh);
+  assert.match(buildRoundProxy(mesh, round([edge], { radiusType: 'variable', endSize: 3 })).reason, /sizes/);
   // Thirty-six vent rims at once is more than the shader holds.
   const vents = [cylinder];
   for (let i = 0; i < 36; i++) vents.push({ id: `v${i}`, type: 'cylinder', operation: 'cut', placement: { origin: 'XY' }, u: -12.5 + (i % 6) * 5, v: -12.5 + Math.floor(i / 6) * 5, diameter: 2, height: 40 });

@@ -227,6 +227,7 @@ export function computeEdgeTable(shape, options = {}) {
   const edges = shapeEdges(shape);
   const owned = [];
   const props = new Map();
+  const keys = new Map();
   try {
     const edgeIndex = identityIndex(edges);
     // Each edge with the faces it bounds (each face once), grouped as the kernel always grouped them (by hash, in first-seen order).
@@ -244,13 +245,15 @@ export function computeEdgeTable(shape, options = {}) {
       }
     });
     const faceProps = (index) => props.get(index) ?? props.set(index, new oc.BRepGProp_Face(faces[index].wrapped, false)).get(index);
+    const faceKey = (index) => keys.get(index) ?? keys.set(index, cache ? surfaceKey(faces[index]) ?? faces[index] : null).get(index);
     const roundable = [];
     const isRoundable = new Set();
     for (const bucket of buckets.values()) {
       for (const { edge, local, indices } of bucket) {
         if (indices.length !== 2 || indices[0] === indices[1]) continue;
-        // The key is the edge as each face holds it and the two faces themselves (surface, boundary, location and orientation).
-        const found = cached('frame', [edge, ...local, ...indices.map((index) => faces[index])],
+        // The key: the edge as each face holds it (which also gives its curve on each face's surface) and each face's surface where
+        // it is placed (surfaceKey), or for a surface that is not analytic the face itself.
+        const found = cached('frame', [edge, ...local, ...indices.map(faceKey)],
           () => roundableEdge(edge, indices.map((index, side) => ({ face: faces[index], props: () => faceProps(index), local: local[side] })), stats));
         if (!found) continue;
         const index = edgeIndex(edge);
@@ -266,6 +269,7 @@ export function computeEdgeTable(shape, options = {}) {
     return { faceCount: faces.length, edgeCount: edges.length, roundable, edges: all };
   } finally {
     free([...props.values()]);
+    free([...keys.values()].filter((key) => key instanceof SurfaceKey));
     free(owned);
     free(faces);
     free(edges);
@@ -275,13 +279,42 @@ export function computeEdgeTable(shape, options = {}) {
 // ---- Records of unchanged faces and edges ----------------------------------------------------------------------------------------
 // Most of a part is untouched by a preview's operation: a fillet makes a few new faces and edges and leaves every other face and edge
 // the very same OpenCascade sub-shape (the same TShape, at the same location, with the same orientation). What the display and the
-// edge table work out from such a sub-shape alone (or from an edge and its two faces) is kept here and served again by identity:
-// each entry holds handles on the sub-shapes it was made from and is found only for sub-shapes IsEqual to them (a handle held keeps
-// its TShape alive, so an identity can never be reused by another shape). Values are frozen when stored.
+// edge table work out from such a sub-shape alone (or from an edge and its two faces' surfaces) is kept here and served again by
+// identity: each entry holds handles on the sub-shapes it was made from and is found only for sub-shapes IsEqual to them (a handle
+// held keeps its TShape alive, so an identity can never be reused by another shape). Values are frozen when stored.
 // Bounded: entries not used by the last `keep` evaluations that asked anything are released (an evaluation that only reads
 // checkpoints asks nothing), at most `maxEntries` entries and `maxNumbers` sampled coordinates are held (beyond that a value is
 // computed and not kept), and `prune` / `dispose` release on demand (kernel.js: the end of an edit session, and the evaluator's
 // disposal).
+
+// What a frame reads of a face: its surface where the face puts it. A face's normal at a point of its boundary is the normal of
+// its surface (at the edge's pcurve on that surface: the curve the edge holds for this surface and location, or for a plane one made
+// from the edge's own 3D curve), placed by the
+// face's location and turned by its orientation; for an analytic surface (plane, cylinder, cone, sphere, torus) it does not depend
+// on where the face is trimmed. So a face an operation trimmed (a new face on the same surface object) gives the frames of its
+// untouched edges again. A B-spline or other surface is evaluated within the face's bounds (its span choice at a knot can depend on
+// them), so there the face itself stays the key. The surface is held through OpenCascade's reference-counted handle (an embind smart
+// pointer), so a held key keeps it alive and its identity cannot be reused.
+const ANALYTIC = new Set(['PLANE', 'CYLINDRE', 'CONE', 'SPHERE', 'TORUS']);
+class SurfaceKey {
+  constructor(surface, location, orientation) { Object.assign(this, { surface, location, orientation }); }
+  get hashPart() { return 'S'; }
+  same(other) { return other instanceof SurfaceKey && this.orientation === other.orientation && this.surface.isAliasOf(other.surface) && this.location.IsEqual(other.location); }
+  hold() { return new SurfaceKey(this.surface.clone(), new (getOC().TopLoc_Location)(this.location), this.orientation); }
+  delete() { this.surface.delete(); this.location.delete(); }
+}
+function surfaceKey(face) {
+  if (!ANALYTIC.has(face.geomType)) return null;
+  const oc = getOC();
+  const location = new oc.TopLoc_Location();
+  try { return new SurfaceKey(oc.BRep_Tool.Surface(face.wrapped, location), location, face.wrapped.Orientation()); }
+  catch { location.delete(); return null; }
+}
+// A key part: an OpenCascade sub-shape (matched IsEqual: the same TShape, location and orientation) or a SurfaceKey.
+const partHash = (part) => (part instanceof SurfaceKey ? part.hashPart : getOC().ReplicadShapeHasher.HashCode(part.wrapped, HASH_CODE_MAX));
+const partSame = (held, part) => (held instanceof SurfaceKey ? held.same(part) : !(part instanceof SurfaceKey) && held.wrapped.IsEqual(part.wrapped));
+const partHold = (part) => (part instanceof SurfaceKey ? part.hold() : part.clone());
+
 const deepFreeze = (value) => {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) { Object.freeze(value); Object.values(value).forEach(deepFreeze); }
   return value;
@@ -303,17 +336,16 @@ export function createRecordCache({ keep = 3, maxEntries = 40000, maxNumbers = 2
     begin() { started = false; counts = {}; },
     get(kind, handles, compute) {
       if (!started) { started = true; generation++; prune(keep); }
-      const oc = getOC();
-      const key = `${kind}:${handles.map((handle) => oc.ReplicadShapeHasher.HashCode(handle.wrapped, HASH_CODE_MAX)).join(',')}`;
+      const key = `${kind}:${handles.map(partHash).join(',')}`;
       const count = counts[kind] ??= { hits: 0, misses: 0 };
       const bucket = buckets.get(key);
-      const hit = bucket?.find((entry) => entry.held.every((held, index) => held.wrapped.IsEqual(handles[index].wrapped)));
+      const hit = bucket?.find((entry) => entry.held.every((held, index) => partSame(held, handles[index])));
       if (hit) { hit.used = generation; count.hits++; return hit.value; }
       count.misses++;
       const value = deepFreeze(compute());
       const size = numbersIn(value);
       if (entries < maxEntries && numbers + size <= maxNumbers) {
-        const entry = { held: handles.map((handle) => handle.clone()), value, used: generation, numbers: size };
+        const entry = { held: handles.map(partHold), value, used: generation, numbers: size };
         if (bucket) bucket.push(entry); else buckets.set(key, [entry]);
         entries++; numbers += size;
       }

@@ -29,8 +29,10 @@ npm test
 
 If your change touches the UI or an interactive command, also run the browser runner for that area, for example
 `npm run test:browser:sketch` or `npm run test:browser:pattern` (see the `test:browser:*` scripts in
-`package.json`). Set `CHROMIUM_PATH` if Chromium is not at `/usr/bin/chromium`. Run `npm run build` first if the
-runner includes a production pass. `npm run test:browser:all` runs every suite in sequence; it takes a long time.
+`package.json`). Set `CHROMIUM_PATH` if Chromium is not at `/usr/bin/chromium`. Runners test development and
+production by default, and production needs `dist/`: run `npm run build` before a runner, or set
+`BROWSER_MODES=development` for a quick check. `npm run test:browser:all` runs every suite in sequence; it takes a
+long time.
 
 New behaviour should come with tests: a `tests/*.test.js` test for logic and kernel results, and a browser runner
 check for interaction. New browser runners must be registered in `tests/browser-all.js` (or in its exclusion

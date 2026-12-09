@@ -134,6 +134,8 @@ export async function exerciseSectionPick(page,mode='development'){
  s=await snapshot(page);assert.deepEqual(s.refs,[{kind:'origin',name:'XY'}]);assert.equal(s.hover,null);
  // Pick re-arms picking; a click on the box's top face replaces the plane and ends picking again.
  await page.locator('#section-pick').click();await picking(page,true);
+ // The enlarged origin is drawn on the next frame, so wait for it rather than reading it once.
+ await page.waitForFunction(()=>Number(document.querySelector('canvas').dataset.originExtent)>35,null,{timeout:5000}).catch(()=>{});
  assert.ok((await canvasData(page)).extent>35,'re-armed picking enlarges the origin again');
  await page.keyboard.down('Shift');await at(page,[10,10,25]);await faceHover(page);
  await page.mouse.click(top.x,top.y);await page.keyboard.up('Shift');await picking(page,false);

@@ -1,0 +1,95 @@
+name: Browser gate
+
+# The full browser regression gate (tests/browser-all.js), split across parallel shards. One build is shared by
+# every shard; each shard runs every 6th suite of the SUITES table (BROWSER_SHARD, see tests/browser-shard.js).
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Checksum dist
+        run: find dist -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > dist-sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: |
+            dist
+            dist-sha256.txt
+          retention-days: 14
+          if-no-files-found: error
+
+  browser:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    name: browser (shard ${{ matrix.shard }}/6)
+    env:
+      CHROMIUM_PATH: /usr/bin/google-chrome
+      BROWSER_SHARD: ${{ matrix.shard }}/6
+      BROWSER_LOG_DIR: browser-logs
+      BROWSER_SUITE_TIMEOUT_MINUTES: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: .
+      - name: Verify dist
+        run: sha256sum --check --quiet dist-sha256.txt && test -f dist/index.html
+      # Ubuntu 24.04 restricts unprivileged user namespaces, which Chrome's sandbox needs; the runners launch
+      # Chrome with its sandbox on, so allow them here rather than turning the sandbox off.
+      - name: Allow Chrome's sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Chrome
+        run: |
+          test -x "$CHROMIUM_PATH"
+          "$CHROMIUM_PATH" --version
+      - name: Browser gate shard ${{ matrix.shard }}/6
+        run: npm run test:browser:all
+      - name: Logs of failed suites
+        if: failure()
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const results = JSON.parse(fs.readFileSync("browser-logs/summary.json", "utf8"));
+            for (const r of results.filter((r) => !r.ok)) {
+              console.log(`::group::${r.name} (${r.exit})`);
+              console.log(fs.readFileSync(r.log, "utf8").split("\n").slice(-200).join("\n"));
+              console.log("::endgroup::");
+            }' || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-logs-${{ matrix.shard }}
+          path: browser-logs
+          retention-days: 14
+          if-no-files-found: ignore

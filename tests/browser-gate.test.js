@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 import { browserModes, parseBrowserModes } from './browser-modes.js';
+import { parseBrowserShard, shardSuites } from './browser-shard.js';
 
 const root = new URL('../', import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), 'utf8');
@@ -116,4 +117,33 @@ test('BROWSER_MODES parsing', () => {
   assert.throws(() => parseBrowserModes('prod'), /BROWSER_MODES="prod"/);
   assert.throws(() => parseBrowserModes(','), /BROWSER_MODES/);
   assert.throws(() => browserModes({ BROWSER_MODES: 'installed' }), /BROWSER_MODES/);
+});
+
+test('BROWSER_SHARD parsing', () => {
+  assert.equal(parseBrowserShard(undefined), null);
+  assert.equal(parseBrowserShard(''), null);
+  assert.equal(parseBrowserShard('  '), null);
+  assert.deepEqual(parseBrowserShard('1/6'), { index: 1, count: 6 });
+  assert.deepEqual(parseBrowserShard(' 6 / 6 '), { index: 6, count: 6 });
+  assert.deepEqual(parseBrowserShard('1/1'), { index: 1, count: 1 });
+  for (const bad of ['0/6', '7/6', '1/0', '2', '1/', '/6', 'a/b', '1.5/6', '-1/6', '1/6/2']) {
+    assert.throws(() => parseBrowserShard(bad), /BROWSER_SHARD=.*use i\/n/, bad);
+  }
+});
+
+test('shards split the gate: every suite runs on exactly one shard, round-robin by SUITES index', () => {
+  const suites = gateSuites();
+  for (const count of [1, 2, 3, 6, 7]) {
+    const shards = Array.from({ length: count }, (_, i) => shardSuites(suites, suites, { index: i + 1, count }));
+    assert.deepEqual(shards.flat().map(([name]) => name).sort(), suites.map(([name]) => name).sort(), `${count} shards cover every suite once`);
+    const sizes = shards.map((shard) => shard.length);
+    assert.ok(Math.max(...sizes) - Math.min(...sizes) <= 1, `${count} shards are balanced by count: ${sizes}`);
+    shards.forEach((shard, i) => shard.forEach((row) => assert.equal(suites.indexOf(row) % count, i)));
+  }
+  assert.equal(shardSuites(suites, suites, null), suites, 'no shard keeps every suite');
+  // Name filters apply first; the shard still uses each suite's index in the full table.
+  const filtered = suites.filter(([name]) => name.includes('extrude'));
+  const firstShard = shardSuites(suites, filtered, { index: 1, count: 2 });
+  assert.deepEqual(firstShard, filtered.filter((row) => suites.indexOf(row) % 2 === 0));
+  assert.deepEqual(shardSuites(suites, [], { index: 1, count: 2 }), []);
 });

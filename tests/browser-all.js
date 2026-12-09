@@ -7,6 +7,11 @@
 //   BROWSER_MODES=development,production npm run test:browser:all   # every suite in both modes
 //   BROWSER_LOG_DIR=logs/browser npm run test:browser:all
 //   BROWSER_SUITE_TIMEOUT_MINUTES=60 npm run test:browser:all
+//   BROWSER_SHARD=2/6 npm run test:browser:all     # only every 6th suite starting at the 2nd (CI shards)
+//
+// Sharding (tests/browser-shard.js): BROWSER_SHARD="i/n" keeps the suites whose index in SUITES is i-1 modulo n,
+// after any name filters. .github/workflows/browser.yml runs the full gate this way on GitHub Actions. The order
+// of SUITES therefore decides the shards: keep the slowest suites spread out so no shard runs far longer.
 //
 // Mode policy: by default every suite runs once, against the production build (dist/ served by
 // `vite preview`), and the smoke suite also runs against the Vite dev server, so the dev-server
@@ -22,6 +27,7 @@ import { createWriteStream, existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ALL_BROWSER_MODES, parseBrowserModes } from './browser-modes.js';
+import { parseBrowserShard, shardSuites } from './browser-shard.js';
 
 // name → runner file. Every runner reads its modes from BROWSER_MODES (see the mode policy above).
 const SUITES = [
@@ -34,13 +40,13 @@ const SUITES = [
   ['extrude-empty', 'tests/extrude-empty-runner.js'],
   ['ribbon', 'tests/ribbon-browser-runner.js'],
   ['ribbon-toggle', 'tests/ribbon-toggle-browser-runner.js'],
-  ['command-palette', 'tests/command-palette-browser-runner.js'],
+  ['linked-parts', 'tests/linked-parts-browser-runner.js'],
   ['command-access', 'tests/command-access-browser-runner.js'],
   ['keyboard-safety', 'tests/keyboard-safety-browser-runner.js'],
   ['command-flow', 'tests/command-flow-browser-runner.js'],
   ['feedback', 'tests/feedback-browser-runner.js'],
   ['engine-recovery', 'tests/engine-recovery-browser-runner.js'],
-  ['display-style', 'tests/display-style-browser-runner.js'],
+  ['solid-create', 'tests/create-browser-runner.js'],
   ['sketch-snap', 'tests/sketch-snap-browser-runner.js'],
   ['sketch-typed', 'tests/sketch-typed-browser-runner.js'],
   ['round', 'tests/round-browser-runner.js'],
@@ -54,7 +60,7 @@ const SUITES = [
   ['analysis', 'tests/solid-analysis-browser-runner.js'],
   ['section-pick', 'tests/section-pick-browser-runner.js'],
   ['section-wait', 'tests/section-wait-browser-runner.js'],
-  ['section-live', 'tests/section-live-browser-runner.js'],
+  ['mesh-solid', 'tests/mesh-solid-browser-runner.js'],
   ['surface', 'tests/surface-browser-runner.js'],
   ['manufacturing', 'tests/manufacturing-browser-runner.js'],
   ['component-inspect', 'tests/component-inspect-browser-runner.js'],
@@ -65,9 +71,9 @@ const SUITES = [
   ['recovery', 'tests/recovery-browser-runner.js'],
   ['reload', 'tests/reload-browser-runner.js'],
   ['geometry-cache', 'tests/geometry-cache-browser-runner.js'],
-  ['document-tabs', 'tests/document-tabs-browser-runner.js'],
   ['project-store', 'tests/project-store-browser-runner.js'],
-  ['linked-parts', 'tests/linked-parts-browser-runner.js'],
+  ['document-tabs', 'tests/document-tabs-browser-runner.js'],
+  ['command-palette', 'tests/command-palette-browser-runner.js'],
   ['split', 'tests/split-browser-runner.js'],
   ['modify-faces', 'tests/modify-faces-browser-runner.js'],
   ['move-appearance', 'tests/move-appearance-browser-runner.js'],
@@ -77,7 +83,7 @@ const SUITES = [
   ['typed-handles', 'tests/typed-handles-runner.js'],
   ['move-gizmo', 'tests/move-gizmo-runner.js'],
   ['face-gizmo', 'tests/face-gizmo-runner.js'],
-  ['mesh-solid', 'tests/mesh-solid-browser-runner.js'],
+  ['section-live', 'tests/section-live-browser-runner.js'],
   ['mesh-detail', 'tests/mesh-detail-browser-runner.js'],
   ['construction', 'tests/construction-run.js'],
   ['face-center', 'tests/face-center-runner.js'],
@@ -87,7 +93,7 @@ const SUITES = [
   ['profile-selection', 'tests/profile-selection-runner.js'],
   ['kernel-parallel', 'tests/kernel-parallel-browser.js'],
   ['revolve-sweep-loft', 'tests/form-browser-runner.js'],
-  ['solid-create', 'tests/create-browser-runner.js'],
+  ['display-style', 'tests/display-style-browser-runner.js'],
   ['construct-insert', 'tests/construct-insert-runner.js'],
   ['narrow-handles', 'tests/narrow-handles-runner.js'],
   ['assemble', 'tests/assemble-browser-runner.js'],
@@ -106,11 +112,24 @@ try {
 }
 const suiteModes = (name) => modeOverride ?? (BOTH_MODES_BY_DEFAULT.has(name) ? [...ALL_BROWSER_MODES] : ['production']);
 
+let shard = null;
+try {
+  shard = parseBrowserShard(process.env.BROWSER_SHARD);
+} catch (error) {
+  console.error(error.message);
+  process.exit(2);
+}
+
 const filters = process.argv.slice(2);
-const selected = filters.length ? SUITES.filter(([name]) => filters.some((word) => name.includes(word))) : SUITES;
-if (!selected.length) {
+const matched = filters.length ? SUITES.filter(([name]) => filters.some((word) => name.includes(word))) : SUITES;
+if (!matched.length) {
   console.error(`No suite matches ${filters.join(', ')}. Suites: ${SUITES.map(([name]) => name).join(', ')}`);
   process.exit(2);
+}
+const selected = shardSuites(SUITES, matched, shard);
+if (shard) {
+  console.log(`[browser-all] shard ${shard.index}/${shard.count}: ${selected.length} of ${matched.length} suites: ${selected.map(([name]) => name).join(', ') || '(none)'}`);
+  if (!selected.length) process.exit(0);
 }
 if (selected.some(([name]) => suiteModes(name).includes('production')) && !existsSync('dist/index.html')) {
   console.error('dist/index.html is missing: run `npm run build` first (production passes serve dist/).');

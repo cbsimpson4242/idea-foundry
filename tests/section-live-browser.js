@@ -191,6 +191,11 @@ export async function exerciseSectionLive(page, { file, shots, mode }) {
   await page.locator('#section-offset').fill('10'); await page.locator('#section-offset').blur(); await done(page);
 
   // 6. A burst of changes while one is computed: no queue; one stale calculation at most, then exactly the last plane.
+  // Offset 10 was computed before, so done() returned on the cached cut while the Tilt edit's calculation, dropped but
+  // possibly still running in the worker on a slow host, had not answered yet. Wait for every answer first, or that
+  // stale answer is the one held and the burst stalls behind it.
+  await page.waitForFunction(() => window.__answers === window.__posts.filter((p) => p.worker === 'analysis' && p.kind === 'analysis').length, null, { timeout: 60000 })
+    .catch(async (error) => { throw new Error(`before the burst: ${await page.evaluate(() => window.__answers)} answers to ${await analysisPosts(page)} analysis posts (${error.message})`); });
   await page.evaluate(() => { window.__hold = true; });
   const postsBefore = await analysisPosts(page), answersBefore = await page.evaluate(() => window.__answers);
   await page.evaluate(async () => {
@@ -198,7 +203,8 @@ export async function exerciseSectionLive(page, { file, shots, mode }) {
     for (let k = 1; k <= 10; k++) { input.value = String(k + 0.5); input.dispatchEvent(new Event('change', { bubbles: true })); await new Promise((r) => setTimeout(r, 5)); }
   });
   near((await drawn(page)).planes[0].origin[2], 10.5, 1e-9);
-  await page.waitForFunction((n) => window.__posts.filter((p) => p.worker === 'analysis' && p.kind === 'analysis').length === n + 1 && window.__held.length === 1, postsBefore, { timeout: 30000 });
+  await page.waitForFunction((n) => window.__posts.filter((p) => p.worker === 'analysis' && p.kind === 'analysis').length === n + 1 && window.__held.length === 1, postsBefore, { timeout: 30000 })
+    .catch(async (error) => { throw new Error(`burst: expected ${postsBefore + 1} analysis posts and 1 held answer, have ${await analysisPosts(page)} posts and ${await page.evaluate(() => window.__held.length)} held (${error.message})`); });
   await page.evaluate(() => window.__release());
   await done(page);
   s = await snapshot(page);

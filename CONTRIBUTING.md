@@ -32,7 +32,8 @@ If your change touches the UI or an interactive command, also run the browser ru
 `package.json`). Set `CHROMIUM_PATH` if Chromium is not at `/usr/bin/chromium`. Runners test development and
 production by default, and production needs `dist/`: run `npm run build` before a runner, or set
 `BROWSER_MODES=development` for a quick check. `npm run test:browser:all` runs every suite in sequence; it takes a
-long time.
+long time, and you do not need to run it yourself: GitHub Actions runs the full gate, in parallel shards, on every
+push and pull request (`.github/workflows/browser.yml`). Locally, run only the runners relevant to your change.
 
 New behaviour should come with tests: a `tests/*.test.js` test for logic and kernel results, and a browser runner
 check for interaction. New browser runners must be registered in `tests/browser-all.js` (or in its exclusion

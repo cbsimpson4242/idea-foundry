@@ -426,7 +426,8 @@ export async function exerciseCacheAcrossTabs(context, { origin, files, track })
   assert.doesNotMatch(await status(page).innerText(), /Opening the project/);
   await showTab(page, slow.id);
   const onReturn = await status(page).innerText();
-  assert.match(onReturn, new RegExp(`^Opening the project… step \\d+ of ${big.length}( \\(.+\\))? · Esc stops it`), 'back on its tab, its own count at once');
+  // Its own progress: still counting steps, or (on a slower host, once the last step is done) preparing the display.
+  assert.match(onReturn, new RegExp(`^Opening the project… (step \\d+ of ${big.length}( \\(.+\\))?|preparing the display) · Esc stops it`), 'back on its tab, its own count at once: ' + onReturn);
   await showTab(page, second.id);
   mark = await textMark(page);
   await page.waitForFunction((id) => document.querySelector(`#doc-tabs .doc-tab[data-doc="${id}"]`)?.dataset.busy === 'false', slow.id, { timeout: 240000, polling: 100 });

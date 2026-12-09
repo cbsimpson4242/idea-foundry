@@ -8,7 +8,9 @@ import {expectTool} from './box-tool-browser.js';
 import {createProjector} from './projection.js';
 const ready=page=>page.waitForSelector('#status[data-state="ready"]',{timeout:60000});
 const snapshot=page=>page.locator('#viewport').evaluate(e=>JSON.parse(e.dataset.solidAnalysis||'null'));
-const canvasData=page=>page.locator('canvas').evaluate(c=>({picking:c.dataset.planePicking,extent:Number(c.dataset.originExtent),plane:c.dataset.planeHighlight??'',face:c.dataset.faceHighlight??''}));
+// The viewport sets data-plane-picking at once but applies the origin size when it next draws (a requestAnimationFrame), so
+// read after two frames: a read right after picking turns on or off can otherwise see the previous size on a slow host.
+const canvasData=page=>page.locator('canvas').evaluate(async c=>{await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return {picking:c.dataset.planePicking,extent:Number(c.dataset.originExtent),plane:c.dataset.planeHighlight??'',face:c.dataset.faceHighlight??''};});
 const distance=async page=>{const [p,t]=JSON.parse(await page.locator('canvas').getAttribute('data-camera'));return Math.hypot(...p.map((v,i)=>v-t[i]));};
 const open=async page=>{await page.locator('#inspect-menu-button').click();await page.locator('#inspect-menu-section').click();};
 const picking=(page,on)=>page.waitForFunction(on=>{
@@ -93,7 +95,10 @@ export async function exerciseSectionPick(page,mode='development'){
  assert.match(await page.locator('#status').textContent(),/Section Analysis · Click an origin plane or a flat face of a body · Shift: pick a face behind a plane · Esc: Close/);
  assert.match(await page.locator('#section-prompt').textContent(),/Hold Shift for a face behind a plane\./);
  assert.equal(await page.locator('canvas').evaluate(e=>getComputedStyle(e).cursor),'crosshair','the canvas cursor says a click picks');
- const near=await distance(page);c=await canvasData(page);
+ const near=await distance(page);
+ // The picking origin is drawn on the next frame: wait for it rather than reading it once.
+ await page.waitForFunction(near=>Math.abs(Number(document.querySelector('canvas').dataset.originExtent)-Math.max(6,near*.15))<0.01,near,{timeout:5000}).catch(()=>{});
+ c=await canvasData(page);
  assert.ok(Math.abs(c.extent-Math.max(6,near*.15))<0.01,'the picking origin is 15% of the camera distance: '+c.extent+' at '+near);
  // The origin follows the zoom while picking.
  for(let step=0;step<20&&await distance(page)<near*1.8;step++){await page.mouse.move(600,420);await page.mouse.wheel(0,400);await page.waitForTimeout(120);}
@@ -134,6 +139,8 @@ export async function exerciseSectionPick(page,mode='development'){
  s=await snapshot(page);assert.deepEqual(s.refs,[{kind:'origin',name:'XY'}]);assert.equal(s.hover,null);
  // Pick re-arms picking; a click on the box's top face replaces the plane and ends picking again.
  await page.locator('#section-pick').click();await picking(page,true);
+ // The enlarged origin is drawn on the next frame, so wait for it rather than reading it once.
+ await page.waitForFunction(()=>Number(document.querySelector('canvas').dataset.originExtent)>35,null,{timeout:5000}).catch(()=>{});
  assert.ok((await canvasData(page)).extent>35,'re-armed picking enlarges the origin again');
  await page.keyboard.down('Shift');await at(page,[10,10,25]);await faceHover(page);
  await page.mouse.click(top.x,top.y);await page.keyboard.up('Shift');await picking(page,false);

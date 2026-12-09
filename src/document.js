@@ -124,42 +124,49 @@ function moveSketches(feature, resolved) {
 export function resolveFeatures(features) {
   const resolved = [];
   const ids = new Set(features.map(({ id }) => id));
-  for (const feature of features) {
-    if (isAssetFeature(feature)) { resolved.push(feature); continue; }
-    // Assemble (joint-math.js): joints resolve their origins in the kernel; a motion link sets its second joint's linked value.
-    if (isMotionLink(feature)) { resolved.push(applyMotionLink(feature, resolved)); continue; }
-    if (isAssemblyFeature(feature)) { resolved.push(feature); continue; }
-    if (isPlane(feature)) { resolved.push({ ...feature, plane: resolveConstruction(feature, { before: resolved, ids }) }); continue; }
-    if (isAxisOrPoint(feature)) { resolved.push(resolveAxisPoint(feature, { before: resolved, ids })); continue; }
-    if (isDisplayFeature(feature)) { resolved.push(resolveDisplayFeature(feature, { before: resolved, ids })); continue; }
-    if (isSplit(feature)) { resolved.push(resolveSplit(feature, { before: resolved, ids })); continue; }
-    if (isFaceOp(feature)) { resolved.push(resolveFaceOp(feature, { before: resolved, ids })); continue; }
-    if (isExtrude(feature)) { resolved.push(resolveExtrudeObjects(feature, { before: resolved, ids })); continue; }
-    if (isForm(feature)) { resolved.push(resolveFormObjects(feature, { before: resolved, ids })); continue; }
-    if (isMirror(feature)) { resolved.push(resolveMirrorPlane(feature, { before: resolved, ids })); continue; }
-    if (isHole(feature) && (feature.at !== undefined || (feature.extent === 'object' && feature.object?.kind === 'plane'))) {
-      const ctx = { before: resolved, ids };
-      // A Single Hole placed at a construction point (or vertex, sketch point) takes its point from that reference.
-      const at = feature.at !== undefined ? { point: resolvePoint(feature.at, ctx) } : {};
-      const object = feature.extent === 'object' && feature.object?.kind === 'plane' ? { object: { ...feature.object, plane: resolveSupport(feature.object.ref, ctx) } } : {};
-      resolved.push({ ...feature, ...at, ...object });
-      continue;
-    }
-    if (isBoundaryFill(feature)) { resolved.push(resolveBoundaryFill(feature, { before: resolved, ids })); continue; }
-    if (isCreateFeature(feature)) { resolved.push(feature); continue; }
-    if (isMove(feature) && feature.sketches?.length) { resolved.push(moveSketches(feature, resolved)); continue; }
-    if (isEdit(feature)) { resolved.push(feature); continue; }
-    if (isSketch(feature)) { resolved.push({ ...feature, plane: resolvePlacement(feature.placement, resolved, ids) }); continue; }
-    if (isProfileExtrude(feature)) {
-      const source = resolved.find((item) => item.id === feature.sketch && isSketch(item));
-      if (!source) throw new Error('The sketch this extrude uses no longer exists.');
-      resolved.push({ ...resolveExtrudeObjects(feature, { before: resolved, ids }), source });
-      continue;
-    }
-    const plane = liftPlane(resolvePlacement(feature.placement, resolved, ids), feature.lift);
-    resolved.push({ ...feature, plane });
-  }
+  for (const feature of features) resolveFeatureStep(feature, resolved, ids);
   return resolved;
+}
+
+// One step of resolveFeatures: resolves `feature` against `resolved` (the steps before it, already resolved) and appends the result.
+// `ids` is every id of the document being resolved; it only chooses the wording of a missing-reference error. A Move of sketches
+// and a motion link also replace earlier entries of `resolved` (the moved sketches, the driven joint), so a caller that may have to
+// undo a failed step passes a copy (timeline.js plans each step once this way instead of resolving its whole prefix again).
+export const stepReplacesResolved = (feature) => isMotionLink(feature) || (isMove(feature) && Boolean(feature.sketches?.length));
+export function resolveFeatureStep(feature, resolved, ids) {
+  if (isAssetFeature(feature)) { resolved.push(feature); return; }
+  // Assemble (joint-math.js): joints resolve their origins in the kernel; a motion link sets its second joint's linked value.
+  if (isMotionLink(feature)) { resolved.push(applyMotionLink(feature, resolved)); return; }
+  if (isAssemblyFeature(feature)) { resolved.push(feature); return; }
+  if (isPlane(feature)) { resolved.push({ ...feature, plane: resolveConstruction(feature, { before: resolved, ids }) }); return; }
+  if (isAxisOrPoint(feature)) { resolved.push(resolveAxisPoint(feature, { before: resolved, ids })); return; }
+  if (isDisplayFeature(feature)) { resolved.push(resolveDisplayFeature(feature, { before: resolved, ids })); return; }
+  if (isSplit(feature)) { resolved.push(resolveSplit(feature, { before: resolved, ids })); return; }
+  if (isFaceOp(feature)) { resolved.push(resolveFaceOp(feature, { before: resolved, ids })); return; }
+  if (isExtrude(feature)) { resolved.push(resolveExtrudeObjects(feature, { before: resolved, ids })); return; }
+  if (isForm(feature)) { resolved.push(resolveFormObjects(feature, { before: resolved, ids })); return; }
+  if (isMirror(feature)) { resolved.push(resolveMirrorPlane(feature, { before: resolved, ids })); return; }
+  if (isHole(feature) && (feature.at !== undefined || (feature.extent === 'object' && feature.object?.kind === 'plane'))) {
+    const ctx = { before: resolved, ids };
+    // A Single Hole placed at a construction point (or vertex, sketch point) takes its point from that reference.
+    const at = feature.at !== undefined ? { point: resolvePoint(feature.at, ctx) } : {};
+    const object = feature.extent === 'object' && feature.object?.kind === 'plane' ? { object: { ...feature.object, plane: resolveSupport(feature.object.ref, ctx) } } : {};
+    resolved.push({ ...feature, ...at, ...object });
+    return;
+  }
+  if (isBoundaryFill(feature)) { resolved.push(resolveBoundaryFill(feature, { before: resolved, ids })); return; }
+  if (isCreateFeature(feature)) { resolved.push(feature); return; }
+  if (isMove(feature) && feature.sketches?.length) { resolved.push(moveSketches(feature, resolved)); return; }
+  if (isEdit(feature)) { resolved.push(feature); return; }
+  if (isSketch(feature)) { resolved.push({ ...feature, plane: resolvePlacement(feature.placement, resolved, ids) }); return; }
+  if (isProfileExtrude(feature)) {
+    const source = resolved.find((item) => item.id === feature.sketch && isSketch(item));
+    if (!source) throw new Error('The sketch this extrude uses no longer exists.');
+    resolved.push({ ...resolveExtrudeObjects(feature, { before: resolved, ids }), source });
+    return;
+  }
+  const plane = liftPlane(resolvePlacement(feature.placement, resolved, ids), feature.lift);
+  resolved.push({ ...feature, plane });
 }
 
 // Structure and parameters only; the placement's target is checked when it is resolved. Any feature may carry `expressions`

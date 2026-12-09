@@ -11,6 +11,7 @@ import { createProjector } from './projection.js';
 import { boxFeature, sketchOf } from './sketch-fixtures.js';
 import { coilVolume } from '../src/coil.js';
 import { holeVolume } from '../src/hole.js';
+import { decodePng } from './screenshot-assertions.js';
 
 import { armFileChooser } from './file-chooser.js';
 import { handleBox } from './handle-box.js';
@@ -334,10 +335,19 @@ export async function exerciseHole(page) {
   await clickWorld(page, [-20, 0, 20]);
   await page.locator('#create-ref2-distance').fill('6');
   await createPreview(page, BOX - PI * 3.3 * 3.3 * 10, 0.05);
+  // The references show on the canvas as dimensions from the centre; a click on one goes to its panel field.
+  assert.match(await page.locator('[data-create-dimension-label="ref1"]').textContent(), /^8 mm$/);
+  assert.match(await page.locator('[data-create-dimension-label="ref2"]').textContent(), /^6 mm$/);
+  assert.equal(await page.locator('[data-create-dimension="ref1"]').count(), 1);
+  await page.locator('[data-create-dimension-label="ref2"]').dispatchEvent('pointerdown', { button: 0 });
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'create-ref2-distance');
   // Tapped, cosmetic, through All.
   await page.locator('#create-tap').selectOption('tapped');
   await page.locator('#create-extent').selectOption('all');
   await createPreview(page, BOX - PI * (5.035 / 2) ** 2 * 20, 0.05);
+  // Through All: the ghost runs past the box's floor, as the kernel's cutter does, with no drill point.
+  const through = (await ghostOf(page)).holes[0];
+  assert.ok(near(through.origin, [-14, -12, 20]) && through.depth === 21 && through.tip === 0, JSON.stringify(through));
   await page.locator('#create-ok').click();
   await settled(page, 2);
   const hole = (await features(page))[1];
@@ -385,6 +395,159 @@ export async function exerciseHole(page) {
   assert.match(await status(page).textContent(), /threads: 1 cosmetic/, 'the timeline counts one thread step; each patterned hole carries its thread');
 }
 
+// ---- Hole preview (Fusion's Hole: the hole is seen while it is made) ------------------------------------------------------------
+const ghostOf = async (page) => JSON.parse((await page.locator('canvas').getAttribute('data-ghost')) || 'null');
+const inputTint = async (page) => JSON.parse((await page.locator('canvas').getAttribute('data-input-tint')) || '{"selected":[],"preselect":[]}');
+const near = (a, b, tolerance = 1e-3) => a.every((value, axis) => Math.abs(value - b[axis]) <= tolerance);
+// Every value a canvas data attribute takes while `act` runs (a drag), recorded in the page.
+async function recordCanvas(page, names, act) {
+  await page.evaluate((list) => {
+    const canvas = document.querySelector('canvas');
+    window.__seen = Object.fromEntries(list.map((name) => [name, [canvas.getAttribute(name)]]));
+    window.__seenObserver?.disconnect();
+    window.__seenObserver = new MutationObserver((records) => { for (const record of records) window.__seen[record.attributeName]?.push(canvas.getAttribute(record.attributeName)); });
+    window.__seenObserver.observe(canvas, { attributes: true, attributeFilter: list });
+  }, names);
+  await act();
+  return page.evaluate(() => { window.__seenObserver.disconnect(); return window.__seen; });
+}
+// A slow drag by [dx, dy] of the element, in `steps` pointer events.
+async function slowDrag(page, locator, [dx, dy], steps = 12) {
+  const box = await handleBox(locator);
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  for (let step = 1; step <= steps; step++) { await page.mouse.move(x + dx * step / steps, y + dy * step / steps); await page.waitForTimeout(16); }
+  await page.mouse.up();
+}
+// The colour of the page at (x, y) in CSS pixels.
+async function pixel(page, { x, y }) {
+  const image = decodePng(await page.screenshot());
+  const scaleBy = image.width / (await page.evaluate(() => window.innerWidth));
+  const at = (Math.round(y * scaleBy) * image.width + Math.round(x * scaleBy)) * image.channels;
+  return [image.pixels[at], image.pixels[at + 1], image.pixels[at + 2]];
+}
+async function evidence(page, name) {
+  if (!process.env.HOLE_EVIDENCE) return;
+  await page.screenshot({ path: join(process.env.HOLE_EVIDENCE, `${name}.png`) });
+}
+
+// The reported case: a big cylinder, a Ø5 hole 115 deep on its top face. The hole is seen the whole time: the exact cut with no tint
+// over its opening, its ghost through the material, live while the centre and the depth arrow are dragged, and what OK commits.
+export async function exerciseHolePreview(page) {
+  const cylinder = { id: 'f1', type: 'cylinder', operation: 'new', placement: { origin: 'XY' }, u: 0, v: 0, diameter: 200, height: 200 };
+  const CYLINDER = PI * 100 * 100 * 200;
+  await openProject(page, 'HolePreview', [cylinder]);
+  await page.locator('#tool-hole').click();
+  await page.locator('#create-panel').waitFor({ state: 'visible' });
+  assert.equal(await field(page), 'face');
+  assert.equal(await ghostOf(page), null, 'no ghost before the hole is placed');
+  await clickWorld(page, [20, -30, 200]);
+  const placed = await draft(page);
+  assert.ok(near(placed.point, [20, -30, 200], 1.5), `the hole sits where the face was clicked (${placed.point})`);
+  // Face / Point stays armed; the prompt says the hole is placed and can be moved.
+  assert.equal(await field(page), 'face');
+  assert.equal(await page.locator('#prompt').textContent(), 'Click to place the hole, or drag its centre');
+  await page.locator('#create-depth').fill('115');
+  const simple = { holeType: 'simple', tap: 'simple', diameter: 5, extent: 'distance', depth: 115, drillPoint: 'angle', drillAngle: 118 };
+  // The exact preview has the hole in it.
+  await createPreview(page, CYLINDER - holeVolume(simple, 115), 0.5);
+  const tip = 2.5 / Math.tan(59 * PI / 180);
+  let ghost = await ghostOf(page);
+  assert.equal(ghost.holes.length, 1);
+  assert.ok(near(ghost.holes[0].origin, placed.point) && near(ghost.holes[0].direction, [0, 0, -1]) && ghost.holes[0].depth === 115 && Math.abs(ghost.holes[0].tip - tip) < 1e-3, JSON.stringify(ghost));
+  assert.ok(ghost.triangles > 64);
+  // No tint lies over the opening: the hole's face is not tinted, nor pre-selected under the pointer.
+  const faceKey = `${placed.face.body}|${placed.face.index}`;
+  assert.deepEqual((await inputTint(page)).selected, []);
+  const onFace = await projectPoint(page, [-40, 50, 200]);
+  await page.mouse.move(onFace.x, onFace.y);
+  await page.waitForFunction(() => document.querySelector('#prompt').textContent.startsWith('Click to place'), null, { timeout: 5000 });
+  assert.ok(!(await inputTint(page)).preselect.includes(faceKey), 'the hole face is not pre-selected over its opening');
+  const side = await projectPoint(page, [0, -100, 100]);
+  await page.mouse.move(side.x, side.y);
+  await page.waitForFunction((key) => { const tint = JSON.parse(document.querySelector('canvas').dataset.inputTint || '{}'); return tint.preselect?.length === 1 && tint.preselect[0] !== key; }, faceKey, { timeout: 5000 });
+  await page.mouse.move(8, 8);
+  await evidence(page, 'test-1-placed-d5-115');
+  // A wider hole shows its opening in pixels: no selection blue on it, nor on the face round it.
+  await page.locator('#create-diameter').fill('30');
+  await createPreview(page, CYLINDER - holeVolume({ ...simple, diameter: 30 }, 115), 0.5);
+  for (const point of [placed.point, [-40, 50, 200]]) {
+    const [r, , b] = await pixel(page, await projectPoint(page, point));
+    assert.ok(b - r < 45, `no blue tint at ${point}: rgb ${r},${b}`);
+  }
+  await evidence(page, 'test-2-d30-opening');
+  await page.locator('#create-diameter').fill('5');
+  await createPreview(page, CYLINDER - holeVolume(simple, 115), 0.5);
+
+  // Dragging the centre: the hole is drawn at once at each pointer event (instant cut and ghost), the exact build waits for the rest.
+  const centreSeen = await recordCanvas(page, ['data-instant-preview', 'data-ghost'], () => slowDrag(page, page.locator('[data-create-handle="centre"]'), [-50, 15]));
+  assert.ok(centreSeen['data-instant-preview'].includes('hole'), `the instant cut showed during the drag (${centreSeen['data-instant-preview']})`);
+  const centreOrigins = centreSeen['data-ghost'].filter(Boolean).map((text) => JSON.parse(text).holes[0].origin);
+  assert.ok(new Set(centreOrigins.map(String)).size >= 4, `the ghost followed the pointer (${centreOrigins.length} positions)`);
+  const moved = await draft(page);
+  assert.ok(!near(moved.point, placed.point, 1), 'the centre moved');
+  await createPreview(page, CYLINDER - holeVolume(simple, 115), 0.5);
+  assert.deepEqual(JSON.parse(await status(page).getAttribute('data-preview-feature')).point, moved.point, 'the exact preview is at the dragged centre');
+  assert.ok(near((await ghostOf(page)).holes[0].origin, moved.point));
+  assert.equal(await page.locator('canvas').getAttribute('data-instant-preview'), '');
+
+  // Dragging the depth arrow: the ghost's depth follows, the typed field at the arrow shows the value live.
+  const depthSeen = await recordCanvas(page, ['data-ghost'], () => slowDrag(page, page.locator('[data-create-handle="depth"]'), [0, -40]));
+  const depths = depthSeen['data-ghost'].filter(Boolean).map((text) => JSON.parse(text).holes[0].depth);
+  assert.ok(new Set(depths).size >= 3, `the ghost's depth followed the arrow (${depths})`);
+  const dragged = Number(await page.locator('#create-depth').inputValue());
+  assert.ok(dragged < 115 && dragged > 1, `dragging up makes the hole shallower (${dragged})`);
+  await createPreview(page, CYLINDER - holeVolume({ ...simple, depth: dragged }, dragged), 0.5);
+  assert.equal((await ghostOf(page)).holes[0].depth, dragged);
+  // The depth's value box at the arrow, typed into: the hole follows.
+  const pill = page.locator('.gizmo-field[aria-label="Typed handle value"]');
+  await pill.waitFor({ state: 'visible' });
+  assert.equal(await pill.getAttribute('data-key'), 'depth');
+  await pill.locator('input').first().fill('60');
+  await page.waitForFunction(() => JSON.parse(document.querySelector('canvas').dataset.ghost || 'null')?.holes[0].depth === 60, null, { timeout: 10000 });
+  assert.equal(await page.locator('#create-depth').inputValue(), '60');
+  await createPreview(page, CYLINDER - holeVolume({ ...simple, depth: 60 }, 60), 0.5);
+  await evidence(page, 'test-3-after-drags');
+
+  // A click elsewhere on the same face moves the hole there (Face / Point is still armed).
+  await clickWorld(page, [-30, 40, 200]);
+  const replaced = await draft(page);
+  assert.ok(near(replaced.point, [-30, 40, 200], 1.5), `the second click moved the hole (${replaced.point})`);
+  assert.equal(await field(page), 'face');
+  await createPreview(page, CYLINDER - holeVolume({ ...simple, depth: 60 }, 60), 0.5);
+  assert.ok(near((await ghostOf(page)).holes[0].origin, replaced.point));
+
+  // OK commits what the preview showed, as one step; Undo takes it back in one.
+  const shown = JSON.parse(await status(page).getAttribute('data-preview-feature'));
+  const shownVolume = Number(await status(page).getAttribute('data-preview-volume'));
+  await page.keyboard.press('Enter');
+  await settled(page, 2);
+  const committed = (await features(page))[1];
+  assert.deepEqual([committed.point, committed.depth, committed.diameter], [shown.point, shown.depth, shown.diameter]);
+  await volume(page, shownVolume, 0.01);
+  assert.equal(await ghostOf(page), null, 'the ghost goes with the command');
+  await evidence(page, 'test-4-committed');
+  await page.locator('#undo').click();
+  await settled(page, 1);
+  await volume(page, CYLINDER, 0.5);
+  await page.locator('#redo').click();
+  await settled(page, 2);
+  // Re-editing the hole shows the same ghost; Esc keeps the accepted hole.
+  await tiles(page).nth(1).dblclick();
+  await page.locator('#create-panel').waitFor({ state: 'visible' });
+  await page.waitForFunction(() => Boolean(document.querySelector('canvas').dataset.ghost), null, { timeout: 30000 });
+  ghost = await ghostOf(page);
+  assert.ok(near(ghost.holes[0].origin, committed.point) && ghost.holes[0].depth === 60);
+  await page.locator('#create-depth').fill('80');
+  await page.waitForFunction(() => JSON.parse(document.querySelector('canvas').dataset.ghost || 'null')?.holes[0].depth === 80, null, { timeout: 10000 });
+  await page.keyboard.press('Escape');
+  await settled(page, 2);
+  assert.equal((await features(page))[1].depth, 60);
+  await volume(page, shownVolume, 0.01);
+  assert.equal(await ghostOf(page), null);
+}
+
 export async function exerciseHoleFromSketch(page) {
   const points = sketchOf({ id: 'f2', placement: { face: { feature: 'f1', normal: '+z' } }, points: { a: [-10, -10], b: [10, -10], c: [10, 10] } });
   await openProject(page, 'Holes', [box40(), points]);
@@ -396,6 +559,9 @@ export async function exerciseHoleFromSketch(page) {
   assert.match(await page.locator('#create-points').textContent(), /^3 points/);
   await page.locator('#create-drill').selectOption('flat');
   await createPreview(page, BOX - 3 * PI * 6.25 * 10, 0.05);
+  // Every hole has its ghost, at its sketch point, 10 deep into the box.
+  const sketchGhost = await ghostOf(page);
+  assert.deepEqual(sketchGhost.holes.map((hole) => [hole.origin, hole.direction, hole.depth]), [[[-10, -10, 20], [0, 0, -1], 10], [[10, -10, 20], [0, 0, -1], 10], [[10, 10, 20], [0, 0, -1], 10]]);
   // Clicking a chosen point again removes it.
   await page.locator('[data-create-pick="point"][data-point="c"]').dispatchEvent('pointerdown', { button: 0 });
   await createPreview(page, BOX - 2 * PI * 6.25 * 10, 0.05);

@@ -45,6 +45,7 @@ import { roundInstantProvider } from './round-proxy.js';
 import { buildFaceProxy } from './face-proxy.js';
 import { buildFaceExtrudeProxy, buildPrimitiveProxy, buildProfileExtrudeProxy } from './extrude-proxy.js';
 import { buildShellProxy } from './shell-proxy.js';
+import { buildHoleProxy } from './hole-preview.js';
 import { createEdgeLayer } from './edge-layer.js';
 import { createRoundGizmo } from './round-gizmo.js';
 import { circleReference, cylinderReference, edgeReference, planeAnchor, planeHandle, referenceGeometry, referenceLabel, vertexReference } from './construction.js';
@@ -1130,6 +1131,22 @@ let modifyUI;
 let pressPullArmed = false;
 let formUI;
 let createUI;
+// Create > Hole (create-ui.js, hole-preview.js): while the exact preview of the hole's current values is not on screen (a drag of the
+// centre or the depth arrow, a typed value), the model before the hole is drawn with each hole cut out exactly per fragment and its
+// walls drawn in, at once. A drag asks for the exact build when the pointer rests or lets go. The ghost (create-ui.js ghost) shows
+// the hole's whole shape through the material whichever picture is on screen.
+const holeCommand = instantCommand({
+  instant: (state) => holeInstant(state),
+  candidate: () => createUI?.holeCandidate() ?? null,
+  ready: () => Boolean(createUI?.active) && createUI.kind === 'hole' && editor.state.draft?.type === 'hole' && !editor.state.pending,
+  preview: () => createUI.refresh(),
+});
+function holeInstant(state) {
+  if (!createUI?.active || createUI.kind !== 'hole' || state.draft?.type !== 'hole') return null;
+  const drawn = createUI.holeGeometry();
+  return instantPreview({ provider: featureProvider({ kind: 'hole', candidate: drawn?.candidate ?? null, base: lastStep(state) ? createUI.pickMesh() ?? null : null,
+    committed: committedStep(state), equal: featureEqual, build: (mesh) => buildHoleProxy(mesh, drawn.candidate, drawn.axes, drawn.depths) }), state, memo: holeCommand.memo });
+}
 // Inspect > Measure: a read-only command with its own selection; see inspect-ui.js.
 let inspectUI;
 let solidAnalysisUI;
@@ -1790,7 +1807,7 @@ function positionOverlay() {
 try {
   // After every viewport frame. The sketch layer is rebuilt only when the view moved: render() already redraws it for any sketch change
   // (sketchUI.render), and rebuilding it under a resting pointer would drop the hover highlight of the profile beneath it.
-  viewport = createViewport(container, ({ moved = true } = {}) => { positionOverlay(); moveMarkers?.draw(); assembleUI?.redraw(); if (moved) sketchUI?.draw(); patternUI?.draw(); formUI?.draw(); createUI?.draw(); inspectUI?.draw(); solidAnalysisUI?.draw(); });
+  viewport = createViewport(container, ({ moved = true } = {}) => { positionOverlay(); moveMarkers?.draw(); assembleUI?.redraw(); if (moved) sketchUI?.draw(); patternUI?.draw(); formUI?.draw(); createUI?.draw(); if (createUI?.kind === 'hole') renderGizmoField(); inspectUI?.draw(); solidAnalysisUI?.draw(); });
   container.dataset.viewport = 'ready';
   viewCube = createViewCube($('#view-cube'), {
     onSelect: (direction) => viewport.orient(direction),
@@ -2671,7 +2688,7 @@ function render(state) {
   // An Extrude object field waiting for a pick shows the model before the extrude, the one its objects are picked on.
   const extrudePick = extrudePickSession();
   // An instant preview draws over the command's input (instant-preview.js); null leaves the picture as it always was.
-  const instant = rounding ? roundInstant(state) : facingEdit ? faceInstant(state) : extrudingEdit ? extrudeInstant(state) : editing ? primitiveInstant(state) : sketchDraft ? profileInstant(state) : shelling ? shellInstant(state) : null;
+  const instant = rounding ? roundInstant(state) : facingEdit ? faceInstant(state) : extrudingEdit ? extrudeInstant(state) : editing ? primitiveInstant(state) : sketchDraft ? profileInstant(state) : shelling ? shellInstant(state) : creating ? holeInstant(state) : null;
   profileShown = instant?.kind === 'profile-extrude';
   if (!sketchDraft) profileCommand.end();
   const mesh = instant ? instant.shown : extrudePick?.mesh ? extrudePick.mesh : modifying ? modifyView.mesh : splitting ? splitView.mesh : panelUI ? formView.mesh : shelling ? shellMesh : threading ? threadUI.visibleMesh() : combining ? (previewShown ? state.previewMesh : inputMesh) : pattering ? patternUI.visibleMesh() : (state.previewFeature ? state.previewMesh : state.mesh);
@@ -2699,6 +2716,7 @@ function render(state) {
     selectionSignature = undefined;
   }
   viewport?.setInstantPreview(instant && viewMesh ? instant.proxy : null);
+  viewport?.setGhost(creating && createUI.kind === 'hole' ? createUI.ghost() : null);
   viewport?.setBodyPickMesh(extrudePick ? extrudePick.mesh : extrudingEdit ? extrudeSession.inputMesh : rounding ? roundSession.inputMesh : modifying ? modifyUI.pickMesh() : splitting ? splitUI.pickMesh() : panelUI ? panelUI.pickMesh() : shelling ? shellSession.inputMesh : threading ? filterMeshBodies(threadUI.inputMesh,hiddenBodySet(assembly,threadUI.inputMesh?.bodies.map(b=>b.id)??[])) : combining ? inputMesh : pattering ? patternUI.session.inputMesh : null);
   viewport?.setDraft(editing || movingEdit || facingEdit || extrudingEdit || rounding || combining || shelling || splitting || modifying || forming || creating || (aligning && Boolean(state.draft)) || (isAssemblyFeature(state.draft) && Boolean(state.previewFeature)));
   viewport?.setSelectedBodies(aligning ? alignUI.selectedBodies() : assembling ? assembleUI.selectedBodies() : modifying ? modifyUI.targetBodies() : splitting ? splitUI.targetBodies() : combining ? [combineSession.target].filter(Boolean) : pattering ? patternUI.session.objects : creating ? createUI.selectedBodies() : measuring ? inspectUI.selectedBodies() : solidAnalysisUI?.active ? solidAnalysisUI.selectedBodies() : libraryUI?.active ? libraryUI.selectedBodies() : selection, splitting ? splitUI.toolBodies() : combining ? combineSession.tools : []);
@@ -3728,6 +3746,14 @@ function gizmoFieldView() {
     const unit = spec.unit === 'mm' || spec.unit === 'deg' ? spec.unit : '';
     return { gizmo: planeGizmo, key: planeSession.fieldHandle === key ? key : null, order: [key], live: Boolean(planeSession.drag), choose: (next) => { planeSession.fieldHandle = next; },
       slots: () => [{ input: planeValue, text: planeToolState.state.value ?? '', unit, letter: String(spec.label ?? '').charAt(0), axis: key === 'push' ? axes.push : axes.tilt[0], label: canvasLabel(planeValue), invalid }] };
+  }
+  // Create > Hole: the Depth at its arrow (create-ui.js gizmoView), the panel's Depth field.
+  if (createUI?.active && createUI.kind === 'hole') {
+    const view = createUI.gizmoView();
+    if (!view || state.draft?.type !== 'hole') return null;
+    const depthInput = $('#create-depth');
+    return { gizmo: view.gizmo, session: view.session, key: view.key, order: ['depth'], live: createUI.dragging, choose: view.choose,
+      slots: () => [{ input: depthInput, text: view.text ?? '', unit: 'mm', letter: 'D', label: canvasLabel(depthInput), invalid }] };
   }
   const order = TAB_HANDLES.map(({ type, axis }) => `${type}-${axis}`);
   if (moveSession) {
@@ -4979,6 +5005,7 @@ if (viewport) {
   formUI.attachListeners();
   createUI = createCreateUI({
     editor, viewport, container, formatMm, kernelReady: () => kernelState === 'ready', changed: () => render(editor.state), canStart: () => canStartCommand(),
+    instant: { live: () => holeCommand.live(), end: () => holeCommand.end() },
     sketchHidden: (id) => Boolean(sketchUI?.isHidden(id)),
     prepare: () => {
       selectedKeys = []; selectedEdgeKeys = []; preselectKey = null; preselectEdgeKey = null; selection = []; selectedPlaneId = null;

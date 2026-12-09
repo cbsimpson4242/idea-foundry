@@ -25,7 +25,8 @@ import { edgePatternReference } from './pattern-references.js';
 import { pickMark, publishedMarks } from './construction-picks.js';
 import { curveOf } from './sketch-model.js';
 import { curveSamples } from './sketch-geometry.js';
-import { frameOf, planePoint } from './frames.js';
+import { NAMED_PLANES, frameOf, planePoint } from './frames.js';
+import { holeGhost, holePreviewDepth, meshBounds } from './hole-preview.js';
 import { handleSnapStep, snapFrom } from './drag-snap.js';
 import { resolveFeatures } from './document.js';
 import { displayName, featuresBefore, geometryFeatures, timelinePositionOf } from './timeline-view.js';
@@ -51,6 +52,8 @@ const curvesKind = (kind) => kind === 'pipe' || kind === 'rib' || kind === 'web'
 const PROMPTS = {
   path: 'Select the path: connected sketch curves or body edges, in order',
   face: 'Click a flat face where the hole goes',
+  // Single Hole once placed: another click on a face moves the hole there (Fusion), the centre handle drags it.
+  'face-placed': 'Click to place the hole, or drag its centre',
   ref1: 'Select a straight edge to dimension the hole from',
   ref2: 'Select a second straight edge, crossing the first',
   points: 'Select sketch points, or circle and arc centres, of one sketch',
@@ -72,7 +75,10 @@ const ROWS = {
   'boundary-fill': ['tools', 'cells', 'operation'],
 };
 
-export function createCreateUI({ editor, viewport, container, changed, canStart, prepare, kernelReady, formatMm, sketchHidden = () => false }) {
+// `instant` (main.js instantCommand, optional): the Hole's instant preview. `live()` is asked on each drag event of a hole handle:
+// true when the event's candidate is drawn at once (hole-preview.js) and the exact build waits for the pointer to rest or let go;
+// false, and the exact preview is asked for at once as before. `end()` forgets the proxy and any pending ask.
+export function createCreateUI({ editor, viewport, container, changed, canStart, prepare, kernelReady, formatMm, sketchHidden = () => false, instant = null }) {
   let session = null;
   let previewing = Promise.resolve(false);
   let serial = 0;
@@ -238,6 +244,8 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
       if (planar.length === 1) next.plane = faceObject(planar[0]);
     }
     next.field = firstField(next);
+    // A Single Hole placed on its face keeps Face / Point armed: a click elsewhere moves it (Fusion).
+    if (kind === 'hole' && next.texts.placement === 'point' && next.face) next.field = 'face';
     return begin(null, next);
   }
   function editExisting(index) {
@@ -295,12 +303,12 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
     const ok = await previewing;
     if (!session || token !== serial) return false;
     if (!ok) { session.notice = editor.state.error || 'The preview was refused: fix the selection or values first.'; changed(); return false; }
-    if (await editor.apply(candidate())) { session = null; draw(); changed(); return true; }
+    if (await editor.apply(candidate())) { session = null; instant?.end(); draw(); changed(); return true; }
     changed();
     return false;
   }
-  function cancel() { if (!session) return false; endDrag(); session = null; serial++; draw(); return true; }
-  function sync(state) { if (session && !(isCreate(state.draft) && state.draft.type === session.kind)) { endDrag(); session = null; draw(); } }
+  function cancel() { if (!session) return false; endDrag(false); session = null; serial++; instant?.end(); draw(); return true; }
+  function sync(state) { if (session && !(isCreate(state.draft) && state.draft.type === session.kind)) { endDrag(false); session = null; instant?.end(); draw(); } }
 
   // ---- Selections --------------------------------------------------------------------------------
   function curveLine(sketchId, entityId) {
@@ -376,6 +384,52 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
     return s.points.map((id) => sketch.points.find((point) => point.id === id)).filter(Boolean)
       .map((point) => ({ origin: planePoint(sketch.plane, point.u, point.v, 0), direction: scale(normal, s.texts.flip ? 1 : -1) }));
   }
+  // ---- Hole preview geometry (hole-preview.js) ------------------------------------------------------
+  // The To object's plane { origin, normal } as far as it can be told here: a flat face of the model before the step, an origin
+  // plane, or a construction plane before the step; null otherwise (the exact preview still shows the hole).
+  function objectPlane(object) {
+    if (!object) return null;
+    try {
+      if (object.kind === 'face') { const record = faceRecord(object); return record?.plane ? frameOf(record.plane) : null; }
+      if (object.ref?.origin) return frameOf(NAMED_PLANES[object.ref.origin]);
+      if (object.ref?.construction) {
+        const state = editor.state;
+        const resolved = resolveFeatures(state.draftIndex === null ? geometryFeatures(state) : featuresBefore(state, state.draftIndex));
+        const plane = resolved.find((feature) => feature.id === object.ref.construction)?.plane;
+        return plane ? frameOf(plane) : null;
+      }
+    } catch { return null; }
+    return null;
+  }
+  const boundsCache = new WeakMap();
+  const boundsOf = (mesh) => { if (!mesh) return null; if (!boundsCache.has(mesh)) boundsCache.set(mesh, meshBounds(mesh)); return boundsCache.get(mesh); };
+  let geometryMemo = null;
+  // The hole the panel stands for now, drawn: { candidate, axes, depths } (each hole's axis and bore depth), or null while the
+  // values are not a valid hole or no hole can be placed yet. Memoised on the candidate and the model it cuts.
+  function holeGeometry() {
+    if (session?.kind !== 'hole' || !isValid()) return null;
+    const feature = candidate();
+    const mesh = inputMesh();
+    const key = JSON.stringify(feature);
+    if (geometryMemo?.key === key && geometryMemo.mesh === mesh && geometryMemo.session === session) return geometryMemo.value;
+    const axes = holeAxes();
+    const bounds = boundsOf(mesh);
+    const plane = feature.extent === 'object' ? objectPlane(session.object) : null;
+    const depths = axes.map((axis) => holePreviewDepth(feature, axis, { objectPlane: plane, bounds }));
+    const value = axes.length ? { candidate: feature, axes, depths } : null;
+    geometryMemo = { key, mesh, session, value, ghost: undefined };
+    return value;
+  }
+  // The ghost of the hole(s) (hole-preview.js holeGhost) for viewport.setGhost, or null.
+  function ghost() {
+    const value = holeGeometry();
+    if (!value) return null;
+    if (geometryMemo.ghost === undefined) geometryMemo.ghost = holeGhost(value.candidate, value.axes, value.depths);
+    return geometryMemo.ghost;
+  }
+  // The hole candidate an exact build would be asked for now (main.js's instant command), or null.
+  const holeCandidate = () => (session?.kind === 'hole' && isDraft() && isValid() ? candidate() : null);
+
   function setRef(index, edge) {
     const s = session;
     const line = unflat(edge.points);
@@ -456,7 +510,8 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
       const facing = dot(ray.direction, frame.normal);
       const at = Math.abs(facing) > 1e-9 ? add(ray.origin, scale(ray.direction, dot(sub(frame.origin, ray.origin), frame.normal) / facing)) : found.face.center;
       setFace(s, found.face, at);
-      advance();
+      // The hole is placed; Face / Point stays armed so another click moves it (Fusion), until another field is chosen.
+      if (s.kind === 'hole') s.field = 'face'; else advance();
     } else if ((field === 'object' || field === 'plane') && found.kind === 'plane') { s[field] = planeObject(found.ref); advance(); }
     else if ((field === 'object' || field === 'plane') && found.kind === 'face') { s[field] = faceObject(found.face); advance(); }
     else if (field === 'tools' && found.kind === 'plane') toggleTool({ kind: 'plane', ref: structuredClone(found.ref) });
@@ -538,13 +593,18 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
   }
   const pickMesh = () => inputMesh();
   const planePicking = () => Boolean(session) && ['plane', 'object', 'tools'].includes(session.field);
+  // The tints are drawn where the faces were before the step (the preview may have changed them). A Single Hole's face is not
+  // tinted, nor pre-selected under the pointer once the hole is on it: that tint would lie over the hole's opening and hide it.
+  // The centre handle, the opening and the ghost show where the hole is, as in Fusion.
+  const holeFace = (face) => Boolean(face && session?.kind === 'hole' && session.texts.placement === 'point' && session.face && face.body === session.face.body && face.index === session.face.index);
   function faceRecords() {
     if (!session) return [];
-    const objects = [session.kind === 'hole' && session.texts.placement === 'point' ? session.face : null, session.object?.kind === 'face' ? session.object : null, session.plane?.kind === 'face' ? session.plane : null];
+    const objects = [session.object?.kind === 'face' ? session.object : null, session.plane?.kind === 'face' ? session.plane : null];
     return objects.map(faceRecord).filter(Boolean);
   }
-  const faceTint = () => ({ selected: faceRecords(), hover: session?.hover?.face ?? null });
-  const faceSignature = () => JSON.stringify(['create', session?.inputMesh?.volume ?? null, faceRecords().map((face) => `${face.body}|${face.index}`), session?.hover?.face ? `${session.hover.face.body}|${session.hover.face.index}` : null]);
+  const hoverFace = () => (session?.hover?.face && !holeFace(session.hover.face) ? session.hover.face : null);
+  const faceTint = () => ({ selected: faceRecords(), hover: hoverFace() });
+  const faceSignature = () => JSON.stringify(['create', session?.inputMesh?.volume ?? null, faceRecords().map((face) => `${face.body}|${face.index}`), hoverFace() ? `${hoverFace().body}|${hoverFace().index}` : null]);
   const originHighlight = () => session?.hover?.plane?.origin ?? (session?.plane?.kind === 'plane' ? session.plane.ref.origin ?? null : session?.object?.kind === 'plane' ? session.object.ref.origin ?? null : null);
   const constructionStatus = () => ({ hover: session?.hover?.plane?.construction ?? session?.hover?.construction ?? null, chosen: (session?.plane?.kind === 'plane' ? session.plane.ref.construction : null) ?? (session?.object?.kind === 'plane' ? session.object.ref.construction : null) ?? session?.at?.construction ?? null });
   function edgeLines() {
@@ -623,7 +683,13 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
     hit.addEventListener('pointerdown', (event) => beginDrag(event, key, hit));
     layer.append(shape, hit);
   }
+  // Where each hole handle is drawn, in container pixels ({ x, y, away }: away is its drag direction on screen), and boxes round
+  // what the handles draw, for the depth's typed field (gizmo-field.js): rebuilt by every draw.
+  let spots = {};
+  let boxes = [];
   function drawHandles() {
+    spots = {};
+    boxes = [];
     if (session.kind === 'pipe') {
       const path = pipePath();
       const fraction = number(session.texts.distance, '');
@@ -642,15 +708,66 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
     if (session.kind === 'hole') {
       const axes = holeAxes();
       const depth = number(session.texts.depth);
-      for (const axis of axes) {
+      // The dashed axis stands in for the hole only while there is no ghost of it (the values are not a hole yet).
+      const ghosted = Boolean(ghost());
+      for (const axis of ghosted ? [] : axes) {
         const length = session.texts.extent === 'distance' && Number.isFinite(depth) ? depth : 10;
         layer.append(svg('path', { d: pathOf([axis.origin, add(axis.origin, scale(axis.direction, length))]), class: 'form-arc', 'data-create-arc': 'hole-axis' }));
       }
       const [first] = axes;
       if (!first) return;
+      drawReferenceDimensions(first.origin);
       if (session.texts.placement === 'point') handle('centre', first.origin, 'Drag the hole centre on its face');
-      if (session.texts.extent === 'distance' && Number.isFinite(depth)) handle('depth', add(first.origin, scale(first.direction, depth)), 'Drag the hole depth');
+      if (session.texts.extent === 'distance' && Number.isFinite(depth)) {
+        const tip = add(first.origin, scale(first.direction, depth));
+        // The depth handle is an arrow along the hole (Fusion's depth manipulator), its grip at the bore's end.
+        const a = project(tip), along = viewport.screenVector(tip, first.direction);
+        const length = Math.hypot(along.x, along.y);
+        if (Number.isFinite(a.x + a.y) && length > 1e-9) {
+          const ux = along.x / length, uy = along.y / length;
+          const point = (forward, side) => `${(a.x + ux * forward - uy * side).toFixed(1)},${(a.y + uy * forward + ux * side).toFixed(1)}`;
+          layer.append(svg('path', { d: `M${point(8, 0)} L${point(20, 0)}`, class: 'create-depth-shaft' }));
+          const arrow = svg('polygon', { points: [point(28, 0), point(16, -6), point(16, 6)].join(' '), class: 'create-depth-arrow', 'data-create-arrow': 'depth' });
+          arrow.addEventListener('pointerdown', (event) => beginDrag(event, 'depth', arrow));
+          layer.append(arrow);
+          spots.depth = { x: a.x + ux * 28, y: a.y + uy * 28, away: { x: ux, y: uy } };
+          boxes.push({ left: a.x - 14, top: a.y - 14, width: 28, height: 28 }, { left: a.x + ux * 22 - 8, top: a.y + uy * 22 - 8, width: 16, height: 16 });
+        }
+        handle('depth', tip, 'Drag the hole depth');
+      }
+      const c = project(first.origin);
+      if (Number.isFinite(c.x + c.y)) boxes.push({ left: c.x - 14, top: c.y - 14, width: 28, height: 28 });
     }
+  }
+  // A Single Hole's edge references as on-canvas dimensions: a line from the hole centre square to each reference edge, with its
+  // distance; clicking the value goes to the panel's distance field.
+  function drawReferenceDimensions(centre) {
+    const s = session;
+    if (s.texts.placement !== 'point' || !s.faceFrame) return;
+    s.refs.forEach((ref, index) => {
+      if (!ref?.line || ref.line.length < 2) return;
+      const n = s.faceFrame.normal;
+      const a = projectToPlane(ref.line[0], s.faceFrame.origin, n), b = projectToPlane(ref.line.at(-1), s.faceFrame.origin, n);
+      const along = sub(b, a);
+      const span = dot(along, along);
+      if (span < 1e-12) return;
+      const foot = add(a, scale(along, dot(sub(centre, a), along) / span));
+      const p = project(centre), q = project(foot);
+      if (!Number.isFinite(p.x + p.y + q.x + q.y)) return;
+      layer.append(svg('line', { x1: p.x, y1: p.y, x2: q.x, y2: q.y, class: 'create-dimension', 'data-create-dimension': `ref${index + 1}` }));
+      const label = svg('text', { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 - 4, class: 'create-dimension-label', 'data-create-dimension-label': `ref${index + 1}`, 'text-anchor': 'middle' });
+      const value = number(ref.text);
+      label.textContent = Number.isFinite(value) ? `${formatMm(value)} mm` : ref.text;
+      label.addEventListener('pointerdown', (event) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const input = el[`ref${index + 1}-distance`];
+        input.focus();
+        input.select();
+      });
+      layer.append(label);
+    });
   }
   function beginDrag(event, key, target) {
     if (event.button !== 0 || busy()) return;
@@ -660,6 +777,8 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
     target.setPointerCapture?.(event.pointerId);
     viewport.setNavigationEnabled(false);
     drag = { key, pointerId: event.pointerId, target, x: event.clientX, y: event.clientY, depth: number(session.texts.depth), axis: holeAxes()[0] ?? null };
+    // The depth's typed field (gizmo-field.js) shows at its arrow from the press on, live while dragging.
+    if (key === 'depth') session.fieldHandle = 'depth';
     // The depth arrow snaps to a step chosen at the press from how far a pixel is at its tip (drag-snap.js); Alt is free.
     if (key === 'depth' && drag.axis && Number.isFinite(drag.depth)) {
       drag.step = handleSnapStep(viewport, add(drag.axis.origin, scale(drag.axis.direction, drag.depth)), drag.axis.direction);
@@ -712,12 +831,16 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
       if (String(value) === s.texts.depth) return;
       s.texts.depth = String(value);
     }
+    // A hole drawn at once (hole-preview.js) asks for its exact build when the pointer rests or lets go, not per event.
+    if (s.kind === 'hole' && instant?.live()) { drag.deferred = true; s.notice = ''; changed(); return; }
     afterChange();
   }
-  function endDrag() {
+  // `refresh`: a drag whose exact build was left for later asks for it now (not when the command is going away).
+  function endDrag(refresh = true) {
     if (!drag) return;
-    const { target, pointerId, listeners } = drag;
+    const { target, pointerId, listeners, deferred } = drag;
     drag = null;
+    if (deferred) { instant?.end(); if (refresh && session) afterChange(); }
     try { if (target.hasPointerCapture?.(pointerId)) target.releasePointerCapture(pointerId); } catch { /* already released */ }
     window.removeEventListener('pointermove', listeners.move);
     window.removeEventListener('pointerup', listeners.up);
@@ -853,6 +976,7 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
   function prompt() {
     if (!session?.field) return '';
     if (session.field === 'objects' && session.texts.mirrorType === 'features') return PROMPTS['objects-features'];
+    if (session.field === 'face' && session.kind === 'hole' && session.face && session.point) return PROMPTS['face-placed'];
     return PROMPTS[session.field];
   }
   function attachListeners() {
@@ -902,6 +1026,14 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
     get dragging() { return Boolean(drag); },
     start, editExisting, confirm, cancel, sync, pickAt, pointerMove, pointerLeave, pickPlaneRow, pickConstructionRow, pickBody, featurePicker, visibleMesh, pickMesh, planePicking,
     faceTint, faceSignature, originHighlight, constructionStatus, edgeLines, selectedBodies, render, draw, attachListeners, prompt,
+    holeGeometry, ghost, holeCandidate,
+    // Ask for the exact preview of the current values now (the instant command's pacer, when a drag rests).
+    refresh: () => { if (session && isDraft()) afterChange(); },
+    // The hole depth's typed field at its arrow (main.js gizmoFieldView): { gizmo: { spot, obstacles }, session, key, choose, text }.
+    gizmoView: () => (session?.kind === 'hole' && isDraft() ? {
+      gizmo: { spot: (key) => spots[key] ?? null, obstacles: () => boxes }, session, key: spots[session.fieldHandle] ? session.fieldHandle : null,
+      choose: (key) => { session.fieldHandle = key; }, text: session.texts.depth,
+    } : null),
     describe: () => {
       if (!session) return '';
       if (isValid()) {

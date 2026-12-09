@@ -40,3 +40,8 @@
 #create-panel .boundary-cells-row { align-items: start; }
 #create-panel .boundary-cells { display: grid; gap: 3px; max-height: 160px; overflow: auto; }
 #create-panel .boundary-cell { display: flex; align-items: center; gap: 4px; font-size: 11px; white-space: nowrap; }
+/* Create > Hole: the depth arrow (Fusion's depth manipulator) and the edge references as on-canvas dimensions. */
+#create-layer .create-depth-shaft { stroke: #e8a23a; stroke-width: 2; pointer-events: none; }
+#create-layer .create-depth-arrow { fill: #e8a23a; stroke: #070708; stroke-width: 1; pointer-events: auto; cursor: grab; }
+#create-layer .create-dimension { stroke: #bfe0ff; stroke-width: 1.2; stroke-dasharray: 5 3; pointer-events: none; }
+#create-layer .create-dimension-label { fill: #ffffff; font-size: 11px; paint-order: stroke; stroke: #070708; stroke-width: 3; pointer-events: auto; cursor: text; }

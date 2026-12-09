@@ -447,3 +447,38 @@ test('editing an earlier feature carries dependents and retains broken later fea
   await editor.undo();
   assert.equal(editor.state.features[0].height, 10, 'Undo returns to the state before the height edit');
 });
+
+test('a quiet preview: a refusal sets no error, keeps the last good preview and draft, and says so to its caller', async () => {
+  const editor = editorWithRealKernel();
+  assert.equal(await create(editor, seed(40, 30, 20)), true);
+  const edge = editor.state.mesh.edges.find((item) => item.curve === 'LINE' && item.a[2] === 20 && item.b[2] === 20);
+  const round = (size) => ({ type: 'round', body: 'f1', edges: [{ a: edge.a, m: edge.m, b: edge.b }], kind: 'fillet', size });
+  assert.equal(editor.begin(round(2)), true);
+  const id = editor.state.draft.id;
+  assert.deepEqual(await editor.preview({ ...round(2), id }, { quiet: true }), { ok: true, stale: false, error: '' });
+  const good = editor.state.previewMesh;
+  assert.ok(good.volume < 24000);
+  // 50 mm does not fit a 30 × 20 face: refused by the kernel, quietly.
+  const refused = await editor.preview({ ...round(50), id }, { quiet: true });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.stale, false);
+  assert.match(refused.error, /round|fillet|radius|large/i);
+  assert.equal(editor.state.error, '', 'no error is shown');
+  assert.equal(editor.state.previewMesh, good, 'the last good preview stays');
+  assert.equal(editor.state.previewFeature.size, 2);
+  assert.equal(editor.state.draft.size, 2, 'the draft stays the feature on screen');
+  // A recipe that does not validate is refused quietly too.
+  assert.deepEqual(await editor.preview({ ...round(Number.NaN), id }, { quiet: true }).then((r) => [r.ok, r.stale, Boolean(r.error)]), [false, false, true]);
+  assert.equal(editor.state.error, '');
+  // A request superseded by a newer one is stale, not refused.
+  const first = editor.preview({ ...round(3), id }, { quiet: true });
+  const second = editor.preview({ ...round(4), id }, { quiet: true });
+  const third = editor.preview({ ...round(5), id }, { quiet: true });
+  assert.equal((await second).stale, true);
+  assert.equal((await third).ok, true);
+  await first;
+  assert.equal(editor.state.previewFeature.size, 5);
+  // The same refusal asked out loud shows the kernel's reason, as a typed size does.
+  assert.equal(await editor.preview({ ...round(50), id }), false);
+  assert.notEqual(editor.state.error, '');
+});

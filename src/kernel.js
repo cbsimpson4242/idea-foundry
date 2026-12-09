@@ -13,13 +13,14 @@ import { Face, Vector, assembleWire, basicFaceExtrusion, cast, getOC, makeBox, m
 import { boxBounds } from './box-params.js';
 import { frameOf, isAxisPlane, planeFromNormal, planePoint, toPlaneCoordinates } from './frames.js';
 import { applyMove, validateMove } from './move-math.js';
-import { edgeReferenceData, effectiveMove } from './move-kernel.js';
+import { effectiveMove } from './move-kernel.js';
+import { bindEdgeTable, computeEdgeTable, shapeFaces } from './edge-table-kernel.js';
 import { copyBodyId } from './move-refs.js';
 import { describeFace, movedDisplay } from './moved-display.js';
-import { chamferTypeOf, edgeKey, edgeMatches, orderedEnds, radiusTypeOf, roundSets } from './round.js';
+import { chamferTypeOf, edgeKey, edgeMatches, radiusTypeOf, roundSets } from './round.js';
 import { buildEllipticTool, ellipticSupport } from './round-elliptic.js';
 import { filletOpenEnds, sizeLimitMessage } from './round-ends.js';
-import { cross as cross3, orderFaces, setbackFactor, unit as unit3 } from './round-section.js';
+import { unit as unit3 } from './round-section.js';
 import { faceEditNormal } from './face-edit.js';
 import { extrudeBodies, extrudeFaceList, isExtrude } from './extrude.js';
 import { extrusionTools, openThinWall, resolveObject } from './extrude-kernel.js';
@@ -935,119 +936,40 @@ function mirrorFeatures(feature, bodies, history, plane) {
 // An edge can be rounded when it is shared by two different faces that meet at an angle (not a seam, and not the
 // tangent edge where a fillet already blends): straight, circular, elliptical and spline edges alike, between flat or
 // curved faces, outside (convex) or inside (concave). OpenCascade decides whether a size fits.
-const UNROUNDABLE = new Set(['OTHER_CURVE']);
-const EDGE_SAMPLES = 48;
 const MARK_MATCH = 1e-4;
-const FLAT_ANGLE = 0.9995;
 
-// Where the two faces of an edge leave it, at its midpoint, in the direction they run away from the edge
-// (into each face). Face A is the one leaving more horizontally; `k` turns a circular fillet radius into
-// the distance from the edge at which the blend touches each face (1 for a right angle).
-function edgeFrame(edge, faces, edges, middle) {
-  const tangent = unit3(edge.tangentAt(0.5).toTuple());
-  const sides = faces.map((face, index) => {
-    const n = unit3(face.normalAt(middle).toTuple());
-    const along = edges[index].orientation === 'backward' ? tangent.map((value) => -value) : tangent;
-    return { face, n, u: unit3(cross3(n, along)) };
-  });
-  if (!orderFaces(sides[0].u, sides[1].u)) sides.reverse();
-  const [first, second] = sides;
-  return { faces: [first.face, second.face], u: [first.u, second.u], n: [first.n, second.n], convex: dot3(first.u, second.n) < 0, k: setbackFactor(first.u, second.u) };
+// The edge geometry of a body state (edge-table-kernel.js) is worked out once and kept beside the body's display record, which
+// every clone of the same exact shape shares: the Fillet / Chamfer step and the display's edge records both read it. Each table is
+// held with a handle on the shape it was made from, and is only used for a shape IsSame with that one (same TShape and location).
+const edgeTables = new WeakMap();
+function edgeTableOf(shape, display = null) {
+  const held = display ? edgeTables.get(display) : null;
+  if (held && held.shape.isSame(shape)) return held.table;
+  const table = computeEdgeTable(shape);
+  if (display) edgeTables.set(display, { table, shape: shape.clone() });
+  return table;
 }
 
-// Centre, axis and radius of a circular edge, and how far round it goes (from three points of the edge).
-function circleOfEdge(edge) {
-  const [p, q, r] = [0, 1 / 3, 2 / 3].map((at) => edge.pointAt(at).toTuple());
-  const ab = q.map((value, axis) => value - p[axis]);
-  const ac = r.map((value, axis) => value - p[axis]);
-  const n = cross3(ab, ac);
-  const nn = dot3(n, n);
-  const toCentre = cross3(n, ab).map((value, axis) => (value * dot3(ac, ac) + cross3(ac, n)[axis] * dot3(ab, ab)) / (2 * nn));
-  const centre = p.map((value, axis) => value + toCentre[axis]);
-  const radius = Math.hypot(...toCentre);
-  const first = edge.startPoint.toTuple();
-  const last = edge.endPoint.toTuple();
-  const closed = Math.hypot(...first.map((value, axis) => value - last[axis])) <= 1e-7 * Math.max(1, radius);
-  const middle = edge.pointAt(0.5).toTuple();
-  const angle = (from, to) => { const x = unit3(from.map((value, axis) => value - centre[axis])); const y = unit3(to.map((value, axis) => value - centre[axis])); return Math.acos(Math.max(-1, Math.min(1, dot3(x, y)))); };
-  return { centre, axis: unit3(n), radius, closed, sweep: closed ? 2 * Math.PI : angle(first, middle) + angle(middle, last) };
-}
-
-function roundableEdges(shape) {
-  const buckets = new Map();
-  const faceList = shape.faces;
-  faceList.forEach((face, faceIndex) => {
-    for (const edge of face.edges) {
-      const bucket = buckets.get(edge.hashCode) ?? [];
-      let entry = bucket.find((item) => item.edge.isSame(edge));
-      if (!entry) { entry = { edge, faces: [], edges: [], indices: [] }; bucket.push(entry); buckets.set(edge.hashCode, bucket); }
-      entry.faces.push(face);
-      entry.edges.push(edge);
-      entry.indices.push(faceIndex);
-    }
-  });
-  const found = [];
-  for (const bucket of buckets.values()) {
-    for (const { edge, faces, edges, indices } of bucket) {
-      if (UNROUNDABLE.has(edge.geomType) || faces.length !== 2 || faces[0].isSame(faces[1])) continue;
-      const middle = edge.pointAt(0.5);
-      const first = unit3(faces[0].normalAt(middle).toTuple());
-      const second = unit3(faces[1].normalAt(middle).toTuple());
-      const sum = first.map((value, axis) => value + second[axis]);
-      const length = Math.hypot(...sum);
-      if (dot3(first, second) > FLAT_ANGLE || length < 1e-3) continue;
-      const [a, b] = orderedEnds(edge.startPoint.toTuple(), edge.endPoint.toTuple());
-      const frame = { ...edgeFrame(edge, faces, edges, middle), kind: edge.geomType, middle: middle.toTuple(), a, b };
-      if (edge.geomType === 'LINE') frame.tangent = unit3(b.map((value, axis) => value - a[axis]));
-      else if (edge.geomType === 'CIRCLE') frame.circle = circleOfEdge(edge);
-      found.push({ edge, a, b, m: middle.toTuple(), d: sum.map((value) => -value / length), frame, faceIndices: indices });
-    }
-  }
-  return found;
-}
-
-// Polyline samples of an edge for display and picking: lines are exact with two points, circles and ellipses take EDGE_SAMPLES, and
-// any other curve (a coil's helical edges, which can run many turns) about one sample per 0.5 mm, between EDGE_SAMPLES and 4096.
-const edgeSteps = (edge) => {
-  if (edge.geomType === 'LINE') return 1;
-  if (edge.geomType === 'CIRCLE' || edge.geomType === 'ELLIPSE') return EDGE_SAMPLES;
-  let length = 0;
-  try { length = edge.length; } catch { length = 0; }
-  return Math.max(EDGE_SAMPLES, Math.min(4096, Math.ceil(length / 0.5) || EDGE_SAMPLES));
-};
 // Selection exposes every exact BRep edge, including tangent boundaries and seams.
 // Round tools retain their narrower list and handle frames.
-function selectionEdgeRecords(body, roundable) {
+function selectionEdgeRecords(body, table, roundable) {
   const byKey = new Map(roundable.map(edge => [edge.key, edge]));
   const found = new Map();
-  const all = body.shape.edges;
-  all.forEach((edge, index) => {
-    const [a, b] = orderedEnds(edge.startPoint.toTuple(), edge.endPoint.toTuple());
-    const m = edge.pointAt(0.5).toTuple();
+  table.edges.forEach(({ a, m, b, sa, kind, circle, points }, index) => {
     const key = edgeKey(body.id, a, m, b);
     if (found.has(key)) return;
-    // A roundable edge keeps its own record (and samples); only the others are sampled here.
-    let record = byKey.get(key);
-    if (!record) {
-      const points = [];
-      const steps = edgeSteps(edge);
-      for (let step = 0; step <= steps; step++) points.push(...edge.pointAt(step / steps).toTuple());
-      record = { key, body: body.id, a, m, b, points, moved: Boolean(body.moved), roundable: false };
-    }
-    // `index`, `n`, `sa` and `circle` let Move and Align reference this exact edge (move-refs.js).
-    found.set(key, { ...record, ...edgeReferenceData(edge, index, all.length) });
+    // A roundable edge keeps its own record (and samples); only the others have samples of their own here.
+    const record = byKey.get(key) ?? { key, body: body.id, a, m, b, points: [...points], moved: Boolean(body.moved), roundable: false };
+    // `index`, `n`, `sa` and `circle` let Move and Align reference this exact edge (move-refs.js, move-kernel.js edgeReferenceData).
+    found.set(key, { ...record, index, n: table.edges.length, sa, ...(circle ? { circle: structuredClone(circle) } : {}), ...(kind === 'LINE' ? { line: true } : {}) });
   });
-  free(all);
   return [...found.values()];
 }
 
-function edgeRecords(body) {
-  return roundableEdges(body.shape).map(({ edge, a, m, b, d, frame, faceIndices }) => {
-    const steps = edge.geomType === 'LINE' ? 1 : EDGE_SAMPLES;
-    const points = [];
-    for (let step = 0; step <= steps; step++) points.push(...edge.pointAt(step / steps).toTuple());
-    return { key: edgeKey(body.id, a, m, b), body: body.id, a, m, b, d, u: frame.u, k: frame.k, convex: frame.convex, points, moved: Boolean(body.moved), faces: faceIndices, curve: frame.kind };
-  });
+// The records are copies: the table stays as it was made for the next step that reads it.
+function edgeRecords(body, table) {
+  return structuredClone(table.roundable.map(({ a, m, b, d, frame, faceIndices, points }) => (
+    { key: edgeKey(body.id, a, m, b), body: body.id, a, m, b, d, u: frame.u, k: frame.k, convex: frame.convex, points, moved: Boolean(body.moved), faces: faceIndices, curve: frame.kind })));
 }
 
 // Reads the faces the builder made from `shape` (or from `edge`) and marks them as this round's.
@@ -1173,8 +1095,11 @@ function roundBodies(feature, bodies) {
   const marks = [];
   let shape = target.shape;
   let owned = false;
+  const bound = [];
+  // The input's edges, with handles on its shape (bindEdgeTable); the table is the one its display was (or will be) made with.
+  const bind = (table, of) => { const item = bindEdgeTable(table, of); bound.push(item); return item.found; };
   try {
-    const found = roundableEdges(shape);
+    const found = bind(edgeTableOf(shape, target.display), shape);
     const all = pickRoundEdges(feature, found, sets, frames);
     const plain = all.filter((group) => !elliptic(group.set));
     const total = all.reduce((sum, group) => sum + group.picked.length, 0);
@@ -1261,7 +1186,7 @@ function roundBodies(feature, bodies) {
     }
     // Two-size fillets are cut one set at a time from what the plain sets left, finding their edges again by position.
     for (const group of all.filter((item) => elliptic(item.set))) {
-      const again = owned ? pickRoundEdges(feature, roundableEdges(shape), [group.set], [], 0)[0].picked : group.picked;
+      const again = owned ? pickRoundEdges(feature, bind(computeEdgeTable(shape), shape), [group.set], [], 0)[0].picked : group.picked;
       const result = ellipticRound({ ...feature, size: group.set.size, size2: group.set.size2 }, { shape }, again);
       if (owned) shape.delete();
       shape = result.shape;
@@ -1271,7 +1196,7 @@ function roundBodies(feature, bodies) {
   } catch (error) {
     if (owned) shape.delete();
     throw error;
-  }
+  } finally { bound.forEach((item) => item.release()); }
   target.shape.delete();
   return bodies.map((body) => (body === target ? { id: body.id, shape, moved: body.moved, marks: [...(body.marks ?? []), ...marks, ...frames] } : body));
 }
@@ -1905,7 +1830,7 @@ function displayBody(body) {
     throw new Error('OCCT could not produce a valid body at these dimensions.');
   }
   const facesStarted = timing ? now() : 0;
-  const ownerList = body.shape.faces;
+  const ownerList = shapeFaces(body.shape);
   const owners = new Map(ownerList.map((owner) => [owner.hashCode, owner]));
   // `index` is the face's position in the body's exact face list, which Inspect > Measure resolves again later.
   const indices = new Map(ownerList.map((owner, index) => [owner.hashCode, index]));
@@ -1929,8 +1854,9 @@ function displayBody(body) {
   });
   free(ownerList);
   if (timing) timing.phases.faces = (timing.phases.faces ?? 0) + now() - facesStarted;
-  const edges = timed('edges', () => edgeRecords(body));
-  Object.assign(display, { mesh, volume, faces, edges, selectionEdges: timed('selectionEdges', () => selectionEdgeRecords(body, edges)) });
+  const table = timed('edges', () => edgeTableOf(body.shape, display));
+  const edges = timed('edges', () => edgeRecords(body, table));
+  Object.assign(display, { mesh, volume, faces, edges, selectionEdges: timed('selectionEdges', () => selectionEdgeRecords(body, table, edges)) });
   if (timing) timing.rebuilt.push(body.id);
   return display;
 }

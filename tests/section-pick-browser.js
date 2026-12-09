@@ -93,7 +93,10 @@ export async function exerciseSectionPick(page,mode='development'){
  assert.match(await page.locator('#status').textContent(),/Section Analysis · Click an origin plane or a flat face of a body · Shift: pick a face behind a plane · Esc: Close/);
  assert.match(await page.locator('#section-prompt').textContent(),/Hold Shift for a face behind a plane\./);
  assert.equal(await page.locator('canvas').evaluate(e=>getComputedStyle(e).cursor),'crosshair','the canvas cursor says a click picks');
- const near=await distance(page);c=await canvasData(page);
+ const near=await distance(page);
+ // The picking origin is drawn on the next frame: wait for it rather than reading it once.
+ await page.waitForFunction(near=>Math.abs(Number(document.querySelector('canvas').dataset.originExtent)-Math.max(6,near*.15))<0.01,near,{timeout:5000}).catch(()=>{});
+ c=await canvasData(page);
  assert.ok(Math.abs(c.extent-Math.max(6,near*.15))<0.01,'the picking origin is 15% of the camera distance: '+c.extent+' at '+near);
  // The origin follows the zoom while picking.
  for(let step=0;step<20&&await distance(page)<near*1.8;step++){await page.mouse.move(600,420);await page.mouse.wheel(0,400);await page.waitForTimeout(120);}

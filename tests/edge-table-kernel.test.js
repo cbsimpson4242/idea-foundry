@@ -10,7 +10,7 @@ import { drawPointsInterpolation, makeBox, makeCylinder, makeSphere } from 'repl
 import { createDocumentEvaluator, evaluateDocument, initializeKernel } from '../src/kernel.js';
 import { resolveFeatures } from '../src/document.js';
 import { readExactBodies } from '../src/brep-transfer.js';
-import { bindEdgeTable, computeEdgeTable, shapeEdges, shapeFaces } from '../src/edge-table-kernel.js';
+import { bindEdgeTable, computeEdgeTable, createRecordCache, shapeEdges, shapeFaces } from '../src/edge-table-kernel.js';
 import { compareWithReference, referenceEdgeRecords, referenceRoundableEdges, referenceSelectionEdgeRecords } from './edge-table-reference.js';
 import { ventedModel } from './instant-preview-models.js';
 
@@ -122,4 +122,83 @@ test('the kernel\'s display edge and selection records are the earlier ones', ()
       assert.ok(compared > 400, `compared ${compared} records`);
     } finally { bodies.forEach((body) => body.shape?.delete()); }
   } finally { evaluator.dispose(); }
+});
+
+// ---- the cache of unchanged faces and edges (createRecordCache) ----------------------------------------------------------------
+test('the record cache serves a value only for the very same sub-shapes, freezes it, and releases old and excess entries', () => {
+  const shape = makeBox([0, 0, 0], [10, 20, 30]);
+  const twin = makeBox([0, 0, 0], [10, 20, 30]); // the same geometry, other sub-shapes
+  const faces = shapeFaces(shape), others = shapeFaces(twin);
+  const cache = createRecordCache({ keep: 2, maxEntries: 8 });
+  try {
+    let computed = 0;
+    const value = () => ({ n: ++computed, list: [1, 2, 3] });
+    cache.begin();
+    const first = cache.get('face', [faces[0]], value);
+    assert.equal(cache.get('face', [faces[0]], value), first, 'the same face: served');
+    assert.ok(Object.isFrozen(first) && Object.isFrozen(first.list), 'frozen');
+    assert.notEqual(cache.get('face', [others[0]], value), first, 'an identical face of another shape: computed');
+    const reversed = faces[0].clone().flipOrientation();
+    try { assert.notEqual(cache.get('face', [reversed], value), first, 'the face reversed: computed'); } finally { reversed.delete(); }
+    assert.notEqual(cache.get('other', [faces[0]], value), first, 'another kind: computed');
+    const copy = faces[0].clone();
+    try { assert.equal(cache.get('face', [copy], value), first, 'another handle on the same face: served'); } finally { copy.delete(); }
+    assert.deepEqual(cache.report().face, { hits: 2, misses: 3 });
+    // At most maxEntries are held; beyond that values are computed and not kept.
+    for (const face of faces) cache.get('more', [face], value);
+    assert.ok(cache.report().entries <= 8);
+    // Entries no evaluation used for `keep` generations are released.
+    cache.begin(); cache.get('face', [faces[1]], value);
+    cache.begin(); cache.get('face', [faces[1]], value);
+    const before = computed;
+    cache.get('face', [faces[0]], value);
+    assert.equal(computed, before + 1, 'released after two generations unused');
+    cache.prune(0);
+    assert.equal(cache.report().entries, 0);
+  } finally {
+    cache.dispose();
+    [...faces, ...others].forEach((face) => face.delete());
+    shape.delete(); twin.delete();
+  }
+});
+
+// A part, then a Fillet edited at several sizes, an upstream dimension change under it, a second fillet and the end of the session:
+// an evaluator with the cache gives exactly what one without it gives, every time, and serves most faces and edges from the cache.
+test('previews with the record cache are identical to previews without it, and reuse unchanged faces and edges', () => {
+  const base = [
+    { id: 'f1', type: 'box', operation: 'new', placement: { origin: 'XY' }, u: 0, v: 0, length: 40, width: 30, height: 20 },
+    { id: 'f2', type: 'cylinder', operation: 'cut', placement: { origin: 'XY' }, u: 10, v: 10, diameter: 6, height: 20 },
+    { id: 'f3', type: 'cylinder', operation: 'join', placement: { origin: 'XY' }, u: 28, v: 18, diameter: 8, height: 30 },
+  ];
+  const withCache = createDocumentEvaluator(), without = createDocumentEvaluator({ recordCache: false });
+  try {
+    const open = (features) => [withCache, without].map((evaluator) => evaluator.evaluate(structuredClone(resolveFeatures(features)), { accepted: true, timing: true }));
+    const [opened] = open(base);
+    const edge = opened.edges.find((item) => item.convex && item.curve === 'LINE' && item.a[2] === 20 && item.b[2] === 20);
+    const round = (size, extra = {}) => ({ id: 'r1', type: 'round', body: 'f1', edges: [{ a: edge.a, m: edge.m, b: edge.b, d: edge.d }], kind: 'fillet', size, ...extra });
+    const steps = [
+      [...base, round(1)], [...base, round(2)], [...base, round(3, { kind: 'chamfer' })],
+      [{ ...base[0], length: 41 }, base[1], base[2], round(2)],
+      [...base, round(2), { id: 'r2', type: 'round', body: 'f1', edges: [{ ...opened.edges.find((item) => !item.convex) }].map(({ a, m, b, d }) => ({ a, m, b, d })), kind: 'fillet', size: 1 }],
+    ];
+    const served = [];
+    for (const features of steps) {
+      const [cachedMesh, plain] = [withCache, without].map((evaluator) => evaluator.evaluate(structuredClone(resolveFeatures(features)), { preview: true, timing: true }));
+      const { timing, ...rest } = cachedMesh;
+      const { timing: plainTiming, ...plainRest } = plain;
+      void plainTiming;
+      assert.deepEqual(rest, plainRest, `the same preview of ${JSON.stringify(features.at(-1)).slice(0, 80)}`);
+      let hits = 0, lookups = 0;
+      for (const kind of ['face', 'frame', 'edge']) { hits += timing.records?.[kind]?.hits ?? 0; lookups += (timing.records?.[kind]?.hits ?? 0) + (timing.records?.[kind]?.misses ?? 0); }
+      served.push(hits / lookups);
+    }
+    // The second size of the same fillet: the faces next to the edge are new, and on this small part they hold most of its edges.
+    assert.ok(served[1] > 0.35, `most records served again (${served.map((share) => share.toFixed(2))})`);
+    // The upstream change: the box is another box, nothing of it is the same.
+    assert.ok(served[3] < served[1], `fewer after an upstream change (${served.map((share) => share.toFixed(2))})`);
+    withCache.endSession('none');
+    const [accepted, plainAccepted] = open([...base, round(2)]);
+    const strip = ({ timing, ...rest }) => { void timing; return rest; };
+    assert.deepEqual(strip(accepted), strip(plainAccepted));
+  } finally { withCache.dispose(); without.dispose(); }
 });

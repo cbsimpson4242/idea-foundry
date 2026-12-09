@@ -167,15 +167,62 @@ function edgeFrame(tangent, sides) {
   return { faces: [first.face, second.face], u: [first.u, second.u], n: [first.n, second.n], convex: dot3(first.u, second.n) < 0, k: setbackFactor(first.u, second.u) };
 }
 
-// The whole table of a shape. `options.stats` (an object) counts how the normals were found ({ pcurve, projected }).
+// How one edge meets its two faces, or null when it cannot be rounded (a curve OpenCascade cannot round, or faces that meet flat).
+// `sides`: the two faces [{ face, props, local }] in body face order (`local`: the edge as it occurs in that face's boundary). The
+// frame's `faces` are sides (0, 1), A first; computeEdgeTable turns them into the body's face indices.
+function roundableEdge(edge, sides, stats) {
+  const curve = curveOf(edge);
+  try {
+    if (UNROUNDABLE.has(curve.kind)) return null;
+    const middle = curve.at(0.5);
+    const normals = sides.map(({ face, props, local }) => normalOnFace(face, props(), local, middle, stats));
+    const [first, second] = normals;
+    const sum = first.map((value, axis) => value + second[axis]);
+    const length = Math.hypot(...sum);
+    if (dot3(first, second) > FLAT_ANGLE || length < 1e-3) return null;
+    const [a, b] = orderedEnds(curve.start(), curve.end());
+    const tangent = unit3(curve.tangent(0.5));
+    const frame = { ...edgeFrame(tangent, sides.map(({ local }, side) => ({ face: side, n: normals[side], backward: local.orientation === 'backward' }))), kind: curve.kind, middle, a, b };
+    if (curve.kind === 'LINE') frame.tangent = unit3(b.map((value, axis) => value - a[axis]));
+    else if (curve.kind === 'CIRCLE') frame.circle = circleOfCurve(curve);
+    return { a, b, m: middle, d: sum.map((value) => -value / length), frame, points: samples(curve, curve.kind === 'LINE' ? 1 : EDGE_SAMPLES) };
+  } finally { curve.delete(); }
+}
+// What selection and Move / Align references read of every body edge.
+function edgeRow(edge) {
+  const curve = curveOf(edge);
+  try {
+    const start = curve.start(), end = curve.end();
+    const [a, b] = orderedEnds(start, end);
+    const row = { a, m: curve.at(0.5), b, sa: a === start, kind: curve.kind };
+    // As move-kernel.js edgeReferenceData: a circular edge too short to define its circle from three points (a sliver arc) is
+    // still an edge, just not a centre or an axis.
+    if (curve.kind === 'CIRCLE') {
+      let circle = null;
+      try { circle = circleThrough(curve.at(0), curve.at(1 / 3), curve.at(2 / 3)); } catch { circle = null; }
+      if (circle && [...circle.center, circle.radius].every(Number.isFinite)) row.circle = circle;
+    }
+    return row;
+  } finally { curve.delete(); }
+}
+function edgeSamples(edge) {
+  const curve = curveOf(edge);
+  try { return samples(curve, edgeSteps(edge, curve.kind)); } finally { curve.delete(); }
+}
+
+// The whole table of a shape. `options.stats` (an object) counts how the normals were found ({ pcurve, projected });
+// `options.cache` (createRecordCache) serves what an identical edge with identical faces had before.
 // -> { faceCount, edgeCount, roundable: [...], edges: [...] }, plain data:
 //   roundable[i] = { edge (index in the body's edge list), faceIndices, a, m, b, d, frame: { faces (face indices, A first), u, n,
-//                    convex, k, kind, middle, a, b, tangent? | circle? } }, in the order the kernel always listed them;
-//                    points: its display samples;
+//                    convex, k, kind, middle, a, b, tangent? | circle? }, points (its display samples) }, in the order the kernel
+//                    always listed them;
 //   edges[j]     = { a, m, b, sa (whether `a` is the edge's start), kind, circle?, points? } for every body edge (samples only for
 //                    edges that are not roundable: a roundable edge's selection record keeps its roundable record's samples).
+// Values may be shared with the cache (frozen): read them, never change them.
 export function computeEdgeTable(shape, options = {}) {
   const oc = getOC();
+  const { stats = null, cache = null } = options;
+  const cached = (kind, handles, compute) => (cache ? cache.get(kind, handles, compute) : compute());
   const faces = shapeFaces(shape);
   const edges = shapeEdges(shape);
   const owned = [];
@@ -202,46 +249,19 @@ export function computeEdgeTable(shape, options = {}) {
     for (const bucket of buckets.values()) {
       for (const { edge, local, indices } of bucket) {
         if (indices.length !== 2 || indices[0] === indices[1]) continue;
-        const curve = curveOf(edge);
-        try {
-          if (UNROUNDABLE.has(curve.kind)) continue;
-          const middle = curve.at(0.5);
-          const normals = indices.map((faceIndex, side) => normalOnFace(faces[faceIndex], faceProps(faceIndex), local[side], middle, options.stats));
-          const [first, second] = normals;
-          const sum = first.map((value, axis) => value + second[axis]);
-          const length = Math.hypot(...sum);
-          if (dot3(first, second) > FLAT_ANGLE || length < 1e-3) continue;
-          const [a, b] = orderedEnds(curve.start(), curve.end());
-          const tangent = unit3(curve.tangent(0.5));
-          const sides = indices.map((faceIndex, side) => ({ face: faceIndex, n: normals[side], backward: local[side].orientation === 'backward' }));
-          const frame = { ...edgeFrame(tangent, sides), kind: curve.kind, middle, a, b };
-          if (curve.kind === 'LINE') frame.tangent = unit3(b.map((value, axis) => value - a[axis]));
-          else if (curve.kind === 'CIRCLE') frame.circle = circleOfCurve(curve);
-          const index = edgeIndex(edge);
-          if (index < 0) throw new Error('an edge of a face is not an edge of its body');
-          isRoundable.add(index);
-          roundable.push({ edge: index, faceIndices: indices, a, b, m: middle, d: sum.map((value) => -value / length), frame,
-            points: samples(curve, curve.kind === 'LINE' ? 1 : EDGE_SAMPLES) });
-        } finally { curve.delete(); }
+        // The key is the edge as each face holds it and the two faces themselves (surface, boundary, location and orientation).
+        const found = cached('frame', [edge, ...local, ...indices.map((index) => faces[index])],
+          () => roundableEdge(edge, indices.map((index, side) => ({ face: faces[index], props: () => faceProps(index), local: local[side] })), stats));
+        if (!found) continue;
+        const index = edgeIndex(edge);
+        if (index < 0) throw new Error('an edge of a face is not an edge of its body');
+        isRoundable.add(index);
+        roundable.push({ ...found, edge: index, faceIndices: indices, frame: { ...found.frame, faces: found.frame.faces.map((side) => indices[side]) } });
       }
     }
-    // Every body edge: what selection and Move / Align references read of it.
     const all = edges.map((edge, index) => {
-      const curve = curveOf(edge);
-      try {
-        const start = curve.start(), end = curve.end();
-        const [a, b] = orderedEnds(start, end);
-        const record = { a, m: curve.at(0.5), b, sa: a === start, kind: curve.kind };
-        // As move-kernel.js edgeReferenceData: a circular edge too short to define its circle from three points (a sliver arc) is
-        // still an edge, just not a centre or an axis.
-        if (curve.kind === 'CIRCLE') {
-          let circle = null;
-          try { circle = circleThrough(curve.at(0), curve.at(1 / 3), curve.at(2 / 3)); } catch { circle = null; }
-          if (circle && [...circle.center, circle.radius].every(Number.isFinite)) record.circle = circle;
-        }
-        if (!isRoundable.has(index)) record.points = samples(curve, edgeSteps(edge, curve.kind));
-        return record;
-      } finally { curve.delete(); }
+      const row = cached('edge', [edge], () => edgeRow(edge));
+      return isRoundable.has(index) ? row : { ...row, points: cached('samples', [edge], () => edgeSamples(edge)) };
     });
     return { faceCount: faces.length, edgeCount: edges.length, roundable, edges: all };
   } finally {
@@ -250,6 +270,61 @@ export function computeEdgeTable(shape, options = {}) {
     free(faces);
     free(edges);
   }
+}
+
+// ---- Records of unchanged faces and edges ----------------------------------------------------------------------------------------
+// Most of a part is untouched by a preview's operation: a fillet makes a few new faces and edges and leaves every other face and edge
+// the very same OpenCascade sub-shape (the same TShape, at the same location, with the same orientation). What the display and the
+// edge table work out from such a sub-shape alone (or from an edge and its two faces) is kept here and served again by identity:
+// each entry holds handles on the sub-shapes it was made from and is found only for sub-shapes IsEqual to them (a handle held keeps
+// its TShape alive, so an identity can never be reused by another shape). Values are frozen when stored.
+// Bounded: entries not used by the last `keep` evaluations that asked anything are released (an evaluation that only reads
+// checkpoints asks nothing), at most `maxEntries` entries and `maxNumbers` sampled coordinates are held (beyond that a value is
+// computed and not kept), and `prune` / `dispose` release on demand (kernel.js: the end of an edit session, and the evaluator's
+// disposal).
+const deepFreeze = (value) => {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) { Object.freeze(value); Object.values(value).forEach(deepFreeze); }
+  return value;
+};
+const numbersIn = (value) => (Array.isArray(value) ? value.length : value && typeof value === 'object' ? Object.values(value).reduce((sum, item) => sum + numbersIn(item), 0) : 1);
+export function createRecordCache({ keep = 3, maxEntries = 40000, maxNumbers = 2000000 } = {}) {
+  const buckets = new Map();
+  let entries = 0, numbers = 0, generation = 0, started = false;
+  let counts = {};
+  const release = (entry) => { free(entry.held); entries--; numbers -= entry.numbers; };
+  const prune = (keepCount) => {
+    for (const [key, bucket] of buckets) {
+      const kept = bucket.filter((entry) => { if (keepCount > 0 && entry.used > generation - keepCount) return true; release(entry); return false; });
+      if (kept.length) buckets.set(key, kept); else buckets.delete(key);
+    }
+  };
+  return {
+    // A new evaluation: the first lookup in it starts a generation (and releases entries too old to keep).
+    begin() { started = false; counts = {}; },
+    get(kind, handles, compute) {
+      if (!started) { started = true; generation++; prune(keep); }
+      const oc = getOC();
+      const key = `${kind}:${handles.map((handle) => oc.ReplicadShapeHasher.HashCode(handle.wrapped, HASH_CODE_MAX)).join(',')}`;
+      const count = counts[kind] ??= { hits: 0, misses: 0 };
+      const bucket = buckets.get(key);
+      const hit = bucket?.find((entry) => entry.held.every((held, index) => held.wrapped.IsEqual(handles[index].wrapped)));
+      if (hit) { hit.used = generation; count.hits++; return hit.value; }
+      count.misses++;
+      const value = deepFreeze(compute());
+      const size = numbersIn(value);
+      if (entries < maxEntries && numbers + size <= maxNumbers) {
+        const entry = { held: handles.map((handle) => handle.clone()), value, used: generation, numbers: size };
+        if (bucket) bucket.push(entry); else buckets.set(key, [entry]);
+        entries++; numbers += size;
+      }
+      return value;
+    },
+    // Keep only what the last `keepCount` generations used (0: release everything).
+    prune(keepCount = 1) { prune(keepCount); },
+    // This evaluation's hits and misses by kind, and what is held.
+    report: () => ({ ...structuredClone(counts), entries, numbers }),
+    dispose() { prune(0); buckets.clear(); },
+  };
 }
 
 // The table's roundable edges as roundBodies works with them, with handles on `shape` (the caller frees them with `release`).

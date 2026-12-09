@@ -14,7 +14,7 @@ import { boxBounds } from './box-params.js';
 import { frameOf, isAxisPlane, planeFromNormal, planePoint, toPlaneCoordinates } from './frames.js';
 import { applyMove, validateMove } from './move-math.js';
 import { effectiveMove } from './move-kernel.js';
-import { bindEdgeTable, computeEdgeTable, shapeFaces } from './edge-table-kernel.js';
+import { bindEdgeTable, computeEdgeTable, createRecordCache, shapeFaces } from './edge-table-kernel.js';
 import { copyBodyId } from './move-refs.js';
 import { describeFace, movedDisplay } from './moved-display.js';
 import { chamferTypeOf, edgeKey, edgeMatches, radiusTypeOf, roundSets } from './round.js';
@@ -312,6 +312,8 @@ let carryDisplays = false;
 // Where an evaluation's time goes (`evaluate(..., { timing: true })`, used by the benchmarks): milliseconds per replayed step and
 // per display phase of each body that had to be (re)built. Null when not asked for; nothing else reads it.
 let timing = null;
+// The evaluator's cache of records of unchanged faces and edges (edge-table-kernel.js createRecordCache), while it evaluates.
+let recordCache = null;
 const now = () => (globalThis.performance?.now ? globalThis.performance.now() : Date.now());
 const timed = (key, run) => {
   if (!timing) return run();
@@ -945,13 +947,13 @@ const edgeTables = new WeakMap();
 function edgeTableOf(shape, display = null) {
   const held = display ? edgeTables.get(display) : null;
   if (held && held.shape.isSame(shape)) return held.table;
-  const table = computeEdgeTable(shape);
+  const table = computeEdgeTable(shape, { cache: recordCache });
   if (display) edgeTables.set(display, { table, shape: shape.clone() });
   return table;
 }
 
 // Selection exposes every exact BRep edge, including tangent boundaries and seams.
-// Round tools retain their narrower list and handle frames.
+// Round tools retain their narrower list and handle frames. The records are copies (the table's values may be shared, frozen).
 function selectionEdgeRecords(body, table, roundable) {
   const byKey = new Map(roundable.map(edge => [edge.key, edge]));
   const found = new Map();
@@ -959,11 +961,11 @@ function selectionEdgeRecords(body, table, roundable) {
     const key = edgeKey(body.id, a, m, b);
     if (found.has(key)) return;
     // A roundable edge keeps its own record (and samples); only the others have samples of their own here.
-    const record = byKey.get(key) ?? { key, body: body.id, a, m, b, points: [...points], moved: Boolean(body.moved), roundable: false };
+    const record = byKey.get(key) ?? { key, body: body.id, a, m, b, points, moved: Boolean(body.moved), roundable: false };
     // `index`, `n`, `sa` and `circle` let Move and Align reference this exact edge (move-refs.js, move-kernel.js edgeReferenceData).
-    found.set(key, { ...record, index, n: table.edges.length, sa, ...(circle ? { circle: structuredClone(circle) } : {}), ...(kind === 'LINE' ? { line: true } : {}) });
+    found.set(key, { ...record, index, n: table.edges.length, sa, ...(circle ? { circle } : {}), ...(kind === 'LINE' ? { line: true } : {}) });
   });
-  return [...found.values()];
+  return structuredClone([...found.values()]);
 }
 
 // The records are copies: the table stays as it was made for the next step that reads it.
@@ -1815,6 +1817,16 @@ function displayMeshOptions(body) {
   return pitches.length?{tolerance:Math.min(.05,Math.min(...pitches)/64),angularTolerance:.2}:MESH_OPTIONS;
 }
 
+// What a face record reads of the exact face. The surface type and the centre are each asked of OCCT once per face (each is a new
+// adaptor or a surface integral there); the cylinder and the axis follow from them.
+const NO_FACE = { surface: null, center: null, cylinder: null, axis: null };
+function exactFace(owner) {
+  const surface = owner.geomType ?? null;
+  // Exact selector center; tessellation bounds are not accurate enough for cylindrical references.
+  const center = (() => { const vector = owner.center; try { return vector.toTuple(); } finally { vector.delete(); } })();
+  return { surface, center, cylinder: surface === 'CYLINDRE' ? threadCylinder(owner) : null, axis: AXIAL_SURFACES.has(surface) ? surfaceAxis(owner) : null };
+}
+
 // Display data belongs to one unchanged exact body, not to a document revision.
 // Face ownership is deliberately resolved later against the complete current history.
 function displayBody(body) {
@@ -1836,18 +1848,16 @@ function displayBody(body) {
   const indices = new Map(ownerList.map((owner, index) => [owner.hashCode, index]));
   const faces = mesh.faceGroups.map((group) => {
     const owner = owners.get(group.faceId);
-    // The surface type and the centre are each asked of OCCT once per face (each is a new adaptor or a surface integral there);
-    // the round marks, the cylinder and the axis are read from them.
-    const surface = owner?.geomType ?? null;
-    // Exact selector center; tessellation bounds are not accurate enough for cylindrical references.
-    const center = owner ? (() => { const vector = owner.center; try { return vector.toTuple(); } finally { vector.delete(); } })() : null;
+    // What the face alone gives (its surface type, exact centre, thread cylinder and axis), served again for a face that is the very
+    // same exact face as before (recordCache); the round marks are read from it.
+    const { surface, center, cylinder, axis } = owner ? (recordCache ? recordCache.get('face', [owner], () => exactFace(owner)) : exactFace(owner)) : NO_FACE;
     return {
       start: group.start / 3, count: group.count / 3,
       index: indices.get(group.faceId) ?? null,
       ...describeFace(mesh.vertices, mesh.normals, mesh.triangles, group.start, group.count),
-      center, surface,
-      cylinder: surface === 'CYLINDRE' ? threadCylinder(owner) : null,
-      axis: AXIAL_SURFACES.has(surface) ? surfaceAxis(owner) : null,
+      center: center && [...center], surface,
+      cylinder: cylinder && structuredClone(cylinder),
+      axis: axis && structuredClone(axis),
       round: owner ? roundOf(surface, center, body.marks) : null,
       faceCount: ownerList.length,
     };
@@ -2369,6 +2379,9 @@ export function createDocumentEvaluator(limits = {}) {
   const rungMs = limits.rungMs ?? RUNG_MS;
   const rungSteps = limits.rungSteps ?? RUNG_STEPS;
   const rungMinMs = limits.rungMinMs ?? RUNG_MIN_MS;
+  // Records of faces and edges a preview did not change, served again by exact identity (edge-table-kernel.js); `recordCache:
+  // false` turns it off.
+  const records = limits.recordCache === false ? null : createRecordCache(limits.recordCache ?? {});
   let entries = []; // every retained checkpoint except the session's
   let last = { prefix: null, complete: null };
   let recent = null;
@@ -2521,6 +2534,8 @@ export function createDocumentEvaluator(limits = {}) {
       let sessionPrefix = null;
       let published = false;
       carryDisplays = options.preview === true;
+      recordCache = records;
+      records?.begin();
       timing = options.timing ? { steps: {}, phases: {}, rebuilt: [], cached: cached?.keys.length ?? 0 } : null;
       const evaluateStarted = timing ? now() : 0;
       try {
@@ -2573,7 +2588,7 @@ export function createDocumentEvaluator(limits = {}) {
         // Publish cache state only after the entire replay and mesh succeed.
         published = true;
         publish({ made, prefix, complete, sessionPrefix, origin, accept: options.accepted === true, succeeded: true });
-        if (timing && mesh) mesh.timing = { ...timing, totalMs: now() - evaluateStarted, triangles: mesh.triangles.length / 3 };
+        if (timing && mesh) mesh.timing = { ...timing, totalMs: now() - evaluateStarted, triangles: mesh.triangles.length / 3, ...(records ? { records: records.report() } : {}) };
         return inference ? { mesh, operation: inference.operation } : mesh;
       } catch (error) {
         // A failure publishes only exact prefixes (rungs, the session input, the end-prefix and the failed step's input), never a result.
@@ -2585,6 +2600,7 @@ export function createDocumentEvaluator(limits = {}) {
         throw error;
       } finally {
         carryDisplays = false;
+        recordCache = null;
         timing = null;
         endFacts();
         free(bodies.map((body) => body.shape));
@@ -2610,6 +2626,8 @@ export function createDocumentEvaluator(limits = {}) {
     // The editor ends its edit session (Apply, Cancel): the session's input checkpoint is released.
     endSession(id) {
       if (session && session.id === id) { release(session); session = null; }
+      // What the session's previews made is released, except what the last evaluation used (the accepted result's faces and edges).
+      records?.prune(1);
     },
     // Read-only test/diagnostic view of what is retained: key-prefix lengths, never the bodies.
     retained() {
@@ -2740,6 +2758,7 @@ export function createDocumentEvaluator(limits = {}) {
     dispose() {
       if (provenance) provenance.state.dispose();
       provenance = null;
+      records?.dispose();
       entries.forEach(release);
       entries = [];
       last = { prefix: null, complete: null };

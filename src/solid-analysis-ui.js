@@ -12,7 +12,7 @@ import {isSurface,surfaceQuery,targetBodies} from './surface-commands.js';
 import {surfaceFields,surfaceSummary,surfaceResultSummary,surfaceDefaults,readSurfaceParam} from './surface-panel.js';
 import {sectionHover,sectionHoverKey,sectionRef,sectionPickPrompt,sectionPickOptions,sectionPickStatus,sectionPickNote} from './section-pick.js';
 import {analysisProgressText} from './analysis-progress.js';
-import {normalizedSectionPlanes,sectionDragValue,sectionStep} from './section-rules.js';
+import {draftSectionDisplay,normalizedSectionPlanes,sectionCapStyles,sectionDragValue,sectionStep} from './section-rules.js';
 
 const escape=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
 const number=n=>Number(n).toLocaleString('en-US',{maximumFractionDigits:6});
@@ -95,20 +95,26 @@ export function createSolidAnalysisUI({viewport,container,kernel,store,getState,
   const groupOf=refs=>{const g=new Map();for(const r of refs.filter(r=>r.kind==='component'))for(const b of refBodies(r))g.set(b,r.id);return g;};
   const crossGroup=(result,refs)=>{const g=groupOf(refs);return {...result,pairs:result.pairs.filter(p=>g.get(p.a)!==g.get(p.b))};};
   const support=refs=>{const ref=refs[0];if(!ref)throw new Error('Select a plane.');const r=resolve(ref);if(r.status!=='ok')throw new Error(r.reason);return r.ref.kind==='origin'?r.ref.name:r.ref.plane;};
-  const sections=()=>{
+  const sectionItems=()=>{
     const items=retained().filter(i=>i.command==='section');
     if(session?.command==='section'&&session.refs.length)items.push({id:'preview',refs:session.refs,params:session.params});
-    // No plane ids: the geometry alone is the request, so OK (the same plane as a retained item) reuses the exact result shown.
-    return items.map(i=>sectionPlane(support(i.refs),{...i.params,pivot:i.refs[0]?.pivot}));
+    return items;
   };
+  const planeOf=i=>sectionPlane(support(i.refs),{...i.params,pivot:i.refs[0]?.pivot});
+  // No plane ids: the geometry alone is the request, so OK (the same plane as a retained item) reuses the exact result shown.
+  const sections=()=>sectionItems().map(planeOf);
   // A section cuts the solid bodies that are shown: a hidden body or component gets no cap (the other analyses still include them).
   const sectionBodies=()=>{const solid=(state().mesh?.bodies??[]).filter(b=>b.kind!=='surface').map(b=>b.id),a=getAssembly();return a?visibleBodyIds(a,solid):solid;};
   const sectionShown=()=>retained().some(i=>i.command==='section')||session?.command==='section'?sectionBodies():null;
-  const styleList=()=>{
-    const items=retained().filter(i=>i.command==='section');
-    if(session?.command==='section'&&session.refs.length)items.push(session);
-    return items.map(i=>({color:i.params.color,hatch:i.params.hatch}));
+  const styleList=()=>sectionItems().map(i=>({color:i.params.color,hatch:i.params.hatch}));
+  // Each cap is hatched by its owner: its component, else the body itself (section-rules.js sectionCapStyles).
+  const capStyles=caps=>{
+    const a=getAssembly(),owner=body=>{const c=a&&componentForBody(a,body);return c&&c.id!=='root'?'component:'+c.id:'body:'+body;};
+    return sectionCapStyles(caps?.faces.map(f=>f.body)??[],owner);
   };
+  // A command's draft is open, or the document is being evaluated: what is drawn is not the document's exact geometry, so the
+  // other analyses are hidden (their results would be stale) and the sections show their planes only, filled from the model drawn.
+  const editing=()=>Boolean(state().pending||state().draft);
   // A Section Analysis with no plane yet waits for one in the viewport (enlarged, zoom-following origin; viewport.setPlanePicking); a
   // click on an origin plane, construction plane or flat face chooses it and ends picking. Pick re-arms it; the select still works.
   const planePicking=()=>Boolean(session?.command==='section'&&(session.picking||!session.refs.length));
@@ -132,16 +138,18 @@ export function createSolidAnalysisUI({viewport,container,kernel,store,getState,
     }
     return {styles,packets:[...packetsByFace.values()],curveResults};
   };
-  const desiredKey=()=>JSON.stringify([documentKey,assemblyKey(),sectionShown(),retained().map(i=>[i.id,i.revision]),session&&[session.command,sessionSerial,session.refs,session.params,session.computed],Boolean(state().pending||state().draft),review&&[review.document,review.stale]]);
+  const desiredKey=()=>JSON.stringify([documentKey,assemblyKey(),sectionShown(),retained().map(i=>[i.id,i.revision]),session&&[session.command,sessionSerial,session.refs,session.params,session.computed],editing(),review&&[review.document,review.stale]]);
   const clearAnalyses=()=>{viewport.setAnalyses();delete container.dataset.stacks;};
   // What the viewport shows: the exact answer for what is asked now, else (while a section's exact cut is computed) the
   // provisional picture made the moment it was asked (recompute): the new planes, which the viewport fills itself, and every
-  // result already known exactly. Neither, while anything else is computed: nothing.
+  // result already known exactly. Neither, while anything else is computed: nothing. While a draft is open: its sections alone.
   const exactShown=()=>displayKey===desiredKey()&&display?display:null;
-  const sectionPending=()=>Boolean(provisional&&provisional.key===desiredKey()&&!exactShown());
-  const shownDisplay=()=>exactShown()??(sectionPending()?provisional.display:null);
+  const provisionalShown=()=>provisional&&provisional.key===desiredKey()&&!exactShown()?provisional.display:null;
+  const sectionPending=()=>Boolean(provisionalShown()&&!provisional.display.draft);
+  const shownDisplay=()=>exactShown()??provisionalShown();
   function publish() {
-    const view=state().pending||state().draft?null:shownDisplay();
+    const view=shownDisplay();
+    if(view?.draft){delete container.dataset.stacks;viewport.setAnalyses({section:view.section,styles:view.styles});return;}
     const shownStacks=view?stackDisplay(view):[];
     if(shownStacks.length)container.dataset.stacks=JSON.stringify(shownStacks.map(s=>[s.id,s.status]));else delete container.dataset.stacks;
     if(!view) {clearAnalyses();return;}
@@ -151,7 +159,7 @@ export function createSolidAnalysisUI({viewport,container,kernel,store,getState,
     }
     if(session?.command==='centerOfMass'&&view.preview)centers.push({...view.preview,id:'preview',name:'Center of Mass preview',size:viewport.unitsPerPixel(view.preview.center)*9});
     const overlaps=session?.command==='interference' ? (view.preview?.pairs??[]).filter(p=>!session.row||pairId(p)===session.row):[];
-    viewport.setAnalyses({stacks:shownStacks,section:view.section??null,styles:styleList(),centers,overlaps,surface:surfaceDisplay(view),manufacturing:manufacturingDisplay(view),isolationFaces:review&&!review.stale&&review.isolate&&review.selected?state().mesh?.faces??[]:[]});
+    viewport.setAnalyses({stacks:shownStacks,section:view.section?{...view.section,bodyStyles:capStyles(view.section.caps)}:null,styles:styleList(),centers,overlaps,surface:surfaceDisplay(view),manufacturing:manufacturingDisplay(view),isolationFaces:review&&!review.stale&&review.isolate&&review.selected?state().mesh?.faces??[]:[]});
   }
   function schedule() {
     if(scheduled)return;scheduled=true;
@@ -160,7 +168,13 @@ export function createSolidAnalysisUI({viewport,container,kernel,store,getState,
   async function recompute() {
     const key=desiredKey();if(key===requestKey)return;
     requestKey=key;const serial=++requestSerial;display=null;displayKey='';provisional=null;busy=false;problem='';progress='';
-    if(state().pending||state().draft){clearAnalyses();return;}
+    if(editing()){
+      // Nothing is asked of the analysis engine for geometry that is not the document's; the sections stay drawn, cutting the
+      // model where the viewport draws it (a dragged body where it is dragged). OK or Cancel computes or restores the exact cut.
+      const shown=draftSectionDisplay(sectionItems(),planeOf);
+      if(shown)provisional={key,display:shown};
+      publish();return;
+    }
     const queries=[],tokens=[];
     try {
       if(session){const invalid=session.refs.map(resolve).find(r=>r.status!=='ok');if(invalid)problem=invalid.reason;}
@@ -344,7 +358,7 @@ export function createSolidAnalysisUI({viewport,container,kernel,store,getState,
         if(session){session.refs=session.refs.filter(r=>resolve(r).status==='ok');session.computed=false;sessionSerial++;renderFields();}schedule();
       }
       if(unavailable&&session)close();
-      const next=JSON.stringify([store.list().map(i=>[i.id,i.visible,i.revision,i.status]),Boolean(state().pending||state().draft)]);
+      const next=JSON.stringify([store.list().map(i=>[i.id,i.visible,i.revision,i.status]),editing()]);
       if(next!==revisionKey){revisionKey=next;requestKey='';schedule();}
       // Showing or hiding a body changes what a section cuts.
       const shown=JSON.stringify(sectionShown());if(shown!==shownKey){shownKey=shown;requestKey='';schedule();}

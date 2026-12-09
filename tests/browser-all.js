@@ -61,6 +61,7 @@ const SUITES = [
   ['section-pick', 'tests/section-pick-browser-runner.js'],
   ['section-wait', 'tests/section-wait-browser-runner.js'],
   ['mesh-solid', 'tests/mesh-solid-browser-runner.js'],
+  ['section-move', 'tests/section-move-browser-runner.js'],
   ['surface', 'tests/surface-browser-runner.js'],
   ['manufacturing', 'tests/manufacturing-browser-runner.js'],
   ['component-inspect', 'tests/component-inspect-browser-runner.js'],

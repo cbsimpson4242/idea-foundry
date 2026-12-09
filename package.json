@@ -39,6 +39,7 @@
     "test:browser:section-pick": "node tests/section-pick-browser-runner.js",
     "test:browser:section-wait": "node tests/section-wait-browser-runner.js",
     "test:browser:section-live": "node tests/section-live-browser-runner.js",
+    "test:browser:section-move": "node tests/section-move-browser-runner.js",
     "test:browser:surface": "node tests/surface-browser-runner.js",
     "test:browser:manufacturing": "node tests/manufacturing-browser-runner.js",
     "test:browser:component-inspect": "node tests/component-inspect-browser-runner.js",

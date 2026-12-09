@@ -70,3 +70,41 @@ export function sectionStep(key, value, direction) {
   const next = direction > 0 ? Math.floor(value + 1e-9) + 1 : Math.ceil(value - 1e-9) - 1;
   return Math.max(-limit, Math.min(limit, next)) + 0;
 }
+
+// What a retained section shows while a command's draft (or an evaluation) is open: its planes only, filled on the GPU from the
+// model the viewport draws, so a body being moved or edited is cut where it is drawn. `planeOf(item)` resolves an item's plane;
+// one that cannot be resolved now (its reference is part of what is being edited) is left out quietly, with its look, so every
+// shown plane keeps its own colour. `bodies: null` cuts every solid body drawn, new and copied ones included. Null: nothing to show.
+export function draftSectionDisplay(items, planeOf) {
+  const planes = [], styles = [];
+  for (const item of items) {
+    let plane;
+    try { plane = planeOf(item); } catch { continue; }
+    if (!point(plane?.origin) || !point(plane?.normal) || Math.hypot(...plane.normal) < 1e-12) continue;
+    planes.push(plane); styles.push({ color: item.params?.color, hatch: item.params?.hatch });
+  }
+  if (!planes.length) return null;
+  return { draft: true, styles, section: { planes: normalizedSectionPlanes(planes.slice(0, 32)), caps: null, outlines: [], bodies: null } };
+}
+
+// Section caps of different owners are told apart by their hatch, as a drawing hatches each part of an assembly its own way: two
+// parts that touch then read as two even where the line between them is thin. A style is an angle (degrees, in the plane) and a
+// slight shade (a factor on the section colour, so the chosen colour stays recognisable); consecutive styles always differ in
+// angle, and in shade too.
+export const SECTION_CAP_STYLES = Object.freeze([
+  [45, 1], [135, 0.88], [75, 0.94], [165, 0.82], [15, 1], [105, 0.88],
+  [45, 0.82], [135, 1], [75, 0.88], [165, 0.94], [15, 0.82], [105, 0.94],
+].map(([angle, shade]) => Object.freeze({ angle, shade })));
+// Body id -> index into SECTION_CAP_STYLES. `bodies` in a stable order (the model's); `ownerOf(body)` names the body's owner (its
+// component, else the body itself). Owners are numbered in order of first appearance, so the first owner keeps the plain 45°
+// hatch the provisional fill also uses, and any two owners differ (up to twelve; then the styles repeat).
+export function sectionCapStyles(bodies, ownerOf = (body) => body) {
+  const owners = new Map(), styles = new Map();
+  for (const body of bodies) {
+    if (styles.has(body)) continue;
+    const owner = ownerOf(body);
+    if (!owners.has(owner)) owners.set(owner, owners.size % SECTION_CAP_STYLES.length);
+    styles.set(body, owners.get(owner));
+  }
+  return styles;
+}

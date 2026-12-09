@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bodyTriangles, boundsSide, boxReach, normalizedSectionPlanes, sectionDragValue, sectionStep } from '../src/section-rules.js';
+import { bodyTriangles, boundsSide, boxReach, draftSectionDisplay, normalizedSectionPlanes, SECTION_CAP_STYLES, sectionCapStyles, sectionDragValue, sectionStep } from '../src/section-rules.js';
 
 const box = [[0, 0, 0], [10, 10, 10]];
 const z = (height, normal = [0, 0, 1]) => ({ origin: [3, 4, height], normal });
@@ -74,4 +74,40 @@ test('the provisional fill takes the shown solid bodies\' triangles from the mod
   assert.deepEqual([...bodyTriangles(index, faces, ['a'])], [0, 1, 2, 9, 10, 11]);
   assert.deepEqual([...bodyTriangles(index, faces, new Set(['b']))], [3, 4, 5, 6, 7, 8]);
   assert.equal(bodyTriangles(index, faces, []).length, 0);
+});
+
+test('two owners never share a cap style; a component\'s bodies share one, the first owner keeps the plain 45° hatch', () => {
+  const owner = { a: 'component:speaker', b: 'component:speaker', c: 'body:c', d: 'component:box' };
+  const styles = sectionCapStyles(['a', 'b', 'c', 'a', 'd'], (body) => owner[body]);
+  assert.deepEqual([...styles], [['a', 0], ['b', 0], ['c', 1], ['d', 2]]);
+  assert.deepEqual(SECTION_CAP_STYLES[0], { angle: 45, shade: 1 });
+  // Without components every body is its own owner; the same bodies in the same order always get the same styles.
+  assert.deepEqual([...sectionCapStyles(['x', 'y', 'x'])], [['x', 0], ['y', 1]]);
+  assert.deepEqual([...sectionCapStyles(['x', 'y'])], [...sectionCapStyles(['x', 'y'])]);
+  // Up to twelve owners all differ, and neighbours in the list differ in angle and shade both.
+  const looks = SECTION_CAP_STYLES.map((s) => s.angle + ':' + s.shade);
+  assert.equal(new Set(looks).size, 12);
+  SECTION_CAP_STYLES.forEach((s, i) => { const next = SECTION_CAP_STYLES[(i + 1) % 12]; assert.notEqual(s.angle, next.angle); assert.notEqual(s.shade, next.shade); });
+  const many = sectionCapStyles(Array.from({ length: 13 }, (_, i) => 'b' + i));
+  assert.equal(many.get('b11'), 11); assert.equal(many.get('b12'), 0, 'past twelve the styles repeat');
+  assert.equal(sectionCapStyles([]).size, 0);
+});
+
+test('a draft keeps the sections it can place, each with its own look, and cuts every solid body drawn', () => {
+  const items = [
+    { id: 'a', params: { color: '#ff0000', hatch: true }, plane: { origin: [0, 0, 2], normal: [0, 0, 2] } },
+    { id: 'gone', params: { color: '#00ff00', hatch: true } },
+    { id: 'b', params: { color: '#0000ff', hatch: false }, plane: { origin: [1, 0, 0], normal: [1, 0, 0] } },
+    { id: 'broken', params: {}, plane: { origin: [0, 0, 0], normal: [0, 0, 0] } },
+  ];
+  const planeOf = (item) => { if (!item.plane) throw new Error('The construction plane is missing.'); return item.plane; };
+  const shown = draftSectionDisplay(items, planeOf);
+  assert.equal(shown.draft, true);
+  assert.deepEqual(shown.section.planes.map((p) => [p.origin, p.normal]), [[[0, 0, 2], [0, 0, 1]], [[1, 0, 0], [1, 0, 0]]]);
+  assert.deepEqual(shown.styles, [{ color: '#ff0000', hatch: true }, { color: '#0000ff', hatch: false }], 'each plane keeps its own look');
+  assert.equal(shown.section.caps, null, 'filled on the GPU: no exact caps for geometry that is not the document\'s');
+  assert.deepEqual(shown.section.outlines, []);
+  assert.equal(shown.section.bodies, null, 'every solid body drawn, copies and new bodies included');
+  assert.equal(draftSectionDisplay([], planeOf), null);
+  assert.equal(draftSectionDisplay([items[1]], planeOf), null, 'a section that cannot be placed is not shown, and nothing throws');
 });

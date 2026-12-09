@@ -2,12 +2,16 @@ import * as THREE from 'three';
 import {manufacturingObjects} from './manufacturing-display.js';
 import {surfaceObjects,disposeSurfaceEnvironments} from './surface-display.js';
 import { pointSurvives } from './analysis-geometry.js';
-import { bodyTriangles } from './section-rules.js';
+import { bodyTriangles, SECTION_CAP_STYLES } from './section-rules.js';
 // `model()` is the displayed model ({ geometry, faces }): a section whose exact caps are still being computed (section.caps null)
 // is filled from it on the GPU (stencil caps), so the cut is drawn in the same frame as the new plane.
+// The stencil bit the exact caps' outlines claim: they are drawn before the caps, depth-tested against the model only, and the
+// caps leave their pixels alone. A line lying on its own cap then never fights the cap for depth (it would lose, the caps being
+// pulled forward to win over model faces on the plane), yet stays hidden behind any model geometry in front of it.
+const OUTLINE_BIT=0x80;
 export function createAnalysisView({scene,materials,model=()=>null}) {
   const layer=new THREE.Group(); layer.name='analysis-display'; scene.add(layer);
-  let planes=[], caps=[], points=[], covered=new Set(),isolation=null,isolatedMeshes=[],shown=undefined,provisional=false,planesKey='';
+  let planes=[], caps=[], points=[], covered=new Set(),isolation=null,isolatedMeshes=[],shown=undefined,provisional=false,planesKey='',capLook={styles:{},outlines:0};
   // The shown solid bodies' triangles over the model's own position buffer (never copied): rebuilt only for another model or
   // other bodies. Retiring it removes only its own index buffer, never the model's positions.
   let fill={geometry:null,key:'',shared:null};
@@ -20,22 +24,26 @@ export function createAnalysisView({scene,materials,model=()=>null}) {
   const meshGeometry=m=>{const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(m.vertices,3));g.setAttribute('normal',new THREE.Float32BufferAttribute(m.normals,3));g.setIndex(new THREE.Uint32BufferAttribute(m.triangles,1));g.computeBoundingSphere();return g;};
   const clip=()=>planes.map(p=>new THREE.Plane(new THREE.Vector3(...p.normal).negate(),new THREE.Vector3(...p.normal).dot(new THREE.Vector3(...p.origin))));
   // The section's look: its colour, and the hatch drawn in world space across the plane (exact and provisional caps alike).
-  // `key` names the material's use (exact caps or a provisional square, and its plane's place in the list).
-  const capMaterial=(key,style,p)=>{
+  // `key` names the material's use (exact caps or a provisional square, and its plane's place in the list). `look` is the cap
+  // owner's style (section-rules.js SECTION_CAP_STYLES): the hatch angle in the plane and a shade of the section colour; the
+  // first style is the plain 45° hatch the provisional fill uses too.
+  const capMaterial=(key,style,p,look=SECTION_CAP_STYLES[0])=>{
     const hatch=style.hatch!==false;
     const m=pooled(key+(hatch?':hatch':''),()=>{
       const m=new THREE.MeshStandardMaterial({side:THREE.DoubleSide,roughness:.9,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});
-      const hatchU={value:new THREE.Vector3()},hatchV={value:new THREE.Vector3()};m.userData.hatch={hatchU,hatchV};
+      const hatchDirection={value:new THREE.Vector3()};m.userData.hatch={hatchDirection};
       if(hatch) m.onBeforeCompile=shader=>{
         shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 capWorld;').replace('#include <begin_vertex>','#include <begin_vertex>\ncapWorld=(modelMatrix*vec4(position,1.0)).xyz;');
-        shader.uniforms.hatchU=hatchU;shader.uniforms.hatchV=hatchV;
-        shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 capWorld; uniform vec3 hatchU; uniform vec3 hatchV;').replace('#include <color_fragment>','#include <color_fragment>\nfloat hatchCoord=(dot(capWorld,hatchU)+dot(capWorld,hatchV))*0.5; float hatchWidth=max(fwidth(hatchCoord),0.015); float stripe=1.0-smoothstep(0.06,0.06+hatchWidth,abs(fract(hatchCoord)-0.5)); diffuseColor.rgb*=1.0-0.45*stripe;');
+        shader.uniforms.hatchDirection=hatchDirection;
+        shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 capWorld; uniform vec3 hatchDirection;').replace('#include <color_fragment>','#include <color_fragment>\nfloat hatchCoord=dot(capWorld,hatchDirection); float hatchWidth=max(fwidth(hatchCoord),0.015); float stripe=1.0-smoothstep(0.06,0.06+hatchWidth,abs(fract(hatchCoord)-0.5)); diffuseColor.rgb*=1.0-0.45*stripe;');
       };
       return m;
     });
-    m.color.set(style.color??'#e7b76a');
-    const n=new THREE.Vector3(...p.normal),axis=Math.abs(n.z)<.9?new THREE.Vector3(0,0,1):new THREE.Vector3(0,1,0),u=axis.cross(n).normalize();
-    m.userData.hatch.hatchU.value.copy(u);m.userData.hatch.hatchV.value.copy(n.clone().cross(u));
+    m.color.set(style.color??'#e7b76a').multiplyScalar(look.shade);
+    // Stripes run at `angle` in the plane's own (u, v) axes, one every √2 mm across them.
+    const n=new THREE.Vector3(...p.normal),axis=Math.abs(n.z)<.9?new THREE.Vector3(0,0,1):new THREE.Vector3(0,1,0),u=axis.cross(n).normalize(),v=n.clone().cross(u);
+    const t=look.angle*Math.PI/180;
+    m.userData.hatch.hatchDirection.value.copy(u.multiplyScalar(Math.cos(t))).addScaledVector(v,Math.sin(t)).multiplyScalar(Math.SQRT1_2);
     return m;
   };
   // Stencil caps (the Three.js clipping-stencil technique): per plane, the shown bodies clipped by that plane alone count their
@@ -45,7 +53,8 @@ export function createAnalysisView({scene,materials,model=()=>null}) {
   function provisionalCaps(section,styles){
     const source=model();
     if(!source?.geometry?.index||!source.faces?.length)return;
-    const bodies=section.bodies??[...new Set(source.faces.map(f=>f.body))],key=bodies.join('\n');
+    // No body list (a section shown while a draft is open): every solid body the viewport draws, new and copied ones included.
+    const bodies=section.bodies??(source.bodies?source.bodies.filter(b=>b.kind!=='surface').map(b=>b.id):[...new Set(source.faces.map(f=>f.body))]),key=bodies.join('\n');
     if(fill.geometry!==source.geometry||fill.key!==key){
       retireFill();
       const shared=new THREE.BufferGeometry();
@@ -80,7 +89,7 @@ export function createAnalysisView({scene,materials,model=()=>null}) {
   // What was last shown is kept, so a new displayed model can be filled again (modelChanged).
   function update(value={}){shown=value;show(value);}
   function show({section=null,styles=[],centers=[],overlaps=[],surface={},manufacturing=[],isolationFaces=[],stacks=[]}) {
-    dispose(); planes=section?.planes??[];provisional=Boolean(section&&!section.caps);
+    dispose(); planes=section?.planes??[];provisional=Boolean(section&&!section.caps);capLook={styles:{},outlines:0};
     planesKey=planes.map(p=>[...p.origin,...p.normal].map(x=>Math.round(x*1e4)/1e4).join(',')).join(';')+(provisional?' provisional':'');
     isolation=manufacturing.find(i=>i.command==='designAdvice'&&i.review?.isolate&&i.review.selected)??null;
     if(isolation){manufacturing=[isolation];surface={};centers=[];overlaps=[];}
@@ -89,16 +98,33 @@ export function createAnalysisView({scene,materials,model=()=>null}) {
     if(!isolation&&section?.caps?.triangles.length) {
       const geometry=meshGeometry(section.caps); geometry.clearGroups();
       // Caps are already exactly clipped by OCCT. Applying shader planes again introduces cracks.
-      const capMaterials=section.planes.map((p,i)=>capMaterial('cap:'+i,styles[i]??{},p));
-      for(const face of section.caps.faces)geometry.addGroup(face.start*3,face.count*3,face.planeIndex);
-      const mesh=new THREE.Mesh(geometry,capMaterials);mesh.userData.cap=true;
+      // One material per plane and owner style (bodyStyles: body -> style, solid-analysis-ui.js), shared by every face drawn so.
+      const slots=new Map(),capMaterials=[];
+      for(const face of section.caps.faces){
+        const look=section.bodyStyles?.get(face.body)??0,slot=face.planeIndex+':'+look;
+        if(!slots.has(slot)){
+          slots.set(slot,capMaterials.length);
+          const m=capMaterial('cap:'+slot,styles[face.planeIndex]??{},section.planes[face.planeIndex],SECTION_CAP_STYLES[look]??SECTION_CAP_STYLES[0]);
+          Object.assign(m,{stencilWrite:true,stencilRef:OUTLINE_BIT,stencilFuncMask:OUTLINE_BIT,stencilWriteMask:0,stencilFunc:THREE.NotEqualStencilFunc,stencilFail:THREE.KeepStencilOp,stencilZFail:THREE.KeepStencilOp,stencilZPass:THREE.KeepStencilOp});
+          capMaterials.push(m);
+        }
+        geometry.addGroup(face.start*3,face.count*3,slots.get(slot));
+        capLook.styles[face.body]=look;
+      }
+      const mesh=new THREE.Mesh(geometry,capMaterials);mesh.userData.cap=true;mesh.renderOrder=2;
       mesh.userData.faces=section.caps.faces;layer.add(mesh);caps.push(mesh);
     }
-    for(const outline of isolation?[]:section?.outlines??[]) {
-      const g=new THREE.BufferGeometry();
-      g.setAttribute('position',new THREE.Float32BufferAttribute(outline.points,3));
-      const line=new THREE.Line(g,new THREE.LineBasicMaterial({color:0x3f3024,depthTest:true,depthWrite:false}));
-      line.raycast=()=>{};line.renderOrder=2;layer.add(line);
+    // Every cap edge (where two parts' caps meet, too) as one set of dark segments, drawn after the model and before the caps.
+    const segments=[];
+    for(const outline of isolation?[]:section?.caps?section.outlines??[]:[]){
+      const p=outline.points;
+      for(let i=0;i+5<p.length;i+=3)segments.push(p[i],p[i+1],p[i+2],p[i+3],p[i+4],p[i+5]);
+    }
+    if(segments.length){
+      const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(segments,3));
+      const m=pooled('outline',()=>new THREE.LineBasicMaterial({color:0x17110b,depthTest:true,depthWrite:true,stencilWrite:true,stencilRef:OUTLINE_BIT,stencilWriteMask:OUTLINE_BIT,stencilFunc:THREE.AlwaysStencilFunc,stencilFail:THREE.KeepStencilOp,stencilZFail:THREE.KeepStencilOp,stencilZPass:THREE.ReplaceStencilOp}));
+      const line=new THREE.LineSegments(g,m);line.raycast=()=>{};line.renderOrder=1;line.frustumCulled=false;layer.add(line);
+      capLook.outlines=segments.length/6;
     }
     const manufacturingSkin=manufacturingObjects({items:manufacturing,clippingPlanes:clip()});
     const skin=surfaceObjects({...surface,packets:(surface.packets??[]).filter(p=>!manufacturingSkin.covered.has(p.body+'|'+p.face)),clippingPlanes:clip()});covered=new Set([...skin.covered,...manufacturingSkin.covered]);if(isolation)for(const f of isolationFaces)covered.add(f.body+'|'+f.index);
@@ -142,7 +168,7 @@ export function createAnalysisView({scene,materials,model=()=>null}) {
   // quiet(): no caps, section planes or isolation change what a ray meets, so the viewport may pick through its screen index.
   // A new displayed model while a provisional cut is shown: fill it from the new model.
   const modelChanged=()=>{if(provisional)update(shown);else retireFill();};
-  return {layer,update,modelChanged,provisional:()=>provisional,planesKey:()=>planesKey,isolated:()=>Boolean(isolation),quiet:()=>!planes.length&&!caps.length&&!isolation,bodyAllows:body=>!isolation||body===isolation.result.body,covered:()=>covered,points:()=>points,planes:()=>planes,allows,nearest(raycaster,model){
+  return {layer,update,modelChanged,provisional:()=>provisional,capLook:()=>capLook,planesKey:()=>planesKey,isolated:()=>Boolean(isolation),quiet:()=>!planes.length&&!caps.length&&!isolation,bodyAllows:body=>!isolation||body===isolation.result.body,covered:()=>covered,points:()=>points,planes:()=>planes,allows,nearest(raycaster,model){
     if(isolation){const hits=isolatedMeshes.flatMap(mesh=>raycaster.intersectObject(mesh)).filter(h=>pointSurvives(h.point.toArray(),planes)).sort((a,b)=>a.distance-b.distance);return hits[0]?{...hits[0],analysisFace:hits[0].object.userData.analysisFace}:null;}
     const original=raycaster.intersectObject(model).filter(h=>pointSurvives(h.point.toArray(),planes));
     const hits=[...original,...caps.flatMap(mesh=>raycaster.intersectObject(mesh))].sort((a,b)=>a.distance-b.distance);

@@ -941,19 +941,23 @@ function mirrorFeatures(feature, bodies, history, plane) {
 const MARK_MATCH = 1e-4;
 
 // The edge geometry of a body state (edge-table-kernel.js) is worked out once and kept beside the body's display record, which
-// every clone of the same exact shape shares: the Fillet / Chamfer step and the display's edge records both read it. Each table is
-// held with a handle on the shape it was made from, and is only used for a shape IsSame with that one (same TShape and location).
+// every clone of the same exact shape shares: the Fillet / Chamfer step and the display's edge records both read it. A display
+// record belongs to one exact shape (every step that changes a body's shape drops its display or makes a new one, which is what
+// lets the display mesh itself be reused), and as a guard the table is only used for a shape with the hash (TShape and location)
+// of the one it was made from; bindEdgeTable also checks the face and edge counts. No handle is held: the shape is freed with its
+// checkpoint as before.
 const edgeTables = new WeakMap();
 function edgeTableOf(shape, display = null) {
   const held = display ? edgeTables.get(display) : null;
-  if (held && held.shape.isSame(shape)) return held.table;
+  const hash = shape.hashCode;
+  if (held && held.hash === hash) return held.table;
   const table = computeEdgeTable(shape, { cache: recordCache });
-  if (display) edgeTables.set(display, { table, shape: shape.clone() });
+  if (display) edgeTables.set(display, { table, hash });
   return table;
 }
 
 // Selection exposes every exact BRep edge, including tangent boundaries and seams.
-// Round tools retain their narrower list and handle frames. The records are copies (the table's values may be shared, frozen).
+// Round tools retain their narrower list and handle frames. Like edgeRecords, the records' arrays are copies.
 function selectionEdgeRecords(body, table, roundable) {
   const byKey = new Map(roundable.map(edge => [edge.key, edge]));
   const found = new Map();
@@ -961,17 +965,17 @@ function selectionEdgeRecords(body, table, roundable) {
     const key = edgeKey(body.id, a, m, b);
     if (found.has(key)) return;
     // A roundable edge keeps its own record (and samples); only the others have samples of their own here.
-    const record = byKey.get(key) ?? { key, body: body.id, a, m, b, points, moved: Boolean(body.moved), roundable: false };
+    const record = byKey.get(key) ?? { key, body: body.id, a: [...a], m: [...m], b: [...b], points: [...points], moved: Boolean(body.moved), roundable: false };
     // `index`, `n`, `sa` and `circle` let Move and Align reference this exact edge (move-refs.js, move-kernel.js edgeReferenceData).
-    found.set(key, { ...record, index, n: table.edges.length, sa, ...(circle ? { circle } : {}), ...(kind === 'LINE' ? { line: true } : {}) });
+    found.set(key, { ...record, index, n: table.edges.length, sa, ...(circle ? { circle: { center: [...circle.center], axis: [...circle.axis], radius: circle.radius } } : {}), ...(kind === 'LINE' ? { line: true } : {}) });
   });
-  return structuredClone([...found.values()]);
+  return [...found.values()];
 }
 
-// The records are copies: the table stays as it was made for the next step that reads it.
+// The records' arrays are copies: the table (whose values may be shared with the record cache, frozen) stays as it was made.
 function edgeRecords(body, table) {
-  return structuredClone(table.roundable.map(({ a, m, b, d, frame, faceIndices, points }) => (
-    { key: edgeKey(body.id, a, m, b), body: body.id, a, m, b, d, u: frame.u, k: frame.k, convex: frame.convex, points, moved: Boolean(body.moved), faces: faceIndices, curve: frame.kind })));
+  return table.roundable.map(({ a, m, b, d, frame, faceIndices, points }) => (
+    { key: edgeKey(body.id, a, m, b), body: body.id, a: [...a], m: [...m], b: [...b], d: [...d], u: frame.u.map((side) => [...side]), k: frame.k, convex: frame.convex, points: [...points], moved: Boolean(body.moved), faces: [...faceIndices], curve: frame.kind }));
 }
 
 // Reads the faces the builder made from `shape` (or from `edge`) and marks them as this round's.

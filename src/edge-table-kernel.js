@@ -360,7 +360,7 @@ export function createRecordCache({ keep = 3, maxEntries = 40000, maxNumbers = 2
 }
 
 // The table's roundable edges as roundBodies works with them, with handles on `shape` (the caller frees them with `release`).
-// The table must have been computed from this very shape or one IsSame with it (the caller checks; the list sizes are checked here).
+// The table must have been computed from this very shape (kernel.js edgeTableOf checks its hash; the list sizes are checked here).
 export function bindEdgeTable(table, shape) {
   const faces = shapeFaces(shape);
   const edges = shapeEdges(shape);

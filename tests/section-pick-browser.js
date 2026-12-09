@@ -8,7 +8,9 @@ import {expectTool} from './box-tool-browser.js';
 import {createProjector} from './projection.js';
 const ready=page=>page.waitForSelector('#status[data-state="ready"]',{timeout:60000});
 const snapshot=page=>page.locator('#viewport').evaluate(e=>JSON.parse(e.dataset.solidAnalysis||'null'));
-const canvasData=page=>page.locator('canvas').evaluate(c=>({picking:c.dataset.planePicking,extent:Number(c.dataset.originExtent),plane:c.dataset.planeHighlight??'',face:c.dataset.faceHighlight??''}));
+// The viewport sets data-plane-picking at once but applies the origin size when it next draws (a requestAnimationFrame), so
+// read after two frames: a read right after picking turns on or off can otherwise see the previous size on a slow host.
+const canvasData=page=>page.locator('canvas').evaluate(async c=>{await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return {picking:c.dataset.planePicking,extent:Number(c.dataset.originExtent),plane:c.dataset.planeHighlight??'',face:c.dataset.faceHighlight??''};});
 const distance=async page=>{const [p,t]=JSON.parse(await page.locator('canvas').getAttribute('data-camera'));return Math.hypot(...p.map((v,i)=>v-t[i]));};
 const open=async page=>{await page.locator('#inspect-menu-button').click();await page.locator('#inspect-menu-section').click();};
 const picking=(page,on)=>page.waitForFunction(on=>{

@@ -191,6 +191,11 @@ export async function exerciseSectionLive(page, { file, shots, mode }) {
   await page.locator('#section-offset').fill('10'); await page.locator('#section-offset').blur(); await done(page);
 
   // 6. A burst of changes while one is computed: no queue; one stale calculation at most, then exactly the last plane.
+  // Offset 10 was computed before, so done() returned on the cached cut while the Tilt edit's calculation, dropped but
+  // possibly still running in the worker on a slow host, had not answered yet. Wait for every answer first, or that
+  // stale answer is the one held and the burst stalls behind it.
+  await page.waitForFunction(() => window.__answers === window.__posts.filter((p) => p.worker === 'analysis' && p.kind === 'analysis').length, null, { timeout: 60000 })
+    .catch(async (error) => { throw new Error(`before the burst: ${await page.evaluate(() => window.__answers)} answers to ${await analysisPosts(page)} analysis posts (${error.message})`); });
   await page.evaluate(() => { window.__hold = true; });
   const postsBefore = await analysisPosts(page), answersBefore = await page.evaluate(() => window.__answers);
   await page.evaluate(async () => {

@@ -237,8 +237,9 @@ export async function exerciseBoxFillet(page, part, shots) {
 export async function exerciseVentedFillet(page, part) {
   await openProject(page, part.path, part.count);
   await pickEdge(page, part.edge, part.aim);
-  // A radius below the 5 mm of the corner fillets the top loop runs round (at 5 mm the blend would reach their axes).
-  const { draft, gap } = await dragAndRest(page, { from: 0, to: 12, steps: 6, name: 'vented-fillet', shots: null });
+  // A radius below the 5 mm of the corner fillets the top loop runs round (at 5 mm the blend would reach their axes): the size
+  // follows the pointer 1:1 (about 0.45 mm per px here), so a 6 px drag.
+  const { draft, gap } = await dragAndRest(page, { from: 0, to: 6, steps: 6, name: 'vented-fillet', shots: null });
   assert.ok(draft.size > 0.05 && draft.size < 5, `a radius the instant preview draws (${draft.size})`);
   assert.equal(draft.kind, 'fillet');
   return { changed: null, draft, note: `pointer events ${Math.round(gap)} ms apart` };

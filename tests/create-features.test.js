@@ -10,7 +10,7 @@ import { centreFromEdges, clearanceDiameter, countersinkDepth, edgeDistance, hol
 import { reflectPoint } from '../src/mirror.js';
 import { PROJECT_VERSION, parseProject, projectVersionFor, serializeProject } from '../src/project.js';
 import { glyphFor } from '../src/timeline-icons.js';
-import { deletionImpact } from '../src/timeline.js';
+import { deletionImpact, featureReferences } from '../src/timeline.js';
 import { createPrimitiveTool } from '../src/primitive-tool.js';
 
 const coil = (rest = {}) => ({ id: 'f1', type: 'coil', operation: 'new', placement: { origin: 'XY' }, u: 0, v: 0, diameter: 20, coilType: 'revolutions-height', revolutions: 3, height: 15, rotation: 'clockwise', section: 'circular', sectionPosition: 'inside', sectionSize: 2, ...rest });
@@ -155,6 +155,28 @@ test('Project version 6 for the new types; older documents keep their version', 
   const text = serializeProject({ name: 'Holes', features: [box, hole({ face: { ...face, body: 'f1' } })] });
   assert.equal(JSON.parse(text).version, 6);
   assert.equal(parseProject(text).features[1].type, 'hole');
+});
+
+test('Hole at a circle centre: validation, canonical form, version 16 and its timeline dependency', () => {
+  const center = { kind: 'center', body: 'f1', edge: 2, n: 3, at: [3, -4, 20] };
+  validateHole(hole({ center, point: [3, -4, 20] }));
+  assert.throws(() => validateHole(hole({ center: { ...center, kind: 'midpoint' } })), /centre of a circular edge/);
+  assert.throws(() => validateHole(hole({ center: { ...center, n: 2 } })), /centre of a circular edge/);
+  assert.throws(() => validateHole(hole({ center: { ...center, at: undefined } })), /centre of a circular edge/);
+  assert.throws(() => validateHole(hole({ center, at: { construction: 'p1' } })), /not also placed/);
+  const refs = [{ edge: { body: 'f1', edge: { a: [-20, -20, 20], m: [0, -20, 20], b: [20, -20, 20] } }, distance: 8 }];
+  assert.throws(() => validateHole(hole({ center, refs })), /not also placed/);
+  // From Sketch has no centre: the canonical form drops it.
+  assert.equal(normalizeHole({ ...hole({ placement: 'sketch', center }), sketch: 's', points: ['a'] }).center, undefined);
+  assert.ok(!featureEqual(hole({ center }), hole()), 'the centre reference is part of the recipe');
+  const box = { id: 'f1', type: 'box', operation: 'new', placement: { origin: 'XY' }, u: 0, v: 0, length: 1, width: 1, height: 1 };
+  assert.ok(PROJECT_VERSION >= 16);
+  assert.equal(projectVersionFor([box, hole()]), 6, 'a hole without a centre reference stays version 6');
+  const text = serializeProject({ name: 'Centred', features: [box, hole({ center })] });
+  assert.equal(JSON.parse(text).version, 16);
+  assert.deepEqual(parseProject(text).features[1].center, center);
+  // The hole depends on the body whose edge it is centred on.
+  assert.ok(featureReferences(hole({ center: { ...center, body: 'f9' } })).has('f9'));
 });
 
 test('Timeline glyphs', () => {

@@ -43,5 +43,13 @@
 /* Create > Hole: the depth arrow (Fusion's depth manipulator) and the edge references as on-canvas dimensions. */
 #create-layer .create-depth-shaft { stroke: #e8a23a; stroke-width: 2; pointer-events: none; }
 #create-layer .create-depth-arrow { fill: #e8a23a; stroke: #070708; stroke-width: 1; pointer-events: auto; cursor: grab; }
+/* Hole centre snap: a marker at each circle centre on offer (hole-centre-snap.js), above the model; highlighted under the pointer. */
+#create-layer .create-centre { pointer-events: none; }
+#create-layer .create-centre-cross { stroke: #8fd3ff; stroke-width: 1.2; }
+#create-layer .create-centre-ring { fill: #070708; fill-opacity: 0.55; stroke: #8fd3ff; stroke-width: 1.6; }
+#create-layer .create-centre-dot { fill: #8fd3ff; }
+#create-layer .create-centre[data-state="hover"] .create-centre-ring, #create-layer .create-centre[data-state="snapped"] .create-centre-ring { stroke: #ffd28a; stroke-width: 2.4; }
+#create-layer .create-centre[data-state="hover"] .create-centre-dot, #create-layer .create-centre[data-state="snapped"] .create-centre-dot { fill: #ffd28a; }
+#create-layer .create-centre[data-state="chosen"] .create-centre-ring { stroke: #4da3ff; }
 #create-layer .create-dimension { stroke: #bfe0ff; stroke-width: 1.2; stroke-dasharray: 5 3; pointer-events: none; }
 #create-layer .create-dimension-label { fill: #ffffff; font-size: 11px; paint-order: stroke; stroke: #070708; stroke-width: 3; pointer-events: auto; cursor: text; }

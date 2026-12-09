@@ -4,10 +4,10 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { createServer, preview } from 'vite';
-import { exerciseCoil, exerciseHole, exerciseHoleFromSketch, exerciseHolePreview, exerciseLegacy, exerciseMirror, exercisePipe, exerciseRibWeb, exerciseBoundaryFill, exerciseSphereTorus } from './create-browser.js';
+import { exerciseCoil, exerciseHole, exerciseHoleFromSketch, exerciseHolePreview, exerciseHoleCentreSnap, exerciseLegacy, exerciseMirror, exercisePipe, exerciseRibWeb, exerciseBoundaryFill, exerciseSphereTorus } from './create-browser.js';
 import { browserModes } from './browser-modes.js';
 
-const suites = { exerciseSphereTorus, exerciseCoil, exercisePipe, exerciseHole, exerciseHolePreview, exerciseHoleFromSketch, exerciseMirror, exerciseRibWeb, exerciseBoundaryFill, exerciseLegacy };
+const suites = { exerciseSphereTorus, exerciseCoil, exercisePipe, exerciseHole, exerciseHolePreview, exerciseHoleCentreSnap, exerciseHoleFromSketch, exerciseMirror, exerciseRibWeb, exerciseBoundaryFill, exerciseLegacy };
 const only = process.env.CREATE_ONLY ? process.env.CREATE_ONLY.split(',') : Object.keys(suites);
 const modes = process.env.CREATE_DEV_ONLY ? ['development'] : browserModes();
 await mkdir('.cache', { recursive: true });

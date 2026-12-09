@@ -548,6 +548,102 @@ export async function exerciseHolePreview(page) {
   assert.equal(await ghostOf(page), null);
 }
 
+// Fusion's centre snap on a round part: pointing at the rim shows a marker at the circle centre, drawn over the model; a click on
+// it puts the hole exactly on the cylinder's axis (and the cap becomes the hole face); dragging the centre handle snaps to it, and
+// away from it lets go. The committed hole keeps the circle-centre reference.
+export async function exerciseHoleCentreSnap(page) {
+  const cylinder = { id: 'f1', type: 'cylinder', operation: 'new', placement: { origin: 'XY' }, u: 5, v: -5, diameter: 40, height: 20 };
+  const CYLINDER = PI * 20 * 20 * 20;
+  const AXIS = [5, -5, 20];
+  const simple = { holeType: 'simple', tap: 'simple', diameter: 5, extent: 'distance', depth: 10, drillPoint: 'angle', drillAngle: 118 };
+  const exact = (point) => near(point, AXIS, 1e-6);
+  const marker = page.locator('#create-layer [data-create-centre]');
+  // Where the marker is drawn, in page pixels (its ring's centre).
+  const markerAt = async () => {
+    const box = await handleBox(marker.first().locator('.create-centre-ring'));
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  await openProject(page, 'HoleCentre', [cylinder]);
+  await page.locator('#tool-hole').click();
+  await page.locator('#create-panel').waitFor({ state: 'visible' });
+  assert.equal(await field(page), 'face');
+  assert.equal(await marker.count(), 0, 'no marker before anything round is pointed at');
+  // Pointing at the rim shows one marker, at the circle's centre.
+  const rim = await projectPoint(page, [25, -5, 20]);
+  await page.mouse.move(rim.x - 4, rim.y);
+  await page.mouse.move(rim.x, rim.y);
+  await marker.first().waitFor({ state: 'attached', timeout: 10000 });
+  assert.equal(await marker.count(), 1);
+  const centre = await projectPoint(page, AXIS);
+  let at = await markerAt();
+  assert.ok(Math.hypot(at.x - centre.x, at.y - centre.y) < 1.5, `the marker sits on the circle centre (${JSON.stringify(at)} vs ${JSON.stringify(centre)})`);
+  // The marker stays while the pointer travels to it; within a few pixels it is highlighted, and a click takes it exactly.
+  await page.mouse.move((rim.x + centre.x) / 2, (rim.y + centre.y) / 2 + 30);
+  await page.mouse.move(centre.x + 4, centre.y + 3);
+  await page.waitForFunction(() => document.querySelector('#create-layer [data-create-centre]')?.dataset.state === 'hover', null, { timeout: 5000 });
+  await evidence(page, 'centre-snap-hover');
+  await page.mouse.click(centre.x + 4, centre.y + 3);
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#status').dataset.createDraft || 'null')?.center, null, { timeout: 10000 });
+  let placed = await draft(page);
+  assert.ok(exact(placed.point), `the hole centre is on the cylinder axis (${placed.point})`);
+  assert.deepEqual([placed.center.kind, placed.center.body], ['center', 'f1']);
+  assert.ok(exact(placed.center.at), `the reference is the top rim's centre (${placed.center.at})`);
+  assert.equal(placed.face.body, 'f1');
+  assert.ok(near(placed.face.center, AXIS, 1e-6), 'the flat face the circle bounds became the hole face');
+  assert.equal(await field(page), 'face', 'Face / Point stays armed');
+  assert.match(await page.locator('#create-face').textContent(), /circle centre/);
+  await createPreview(page, CYLINDER - holeVolume(simple, 10), 0.05);
+  assert.ok(exact((await ghostOf(page)).holes[0].origin), 'the ghost is on the axis');
+
+  // A click elsewhere on the cap moves the hole off the centre (and drops the reference).
+  await clickWorld(page, [15, 5, 20]);
+  await page.waitForFunction(() => { const d = JSON.parse(document.querySelector('#status').dataset.createDraft || 'null'); return d && !d.center; }, null, { timeout: 10000 });
+  assert.ok(!exact((await draft(page)).point));
+  // Dragging the centre handle near the marker snaps to it, the marker highlighted while snapped; release keeps the exact centre.
+  const handle = page.locator('[data-create-handle="centre"]');
+  const start = await handleBox(handle);
+  const from = { x: start.x + start.width / 2, y: start.y + start.height / 2 };
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  const to = { x: centre.x + 3, y: centre.y - 2 };
+  for (let step = 1; step <= 10; step++) { await page.mouse.move(from.x + (to.x - from.x) * step / 10, from.y + (to.y - from.y) * step / 10); await page.waitForTimeout(16); }
+  await page.waitForFunction(() => [...document.querySelectorAll('#create-layer [data-create-centre]')].some((item) => item.dataset.state === 'snapped'), null, { timeout: 5000 });
+  await page.mouse.up();
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#status').dataset.createDraft || 'null')?.center, null, { timeout: 10000 });
+  placed = await draft(page);
+  assert.ok(exact(placed.point), `the dragged hole snapped onto the axis (${placed.point})`);
+  await createPreview(page, CYLINDER - holeVolume(simple, 10), 0.05);
+  assert.ok(exact(JSON.parse(await status(page).getAttribute('data-preview-feature')).point), 'the exact preview is at the snapped centre');
+  // Dragged on, well away from the marker: the snap lets go and the hole follows the pointer.
+  await slowDrag(page, handle, [60, 0], 8);
+  await page.waitForFunction(() => { const d = JSON.parse(document.querySelector('#status').dataset.createDraft || 'null'); return d && !d.center; }, null, { timeout: 10000 });
+  assert.ok(!exact((await draft(page)).point), 'off the marker the hole is where it was dragged');
+  // Back onto it, then OK: one step, with the reference, cutting on the axis.
+  const again = await handleBox(handle);
+  at = await markerAt();
+  const grip = { x: again.x + again.width / 2, y: again.y + again.height / 2 };
+  await page.mouse.move(grip.x, grip.y);
+  await page.mouse.down();
+  for (let step = 1; step <= 8; step++) { await page.mouse.move(grip.x + (at.x + 1 - grip.x) * step / 8, grip.y + (at.y - 1 - grip.y) * step / 8); await page.waitForTimeout(16); }
+  await page.mouse.up();
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#status').dataset.createDraft || 'null')?.center, null, { timeout: 10000 });
+  await createPreview(page, CYLINDER - holeVolume(simple, 10), 0.05);
+  await page.keyboard.press('Enter');
+  await settled(page, 2);
+  const committed = (await features(page))[1];
+  assert.ok(exact(committed.point) && committed.center?.kind === 'center', JSON.stringify(committed));
+  await volume(page, CYLINDER - holeVolume(simple, 10), 0.05);
+  assert.equal(await marker.count(), 0, 'the markers go with the command');
+  // Re-editing keeps the centre reference; Esc leaves the accepted hole as it was.
+  await tiles(page).nth(1).dblclick();
+  await page.locator('#create-panel').waitFor({ state: 'visible' });
+  assert.deepEqual((await draft(page)).center, committed.center);
+  assert.match(await page.locator('#create-face').textContent(), /circle centre/);
+  await page.keyboard.press('Escape');
+  await settled(page, 2);
+  assert.deepEqual((await features(page))[1], committed);
+}
+
 export async function exerciseHoleFromSketch(page) {
   const points = sketchOf({ id: 'f2', placement: { face: { feature: 'f1', normal: '+z' } }, points: { a: [-10, -10], b: [10, -10], c: [10, 10] } });
   await openProject(page, 'Holes', [box40(), points]);

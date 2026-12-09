@@ -8,6 +8,9 @@
 //                       exact body edge reference { body, edge: { a, m, b } }. The point is projected onto the face as it is now, and
 //                       with references its centre is solved from them, so the hole follows its face and edges. Or `at`, a point
 //                       reference of construction.js (a construction point, vertex or sketch point): the centre follows that point.
+//                       Or `center`, the centre of a circular or arc body edge as Move references it (move-refs.js
+//                       { kind: 'center', body, edge, n, at }; project file version 16): the kernel resolves the exact circle
+//                       centre and projects it onto the face, so the hole stays concentric with that edge when it moves.
 //   placement 'sketch'  one hole at each selected point of a sketch: sketch, points [point ids] (sketch points and circle / arc
 //                       centres are all sketch points); the holes run perpendicular to the sketch plane.
 //   holeType            'simple' | 'counterbore' (cboreDiameter, cboreDepth) | 'countersink' (csinkDiameter, csinkAngle)
@@ -23,6 +26,7 @@
 import { validateObject } from './extrude-options.js';
 import { isPointRef } from './construction.js';
 import { validatePatternReference } from './pattern.js';
+import { isValidRef } from './move-refs.js';
 import { THREAD_CATALOG, threadDefinition, threadEntry } from './thread.js';
 import { threadDimensions } from './thread-profile.js';
 
@@ -92,6 +96,10 @@ export function validateHole(hole) {
     // `at`: the hole centre is a point reference (a construction point, a vertex or a sketch point), projected onto the face.
     if (hole.at !== undefined && !isPointRef(hole.at)) fail('The hole point must be a construction point, a vertex or a sketch point.');
     if (hole.at !== undefined && hole.refs !== undefined) fail('A hole at a point is not also positioned from edges.');
+    if (hole.center !== undefined) {
+      if (hole.center?.kind !== 'center' || !isValidRef(hole.center, 'point')) fail('The hole centre must be the centre of a circular edge.');
+      if (hole.at !== undefined || hole.refs !== undefined) fail('A hole at a circle centre is not also placed at a point or from edges.');
+    }
     if (hole.refs !== undefined) {
       if (!Array.isArray(hole.refs) || !hole.refs.length || hole.refs.length > 2) fail('A hole is positioned from one or two edges.');
       hole.refs.forEach((ref, index) => {
@@ -157,7 +165,7 @@ export function normalizeHole(hole) {
   const next = { ...hole };
   delete next.operation;
   if (next.placement === 'point') { delete next.sketch; delete next.points; if (!next.refs?.length) delete next.refs; }
-  else { delete next.face; delete next.point; delete next.refs; delete next.at; }
+  else { delete next.face; delete next.point; delete next.refs; delete next.at; delete next.center; }
   if (next.tap !== 'simple') delete next.diameter;
   if (next.tap !== 'clearance') delete next.clearance;
   if (next.tap !== 'tapped') delete next.thread;

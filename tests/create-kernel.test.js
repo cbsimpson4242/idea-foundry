@@ -8,6 +8,8 @@ import { bodyEntity, faceEntity } from '../src/inspect.js';
 import { resolveFeatures } from '../src/document.js';
 import { coilVolume } from '../src/coil.js';
 import { holeVolume, countersinkDepth } from '../src/hole.js';
+import { centerRef } from '../src/move-pick.js';
+import { faceObject } from '../src/extrude-options.js';
 import { boxFeature, circleSketch, near, sketchOf } from './sketch-fixtures.js';
 
 before(async () => initializeKernel({ wasmBinary: await readFile(fileURLToPath(import.meta.resolve('replicad-opencascadejs/wasm'))) }));
@@ -163,6 +165,33 @@ test('Hole: from sketch points, from edge references, and following its face ups
   const taller = run([box({ height: 30 }), hole()]);
   near(assert, 40 * 40 * 30 - taller.volume, PI * 9 * 10, 1e-6);
   assert.ok(taller.faces.some((face) => face.surface === 'CYLINDRE' && Math.abs(face.center[2] - 25) < 1e-6));
+});
+
+test('Hole at a circle centre: concentric with the edge exactly, and following it upstream', () => {
+  const cylinder = (rest = {}) => ({ id: 'c1', type: 'cylinder', operation: 'new', placement: { origin: 'XY' }, u: 3, v: -4, diameter: 30, height: 20, ...rest });
+  const mesh = run([cylinder()]);
+  const rim = mesh.selectionEdges.find((edge) => edge.circle && Math.abs(edge.circle.center[2] - 20) < 1e-9);
+  const cap = mesh.faces.find((face) => face.plane && Math.abs(face.center[2] - 20) < 1e-9);
+  assert.ok(rim && cap, 'the top rim and the top cap');
+  assert.ok(rim.faces?.includes(cap.index), 'the rim record names the cap it bounds');
+  const center = centerRef(rim);
+  // `point` is where it was picked; the centre reference is what places it.
+  const centred = (rest = {}) => ({ ...hole({ face: faceObject(cap), point: [3, -4, 20], center, ...ALL }), ...rest });
+  // The bore: the Ø6 cylindrical face; its axis passes through the circle centre.
+  const boreAxis = (result) => result.faces.find((face) => face.cylinder && Math.abs(face.cylinder.radius - 3) < 1e-9)?.cylinder.origin;
+  const placed = run([cylinder(), centred()]);
+  near(assert, placed.volume, PI * 225 * 20 - PI * 9 * 20, 1e-6);
+  near(assert, boreAxis(placed)[0], 3, 1e-6);
+  near(assert, boreAxis(placed)[1], -4, 1e-6);
+  // A stale point is ignored: the kernel resolves the circle's centre.
+  near(assert, boreAxis(run([cylinder(), centred({ point: [8, 2, 20] })]))[0], 3, 1e-6);
+  // The cylinder moves and grows upstream (same topology): the hole stays on its axis, through the new height.
+  const moved = run([cylinder({ u: -6, v: 7, height: 25 }), centred()]);
+  near(assert, boreAxis(moved)[0], -6, 1e-6);
+  near(assert, boreAxis(moved)[1], 7, 1e-6);
+  near(assert, moved.volume, PI * 225 * 25 - PI * 9 * 25, 1e-6);
+  // An edge that is not there any more is a repairable error, not a guess.
+  refused([cylinder(), centred({ center: { ...center, edge: 7, n: 9 } })], /no longer exists/);
 });
 
 test('Hole patterned with Solid Pattern (Features) repeats the exact removed material', () => {

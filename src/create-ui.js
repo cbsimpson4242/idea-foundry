@@ -28,6 +28,7 @@ import { curveSamples } from './sketch-geometry.js';
 import { NAMED_PLANES, frameOf, planePoint } from './frames.js';
 import { holeGhost, holePreviewDepth, meshBounds } from './hole-preview.js';
 import { handleSnapStep, snapFrom } from './drag-snap.js';
+import { CENTRE_EDGE_RADIUS, centreOf, centresOfFace, circleEdges, faceForCentre, nearestCentre, nextShownCentres, snappedCentre, uniqueCentres } from './hole-centre-snap.js';
 import { resolveFeatures } from './document.js';
 import { displayName, featuresBefore, geometryFeatures, timelinePositionOf } from './timeline-view.js';
 
@@ -51,7 +52,7 @@ const isCreate = (feature) => isPipe(feature) || isHole(feature) || isMirror(fea
 const curvesKind = (kind) => kind === 'pipe' || kind === 'rib' || kind === 'web';
 const PROMPTS = {
   path: 'Select the path: connected sketch curves or body edges, in order',
-  face: 'Click a flat face where the hole goes',
+  face: 'Click a flat face where the hole goes, or the centre marker of a circular edge',
   // Single Hole once placed: another click on a face moves the hole there (Fusion), the centre handle drags it.
   'face-placed': 'Click to place the hole, or drag its centre',
   ref1: 'Select a straight edge to dimension the hole from',
@@ -129,7 +130,9 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
       if (s.point) hole.point = [...s.point];
       // A hole at a construction point follows that point (document.js resolves `point` from it).
       if (s.at) hole.at = structuredClone(s.at);
-      const refs = s.at ? [] : s.refs.filter(Boolean).map((ref, i) => ({ edge: structuredClone(ref.ref), distance: num(`refs.${i}.distance`, ref.text) }));
+      // A hole at a circle centre follows that circular edge (the kernel resolves its exact centre, create-kernel.js holeAxes).
+      else if (s.center) hole.center = structuredClone(s.center);
+      const refs = s.at || s.center ? [] : s.refs.filter(Boolean).map((ref, i) => ({ edge: structuredClone(ref.ref), distance: num(`refs.${i}.distance`, ref.text) }));
       if (refs.length) hole.refs = refs;
     } else {
       if (s.sketch) hole.sketch = s.sketch;
@@ -187,7 +190,7 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
   function blank(kind) {
     const thread = defaultThreadChoice();
     return {
-      kind, field: null, path: [], tools: [], cells: [], face: null, faceFrame: null, point: null, refs: [null, null], sketch: null, points: [], object: null, objects: [], plane: null,
+      kind, field: null, path: [], tools: [], cells: [], face: null, faceFrame: null, point: null, center: null, centres: [], refs: [null, null], sketch: null, points: [], object: null, objects: [], plane: null,
       texts: {
         distance: '1', section: 'circular', size: '5', hollow: false, thickness: '0.5',
         placement: 'point', holeType: DEFAULT_HOLE.holeType, tap: DEFAULT_HOLE.tap, diameter: rememberedSize('hole.diameter', String(DEFAULT_HOLE.diameter)), depth: rememberedSize('hole.depth', String(DEFAULT_HOLE.depth)),
@@ -287,6 +290,7 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
         next.face = structuredClone(feature.face);
         next.point = [...feature.point];
         if (feature.at) next.at = structuredClone(feature.at);
+        if (feature.center) next.center = structuredClone(feature.center);
         (feature.refs ?? []).forEach((ref, i) => { next.refs[i] = { ref: structuredClone(ref.edge), line: null, text: ex(`refs.${i}.distance`, ref.distance) }; });
       } else { next.sketch = feature.sketch; next.points = [...feature.points]; }
       if (feature.object) next.object = (({ plane, ...rest }) => rest)(structuredClone(feature.object));
@@ -334,6 +338,13 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
     for (const item of s.path) item.line = edgeLine(item.ref, item.line);
     for (const ref of s.refs) if (ref) ref.line = edgeLine(ref.ref, ref.line);
     if (s.face) { const record = faceRecord(s.face); if (record?.plane) s.faceFrame = frameOf(record.plane); }
+    // A hole at a circle centre is drawn where that edge's centre is now (an upstream edit may have moved it), under the kernel's
+    // guard (create-kernel.js, move-kernel.js): the edge at the index, still at its picked centre or on a body of unchanged topology.
+    if (s.center && s.faceFrame) {
+      const edge = circleEdges(inputMesh()).find((item) => item.body === s.center.body && item.index === s.center.edge);
+      const same = edge && edge.circle.center.every((value, axis) => Math.abs(value - s.center.at[axis]) <= 1e-6 * Math.max(1, Math.abs(value)));
+      if (edge && (same || edge.n === s.center.n)) s.point = snappedCentre(centreOf(edge), s.faceFrame);
+    }
   }
   function setFace(s, face, at) {
     s.face = faceObject(face);
@@ -341,6 +352,21 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
     s.point = projectToPlane(at, s.faceFrame.origin, s.faceFrame.normal).map((value) => round(value, 4));
     s.refs = [null, null];
     s.at = null;
+    s.center = null;
+  }
+  // Single Hole at a circle centre (hole-centre-snap.js): the face already chosen, else the flat face the circle bounds (or the
+  // flat face under the pointer) carries the hole; its centre is the circle centre projected onto that face, exactly.
+  function setHoleCentre(s, centre, under) {
+    if (!s.face) {
+      const face = faceForCentre(inputMesh(), centre, under?.plane && under.kind !== 'mesh' ? under : null) ?? (under?.plane && under.kind !== 'mesh' ? under : null);
+      if (!face) { s.notice = 'This circle bounds no flat face: pick the flat face the hole goes into first, then its centre.'; return false; }
+      setFace(s, face, centre.point);
+    }
+    s.point = snappedCentre(centre, s.faceFrame);
+    s.refs = [null, null];
+    s.at = null;
+    s.center = structuredClone(centre.ref);
+    return true;
   }
   // Single Hole at a construction point: the face under the point (or the face already chosen) carries the hole, the point places it.
   function setHolePoint(s, id, face) {
@@ -350,6 +376,7 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
     if (!s.face) { s.notice = 'Pick the flat face the hole goes into first, then the construction point.'; return false; }
     s.point = projectToPlane(mark.point, s.faceFrame.origin, s.faceFrame.normal).map((value) => round(value, 4));
     s.refs = [null, null];
+    s.center = null;
     s.at = { construction: id };
     return true;
   }
@@ -490,6 +517,11 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
       const mark = session.kind === 'hole' ? pickMark(x, y, { kinds: ['point'] }) : null;
       const face = viewport.pickInputFace(x, y);
       if (mark) return { kind: 'cpoint', id: mark.id, face: face?.plane && face.kind !== 'mesh' ? face : null };
+      // A circle centre marker within a few pixels wins over the face under it (it floats over the opening or the far wall).
+      if (centreSnapping()) {
+        const near = nearestCentre(uniqueCentres([...session.centres, ...offeredCentres(x, y, face)]), local(x, y), project);
+        if (near) return { kind: 'centre', centre: near.centre, face };
+      }
       return face ? { kind: 'face', face } : null;
     }
     return null;
@@ -502,8 +534,13 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
     if (found.kind === 'face' && found.face.kind === 'mesh') { s.notice = 'A mesh face cannot be used: pick a face of an exact solid.'; changed(); return true; }
     if (found.kind === 'face' && !found.face.plane && field !== 'objects') { s.notice = field === 'face' ? 'A hole sits on a flat face.' : 'Pick a plane or a flat face.'; changed(); return true; }
     if (field === 'face' && found.kind === 'cpoint') { if (!setHolePoint(s, found.id, s.face ? null : found.face)) { changed(); return true; } advance(); }
+    else if (field === 'face' && found.kind === 'centre') {
+      if (!setHoleCentre(s, found.centre, found.face)) { changed(); return true; }
+      // Placed at the centre; Face / Point stays armed, as after a face click.
+      s.field = 'face';
+    }
     else if (field === 'path' && found.kind === 'edge') addPath(s, edgePatternReference(found.edge), found.edge.points);
-    else if ((field === 'ref1' || field === 'ref2') && found.kind === 'edge') { setRef(field === 'ref1' ? 0 : 1, found.edge); s.at = null; s.field = null; }
+    else if ((field === 'ref1' || field === 'ref2') && found.kind === 'edge') { setRef(field === 'ref1' ? 0 : 1, found.edge); s.at = null; s.center = null; s.field = null; }
     else if (field === 'face' && found.kind === 'face') {
       const frame = frameOf(found.face.plane);
       const ray = viewport.ray(event.clientX, event.clientY);
@@ -576,14 +613,36 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
   function pointerMove(event) {
     if (!session || drag) return false;
     const navigating = Boolean(event.buttons & ~1);
+    const centresBefore = centresSignature();
+    if (!busy() && !navigating && centreSnapping()) showCentresAt(event.clientX, event.clientY);
     const found = busy() || navigating ? null : canvasCandidate(event);
-    const hover = found ? (found.kind === 'cpoint' ? { construction: found.id } : found.kind === 'face' ? { face: found.face } : found.kind === 'edge' ? { edge: found.edge } : found.kind === 'plane' ? { plane: found.ref } : found.kind === 'body' ? { body: found.id } : { feature: found.id, face: found.face }) : null;
+    const hover = found ? (found.kind === 'centre' ? { centre: found.centre.key } : found.kind === 'cpoint' ? { construction: found.id } : found.kind === 'face' ? { face: found.face } : found.kind === 'edge' ? { edge: found.edge } : found.kind === 'plane' ? { plane: found.ref } : found.kind === 'body' ? { body: found.id } : { feature: found.id, face: found.face }) : null;
     const key = (value) => JSON.stringify(value && (value.face ? [value.face.body, value.face.index] : value.edge ? value.edge.key : value));
-    if (key(hover) === key(session.hover)) return false;
+    if (key(hover) === key(session.hover)) return centresSignature() !== centresBefore;
     session.hover = hover;
     return true;
   }
   function pointerLeave() { if (!session?.hover) return false; session.hover = null; return true; }
+
+  // ---- Hole centre snap (hole-centre-snap.js) ---------------------------------------------------------
+  // Markers show while a Single Hole's Face / Point field is armed or its centre handle is dragged.
+  const centreSnapping = () => session?.kind === 'hole' && session.texts.placement === 'point' && (session.field === 'face' || drag?.key === 'centre');
+  const local = (clientX, clientY) => { const rect = container.getBoundingClientRect(); return { x: clientX - rect.left, y: clientY - rect.top }; };
+  const centresSignature = () => (session?.centres ?? []).map((centre) => centre.key).join(',');
+  // The centres the geometry under the pointer offers: a circular edge within a few pixels offers its own centre; otherwise the face
+  // under the pointer offers those of the circles bounding it (a flat face's round outline or holes, a cylinder's two rims).
+  // `face`: the face record already picked there, when the caller has it.
+  function offeredCentres(clientX, clientY, face = undefined) {
+    const mesh = inputMesh();
+    const edges = circleEdges(mesh);
+    if (!edges.length) return [];
+    const edge = viewport.pickInspectEdge(edges, clientX, clientY, CENTRE_EDGE_RADIUS);
+    if (edge) return uniqueCentres([centreOf(edge)]);
+    return centresOfFace(mesh, face === undefined ? viewport.pickInputFace(clientX, clientY) : face);
+  }
+  function showCentresAt(clientX, clientY) {
+    session.centres = nextShownCentres(session.centres, offeredCentres(clientX, clientY), local(clientX, clientY), project);
+  }
 
   // ---- What the canvas shows -----------------------------------------------------------------------
   function visibleMesh(state) {
@@ -670,7 +729,29 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
         }
       }
     }
+    drawCentres();
     drawHandles();
+  }
+  // The circle centre markers (a dot in a ring, with a cross), drawn over the model so a centre floating over an opening or the far
+  // wall of a bore is seen. The one the pointer is on (or a drag snapped to) is highlighted; the one the hole is at is marked chosen.
+  function drawCentres() {
+    if (!centreSnapping() || !session.centres.length) return;
+    const hovered = drag?.key === 'centre' ? drag.snapped : session.hover?.centre ?? null;
+    const chosen = session.center ? `${session.center.body}|${session.center.edge}` : null;
+    for (const centre of session.centres) {
+      const q = project(centre.point);
+      if (q.visible === false || !Number.isFinite(q.x + q.y)) continue;
+      const state = centre.key === hovered ? (drag ? 'snapped' : 'hover') : centre.key === chosen ? 'chosen' : 'normal';
+      const group = svg('g', { class: 'create-centre', 'data-create-centre': centre.key, 'data-state': state, 'data-x': q.x.toFixed(2), 'data-y': q.y.toFixed(2) });
+      const arm = 7;
+      group.append(
+        svg('line', { x1: q.x - arm, y1: q.y, x2: q.x + arm, y2: q.y, class: 'create-centre-cross' }),
+        svg('line', { x1: q.x, y1: q.y - arm, x2: q.x, y2: q.y + arm, class: 'create-centre-cross' }),
+        svg('circle', { cx: q.x, cy: q.y, r: 4.5, class: 'create-centre-ring' }),
+        svg('circle', { cx: q.x, cy: q.y, r: 1.8, class: 'create-centre-dot' }),
+      );
+      layer.append(group);
+    }
   }
   function handle(key, point, label) {
     const at = project(point);
@@ -813,13 +894,25 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
       s.texts.distance = String(fraction);
     } else if (drag.key === 'centre') {
       if (!s.faceFrame) return;
-      const ray = viewport.ray(event.clientX, event.clientY);
-      const facing = dot(ray.direction, s.faceFrame.normal);
-      if (Math.abs(facing) < 1e-9) return;
-      const point = add(ray.origin, scale(ray.direction, dot(sub(s.faceFrame.origin, ray.origin), s.faceFrame.normal) / facing)).map((value) => round(value, 2));
+      // A circle centre within a few pixels takes the hole exactly (its marker highlighted); off it the hole follows the pointer.
+      showCentresAt(event.clientX, event.clientY);
+      const near = nearestCentre(s.centres, local(event.clientX, event.clientY), project);
+      drag.snapped = near?.centre.key ?? null;
+      let point;
+      if (near) point = snappedCentre(near.centre, s.faceFrame);
+      else {
+        const ray = viewport.ray(event.clientX, event.clientY);
+        const facing = dot(ray.direction, s.faceFrame.normal);
+        if (Math.abs(facing) < 1e-9) return;
+        point = add(ray.origin, scale(ray.direction, dot(sub(s.faceFrame.origin, ray.origin), s.faceFrame.normal) / facing)).map((value) => round(value, 2));
+      }
       s.point = point;
-      // Dragging a dimensioned hole changes its dimensions, as in Fusion.
-      for (const ref of s.refs) if (ref?.line) ref.text = String(round(edgeDistance(point, { a: ref.line[0], b: ref.line.at(-1) }, s.faceFrame.normal), 2));
+      const dimensioned = s.refs.some((ref) => ref?.line);
+      // The centre reference is kept only by a hole that edges do not dimension (those dimensions stay what places it).
+      s.center = near && !dimensioned ? structuredClone(near.centre.ref) : null;
+      if (near && !dimensioned) s.at = null;
+      // Dragging a dimensioned hole changes its dimensions, as in Fusion (to the exact centre when it snapped to one).
+      for (const ref of s.refs) if (ref?.line) ref.text = String(round(edgeDistance(point, { a: ref.line[0], b: ref.line.at(-1) }, s.faceFrame.normal), near ? 6 : 2));
     } else if (drag.key === 'depth') {
       const axis = drag.axis;
       if (!axis || !Number.isFinite(drag.depth)) return;
@@ -912,7 +1005,7 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
       chip(el.plane, el['plane-clear'], planeLabel(s.plane), 'plane', locked);
     }
     if (kind === 'hole') {
-      chip(el.face, el['face-clear'], s.face ? (s.at ? `Face · ${displayName(state.features, s.at.construction)}` : 'Face · point') : 'Select', 'face', locked);
+      chip(el.face, el['face-clear'], s.face ? (s.at ? `Face · ${displayName(state.features, s.at.construction)}` : s.center ? 'Face · circle centre' : 'Face · point') : 'Select', 'face', locked);
       chip(el.ref1, el['ref1-clear'], s.refs[0] ? 'Edge' : 'Select', 'ref1', locked);
       chip(el.ref2, el['ref2-clear'], s.refs[1] ? 'Edge' : 'Select', 'ref2', locked);
       chip(el.points, el['points-clear'], s.points.length ? `${s.points.length} ${s.points.length === 1 ? 'point' : 'points'} · ${displayName(state.features, s.sketch)}` : 'Select', 'points', locked);
@@ -942,7 +1035,7 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
     showFailure(el.note, text, { command: kind });
     el.info.title = `${prompt() || LABELS[kind]}. Enter: OK · Esc: Cancel`;
     el.ok.disabled = locked || !isValid() || Boolean(state.error) || Boolean(drag) || (kind === 'boundary-fill' && !s.cells.length);
-    el.panel.dataset.createState = JSON.stringify({ field: s.field, texts: t, operation: s.operation, objects: s.objects, points: s.points, path: s.path.length, refs: s.refs.map((ref) => ref?.text ?? null), point: s.point, valid: isValid(), reason: reason() });
+    el.panel.dataset.createState = JSON.stringify({ field: s.field, texts: t, operation: s.operation, objects: s.objects, points: s.points, path: s.path.length, refs: s.refs.map((ref) => ref?.text ?? null), point: s.point, center: s.center, centres: s.centres.map((centre) => centre.point), valid: isValid(), reason: reason() });
     draw();
   }
   // The cells the last preview found between the tools, each with a box to fill it.
@@ -986,7 +1079,7 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
     const clear = (action) => () => { if (!live()) return; action(session); afterChange(); };
     el['objects-clear'].addEventListener('click', clear((s) => { s.objects = []; s.field = 'objects'; }));
     el['plane-clear'].addEventListener('click', clear((s) => { s.plane = null; s.field = 'plane'; }));
-    el['face-clear'].addEventListener('click', clear((s) => { s.face = null; s.point = null; s.faceFrame = null; s.refs = [null, null]; s.at = null; s.field = 'face'; }));
+    el['face-clear'].addEventListener('click', clear((s) => { s.face = null; s.point = null; s.faceFrame = null; s.refs = [null, null]; s.at = null; s.center = null; s.field = 'face'; }));
     el['ref1-clear'].addEventListener('click', clear((s) => { s.refs[0] = null; s.field = 'ref1'; }));
     el['ref2-clear'].addEventListener('click', clear((s) => { s.refs[1] = null; s.field = 'ref2'; }));
     el['points-clear'].addEventListener('click', clear((s) => { s.points = []; s.sketch = null; s.field = 'points'; }));

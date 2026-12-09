@@ -785,7 +785,8 @@ command panel's note) and leave the accepted model untouched.
   centred on the path start and perpendicular to it; *Section Size* (diameter or side); *Hollow* with *Section Thickness* (the same
   shape offset inward); Operation with Extrude's geometry-aware default. A section too large for a bend of the path is refused.
 - **Hole**: *Placement* Single Hole (click a flat face: the hole goes where it was clicked; drag the centre handle to move it; pick
-  *Reference 1* and *Reference 2* straight edges and type their distances to dimension it) or From Sketch (Multiple Holes) (one
+  *Reference 1* and *Reference 2* straight edges and type their distances to dimension it; or snap it to a circle centre, below)
+  or From Sketch (Multiple Holes) (one
   hole at each selected point of one sketch: point entities, circle and arc centres, line ends); *Extents* Distance (*Depth* to the
   shoulder, typed or dragged with the depth arrow), To (a plane or flat face) or All (through every body); *Flip Direction*; *Hole
   Type* Simple, Counterbore (*Counterbore Ø*, *Depth*) or Countersink (*Countersink Ø*, *Angle*, 90° default); *Hole Tap Type*
@@ -796,6 +797,16 @@ command panel's note) and leave the accepted model untouched.
   moved with its face is found again as the face's own parallel edge through the stored line). A centre off its face, a head
   deeper than the hole, parallel references and a tapped bore with no complete wall are refused. Solid Pattern (Features) repeats a
   hole exactly, its cosmetic threads included.
+  *Centre snap* (Fusion's): while Single Hole's *Face / Point* is armed (before or after the first placement), pointing at a
+  circular or arc body edge, at a flat face bounded by circular edges or at a cylindrical or conical wall shows a marker at each such
+  circle's centre, drawn over the model (it stays while the pointer travels to it over an opening or a bore's far wall). A click
+  within 8 pixels of a marker puts the hole centre exactly on the circle's axis, projected onto the hole's face; with no face chosen
+  yet, the flat face the circle bounds becomes the hole face. Dragging the centre handle snaps to a marker within 8 pixels (the
+  marker highlights) and lets go of it further away. The hole stores the edge as a Move circle-centre reference (`center`, project
+  file version 16) and the kernel resolves that edge's exact centre at every rebuild, so the hole stays concentric when the edge
+  moves upstream; an edge that is gone (other topology, elsewhere) is a repairable error. A face click, a construction point or edge
+  references replace the centre; a hole dimensioned from edges keeps its references when dragged onto a centre (their distances
+  become the exact ones).
 - **Mirror**: *Type* Bodies (*Objects*: bodies on the canvas or in the Browser; Operation New Body, or Join with the bodies the
   image touches) or Features (*Objects*: timeline tiles before the step, or a face such a feature made; *Compute Option*
   Identical); *Mirror Plane* an origin or construction plane (canvas or Browser row) or a flat face. A mirrored body follows its

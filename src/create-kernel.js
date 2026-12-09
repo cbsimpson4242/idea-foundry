@@ -19,6 +19,7 @@ import { torusMajorRadius } from './primitives.js';
 import { pipeInnerSize } from './pipe.js';
 import { centreFromEdges, holeBoreDiameter, holeSection, projectToPlane } from './hole.js';
 import { createPatternReferenceResolver } from './pattern-references.js';
+import { resolveRefGeometry } from './move-kernel.js';
 import { checked, pathChain, pathWire, pipe, selfCheck, singleSolid } from './form-kernel.js';
 import { distance, objectFace, resolveObject } from './extrude-kernel.js';
 
@@ -176,6 +177,13 @@ export function holeAxes(feature, ctx) {
     if (face.geomType !== 'PLANE') throw fail('A hole sits on a planar face.');
     const normal = unit(tuple(face.normalAt())), origin = tuple(face.center);
     let centre = projectToPlane(feature.point, origin, normal);
+    // A hole at a circle centre: the exact centre of that circular edge now (guarded like every Move reference: a vanished or
+    // replaced edge is a repairable error, never a nearby guess), projected onto the face.
+    if (feature.center) {
+      let geometry;
+      try { geometry = resolveRefGeometry(feature.center, ctx.bodies, ctx.history); } catch (error) { throw fail(error instanceof Error ? error.message : String(error)); }
+      centre = projectToPlane(geometry.point, origin, normal);
+    }
     if (feature.refs?.length) {
       resolver = createPatternReferenceResolver(ctx.history, ctx.bodies);
       const lines = feature.refs.map((ref, index) => {

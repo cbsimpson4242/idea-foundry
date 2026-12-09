@@ -52,7 +52,8 @@ Prefer running the specific test files for the code you changed while iterating,
 
 Browser runners need Chromium. They use `CHROMIUM_PATH` (default `/usr/bin/chromium`); in cloud sessions the
 SessionStart hook sets it. `BROWSER_MODES=development|production|development,production` selects the dev server,
-the built `dist/` (run `npm run build` first) or both. Runners start their own servers and are CPU-heavy: run them
+the built `dist/` or both; unset means both. Production needs `dist/`, so run `npm run build` before a runner, or
+set `BROWSER_MODES=development` for a quick check. Runners start their own servers and are CPU-heavy: run them
 one at a time, never in parallel, and run only the runners relevant to your change rather than
 `npm run test:browser:all`.
 

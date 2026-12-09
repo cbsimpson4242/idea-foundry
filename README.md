@@ -82,7 +82,8 @@ or preview servers, so nothing needs to be running first.
 
 - They launch `/usr/bin/chromium` by default. Set `CHROMIUM_PATH` to use another Chromium or Chrome executable.
 - `BROWSER_MODES` picks `development` (Vite dev server), `production` (the built `dist/` via `vite preview`) or
-  `development,production`. Production passes need `npm run build` first.
+  `development,production`; unset means both. Production passes need `dist/`, so run `npm run build` before a
+  runner, or set `BROWSER_MODES=development` for a quick check.
 - Each area has its own runner, such as `npm run test:browser:sketch`, `npm run test:browser:pattern` or
   `npm run test:browser:thread`; see the `test:browser:*` scripts in `package.json`. `npm run test:browser` is the
   smoke suite.

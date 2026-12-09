@@ -15,6 +15,7 @@ import { HOME_DIRECTION, gridLevel, isFaceDirection, normalizeViewDirection, int
 import { frameCounters, tally } from './frame-counters.js';
 import { buildScreenIndex, projectPoints, screenTriangles } from './screen-pick.js';
 import { chooseSupport } from './support-pick.js';
+import { bodyPickable, pickableMesh } from './hidden-pick.js';
 
 const DEFAULT_CAMERA = [100, -140, 100];
 const VIEW_ANIMATION_MS = 280;
@@ -194,6 +195,11 @@ export function createViewport(container, onViewChange = () => {}) {
   const selectionPickModel = new THREE.Mesh(emptyGeometry, selectionPickMaterial);
   let bodyPickMesh = null;
   let bodyPickGeometry = null;
+  // Hidden bodies (hidden-pick.js): nothing a pick meets belongs to one. The displayed mesh and the body pick mesh are stripped of
+  // them, and every record list a picker is handed skips them. `bodyPickSource` is the pick mesh as the command gave it.
+  let hiddenBodies = new Set();
+  let bodyPickSource = null;
+  const pickable = (body) => bodyPickable(hiddenBodies, body);
   model.visible = false;
   scene.add(model);
   // Fusion draws body edges as thin dark lines; they never count as model triangles.
@@ -664,13 +670,13 @@ export function createViewport(container, onViewChange = () => {}) {
         const distance = Math.hypot(px - x[at], py - y[at]);
         if (distance <= radius) near.push({ ...candidate, screen: { x: x[at], y: y[at], visible: true }, distance });
       });
-      near = near.filter(({point,body,origin,analysisPoint})=>origin||analysisPoint||analyses.allows(point,body)).sort((a, b) => a.distance - b.distance);
+      near = near.filter(({point,body,origin,analysisPoint})=>pickable(body)&&(origin||analysisPoint||analyses.allows(point,body))).sort((a, b) => a.distance - b.distance);
     } else {
       near = candidates.map((candidate) => ({ ...candidate, screen: project(candidate.point) }))
         .filter(({screen})=>screen.visible)
         .map((candidate) => ({ ...candidate, distance: Math.hypot(px - candidate.screen.x, py - candidate.screen.y) }))
         .filter(({ distance }) => distance <= radius)
-        .filter(({point,body,origin,analysisPoint})=>origin||analysisPoint||analyses.allows(point,body))
+        .filter(({point,body,origin,analysisPoint})=>pickable(body)&&(origin||analysisPoint||analyses.allows(point,body)))
         .sort((a, b) => a.distance - b.distance);
     }
     const found = [];
@@ -709,7 +715,7 @@ export function createViewport(container, onViewChange = () => {}) {
       : (index, start, points) => project([points[index * 3], points[index * 3 + 1], points[index * 3 + 2]]);
     for (let order = 0; order < records.length; order++) {
       const record = records[order];
-      if(!analyses.bodyAllows(record.body))continue;
+      if(!pickable(record.body)||!analyses.bodyAllows(record.body))continue;
       const { points } = record;
       const start = cached ? cached.starts[order] : 0;
       let previous = projectAt(0, start, points);
@@ -1013,6 +1019,44 @@ export function createViewport(container, onViewChange = () => {}) {
     // setSize cleared the canvas: the frame is drawn before this one is painted.
     drawNow();
   };
+  // While a body is hidden the body pick mesh is a copy without it, whose face records have other triangle ranges than the command's
+  // own input model. Picks hand back the input model's own record (`sourceFace`), and tints take the copy's record (`onPickMesh`),
+  // so a command never sees the difference. Both are the identity while no body is hidden.
+  let pickRanges = null;
+  const rangesOf = () => {
+    if (pickRanges?.mesh !== bodyPickMesh) {
+      const toPick = new Map();
+      const toSource = new Map();
+      let at = 0;
+      for (const face of bodyPickSource.faces) {
+        if (!pickable(face.body)) continue;
+        const copy = bodyPickMesh.faces[at++];
+        toPick.set(face, copy);
+        toPick.set(`${face.body}|${face.index}|${face.start}`, copy);
+        toSource.set(copy, face);
+      }
+      pickRanges = { mesh: bodyPickMesh, toPick, toSource };
+    }
+    return pickRanges;
+  };
+  const copied = () => Boolean(bodyPickMesh) && bodyPickMesh !== bodyPickSource;
+  const sourceFace = (face) => (face && copied() ? rangesOf().toSource.get(face) ?? null : face);
+  const onPickMesh = (records) => {
+    if (!copied() || !records.length) return records;
+    const { toPick, toSource } = rangesOf();
+    return records.map((face) => (toSource.has(face) ? face : toPick.get(face) ?? toPick.get(`${face.body}|${face.index}|${face.start}`))).filter(Boolean);
+  };
+  const applyBodyPickMesh = (source) => {
+    bodyPickSource = source;
+    const mesh = pickableMesh(source, hiddenBodies);
+    if (mesh === bodyPickMesh) return;
+    // A tint layer may still show faces of the old pick mesh until its next update (release keeps it until then).
+    release(bodyPickGeometry);
+    bodyPickMesh = mesh;
+    bodyPickGeometry = mesh ? geometryFromMesh(mesh) : null;
+    bodyPickModel.geometry = bodyPickGeometry || emptyGeometry;
+    bodyPickModel.updateMatrixWorld(true);
+  };
   const resize = new ResizeObserver(() => applySize());
   resize.observe(container);
   return {
@@ -1025,7 +1069,8 @@ export function createViewport(container, onViewChange = () => {}) {
     flush,
     setAnalyses(value) { analyses.update(value);instantOverlay.sync();applySelection();edges.visible=Boolean(edgeGeometry)&&!analyses.isolated();for(const tint of [faceHighlightMaterial,selectionLayer.paint,preselectLayer.paint,inspectSelectedLayer.paint,inspectHoverLayer.paint])tint.colorWrite=!analyses.isolated(); renderer.domElement.dataset.analysis=JSON.stringify({planes:analyses.planes(),points:analyses.points(),isolated:analyses.isolated(),caps:value?.section?.caps?.faces??[],provisional:analyses.provisional(),capStyles:analyses.capLook().styles,outlines:analyses.capLook().outlines,manufacturing:(value?.manufacturing??[]).map(i=>({id:i.id,command:i.command,faces:i.result.packets?.length??0})),surface:{covered:[...analyses.covered()],styles:value?.surface?.styles?.map(s=>({id:s.id,command:s.command,params:s.params}))??[],curves:value?.surface?.curveResults?.reduce((n,r)=>n+(r.curves?.length??0),0)??0,vertices:value?.surface?.packets?.reduce((n,p)=>n+p.vertices.length/3,0)??0}}); render(); },
     analysisPoints:()=>analyses.points(),
-    bodyVisible:body=>analyses.bodyAllows(body),
+    bodyVisible:body=>pickable(body)&&analyses.bodyAllows(body),
+    bodyPickable:body=>pickable(body),
     pointVisible:point=>analyses.allows(point),
     viewPose() { return {position:camera.position.toArray(),target:target.toArray(),up:camera.up.toArray(),projection:camera.projection}; },
     restoreView(pose) { stopAnimation(); camera.position.set(...pose.position); target.set(...pose.target); camera.up.set(...pose.up); camera.setProjection(pose.projection); camera.lookAt(target); drawNow(); },
@@ -1201,14 +1246,16 @@ export function createViewport(container, onViewChange = () => {}) {
       const hit = surfaceHitAt(clientX, clientY);
       return (hit && (hit.object.userData.cap?hit.object.userData.faces.find(f=>hit.faceIndex>=f.start&&hit.faceIndex<f.start+f.count)?.body:recordAtHit(hit)?.body)) ?? null;
     },
-    setBodyPickMesh(mesh) {
-      if (mesh === bodyPickMesh) return;
-      // A tint layer may still show faces of the old pick mesh until its next update (release keeps it until then).
-      release(bodyPickGeometry);
-      bodyPickMesh = mesh;
-      bodyPickGeometry = mesh ? geometryFromMesh(mesh) : null;
-      bodyPickModel.geometry = bodyPickGeometry || emptyGeometry;
-      bodyPickModel.updateMatrixWorld(true);
+    // The model a command picks its input on (its bodies and faces before the command), or null. Hidden bodies are left out.
+    setBodyPickMesh: applyBodyPickMesh,
+    // The ids of hidden bodies (hidden-pick.js hiddenPickBodies). Set before the mesh that goes with them: setMesh strips them from
+    // the displayed mesh, and the body pick mesh is stripped again here.
+    setHiddenBodies(ids) {
+      const next = new Set(ids ?? []);
+      if (next.size === hiddenBodies.size && [...next].every((id) => hiddenBodies.has(id))) return;
+      hiddenBodies = next;
+      renderer.domElement.dataset.hiddenBodies = [...next].sort().join(',');
+      applyBodyPickMesh(bodyPickSource);
     },
     // Body ids drawn as selected; ids the mesh does not contain are simply not drawn.
     setSelectedBodies(ids, tools = []) {
@@ -1309,7 +1356,7 @@ export function createViewport(container, onViewChange = () => {}) {
       for (const hit of hits) {
         if (hit.object.userData.cap) continue;
         const face = recordAtHit(hit);
-        if (!face || !analyses.allows(hit.point.toArray(), face.body)) continue;
+        if (!face || !pickable(face.body) || !analyses.allows(hit.point.toArray(), face.body)) continue;
         const key = faceKey(face);
         if (seen.has(key)) continue;
         seen.add(key);
@@ -1337,7 +1384,7 @@ export function createViewport(container, onViewChange = () => {}) {
       if (!bodyPickGeometry) return null;
       const hit = surfaceHitAt(clientX, clientY, bodyPickModel);
       if (!hit || hit.object.userData.cap || hit.analysisFace) return null;
-      return bodyPickMesh.faces.find((face) => hit.faceIndex >= face.start && hit.faceIndex < face.start + face.count) ?? null;
+      return sourceFace(bodyPickMesh.faces.find((face) => hit.faceIndex >= face.start && hit.faceIndex < face.start + face.count) ?? null);
     },
     // Split Body: what a click would choose as the splitting tool, whichever is nearest the camera: an exact face (flat or
     // curved) of the frozen model BEFORE the split (the body pick mesh), an origin plane, or a construction plane.
@@ -1351,7 +1398,7 @@ export function createViewport(container, onViewChange = () => {}) {
       let faceDistance = Infinity;
       if (bodyPickGeometry) {
         if (hit && !hit.object.userData.cap && !hit.analysisFace) {
-          face = bodyPickMesh.faces.find((record) => hit.faceIndex >= record.start && hit.faceIndex < record.start + record.count) ?? null;
+          face = sourceFace(bodyPickMesh.faces.find((record) => hit.faceIndex >= record.start && hit.faceIndex < record.start + record.count) ?? null);
           faceDistance = hit.distance;
         }
       }
@@ -1365,8 +1412,8 @@ export function createViewport(container, onViewChange = () => {}) {
     // canvas[data-input-tint]: { selected, preselect } face keys ('body|index') tinted this way, for tests.
     setInputFaceSelection(selected, preselect) {
       const hovered = Array.isArray(preselect) ? preselect : preselect ? [preselect] : [];
-      tintFaces(selectionLayer, selected, false, bodyPickGeometry);
-      tintFaces(preselectLayer, hovered, false, bodyPickGeometry);
+      tintFaces(selectionLayer, onPickMesh(selected), false, bodyPickGeometry);
+      tintFaces(preselectLayer, onPickMesh(hovered), false, bodyPickGeometry);
       renderer.domElement.dataset.inputTint = JSON.stringify({ selected: selected.map((face) => `${face.body}|${face.index}`), preselect: hovered.map((face) => `${face.body}|${face.index}`) });
       if (tintChanged(selectionLayer, preselectLayer)) render();
     },
@@ -1500,7 +1547,8 @@ export function createViewport(container, onViewChange = () => {}) {
       if (Number.isFinite(next?.buildMs)) renderer.domElement.dataset.instantBuildMs = String(Math.round(next.buildMs * 10) / 10);
     },
     // The camera is the user's: a new or edited body never moves it unless `reframe` is set.
-    setMesh(mesh, { reframe = false } = {}) {
+    setMesh(shownMesh, { reframe = false } = {}) {
+      const mesh = pickableMesh(shownMesh, hiddenBodies);
       const interactiveStamp = mesh?.interactive ? performance.now() : 0;
       // Where the time of each mesh change goes (benchmarks): canvas[data-set-mesh-ms].
       const stamps = [performance.now()];

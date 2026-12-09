@@ -260,6 +260,21 @@ export function createViewport(container, onViewChange = () => {}) {
   const inspectSelectedLayer = tintLayer(0x2f8cff, 0.55, 2);
   const inspectHoverLayer = tintLayer(0x8cc4ff, 0.3, 3);
   scene.add(overlay);
+  // A command's ghost (Create > Hole, hole-preview.js holeGhost): the volume the command removes, drawn through the material in
+  // Fusion's reddish cut-preview colour (its near side shaded, the circles where its faces meet drawn over it), in its own pass
+  // after everything else. The surface is drawn only where the model hides it (depth "greater"): through the cut opening the
+  // real hole shows, and below it, inside the material, the ghost. Never picked and never counted as model triangles.
+  const ghost = new THREE.Group();
+  ghost.visible = false;
+  const ghostSurfaceMaterial = new THREE.MeshLambertMaterial({ color: 0xe8553f, emissive: 0x5a140c, transparent: true, opacity: 0.42, depthTest: true, depthFunc: THREE.GreaterDepth, depthWrite: false });
+  const ghostLineMaterial = new THREE.LineBasicMaterial({ color: 0xff7a5c, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false });
+  const ghostSurface = new THREE.Mesh(new THREE.BufferGeometry(), ghostSurfaceMaterial);
+  const ghostLines = new THREE.LineSegments(new THREE.BufferGeometry(), ghostLineMaterial);
+  for (const object of [ghostSurface, ghostLines]) { object.frustumCulled = false; object.raycast = () => {}; ghost.add(object); }
+  ghostLines.renderOrder = 1;
+  let ghostShown = false;
+  let ghostKey = '';
+  scene.add(ghost);
   const analysisMaterials = [material,selectedMaterial,toolMaterial,edgeMaterial,faceHighlightMaterial,selectionLayer.paint,preselectLayer.paint,inspectSelectedLayer.paint,inspectHoverLayer.paint];
   const analyses = createAnalysisView({scene,materials:analysisMaterials,model:()=>({geometry,faces,bodies:shownBodies})});
   const surfaceHit=(caster=raycaster,object=model)=>{tally('raycasts');return analyses.nearest(caster,object);};
@@ -863,6 +878,14 @@ export function createViewport(container, onViewChange = () => {}) {
       overlay.visible = false;
       model.visible = Boolean(geometry);
     }
+    if (ghostShown) {
+      references.group.visible = false;
+      model.visible = false;
+      ghost.visible = true;
+      renderer.render(scene, camera);
+      ghost.visible = false;
+      model.visible = Boolean(geometry);
+    }
     viewChanged();
     // The canvas size this frame (and the overlays redrawn with it) was laid out for.
     renderer.domElement.dataset.viewSize = `${renderer.domElement.clientWidth}x${renderer.domElement.clientHeight}`;
@@ -1337,9 +1360,12 @@ export function createViewport(container, onViewChange = () => {}) {
     },
     // Tints exactly these face records of the pick mesh (no coplanar neighbours), selected and pre-selected (one record or a list),
     // drawn where the frozen model's faces were even when the preview has removed them.
+    // canvas[data-input-tint]: { selected, preselect } face keys ('body|index') tinted this way, for tests.
     setInputFaceSelection(selected, preselect) {
+      const hovered = Array.isArray(preselect) ? preselect : preselect ? [preselect] : [];
       tintFaces(selectionLayer, selected, false, bodyPickGeometry);
-      tintFaces(preselectLayer, Array.isArray(preselect) ? preselect : preselect ? [preselect] : [], false, bodyPickGeometry);
+      tintFaces(preselectLayer, hovered, false, bodyPickGeometry);
+      renderer.domElement.dataset.inputTint = JSON.stringify({ selected: selected.map((face) => `${face.body}|${face.index}`), preselect: hovered.map((face) => `${face.body}|${face.index}`) });
       if (tintChanged(selectionLayer, preselectLayer)) render();
     },
     // Idle selection tints: `selected` face records and the pre-selected one (or null).
@@ -1419,6 +1445,25 @@ export function createViewport(container, onViewChange = () => {}) {
         item.needsUpdate = true;
       }
       instantOverlay.sync();
+      render();
+    },
+    // A command's ghost: `spec` { positions, normals, lines, holes } (hole-preview.js holeGhost) or null. canvas[data-ghost] is
+    // { triangles, holes: [{ origin, direction, depth, tip }] } while one shows, else empty.
+    setGhost(spec) {
+      const key = spec ? JSON.stringify([spec.holes, spec.positions.length, spec.lines.length]) : '';
+      if (key === ghostKey && (!spec || ghostSurface.geometry.getAttribute('position')?.array === spec.positions)) return;
+      ghostKey = key;
+      ghostShown = Boolean(spec);
+      for (const object of [ghostSurface, ghostLines]) object.geometry.dispose();
+      ghostSurface.geometry = new THREE.BufferGeometry();
+      ghostLines.geometry = new THREE.BufferGeometry();
+      if (spec) {
+        ghostSurface.geometry.setAttribute('position', new THREE.BufferAttribute(spec.positions, 3));
+        ghostSurface.geometry.setAttribute('normal', new THREE.BufferAttribute(spec.normals, 3));
+        ghostLines.geometry.setAttribute('position', new THREE.BufferAttribute(spec.lines, 3));
+      }
+      const round = (values) => values.map((value) => Math.round(value * 1000) / 1000);
+      renderer.domElement.dataset.ghost = spec ? JSON.stringify({ triangles: spec.positions.length / 9, holes: spec.holes.map((hole) => ({ origin: round(hole.origin), direction: round(hole.direction), depth: Math.round(hole.depth * 1000) / 1000, tip: Math.round(hole.tip * 1000) / 1000 })) }) : '';
       render();
     },
     // The instant preview over the shown mesh (instant-preview.js): `proxy` is { kind, body, count, regions, poly, surface, lines } from
@@ -1568,6 +1613,7 @@ export function createViewport(container, onViewChange = () => {}) {
       edgeMaterial.dispose();
       edgeGeometry?.dispose();
       instantOverlay.dispose();
+      for (const resource of [ghostSurface.geometry, ghostLines.geometry, ghostSurfaceMaterial, ghostLineMaterial]) resource.dispose();
       for (const resource of [rectLineGeometry, rectFillGeometry, rectLineMaterial, rectFillMaterial, faceHighlightGeometry, faceHighlightMaterial,
         selectionLayer.geometry, selectionLayer.paint, preselectLayer.geometry, preselectLayer.paint,
         inspectSelectedLayer.geometry, inspectSelectedLayer.paint, inspectHoverLayer.geometry, inspectHoverLayer.paint]) resource.dispose();

@@ -89,7 +89,9 @@
     "bench:kernel-reuse": "node tests/kernel-reuse-benchmark.js",
     "bench:section-live": "node tests/section-live-benchmark.js",
     "bench:open-cache": "node tests/open-cache-benchmark.js",
-    "bench:project-open": "node tests/project-open-benchmark.js"
+    "bench:project-open": "node tests/project-open-benchmark.js",
+    "bench:interaction-cost": "node tests/interaction-cost-benchmark.js",
+    "bench:interaction-browser": "node tests/interaction-cost-browser.js"
   },
   "dependencies": {
     "replicad": "1.2.0",

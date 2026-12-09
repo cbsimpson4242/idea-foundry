@@ -48,6 +48,7 @@ import { buildShellProxy } from './shell-proxy.js';
 import { buildHoleProxy } from './hole-preview.js';
 import { createEdgeLayer } from './edge-layer.js';
 import { createRoundGizmo } from './round-gizmo.js';
+import { roundKindSwitch } from './round-drag.js';
 import { circleReference, cylinderReference, edgeReference, planeAnchor, planeHandle, referenceGeometry, referenceLabel, vertexReference } from './construction.js';
 import { createConstructionTool, methodResult, methodValueSpec } from './construction-tool.js';
 import { isConstruction } from './construction.js';
@@ -2026,18 +2027,27 @@ try {
       letGoGizmoField();
       roundSession.fieldHandle = id;
       roundSession.drag = id;
+      roundSession.dragStart = roundDragStart(roundSession);
       roundPacer.begin();
       viewport.setNavigationEnabled(false);
       render(editor.state);
       return true;
     },
     onChange(id, value) {
-      if (!roundSession?.drag || roundSession.drag !== id) return;
-      setRoundSize(id, formatMm(Math.max(0, value)), { live: true });
+      if (!roundSession?.drag || roundSession.drag !== id || !editor.state.draft || editor.state.pending) return;
+      // The handle's value is signed: past zero one way a fillet, the other way a chamfer. Zero itself is no size: the kind
+      // stays and nothing is previewed until the drag moves on.
+      const kind = value > 0 ? 'fillet' : value < 0 ? 'chamfer' : roundSession.kind;
+      const switched = kind !== roundSession.kind;
+      if (switched) switchRoundKind(roundSession, kind, id);
+      setRoundSize(id, formatMm(Math.abs(value)), { live: true });
+      // The Type buttons, title and field labels follow at once.
+      if (switched) render(editor.state);
     },
     onEnd(_id, { cancelled } = {}) {
       if (!roundSession) return;
       roundSession.drag = null;
+      roundSession.dragStart = null;
       viewport.setNavigationEnabled(true);
       // The exact preview of where the drag let go (the instant preview holds until it arrives).
       roundPacer.end();
@@ -3897,6 +3907,7 @@ function isRoundValid(session) {
   try { validateFeature(roundOfSession(session, 'x')); return true; } catch { return false; }
 }
 // The two handles of the first edge that has a frame: anchored on that edge, running along each face.
+// A handle's value is signed, as round-gizmo.js drags it: a fillet's size, or minus a chamfer's (drawn beyond the edge).
 function roundHandles(edges, frames, kind, texts, single = false) {
   const at = (frames ?? []).findIndex(Boolean);
   const first = at >= 0 ? edges[at] : null;
@@ -3904,12 +3915,25 @@ function roundHandles(edges, frames, kind, texts, single = false) {
   const reach = kind === 'fillet' ? frames[at].k : 1;
   return (single ? ['a'] : ['a', 'b']).map((id, index) => {
     const size = texts ? toNumber(texts[id]) : 0;
-    const value = Number.isFinite(size) ? Math.max(0, size) : 0;
+    const magnitude = Number.isFinite(size) ? Math.max(0, size) : 0;
     return {
-      id, anchor: first.m, dir: frames[at].u[index].map((component) => component * reach), value,
-      label: value >= MIN_ROUND_SIZE ? `${id.toUpperCase()} · ${formatMm(value)} mm` : '',
+      id, anchor: first.m, dir: frames[at].u[index].map((component) => component * reach), value: kind === 'chamfer' ? -magnitude : magnitude,
+      label: magnitude >= MIN_ROUND_SIZE ? `${id.toUpperCase()} · ${formatMm(magnitude)} mm` : '',
     };
   });
+}
+// What a handle drag needs to remember from its press to switch Fillet <-> Chamfer through zero and back (switchRoundKind).
+const roundDragStart = (session) => ({
+  kind: session.kind, chamferType: session.chamferType,
+  // Every set's two sizes were the same (or B was not shown): a chamfer made from it is Equal Distance.
+  equal: !roundShowsB(session) || roundSetsOf(session).every((set) => set.texts.b.trim() === set.texts.a.trim()),
+});
+// A handle dragged through zero turns the round into the other kind (round-drag.js roundKindSwitch says what is kept). The kind
+// is part of the open session, so OK commits it with the sizes in one Undo step and Esc discards it.
+function switchRoundKind(session, kind, dragged) {
+  const next = roundKindSwitch(session, session.dragStart ?? roundDragStart(session), kind, dragged);
+  if (next.follow) for (const set of roundSetsOf(session)) { set.texts.b = set.texts.a; set.touched.b = false; }
+  Object.assign(session, { kind: next.kind, chamferType: next.chamferType, radiusType: next.radiusType });
 }
 // Which size fields a set shows for the session's options: B only for two sizes; the end radius for Variable; the angle for
 // Distance and Angle.

@@ -3,6 +3,7 @@ import { chromium } from 'playwright';
 import { exerciseRound } from './round-browser.js';
 import { exerciseRoundCylinder } from './round-cylinder-browser.js';
 import { exercisePadFillet, padProjects } from './pad-browser.js';
+import { exerciseRoundDrag, flangeProject } from './round-drag-browser.js';
 import { browserModes } from './browser-modes.js';
 
 // Fillet / chamfer with two handles, against the real kernel in a headless browser: the development server,
@@ -14,6 +15,7 @@ const browser = await chromium.launch({
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
 });
 const pads = await padProjects();
+const flange = await flangeProject();
 try {
   for (const mode of process.env.ROUND_BROWSER_DEV_ONLY ? ['development'] : browserModes()) {
     const { createServer, preview } = await import('vite');
@@ -25,6 +27,7 @@ try {
       for (const [name, exercise, summary] of [
         ['box', exerciseRound, 'two handles (A, B) on an edge; B follows A until dragged on its own; unequal sizes make an elliptical fillet or a chamfer at another angle with the exact kernel volume; Fillet / Chamfer switching, typed sizes, refusal that stays retryable, Enter makes one round feature, the face or timeline tile reopens both handles, Esc discards, one-step Undo/Redo, equal sizes save a plain round, several edges and the F key'],
         ['cylinder', exerciseRoundCylinder, 'cylinder top rim filleted with two dragged sizes (elliptical, exact volume, blend and flat top outlined) and its bottom rim chamfered with two distances; Undo/Redo'],
+        ['flange', (page) => exerciseRoundDrag(page, flange), 'zoomed out on a 300 mm flange, the counterbore rim\'s handles start at 1 mm and add at most 1 mm per 8 px (a 15 px drag gives 2 mm, not ~55); dragging A or B back past the edge switches to Chamfer (Equal Distance, or Two Distances keeping the other size) and forward to Fillet, the panel following live; OK is one Undo step, Esc drops the switch'],
         ['pads', (page) => exercisePadFillet(page, pads), 'body on four filleted foot pads opened from a project file: the two pad edges re-edited from 1.2 to 2.3 mm (blend runs onto the rim, exact volume), committed, Undo/Redo, an impossible size refused and retried'],
       ]) {
         const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });

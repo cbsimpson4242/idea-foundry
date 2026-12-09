@@ -1246,6 +1246,8 @@ export function createViewport(container, onViewChange = () => {}) {
       if (planePicking === on) return;
       planePicking = on;
       renderer.domElement.dataset.planePicking = String(on);
+      // The origin's picking size (and its data-origin-extent) follows at once, not only at the next drawn frame.
+      applyOriginSize();
       render();
     },
     // Whether the origin is drawn (its Browser eye): a hidden origin cannot be picked.

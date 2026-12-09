@@ -133,7 +133,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
   };
   const publish = () => onChange(state());
   const idle = () => !pending && !draft;
-  const clearQueuedPreview = () => { queuedPreview?.resolve(false); queuedPreview = null; };
+  const clearQueuedPreview = () => { queuedPreview?.resolve(queuedPreview.quiet ? { ok: false, stale: true, error: '' } : false); queuedPreview = null; };
   const clearPreview = () => {
     previewMesh = null; previewFeature = null; previewPending = false; previewStates = null;
     clearQueuedPreview();
@@ -185,11 +185,18 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         success = true;
       }
     } catch (cause) {
-      if (job.revision === revision) error = message(cause);
+      if (job.revision === revision) {
+        if (job.quiet) {
+          // A quiet preview that fails says so to its caller only; the draft goes back to what the screen still shows.
+          job.failure = message(cause);
+          if (draft && job.before) { draft.feature = job.before.feature; draft.resolved = job.before.resolved; }
+        } else error = message(cause);
+      }
     } finally {
-      if (job.revision === revision) { previewPending = false; publish(); }
+      const stale = job.revision !== revision;
+      if (!stale) { previewPending = false; publish(); }
       if (activePreview === job) { activePreview = null; void runPreview(); }
-      job.resolve(success);
+      job.resolve(job.quiet ? { ok: success, stale, error: job.failure ?? '' } : success);
     }
   }
 
@@ -405,10 +412,17 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
       clearPreview(); error = ''; publish();
       return true;
     },
+    // `options.quiet`: a failure sets no error (the last good preview stays on screen and the draft stays the feature it shows) and
+    // the promise resolves to { ok, stale, error } instead of a boolean: `stale` when a newer request superseded this one. The
+    // Fillet / Chamfer drag uses it to hold at the largest size that fits (round-limit.js).
     preview(feature, options) {
-      if (!draft || pending || (draft.index !== null && feature?.id !== draft.feature.id)) return Promise.resolve(false);
+      const quiet = Boolean(options?.quiet);
+      if (quiet) { options = { ...options }; delete options.quiet; if (!Object.keys(options).length) options = undefined; }
+      const refuse = (stale = true, failure = '') => Promise.resolve(quiet ? { ok: false, stale, error: failure } : false);
+      if (!draft || pending || (draft.index !== null && feature?.id !== draft.feature.id)) return refuse();
       revision++;
       clearQueuedPreview();
+      const before = quiet ? { feature: draft.feature, resolved: draft.resolved } : null;
       draft.feature = deepFreeze(feature);
       error = '';
       let document, plan, failures;
@@ -420,6 +434,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         if (entry?.status !== 'active') throw new Error(entry?.error || 'The edited feature is not active.');
         draft.resolved = plan.resolved.find((item) => item.id === feature.id);
       } catch (cause) {
+        if (quiet) { draft.feature = before.feature; draft.resolved = before.resolved; previewPending = false; publish(); return refuse(false, message(cause)); }
         error = message(cause); previewPending = false; publish();
         return Promise.resolve(false);
       }
@@ -427,10 +442,10 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
       // A final reference plane changes no solid geometry.
       if (isReferenceFeature(feature) && draftPosition() === draftLimit() - 1 && (draft.index === null || featureStates[draft.index]?.status === 'active')) {
         previewMesh = mesh; previewFeature = draft.resolved; previewPending = false;
-        publish(); return Promise.resolve(true);
+        publish(); return Promise.resolve(quiet ? { ok: true, stale: false, error: '' } : true);
       }
       const result = new Promise((resolve) => {
-        queuedPreview = { shown: draft.resolved, document, failures, limit: draftLimit(), revision, resolve, options: { ...sessionOptions(options), preview: true } };
+        queuedPreview = { shown: draft.resolved, document, failures, limit: draftLimit(), revision, resolve, quiet, before, options: { ...sessionOptions(options), preview: true } };
       });
       // The kernel gets the job before the interface redraws for it: the redraw (tens of milliseconds on a detailed part) then
       // overlaps the build instead of delaying it.

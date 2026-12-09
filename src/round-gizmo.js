@@ -1,5 +1,5 @@
-import { handlePerPixel } from './drag-snap.js';
-import { roundDragScale, roundDragValue } from './round-drag.js';
+import { handlePerPixel, handleSnapStep, snapFrom } from './drag-snap.js';
+import { roundDragRounding, roundDragValue } from './round-drag.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 // A handle rides this many pixels off the edge when its size is zero, so it never hides the edge it
@@ -9,24 +9,24 @@ const OFFSET_PX = 26;
 const SEPARATE_PX = 24;
 const MIN_APART_PX = 22;
 
-// The fillet/chamfer handles, an SVG overlay like the Move gizmo. A round has two sizes, one along each
-// of the two faces that meet at the edge, and each gets its own handle. A handle sits by the first
-// selected edge on the line that runs away from the edge along its face (a model direction, so what a
-// drag means never depends on how the camera is turned); dragging it along that line, measured from
-// the press, sets that one size as a signed value: along the face (positive) a fillet, back past the edge
-// (negative) a chamfer, as the first one-handle gizmo did. The rate is round-drag.js's: a step chosen at the
-// press from how far a pixel is at the handle (drag-snap.js), never coarser than 1 mm and never less than
-// 8 px of travel, the first value off zero 1 mm (the host's `data-snap-step` is the step). Alt turns the
-// snapping off. It owns no state.
-//   update({ handles: [{ id, anchor, dir, value, label, color }], disabled, kind })
-//       dir is the world displacement of one unit of the size; value is signed (a chamfer's is negative and
-//       its handle is drawn on the far side of the edge); no anchor or dir hides the handle
+// The fillet/chamfer handles, an SVG overlay like the Move gizmo (also Offset Face's distance handle, modify-ui.js). Each handle
+// sits by an edge on a line that is a model direction (round-handle.js: the one handle on the line bisecting the two faces,
+// pointing out of the material; A and B along each face), so what a drag means never depends on how the camera is turned;
+// dragging it along that line, measured from the press, sets its value as a signed number: outwards (positive) a fillet, back
+// past the edge (negative) a chamfer, as in Plasticity.
+// `snapping`: 'pointer' (Fillet / Chamfer, round-drag.js): the value follows the pointer 1:1 so the handle stays under it, rounded
+// to 0.1 mm; Ctrl (or Cmd) rounds to whole millimetres. 'adaptive' (Offset Face): drag-snap.js's zoom-adaptive step. Alt is free
+// (three decimals) either way. The host's `data-snap-step` is the rounding in use. It owns no state.
+//   update({ handles: [{ id, anchor, dir, value, label, single, held }], disabled, kind })
+//       dir is the world displacement of one unit of the value; value is signed (a chamfer's is negative and its handle is drawn on
+//       the far side of the edge); no anchor or dir hides the handle. `single`: the one Fillet / Chamfer handle (no letter);
+//       `held`: the value is held at the largest size that fits (data-held on the handle)
 //   onStart(id) -> boolean   whether a drag may begin (the caller starts its session there)
-//   onChange(id, value)      the signed size: > 0 fillet, < 0 chamfer, 0 neither (the caller switches the kind)
+//   onChange(id, value)      the signed value: > 0 fillet, < 0 chamfer, 0 neither (the caller switches the kind)
 //   onEnd(id, { cancelled })  cancelled: the drag did not end with the button released
 //   update({ fieldAt: id }) hides that handle's label while the typed field (gizmo-field.js) shows its value; spot(id) and
 //   obstacles() say where the handle is drawn and what the field keeps clear of
-export function createRoundGizmo(host, viewport, { onStart = () => true, onChange = () => {}, onEnd = () => {} } = {}) {
+export function createRoundGizmo(host, viewport, { onStart = () => true, onChange = () => {}, onEnd = () => {}, snapping = 'pointer' } = {}) {
   const make = (name, attributes = {}, parent = host) => {
     const element = document.createElementNS(SVG, name);
     for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
@@ -35,7 +35,7 @@ export function createRoundGizmo(host, viewport, { onStart = () => true, onChang
   };
   const parts = new Map();
   let drag = null;
-  // The step of the last drag, kept for the next one while it still suits the zoom (drag-snap.js).
+  // The adaptive step of the last drag, kept for the next one while it still suits the zoom (drag-snap.js).
   let lastStep = 0;
   // Where each shown handle's disc is ({ x, y, away }: away is the drag direction on screen) and boxes around what is drawn, in
   // host pixels, for the typed field (gizmo-field.js); rebuilt by every update.
@@ -107,6 +107,10 @@ export function createRoundGizmo(host, viewport, { onStart = () => true, onChang
       if (!spot) continue;
       const { origin, unit, at } = spot;
       entry.handle.dataset.size = String(handle.value ?? 0);
+      entry.handle.toggleAttribute('data-single', Boolean(handle.single));
+      entry.handle.toggleAttribute('data-held', Boolean(handle.held));
+      entry.letter.textContent = handle.single ? '' : id.toUpperCase();
+      entry.handle.setAttribute('aria-label', handle.single ? 'Drag out for a fillet, back past the edge for a chamfer' : `Drag to size side ${id.toUpperCase()}; back past the edge for a chamfer`);
       entry.guide.setAttribute('x1', origin.x); entry.guide.setAttribute('y1', origin.y);
       entry.guide.setAttribute('x2', at.x); entry.guide.setAttribute('y2', at.y);
       entry.anchorDot.setAttribute('cx', origin.x); entry.anchorDot.setAttribute('cy', origin.y);
@@ -142,20 +146,25 @@ export function createRoundGizmo(host, viewport, { onStart = () => true, onChang
     const current = live(entry.id) ?? handle;
     const vector = scaleOf(current);
     const length = Math.hypot(vector.x, vector.y) || 1;
-    const scale = roundDragScale(handlePerPixel(viewport, current.anchor, current.dir), lastStep);
-    drag = { id: entry.id, pointerId: event.pointerId, x: event.clientX, y: event.clientY, start: Number.isFinite(current.value) ? current.value : 0, unit: { x: vector.x / length, y: vector.y / length }, scale, step: scale.step, entry };
+    // Value per pixel of pointer travel along the handle's line, at the handle (perspective-correct, bounded end-on).
+    const perPixel = handlePerPixel(viewport, current.anchor, current.dir);
+    const step = snapping === 'adaptive' ? handleSnapStep(viewport, current.anchor, current.dir, lastStep) : roundDragRounding().step;
+    drag = { id: entry.id, pointerId: event.pointerId, x: event.clientX, y: event.clientY, start: Number.isFinite(current.value) ? current.value : 0, unit: { x: vector.x / length, y: vector.y / length }, perPixel, step, entry };
     entry.handle.setPointerCapture(event.pointerId);
     entry.handle.dataset.dragging = 'true';
     host.dataset.dragging = 'true';
-    lastStep = drag.step;
-    host.dataset.snapStep = String(drag.step);
+    if (snapping === 'adaptive') lastStep = step;
+    host.dataset.snapStep = String(step);
   }
   function move(event) {
     if (!drag || drag.pointerId !== event.pointerId) return;
-    const { unit, x, y, start, id, scale } = drag;
+    const { unit, x, y, start, id, perPixel, step } = drag;
     // Pixels of pointer travel along the handle's line, measured from the press.
     const travel = (event.clientX - x) * unit.x + (event.clientY - y) * unit.y;
-    onChange(id, roundDragValue(start, travel, scale, event.altKey));
+    if (snapping === 'adaptive') { onChange(id, snapFrom(start, travel * perPixel, step, event.altKey)); return; }
+    const keys = { whole: event.ctrlKey || event.metaKey, free: event.altKey };
+    host.dataset.snapStep = String(roundDragRounding(keys).step);
+    onChange(id, roundDragValue(start, travel, perPixel, keys));
   }
   function release(event) {
     if (!drag || (event && drag.pointerId !== event.pointerId)) return;

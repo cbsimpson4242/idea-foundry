@@ -6,7 +6,7 @@ import { exercisePadFillet, padProjects } from './pad-browser.js';
 import { exerciseRoundDrag, flangeProject } from './round-drag-browser.js';
 import { browserModes } from './browser-modes.js';
 
-// Fillet / chamfer with two handles, against the real kernel in a headless browser: the development server,
+// Fillet / chamfer with its handles, against the real kernel in a headless browser: the development server,
 // then the built app (`npm run build` first). ROUND_BROWSER_DEV_ONLY=1 skips the production pass.
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium',
@@ -25,9 +25,9 @@ try {
     if (mode === 'development') await server.listen();
     try {
       for (const [name, exercise, summary] of [
-        ['box', exerciseRound, 'two handles (A, B) on an edge; B follows A until dragged on its own; unequal sizes make an elliptical fillet or a chamfer at another angle with the exact kernel volume; Fillet / Chamfer switching, typed sizes, refusal that stays retryable, Enter makes one round feature, the face or timeline tile reopens both handles, Esc discards, one-step Undo/Redo, equal sizes save a plain round, several edges and the F key'],
-        ['cylinder', exerciseRoundCylinder, 'cylinder top rim filleted with two dragged sizes (elliptical, exact volume, blend and flat top outlined) and its bottom rim chamfered with two distances; Undo/Redo'],
-        ['flange', (page) => exerciseRoundDrag(page, flange), 'zoomed out on a 300 mm flange, the counterbore rim\'s handles start at 1 mm and add at most 1 mm per 8 px (a 15 px drag gives 2 mm, not ~55); dragging A or B back past the edge switches to Chamfer (Equal Distance, or Two Distances keeping the other size) and forward to Fillet, the panel following live; OK is one Undo step, Esc drops the switch'],
+        ['box', exerciseRound, 'one handle on the bisector of an edge makes an equal fillet; a second size brings handles A and B; unequal sizes make an elliptical fillet or a chamfer at another angle with the exact kernel volume; Fillet / Chamfer switching, typed sizes, refusal that stays retryable, Enter makes one round feature, the face or timeline tile reopens both handles, Esc discards, one-step Undo/Redo, equal sizes save a plain round, several edges and the F key'],
+        ['cylinder', exerciseRoundCylinder, 'cylinder top rim filleted with its one handle, then handle B (elliptical, exact volume, blend and flat top outlined) and its bottom rim chamfered with two distances; Undo/Redo'],
+        ['flange', (page) => exerciseRoundDrag(page, flange), 'zoomed out on a 300 mm flange, the counterbore rim\'s one handle follows the pointer 1:1 in 0.1 mm (Ctrl whole mm, Alt free) and stays under it; back past the edge an Equal Distance chamfer; too large for the 12 mm wall it holds at the largest size that fits with no error (a tenth more, typed, is refused); a second size brings A and B, OK, Undo, timeline re-edit; the inside floor rim draws its instant preview'],
         ['pads', (page) => exercisePadFillet(page, pads), 'body on four filleted foot pads opened from a project file: the two pad edges re-edited from 1.2 to 2.3 mm (blend runs onto the rim, exact volume), committed, Undo/Redo, an impossible size refused and retried'],
       ]) {
         const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });

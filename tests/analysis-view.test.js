@@ -46,3 +46,44 @@ test('Advice Isolate hides other bodies from rays and snaps, then restores drawi
  view.update();scene.updateMatrixWorld(true);assert.equal(view.nearest(ray,model).point.z,20);assert.equal(view.bodyAllows('blocker'),true);assert.equal(view.covered().size,0);
  view.dispose();geometry.dispose();material.dispose();
 });
+
+// Two boxes' caps on one plane, touching along x = 10: body 'speaker' and body 'box'.
+const touching={vertices:[0,0,5,10,0,5,10,10,5,0,10,5,10,0,5,20,0,5,20,10,5,10,10,5],normals:Array(24).fill(0).map((_,i)=>i%3===2?1:0),triangles:[0,1,2,0,2,3,4,5,6,4,6,7],faces:[{body:'speaker',planeIndex:0,start:0,count:2,area:100},{body:'box',planeIndex:0,start:2,count:2,area:100}]};
+const outlines=[{body:'speaker',planeIndex:0,points:[0,0,5,10,0,5,10,10,5,0,10,5,0,0,5]},{body:'box',planeIndex:0,points:[10,0,5,20,0,5]}];
+test('touching parts\' caps are hatched by owner and their outlines are drawn before the caps, which leave those pixels alone',()=>{
+ const scene=new THREE.Scene(),view=createAnalysisView({scene,materials:[]}),plane={origin:[0,0,5],normal:[0,0,1]};
+ view.update({section:{planes:[plane],caps:touching,outlines,bodyStyles:new Map([['speaker',0],['box',1]])},styles:[{color:'#e7b76a',hatch:true}]});
+ const capMesh=view.layer.children.find(c=>c.userData.cap),line=view.layer.children.find(c=>c.isLineSegments);
+ assert.equal(capMesh.material.length,2,'one material per owner style, not per face');
+ assert.deepEqual(capMesh.geometry.groups.map(g=>g.materialIndex),[0,1]);
+ const [first,second]=capMesh.material;
+ assert.notDeepEqual(first.userData.hatch.hatchDirection.value.toArray(),second.userData.hatch.hatchDirection.value.toArray(),'another hatch angle');
+ assert.ok(second.color.r<first.color.r,'and a shade of the same section colour');
+ assert.equal(first.color.getHexString(),'e7b76a','the first owner keeps the chosen colour');
+ assert.deepEqual(view.capLook(),{styles:{speaker:0,box:1},outlines:5},'four edges of one outline and one of the other, as segments');
+ assert.equal(view.layer.children.filter(c=>c.isLine).length,1,'all outlines in one draw');
+ assert.ok(line.renderOrder>0&&line.renderOrder<capMesh.renderOrder,'after the model, before the caps');
+ assert.equal(line.material.depthTest,true,'geometry in front still hides an outline');
+ assert.equal(line.material.stencilZPass,THREE.ReplaceStencilOp);
+ for(const m of capMesh.material){assert.equal(m.stencilFunc,THREE.NotEqualStencilFunc);assert.equal(m.stencilWriteMask,0);assert.equal(m.stencilFuncMask,line.material.stencilWriteMask);}
+ // Without hatching the owners still differ by shade; with no owner styles every cap is the plain style.
+ view.update({section:{planes:[plane],caps:touching,outlines,bodyStyles:new Map([['speaker',0],['box',1]])},styles:[{color:'#e7b76a',hatch:false}]});
+ assert.equal(view.layer.children.find(c=>c.userData.cap).material.length,2);
+ view.update({section:{planes:[plane],caps:touching,outlines},styles:[{}]});
+ assert.equal(view.layer.children.find(c=>c.userData.cap).material.length,1);
+ assert.deepEqual(view.capLook().styles,{speaker:0,box:0});
+ view.update();assert.deepEqual(view.capLook(),{styles:{},outlines:0});assert.equal(view.layer.children.length,0);
+ view.dispose();
+});
+test('a provisional cut shows no outlines; with no body list it fills every solid body the viewport draws, never a surface',()=>{
+ const scene=new THREE.Scene(),geometry=new THREE.BufferGeometry();
+ geometry.setAttribute('position',new THREE.Float32BufferAttribute(new Float32Array(27),3));geometry.setIndex([0,1,2,3,4,5,6,7,8]);
+ const faces=[{body:'moved',start:0,count:1},{body:'copy',start:1,count:1},{body:'sheet',start:2,count:1}];
+ const bodies=[{id:'moved'},{id:'copy'},{id:'sheet',kind:'surface'}];
+ const view=createAnalysisView({scene,materials:[],model:()=>({geometry,faces,bodies})});
+ view.update({section:{planes:[{origin:[0,0,0],normal:[0,0,1]}],caps:null,outlines,bodies:null},styles:[{}]});
+ assert.equal(view.provisional(),true);assert.equal(view.capLook().outlines,0);
+ const fill=view.layer.children.find(c=>c.userData.sharedGeometry);
+ assert.deepEqual([...fill.geometry.index.array],[0,1,2,3,4,5],'the moved body and its copy, not the surface');
+ view.dispose();geometry.dispose();
+});

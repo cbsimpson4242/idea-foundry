@@ -100,7 +100,9 @@ export async function exerciseSectionLive(page, { file, shots, mode }) {
   assert.equal((await drawn(page)).provisional, false);
   await page.waitForTimeout(300);
   const exactPixels = await sectionPixels(page);
-  assert.ok(exactPixels > 0.005, 'the exact caps are drawn in the section colour: ' + exactPixels);
+  // Every cap edge is outlined in a dark line (the six holes of each small cap too), so about a fifth of the caps' pixels are
+  // outline rather than section colour.
+  assert.ok(exactPixels > 0.004, 'the exact caps are drawn in the section colour: ' + exactPixels);
   const analysisWorkers = await workers();
 
   // 2. A new Offset is drawn at once, before the exact answer: the planes move in the same task, the next frame shows them,

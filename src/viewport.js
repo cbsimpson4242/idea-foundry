@@ -261,7 +261,7 @@ export function createViewport(container, onViewChange = () => {}) {
   const inspectHoverLayer = tintLayer(0x8cc4ff, 0.3, 3);
   scene.add(overlay);
   const analysisMaterials = [material,selectedMaterial,toolMaterial,edgeMaterial,faceHighlightMaterial,selectionLayer.paint,preselectLayer.paint,inspectSelectedLayer.paint,inspectHoverLayer.paint];
-  const analyses = createAnalysisView({scene,materials:analysisMaterials,model:()=>({geometry,faces})});
+  const analyses = createAnalysisView({scene,materials:analysisMaterials,model:()=>({geometry,faces,bodies:shownBodies})});
   const surfaceHit=(caster=raycaster,object=model)=>{tally('raycasts');return analyses.nearest(caster,object);};
   const originalHit=()=>{const hit=surfaceHit();return hit?.object.userData.cap?null:hit;};
   const references = createReferences();
@@ -426,6 +426,8 @@ export function createViewport(container, onViewChange = () => {}) {
   };
   const planeCoordinates = (plane, point) => toPlaneCoordinates(plane, point.toArray());
   let faces = [];
+  // The displayed mesh's body records (id, kind): a section shown during a draft cuts the solid ones (analysis-view.js).
+  let shownBodies = [];
   // Roundable edges of the displayed mesh (see kernel.js), for hover and click picking.
   let edgeRecords = [];
   // Face record containing a model triangle (records are sorted by triangle range).
@@ -998,7 +1000,7 @@ export function createViewport(container, onViewChange = () => {}) {
     fit(resetDirection) { fit(resetDirection); drawNow(); },
     // Draws now if a frame is waiting (screenshots, or code that reads what was drawn). -> whether it drew
     flush,
-    setAnalyses(value) { analyses.update(value);applySelection();edges.visible=Boolean(edgeGeometry)&&!analyses.isolated();for(const tint of [faceHighlightMaterial,selectionLayer.paint,preselectLayer.paint,inspectSelectedLayer.paint,inspectHoverLayer.paint])tint.colorWrite=!analyses.isolated(); renderer.domElement.dataset.analysis=JSON.stringify({planes:analyses.planes(),points:analyses.points(),isolated:analyses.isolated(),caps:value?.section?.caps?.faces??[],provisional:analyses.provisional(),manufacturing:(value?.manufacturing??[]).map(i=>({id:i.id,command:i.command,faces:i.result.packets?.length??0})),surface:{covered:[...analyses.covered()],styles:value?.surface?.styles?.map(s=>({id:s.id,command:s.command,params:s.params}))??[],curves:value?.surface?.curveResults?.reduce((n,r)=>n+(r.curves?.length??0),0)??0,vertices:value?.surface?.packets?.reduce((n,p)=>n+p.vertices.length/3,0)??0}}); render(); },
+    setAnalyses(value) { analyses.update(value);instantOverlay.sync();applySelection();edges.visible=Boolean(edgeGeometry)&&!analyses.isolated();for(const tint of [faceHighlightMaterial,selectionLayer.paint,preselectLayer.paint,inspectSelectedLayer.paint,inspectHoverLayer.paint])tint.colorWrite=!analyses.isolated(); renderer.domElement.dataset.analysis=JSON.stringify({planes:analyses.planes(),points:analyses.points(),isolated:analyses.isolated(),caps:value?.section?.caps?.faces??[],provisional:analyses.provisional(),capStyles:analyses.capLook().styles,outlines:analyses.capLook().outlines,manufacturing:(value?.manufacturing??[]).map(i=>({id:i.id,command:i.command,faces:i.result.packets?.length??0})),surface:{covered:[...analyses.covered()],styles:value?.surface?.styles?.map(s=>({id:s.id,command:s.command,params:s.params}))??[],curves:value?.surface?.curveResults?.reduce((n,r)=>n+(r.curves?.length??0),0)??0,vertices:value?.surface?.packets?.reduce((n,p)=>n+p.vertices.length/3,0)??0}}); render(); },
     analysisPoints:()=>analyses.points(),
     bodyVisible:body=>analyses.bodyAllows(body),
     pointVisible:point=>analyses.allows(point),
@@ -1460,6 +1462,7 @@ export function createViewport(container, onViewChange = () => {}) {
       if (next) next.setAttribute('instantBody', new THREE.BufferAttribute(new Float32Array(mesh.vertices.length / 3), 1));
       stamps.push(performance.now());
       faces = mesh?.faces ?? [];
+      shownBodies = mesh?.bodies ?? [];
       edgeRecords = mesh?.edges ?? [];
       faceShown = false;
       for (const layer of [faceHighlight, selectionLayer, preselectLayer, inspectSelectedLayer, inspectHoverLayer]) layer.visible = false;
@@ -1468,6 +1471,8 @@ export function createViewport(container, onViewChange = () => {}) {
       release(geometry);
       geometry = next;
       analyses.modelChanged();
+      // A provisional section filled again from this model hands the model new clipping planes: the instant overlay follows.
+      instantOverlay.sync();
       applySelection();
       // Interactive thread previews already carry the ridges in the shaded surface.
       // Crease extraction walks every triangle and is skipped so the preview stays responsive.

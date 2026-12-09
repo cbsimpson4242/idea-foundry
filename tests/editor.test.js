@@ -195,7 +195,7 @@ test('invalid preview, kernel refusal and Escape preserve the accepted features 
   assert.deepEqual(editor.state.features, [], 'cancelled previews must not add history');
 });
 
-test('preview work coalesces to the latest dimensions and fences stale results', async () => {
+test('preview work coalesces to the latest dimensions and shows each finished build newer than the screen', async () => {
   const jobs = [];
   let cancelled = 0;
   const editor = createEditor({ evaluate(resolved) {
@@ -209,12 +209,18 @@ test('preview work coalesces to the latest dimensions and fences stale results',
   assert.equal(jobs.length, 1, 'only one preview calculation in flight');
   assert.equal(await skipped, false);
   jobs[0].resolve(evaluateDocument(jobs[0].resolved));
-  assert.equal(await first, false);
-  assert.equal(editor.state.previewMesh, null, 'stale geometry cannot publish');
+  assert.equal(await first, false, 'a superseded request reports that it was superseded');
+  // The finished build of an older request is shown while the newest one is built (a drag without an instant preview).
+  assert.equal(editor.state.previewFeature.length, 41, 'the finished intermediate result is shown');
+  assert.equal(volumeOf(editor.state.previewMesh), 41 * 30 * 20);
+  assert.equal(editor.state.previewPending, true, 'the newest request still settles the preview');
+  assert.deepEqual(dims(editor.state.draft), [43, 30, 20], 'the draft stays the newest candidate');
   assert.equal(jobs.length, 2);
   assert.equal(jobs[1].resolved[0].length, 43);
   jobs[1].resolve(evaluateDocument(jobs[1].resolved));
   assert.equal(await latest, true);
+  assert.equal(editor.state.previewFeature.length, 43);
+  assert.equal(editor.state.previewPending, false);
   const late = editor.preview({ ...draft, length: 44 });
   editor.cancel();
   assert.equal(cancelled, 1);
@@ -224,6 +230,106 @@ test('preview work coalesces to the latest dimensions and fences stale results',
   assert.equal(editor.state.previewMesh, null);
   assert.deepEqual(dims(editor.state.draft), [40, 30, 20]);
   assert.equal(editor.state.previewPending, false);
+});
+
+test('an older build finishing after a newer one is on screen is not shown over it', async () => {
+  const jobs = [];
+  const editor = createEditor({ evaluate(resolved) {
+    const held = deferred(); jobs.push({ resolved, ...held }); return held.promise;
+  }, cancel() {} });
+  editor.begin(seed(40, 30, 20));
+  const feature = (length) => ({ ...editor.state.draft, length });
+  const shownA = editor.preview(feature(41));
+  jobs[0].resolve({ tag: 41 });
+  assert.equal(await shownA, true);
+  // 42 is built; going back to 41 (on screen) asks for nothing and the late 42 result does not replace it.
+  const running = editor.preview(feature(42));
+  assert.equal(jobs.length, 2);
+  const back = editor.preview(feature(41));
+  assert.equal(await back, true, 'the candidate on screen answers at once');
+  assert.equal(jobs.length, 2, 'no build for the candidate already on screen');
+  assert.equal(editor.state.previewPending, false);
+  jobs[1].resolve({ tag: 42 });
+  assert.equal(await running, false);
+  assert.equal(editor.state.previewMesh.tag, 41, 'an older request never replaces a newer picture');
+  assert.equal(editor.state.previewFeature.length, 41);
+  assert.equal(jobs.length, 2);
+});
+
+test('a request identical to the newest one or to the one on screen asks the kernel for nothing', async () => {
+  const jobs = [];
+  const editor = createEditor({ evaluate(resolved) {
+    const held = deferred(); jobs.push({ resolved, ...held }); return held.promise;
+  }, cancel() {} });
+  editor.begin(seed(40, 30, 20));
+  const feature = (length) => ({ ...editor.state.draft, length });
+  const lengths = () => jobs.map((job) => job.resolved[0].length);
+  const a = editor.preview(feature(41));
+  const again = editor.preview(feature(41));
+  assert.deepEqual(lengths(), [41], 'the same candidate while it is being built starts nothing');
+  const queued = editor.preview(feature(42));
+  const queuedAgain = editor.preview(feature(42));
+  assert.deepEqual(lengths(), [41]);
+  // Back to the candidate in flight: the queued one is dropped unbuilt and the build in flight answers for the newest request.
+  const backToFirst = editor.preview(feature(41));
+  assert.equal(await queued, false);
+  assert.equal(await queuedAgain, false, 'every caller of a dropped request hears it was superseded');
+  jobs[0].resolve({ tag: 41 });
+  assert.equal(await backToFirst, true);
+  assert.equal(await again, true, 'callers of the same request share its answer');
+  assert.equal(await a, true);
+  assert.equal(editor.state.previewPending, false);
+  assert.deepEqual(lengths(), [41], 'the dropped request was never built');
+  assert.equal(await editor.preview(feature(41)), true, 'the candidate on screen answers at once');
+  assert.deepEqual(lengths(), [41]);
+  // Quiet requests share builds only with quiet requests (their answers have another shape).
+  const quiet = editor.preview(feature(43), { quiet: true });
+  const loud = editor.preview(feature(43));
+  assert.deepEqual(lengths(), [41, 43]);
+  jobs[1].resolve({ tag: 43 });
+  assert.deepEqual(await quiet, { ok: true, stale: true, error: '' }, 'the superseded quiet build was shown and reports it was superseded');
+  assert.equal(editor.state.previewMesh.tag, 43);
+  assert.equal(editor.state.previewPending, true);
+  assert.deepEqual(lengths(), [41, 43, 43]);
+  jobs[2].resolve({ tag: 43 });
+  assert.equal(await loud, true);
+  assert.equal(editor.state.previewPending, false);
+});
+
+test('results of a cancelled command, a discarded preview or an ended session are never shown', async () => {
+  const jobs = [];
+  const editor = createEditor({ evaluate(resolved) {
+    const held = deferred(); jobs.push({ resolved, ...held }); return held.promise;
+  }, cancel() {} });
+  editor.begin(seed(40, 30, 20));
+  const old = editor.preview({ ...editor.state.draft, length: 41 });
+  editor.preview({ ...editor.state.draft, length: 42 });
+  editor.cancel();
+  editor.begin(seed(40, 30, 20));
+  jobs[0].resolve({ tag: 41 });
+  assert.equal(await old, false);
+  assert.equal(editor.state.previewMesh, null, 'a build of the cancelled command is not shown in the next one');
+  assert.equal(editor.state.previewFeature, null);
+  assert.equal(jobs.length, 1, 'the request queued in the cancelled command is never built');
+  const discarded = editor.preview({ ...editor.state.draft, length: 50 });
+  editor.discardPreview();
+  const next = editor.preview({ ...editor.state.draft, length: 51 });
+  jobs[1].resolve({ tag: 50 });
+  assert.equal(await discarded, false);
+  assert.equal(editor.state.previewMesh, null, 'a build that started before a discard is not shown');
+  jobs[2].resolve({ tag: 51 });
+  assert.equal(await next, true);
+  assert.equal(editor.state.previewMesh.tag, 51);
+  // Apply evaluates the candidate it is given, not the preview on screen.
+  const late = editor.preview({ ...editor.state.draft, length: 52 });
+  const applied = editor.apply({ ...editor.state.draft, length: 53 });
+  jobs[3].resolve({ tag: 52 });
+  assert.equal(await late, false);
+  assert.equal(jobs[4].resolved[0].length, 53);
+  jobs[4].resolve({ volume: 1 });
+  assert.equal(await applied, true);
+  assert.equal(editor.state.features[0].length, 53);
+  assert.equal(editor.state.previewMesh, null);
 });
 
 test('discardPreview keeps the in-flight build and coalesces rapid replacements', async () => {

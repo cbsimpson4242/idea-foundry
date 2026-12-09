@@ -77,6 +77,8 @@ export async function exerciseComponentAnalysis(page, mode, shots) {
   await page.locator('#component-dialog input[name=value]').fill('Remote');
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => document.querySelector('#measure-sections').textContent.includes('Remote'));
+  // The renamed reference is measured again asynchronously; wait for the distance row to come back.
+  await page.waitForFunction(() => 'results.distance' in (JSON.parse(document.querySelector('#viewport').dataset.measure || '{}').rows ?? {}), null, { timeout: 60000 });
   assert.match((await measureTexts(page))['results.distance'], /^30/);
   // Deleting a measured component removes it from the selection instead of measuring its old bodies under another name.
   await page.locator('#measure-done').click();

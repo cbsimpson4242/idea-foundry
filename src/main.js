@@ -18,7 +18,9 @@ import { createTimelineUI } from './timeline-ui.js';
 import { displayName, featuresBefore, geometryFeatures, movedLater as movedLaterIn, previewDocument, timelinePositionOf, touchedLater } from './timeline-view.js';
 import { createGizmo } from './move-gizmo.js';
 import { createCenterMarker } from './center-marker.js';
-import { footprintCentre, isAtCenter, snapAnchor, snapDraggedFeature, supportCenter } from './face-center.js';
+import { createCentreMarkers } from './centre-markers.js';
+import { CENTER_SNAP_PX, footprintCentre, isAtCenter, supportCenter } from './face-center.js';
+import { CENTRE_EDGE_RADIUS, anchorSnap, centreOnPlane, centresOfFace, circleEdges, concentricCentres, nextShownCentres, offeredCentres, snapDraggedToTargets, uniqueCentres } from './centre-snap.js';
 import { createFaceGizmo } from './face-gizmo.js';
 import { handleAxes } from './face-gizmo-layout.js';
 import { MAX_TILT, isIdentityFaceEdit } from './face-edit.js';
@@ -924,11 +926,14 @@ let gizmoField;
 const openedGizmoFields = new WeakSet();
 let positionFieldHandle = null;
 let turnedFieldEdit = null;
-// The support face's centre marker, its latest state, and whether the pointer is snapped to it
-// before the first click.
+// The support face's centre marker, its latest state, and what the pointer snaps to before the first click (anchorSnap in
+// centre-snap.js: the support face's centre or a circle centre, or null).
 let centerMarker;
 let centerMarkerState = null;
-let cornerSnapped = false;
+let cornerSnap = null;
+// Circle centre markers while a primitive is placed (centre-markers.js), and the ones the pointer brought up before the first click.
+let centreMarkers;
+let anchorCentres = [];
 let gizmoCentre = null;
 let historicalEdit = false;
 // Face edit (Move/Copy with one flat face selected): { body, plane, pivot, texts, drag }. The draft
@@ -1782,6 +1787,7 @@ function positionOverlay() {
   if (viewCube && viewport) viewCube.update(viewport.viewRotation());
   gizmo?.update({ center: historicalEdit ? null : gizmoCentre });
   centerMarker?.update(centerMarkerState);
+  centreMarkers?.draw();
   const facing = faceSession ?? extrudeSession;
   faceGizmo?.update({ center: historicalEdit ? null : faceGizmoCentre, frame: facing ? frameOf(facing.plane) : null, pushOnly: Boolean(extrudeSession) });
   extrudeGizmo2?.update(extrudeSession && !historicalEdit ? extrudeGizmo2State : null);
@@ -1819,6 +1825,7 @@ try {
   });
   viewCube.update(viewport.viewRotation());
   centerMarker = createCenterMarker(container, viewport);
+  centreMarkers = createCentreMarkers(container, viewport);
   moveMarkers = createMoveMarkers(container, viewport);
   gizmo = createGizmo(gizmoHost, viewport, {
     onStart(handle) {
@@ -1853,7 +1860,11 @@ try {
         // Near the support face's centre the footprint centre snaps exactly onto it. Nearness is judged where the pointer is (the
         // unsnapped move), so a coarse zoomed-out step cannot hold the footprint a step away from a centre the pointer is on.
         const free = shiftFeature(positionDrag.start, supportPlane, worldOf(value.raw ?? value.distance ?? value.delta));
-        const centred = snapDraggedFeature(free, positionDrag.start, supportPlane, current().state.faceCenter, (point) => viewport.project(point), { free: value.free });
+        // So do the centres of circles about the plane normal (a hole to be concentric with), the nearest on screen winning.
+        positionDrag.targets ??= dragTargets();
+        const centred = snapDraggedToTargets(free, positionDrag.start, supportPlane, positionDrag.targets, (point) => viewport.project(point), { free: value.free });
+        const snappedTo = centred.snapped ? centred.target.centre ?? null : null;
+        if (snappedTo?.key !== positionDrag.centre?.key) { positionDrag.centre = snappedTo; renderAnchorCentres(); }
         const next = centred.snapped ? centred.feature : stepped;
         if (next.u === base.u && next.v === base.v && liftOf(next) === liftOf(base)) return;
         base = withPosition(base, { u: next.u, v: next.v, lift: liftOf(next) });
@@ -3069,6 +3080,7 @@ function render(state) {
   createUI?.render(state, { unavailable });
   renderMove(state, { unavailable, movingEdit, facingEdit, historical });
   renderCenterMarker();
+  renderAnchorCentres();
   renderExtrude(state, { unavailable, extrudingEdit, historical });
   renderRound(state, { unavailable, rounding, shownEdges });
   renderConstruction(state);
@@ -3434,7 +3446,7 @@ function renderCenterMarker() {
   const selectedCentre = selected.length === 1 ? supportCenter(supportFromPick({ kind: 'face', face: selected[0] })) : null;
   const centre = tool.faceCenter ?? selectedCentre;
   const active = centre && !sketchUI?.active && !moveSession && !planeSession && (selectedCentre || ['corner', 'size', 'edit'].includes(tool.phase));
-  if (tool.phase !== 'corner') cornerSnapped = false;
+  if (tool.phase !== 'corner') cornerSnap = null;
   if (!active) {
     centerMarkerState = null;
     container.dataset.supportCenter = '';
@@ -3442,7 +3454,7 @@ function renderCenterMarker() {
     return;
   }
   let aligned = false;
-  if (tool.phase === 'corner') aligned = cornerSnapped;
+  if (tool.phase === 'corner') aligned = Boolean(cornerSnap) && isAtCenter(cornerSnap.uv, centre);
   else if (tool.phase === 'size') aligned = isAtCenter(tool.corner, centre);
   else if (editor.state.draft && base) {
     const feature = candidate();
@@ -3451,6 +3463,47 @@ function renderCenterMarker() {
   centerMarkerState = { world: centre.world, aligned };
   container.dataset.supportCenter = JSON.stringify({ world: centre.world, uv: centre.uv, aligned, phase: tool.phase });
   centerMarker?.update(centerMarkerState);
+}
+// ---- Centre snap while a primitive is placed (centre-snap.js) -----------------------------------------------------------------
+// Before the first click (a Cylinder's centre, a Box's corner) every circle that bounds the support face shows a marker at its centre,
+// and so does a circular edge near the pointer anywhere on the shown model (another body, a parallel face) or the circles bounding
+// the face under the pointer; a click near a marker puts the anchor on that circle's axis (anchorPoint). While the placed primitive is
+// dragged in its plane, its footprint centre snaps to the centre of a circle about the plane normal (the marker shows it snapped).
+// Hidden bodies are not in the shown model, and the picks leave out what a section analysis cuts away, as for Create > Hole.
+const circleEdgeLists = new WeakMap();
+function circleEdgesOf(mesh) {
+  if (!mesh) return [];
+  let list = circleEdgeLists.get(mesh);
+  if (!list) circleEdgeLists.set(mesh, list = circleEdges(mesh));
+  return list;
+}
+function shownAnchorCentres() {
+  const { support } = current().state;
+  return uniqueCentres([...(support?.face ? centresOfFace(displayedMesh, support.face) : []), ...anchorCentres]);
+}
+function showAnchorCentresAt(event) {
+  const edges = circleEdgesOf(displayedMesh);
+  if (!viewport || !edges.length) return;
+  const edge = viewport.pickInspectEdge(edges, event.clientX, event.clientY, CENTRE_EDGE_RADIUS, { stable: true });
+  const offered = edge ? offeredCentres(displayedMesh, edge, null) : offeredCentres(displayedMesh, null, viewport.pickFace(event.clientX, event.clientY));
+  anchorCentres = nextShownCentres(anchorCentres, offered, relativePoint(event), (point) => viewport.project(point));
+}
+const anchorSignature = () => JSON.stringify([cornerSnap?.kind ?? null, cornerSnap?.centre?.key ?? null, anchorCentres.map((centre) => centre.key)]);
+// What a move drag of the placed primitive snaps to: the support face's centre (face-center.js) and the circle centres about the
+// support plane's normal on the shown model, all in plane coordinates.
+function dragTargets() {
+  const faceCentre = current().state.faceCenter;
+  const circles = supportPlane ? concentricCentres(selectView.mesh, supportPlane).filter((centre) => viewport.bodyVisible(centre.body) && viewport.pointVisible(centre.point)) : [];
+  return [...(faceCentre ? [{ uv: faceCentre.uv, pixels: CENTER_SNAP_PX }] : []), ...circles.map((centre) => ({ uv: centreOnPlane(centre, supportPlane), centre }))];
+}
+function renderAnchorCentres() {
+  const { phase } = current().state;
+  if (phase !== 'corner') anchorCentres = [];
+  const snappedKey = cornerSnap?.centre?.key ?? null;
+  const list = phase === 'corner' ? shownAnchorCentres().map((centre) => ({ key: centre.key, point: centre.point, state: centre.key === snappedKey ? 'hover' : 'normal' }))
+    : positionDrag?.centre ? [{ key: positionDrag.centre.key, point: positionDrag.centre.point, state: 'snapped' }] : [];
+  centreMarkers?.update(list);
+  container.dataset.anchorSnap = phase === 'corner' && cornerSnap ? JSON.stringify({ kind: cornerSnap.kind, key: snappedKey, uv: cornerSnap.uv }) : '';
 }
 // ---- Appearance, Physical Material and Properties ------------------------------------------------------------------
 // Component ids from a body's owner up to the root.
@@ -6855,14 +6908,16 @@ function placePrompt() {
   prompt.style.left = `${Math.min(pointer.x + 18, container.clientWidth - 200)}px`;
   prompt.style.top = `${pointer.y + 22}px`;
 }
-// The first-click point: snapped to the support face's centre when the pointer is near it
-// (Alt turns that off), otherwise on the grid like every other plane point.
+// The first-click point: the support face's centre or a circle centre (on its axis, in the support plane) when the pointer is near
+// its marker (Alt turns that off), otherwise on the grid like every other plane point. -> { point, snapped, snap } | null
 function anchorPoint(event) {
+  if (!viewport) return null;
   const { plane, faceCenter } = current().state;
-  const raw = viewport?.pointOnPlane(event.clientX, event.clientY, plane);
+  const snap = anchorSnap({ pointer: relativePoint(event), plane, centres: shownAnchorCentres(), faceCentre: faceCenter, project: (point) => viewport.project(point), free: event.altKey });
+  if (snap) return { point: snap.uv, snapped: true, snap };
+  const raw = viewport.pointOnPlane(event.clientX, event.clientY, plane);
   if (!raw) return null;
-  const hit = snapAnchor(raw, plane, faceCenter, (point) => viewport.project(point), { free: event.altKey });
-  return hit.snapped ? hit : { point: event.altKey ? raw : snapPoint(raw, viewport.gridStep()), snapped: false };
+  return { point: event.altKey ? raw : snapPoint(raw, viewport.gridStep()), snapped: false, snap: null };
 }
 function finishSizing(event) {
   const point = planeCoordinates(event);
@@ -6896,8 +6951,12 @@ if (viewport) {
       current().hoverPlane(supportFromPick(viewport.pickSupport(event.clientX, event.clientY)));
       if (!sameSupport(before, current().state.hover)) render(editor.state);
     } else if (phase === 'corner') {
-      const snapped = Boolean(anchorPoint(event)?.snapped);
-      if (snapped !== cornerSnapped) { cornerSnapped = snapped; render(editor.state); }
+      // Circle centre markers come up as the pointer passes circular edges (and stay while it travels to them); the anchor snaps to
+      // the nearest marker or to the face centre.
+      const before = anchorSignature();
+      if (!(event.buttons & ~1)) showAnchorCentresAt(event);
+      cornerSnap = anchorPoint(event)?.snap ?? null;
+      if (anchorSignature() !== before) render(editor.state);
     } else if (phase === 'size') {
       const point = planeCoordinates(event);
       if (point) {
@@ -6978,7 +7037,7 @@ if (viewport) {
     if (solidAnalysisUI?.pointerLeave()) render(editor.state);
     pointer = null;
     prompt.hidden = true;
-    if (cornerSnapped) { cornerSnapped = false; render(editor.state); }
+    if (cornerSnap) { cornerSnap = null; render(editor.state); }
     if (splitUI?.pointerLeave()) render(editor.state);
     if (modifyUI?.pointerLeave()) render(editor.state);
     if (formUI?.pointerLeave()) render(editor.state);
@@ -7018,6 +7077,7 @@ if (viewport) {
       const support = supportFromPick(viewport.pickSupport(event.clientX, event.clientY));
       if (support) choosePlane(support);
     } else if (phase === 'corner') {
+      showAnchorCentresAt(event);
       const point = anchorPoint(event)?.point;
       if (point && current().click(point) === 'corner') { pressed = { x: event.clientX, y: event.clientY }; render(editor.state); focusSizing(); }
     } else if (phase === 'size') {

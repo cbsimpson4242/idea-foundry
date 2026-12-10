@@ -1,10 +1,15 @@
 import { handlePerPixel, handleSnapStep, snapFrom } from './drag-snap.js';
 import { roundDragRounding, roundDragValue } from './round-drag.js';
+import { roundHandleReach } from './round-handle.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
-// A handle rides this many pixels off the edge when its size is zero, so it never hides the edge it
-// belongs to; the offset is constant, so dragging never makes it jump.
+// A handle rides at least this many pixels off the edge when its size is zero, so it never hides the edge it belongs to.
 const OFFSET_PX = 26;
+// ...and further out along its line where that line is seen close to the edge, until its disc's centre is CLEAR_PX from the
+// edge's line (its hit disc, radius 17, then stays clear of the edge), but no more than MAX_OFFSET_PX (round-handle.js
+// roundHandleReach). The offset depends only on the view, so dragging never makes the handle jump.
+const CLEAR_PX = 26;
+const MAX_OFFSET_PX = 80;
 // Two handles whose discs would touch are pulled apart sideways by this much.
 const SEPARATE_PX = 24;
 const MIN_APART_PX = 22;
@@ -17,8 +22,9 @@ const MIN_APART_PX = 22;
 // `snapping`: 'pointer' (Fillet / Chamfer, round-drag.js): the value follows the pointer 1:1 so the handle stays under it, rounded
 // to 0.1 mm; Ctrl (or Cmd) rounds to whole millimetres. 'adaptive' (Offset Face): drag-snap.js's zoom-adaptive step. Alt is free
 // (three decimals) either way. The host's `data-snap-step` is the rounding in use. It owns no state.
-//   update({ handles: [{ id, anchor, dir, value, label, single, held }], disabled, kind })
-//       dir is the world displacement of one unit of the value; value is signed (a chamfer's is negative and its handle is drawn on
+//   update({ handles: [{ id, anchor, dir, along, value, label, single, held }], disabled, kind })
+//       dir is the world displacement of one unit of the value; along (optional) the edge's direction at the anchor, which the
+//       handle keeps clear of; value is signed (a chamfer's is negative and its handle is drawn on
 //       the far side of the edge); no anchor or dir hides the handle. `single`: the one Fillet / Chamfer handle (no letter);
 //       `held`: the value is held at the largest size that fits (data-held on the handle)
 //   onStart(id) -> boolean   whether a drag may begin (the caller starts its session there)
@@ -86,7 +92,8 @@ export function createRoundGizmo(host, viewport, { onStart = () => true, onChang
       const length = Math.hypot(vector.x, vector.y) || 1;
       const unit = { x: vector.x / length, y: vector.y / length };
       const value = Number.isFinite(handle.value) ? handle.value : 0;
-      placed.set(handle.id, { origin, unit, at: { x: origin.x + vector.x * value + unit.x * OFFSET_PX, y: origin.y + vector.y * value + unit.y * OFFSET_PX } });
+      const offset = roundHandleReach(unit, handle.along ? viewport.screenVector(handle.anchor, handle.along) : null, { min: OFFSET_PX, clear: CLEAR_PX, max: MAX_OFFSET_PX });
+      placed.set(handle.id, { origin, unit, at: { x: origin.x + vector.x * value + unit.x * offset, y: origin.y + vector.y * value + unit.y * offset } });
     }
     // Handles that would sit on top of each other (the faces seen edge-on) are pulled apart sideways.
     const ids = [...placed.keys()];

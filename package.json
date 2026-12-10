@@ -82,6 +82,7 @@
     "test:browser:narrow-handles": "node tests/narrow-handles-runner.js",
     "test:browser:assemble": "node tests/assemble-browser-runner.js",
     "test:browser:all": "node tests/browser-all.js",
+    "browser:timings": "node tests/browser-timings.js",
     "bench:primitive-preview": "node tests/primitive-preview-browser.js",
     "bench:round-preview": "node tests/round-preview-benchmark.js",
     "bench:instant-preview": "node tests/instant-preview-benchmark.js",

@@ -1,5 +1,7 @@
+import { featureEqual } from './document.js';
 import { timelineIcon } from './timeline-icons.js';
-import { deleteDialog, positionText, stepActions, timelineModel } from './timeline-view.js';
+import { clickSelection, EMPTY_SELECTION, extendSelection, pruneSelection, targetsFor } from './timeline-selection.js';
+import { deleteDialog, discardDialog, positionText, selectionActions, timelineModel } from './timeline-view.js';
 import { scrollSideways } from './wheel-scroll.js';
 
 // The modeling timeline strip: transport buttons, one tile per step, a draggable and
@@ -8,9 +10,18 @@ import { scrollSideways } from './wheel-scroll.js';
 // history and rebuilding stay in the editor.
 //
 //   click          select a step                    Alt+Enter / double-click / right-click ▸ Edit Feature
-//   Enter (again)  edit the selected step           F2 rename · Delete delete · Menu key / Shift+F10 menu
+//   Ctrl/Cmd+click toggle a step in the selection   Shift+click / Shift+←/→ select a range (timeline-selection.js)
+//   Enter (again)  edit the selected step           F2 rename · Delete/Backspace delete · Menu key / Shift+F10 menu
 //   marker         drag, ←/→ step, Home/End jump    ⏮ ◀ ▶ ⏭ transport buttons
 //   mouse wheel    anywhere over the bar scrolls the steps sideways (view only: marker, selection and model stay)
+//
+// Several selected steps are suppressed, deleted (one dependents question) or rolled to together, each as one Undo step.
+//
+// While a re-edit session is open (an existing step opened for editing; `options.editing` is its index) the step is marked as
+// being edited and the strip stays usable: anything that acts on ANOTHER step, or changes the model or the marker, first ends
+// the edit as Esc does (`options.endEdit('cancel')`) and then goes on. An edit with unapplied changes is never dropped
+// silently: the user is asked first (Apply / Discard / Keep Editing). The Delete dialog is itself that question, so it only says
+// the edit will be cancelled. The marker and the transport buttons wait for the edit (they would change what it previews).
 export function createTimelineUI({ editor, onEdit }) {
   const $ = (selector) => document.querySelector(selector);
   const root = $('#timeline');
@@ -23,6 +34,8 @@ export function createTimelineUI({ editor, onEdit }) {
   const renameDialog = $('#timeline-rename');
   const renameInput = $('#timeline-rename-input');
   const deleteDialogElement = $('#timeline-delete');
+  const discardDialogElement = $('#timeline-discard');
+  const menuLabels = new Map(menuItems.map((item) => [item, item.textContent]));
   const marker = document.createElement('span');
   marker.className = 'timeline-marker';
   marker.setAttribute('role', 'slider');
@@ -31,21 +44,33 @@ export function createTimelineUI({ editor, onEdit }) {
   marker.title = 'Timeline marker: drag, or use the arrow keys (Home/End jump to the ends)';
   marker.tabIndex = 0;
 
-  let selectedId = null;
+  let selection = EMPTY_SELECTION;
   let signature = '';
   let nodes = [];
   let model = timelineModel({ features: [] });
   let lastState = editor.state;
-  let options = { locked: false, picker: null, owners: [] };
+  let options = { locked: false, picker: null, owners: [], editing: null, endEdit: null };
   let busy = false;
-  let menuId = null;
+  let ending = false;
+  let menuIds = [];
   let drag = null;
+  let revealed = null;
+  let discardAnswer = null;
 
   const supported = typeof editor.setTimelinePosition === 'function' && typeof editor.stepTimeline === 'function';
   const stepOf = (id) => model.steps.find((step) => step.id === id) ?? null;
-  const indexOf = (id) => model.steps.findIndex((step) => step.id === id);
-  const locked = () => options.locked || busy || Boolean(editor.state.pending || editor.state.draft);
+  const order = () => model.steps.map((step) => step.id);
+  const nodeOf = (id) => nodes.find((node) => node.dataset.id === id) ?? null;
+  // A re-edit the timeline may end: main.js names the step only for a session it can close (not a sketch, not a new feature).
+  const reEditing = () => Number.isInteger(options.editing) && Boolean(model.steps[options.editing]) && Boolean(editor.state.draft);
+  const editingId = () => (reEditing() ? model.steps[options.editing].id : null);
+  // Locked for every step command: a new-feature tool, a rebuild, an earlier timeline command or an edit being ended.
+  const hardLocked = () => options.locked || busy || ending || Boolean(editor.state.pending) || (Boolean(editor.state.draft) && !reEditing());
+  const locked = () => hardLocked() || reEditing();
   const navigable = () => supported && !locked() && !options.picker;
+  const flags = () => ({ locked: hardLocked(), editing: reEditing() ? options.editing : null });
+  // The open edit differs from the accepted step: ending it would lose that, so the user is asked first.
+  const dirty = () => { const state = editor.state; return reEditing() && !featureEqual(state.draft, state.features[options.editing]); };
 
   // Runs one asynchronous command; nothing else starts until it answers.
   async function run(action) {
@@ -57,26 +82,102 @@ export function createTimelineUI({ editor, onEdit }) {
   const goTo = (position) => (navigable() ? run(() => editor.setTimelinePosition(position)) : Promise.resolve(false));
   const stepBy = (delta) => (navigable() ? run(() => editor.stepTimeline(delta)) : Promise.resolve(false));
 
-  function select(id) {
-    selectedId = id;
+  function setSelection(next) {
+    selection = next;
     paintSelection();
     paintDetail();
   }
+  // Selects only this step (the Parameters table, a plain click); null clears the selection.
+  const select = (id) => setSelection(stepOf(id) ? clickSelection(EMPTY_SELECTION, id, order()) : EMPTY_SELECTION);
   function paintSelection() {
+    const editId = editingId();
     nodes.forEach((node) => {
-      const selected = node.dataset.id === selectedId;
+      const selected = selection.ids.includes(node.dataset.id);
       node.setAttribute('aria-pressed', String(selected));
+      node.setAttribute('aria-selected', String(selected));
       node.dataset.selected = String(selected);
+      if (node.dataset.id === editId) { node.dataset.editing = 'true'; node.setAttribute('aria-current', 'step'); }
+      else { delete node.dataset.editing; node.removeAttribute('aria-current'); }
     });
+    root.dataset.selected = selection.ids.join(',');
+    root.dataset.editing = editId ?? '';
   }
   function paintDetail() {
     const parts = [];
     if (model.rolledBack) parts.push(`Rolled back · ${model.position} of ${model.count}`);
-    const step = stepOf(selectedId);
-    if (step) parts.push(step.title);
+    const editStep = stepOf(editingId());
+    if (editStep) parts.push(`Editing ${editStep.name || editStep.defaultName}`);
+    const step = stepOf(selection.primary);
+    if (selection.ids.length > 1) parts.push(`${selection.ids.length} steps selected`);
+    else if (step) parts.push(step.title);
     const text = parts.join(' · ');
     if (detail.textContent !== text) detail.textContent = text;
     detail.dataset.state = step?.status === 'error' ? 'error' : model.rolledBack ? 'rolled' : '';
+  }
+  // Scrolls the strip (only the strip, never the page) so the step is in view.
+  function reveal(node) {
+    if (!node) return;
+    const left = node.offsetLeft;
+    const right = left + node.offsetWidth;
+    if (left < strip.scrollLeft) strip.scrollLeft = Math.max(0, left - 8);
+    else if (right > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = right - strip.clientWidth + 8;
+  }
+  function focusStep(id) {
+    const node = nodeOf(id);
+    if (node && !node.disabled) { node.focus({ preventScroll: true }); reveal(node); }
+  }
+
+  // ---- Ending an open re-edit ---------------------------------------------------------
+  // Ends the open re-edit before a command that needs the editor free. Nothing unapplied: at once, as Esc does. Unapplied
+  // changes: only after asking (`ask`), and Apply commits them as OK does. True when no edit is open any more.
+  async function endEdit({ ask = true } = {}) {
+    if (!reEditing()) return !editor.state.draft;
+    if (typeof options.endEdit !== 'function' || ending) return false;
+    let how = 'cancel';
+    if (ask && dirty()) {
+      how = await askDiscard(model.steps[options.editing]);
+      if (how === 'keep') return false;
+    }
+    ending = true;
+    refresh();
+    try { await options.endEdit(how); } finally { ending = false; refresh(); }
+    return !editor.state.draft;
+  }
+  function askDiscard(step) {
+    const view = discardDialog(step);
+    $('#timeline-discard-title').textContent = view.title;
+    $('#timeline-discard-message').textContent = view.message;
+    closeMenu();
+    discardDialogElement.showModal();
+    $('#timeline-discard-keep').focus();
+    return new Promise((resolve) => { discardAnswer = resolve; });
+  }
+  function answerDiscard(how) {
+    const resolve = discardAnswer;
+    discardAnswer = null;
+    if (discardDialogElement.open) discardDialogElement.close();
+    resolve?.(how);
+  }
+  $('#timeline-discard-keep').addEventListener('click', () => answerDiscard('keep'));
+  $('#timeline-discard-ok').addEventListener('click', () => answerDiscard('cancel'));
+  $('#timeline-discard-apply').addEventListener('click', () => answerDiscard('apply'));
+  // Esc (the dialog's own cancel) keeps editing.
+  discardDialogElement.addEventListener('close', () => answerDiscard('keep'));
+
+  // Plain, Ctrl/Cmd (toggle) and Shift (range) clicks. Choosing another step than the one being edited ends that edit first.
+  async function choose(id, modifiers) {
+    if (hardLocked() || !stepOf(id)) return;
+    if (reEditing() && id !== editingId() && !(await endEdit())) { focusStep(editingId()); return; }
+    setSelection(clickSelection(selection, id, order(), modifiers));
+    focusStep(id);
+  }
+  async function extend(id, delta) {
+    if (hardLocked()) return;
+    const { selection: next, focus } = extendSelection(selection, id, delta, order());
+    if (focus === id) return;
+    if (reEditing() && focus !== editingId() && !(await endEdit())) return;
+    setSelection(next);
+    focusStep(focus);
   }
 
   function buildStep(step) {
@@ -106,40 +207,51 @@ export function createTimelineUI({ editor, onEdit }) {
     button.addEventListener('click', (event) => {
       const id = button.dataset.id;
       if (options.picker) { options.picker.pick(Number(button.dataset.index)); return; }
-      // Enter or Space on a step that is already selected opens it for editing.
-      if (event.detail === 0 && selectedId === id) { void edit(id); return; }
-      select(id);
+      if (event.altKey) return;
+      const modifiers = { toggle: event.ctrlKey || event.metaKey, range: event.shiftKey };
+      // Enter or Space on the one selected step opens it for editing.
+      if (event.detail === 0 && !modifiers.toggle && !modifiers.range && selection.ids.length === 1 && selection.ids[0] === id) { void edit(id); return; }
+      void choose(id, modifiers);
     });
-    button.addEventListener('dblclick', () => { if (!options.picker) void edit(button.dataset.id); });
+    button.addEventListener('dblclick', (event) => { if (!options.picker && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) void edit(button.dataset.id); });
     button.addEventListener('contextmenu', (event) => {
       if (options.picker) return;
       event.preventDefault();
-      select(button.dataset.id);
-      openMenu(button.dataset.id, { x: event.clientX, y: event.clientY });
+      showMenuFor(button.dataset.id, { x: event.clientX, y: event.clientY });
     });
     button.addEventListener('keydown', (event) => stepKey(event, button));
     return button;
   }
 
+  // Right-click or the menu key: a step outside the selection becomes the selection (the open edit stays open until a command
+  // is chosen); the menu then acts on the whole selection.
+  function showMenuFor(id, at) {
+    if (!selection.ids.includes(id)) setSelection(clickSelection(selection, id, order()));
+    openMenu(id, at);
+  }
   function stepKey(event, button) {
     const id = button.dataset.id;
+    const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
     if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
       event.preventDefault();
-      select(id);
       const box = button.getBoundingClientRect();
-      openMenu(id, { x: box.left, y: box.top });
+      showMenuFor(id, { x: box.left, y: box.top });
     } else if (event.key === 'F2') {
       event.preventDefault();
-      openRename(id);
-    } else if (event.key === 'Delete') {
+      if (targetsFor(selection, id).length === 1) void rename([id]);
+    } else if ((event.key === 'Delete' || event.key === 'Backspace') && plain && !event.shiftKey) {
       event.preventDefault();
-      void openDelete(id);
+      if (!event.repeat) void openDelete(targetsFor(selection, id), { returnFocus: true });
     } else if (event.key === 'Enter' && event.altKey) {
       event.preventDefault();
       void edit(id);
-    } else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !event.ctrlKey && !event.altKey) {
-      const at = nodes.indexOf(button) + (event.key === 'ArrowLeft' ? -1 : 1);
-      if (nodes[at]) { event.preventDefault(); nodes[at].focus(); }
+    } else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && plain) {
+      const delta = event.key === 'ArrowLeft' ? -1 : 1;
+      event.preventDefault();
+      // Shift extends the selection from the anchor; a plain arrow only moves the focus.
+      if (event.shiftKey) { void extend(id, delta); return; }
+      const next = nodes[nodes.indexOf(button) + delta];
+      if (next) next.focus();
     }
   }
 
@@ -201,23 +313,47 @@ export function createTimelineUI({ editor, onEdit }) {
   transport.end.addEventListener('click', () => { void goTo(model.count); });
 
   // ---- Commands ---------------------------------------------------------------------
-  // Editing a step after the marker first rolls the marker forward over it.
+  // Each command takes the steps it acts on (`ids`: the menu's or keys' targets). During a re-edit it first ends that edit.
+  const stepsOf = (ids) => ids.map(stepOf).filter(Boolean).sort((a, b) => a.index - b.index);
+  const actionsFor = (ids) => selectionActions(model, stepsOf(ids).map((step) => step.index), flags());
+
+  // Editing a step after the marker first rolls the marker forward over it. Opening another step while one is being edited ends
+  // that edit first; the step being edited is already open.
   async function edit(id) {
     const step = stepOf(id);
-    if (!step || locked() || step.suppressed) return false;
-    if (step.status === 'future' && !(await run(() => editor.setTimelinePosition(step.index + 1)))) return false;
+    if (!step || step.suppressed || options.picker || hardLocked()) return false;
+    if (reEditing()) {
+      if (id === editingId()) return true;
+      if (!(await endEdit())) return false;
+    }
+    if (locked() || !stepOf(id)) return false;
+    if (stepOf(id).status === 'future' && !(await run(() => editor.setTimelinePosition(stepOf(id).index + 1)))) return false;
     const fresh = stepOf(id);
     if (fresh) onEdit(fresh.index);
     return true;
   }
-  const toggleSuppressed = (id) => { const step = stepOf(id); return step && !locked() ? run(() => editor.setFeatureSuppressed(step.index, !step.suppressed)) : false; };
-  const rollHere = (id) => { const step = stepOf(id); return step && !locked() ? goTo(step.index + 1) : false; };
-
-  function openRename(id) {
-    const step = stepOf(id);
-    if (!step || locked() || typeof editor.renameFeature !== 'function') return;
+  async function suppress(ids) {
+    const actions = actionsFor(ids);
+    if (!actions.suppress || !(await endEdit())) return false;
+    const indices = stepsOf(ids).map((step) => step.index);
+    if (!indices.length) return false;
+    const done = await run(() => (typeof editor.setFeaturesSuppressed === 'function' ? editor.setFeaturesSuppressed(indices, actions.suppressed) : editor.setFeatureSuppressed(indices[0], actions.suppressed)));
+    focusStep(ids.at(-1));
+    return done;
+  }
+  async function rollHere(ids) {
+    const actions = actionsFor(ids);
+    if (!actions.roll || !(await endEdit())) return false;
+    const last = stepsOf(ids).at(-1);
+    return last ? goTo(last.index + 1) : false;
+  }
+  async function rename(ids) {
+    const actions = actionsFor(ids);
+    if (!actions.rename || typeof editor.renameFeature !== 'function' || !(await endEdit())) return;
+    const step = stepsOf(ids)[0];
+    if (!step || hardLocked()) return;
     closeMenu();
-    renameDialog.dataset.id = id;
+    renameDialog.dataset.id = step.id;
     renameInput.value = step.name || step.defaultName;
     renameDialog.showModal();
     renameInput.select();
@@ -235,17 +371,25 @@ export function createTimelineUI({ editor, onEdit }) {
   });
   $('#timeline-rename-cancel').addEventListener('click', () => renameDialog.close());
 
-  async function openDelete(id) {
-    const step = stepOf(id);
-    if (!step || locked() || typeof editor.deleteFeature !== 'function') return;
+  // One dialog for one step or several: the dependents of all of them are listed once, and the choice is one Undo step. An open
+  // re-edit stays open behind the dialog (Cancel keeps it); choosing Delete cancels it as Esc would and then deletes. With
+  // `returnFocus` (Delete from a focused step) the keyboard focus goes to the step that takes the first deleted one's place.
+  async function openDelete(ids, { returnFocus = false } = {}) {
+    const steps = stepsOf(ids);
+    if (!steps.length || hardLocked() || typeof editor.deleteFeature !== 'function') return;
     closeMenu();
-    const impact = typeof editor.deleteImpact === 'function' ? await editor.deleteImpact(step.index) : { dependents: [] };
-    const view = deleteDialog(step, impact, lastState.features);
-    deleteDialogElement.dataset.id = id;
+    const indices = steps.map((step) => step.index);
+    const impact = typeof editor.deleteImpact === 'function' ? await editor.deleteImpact(indices.length === 1 ? indices[0] : indices) : { dependents: [] };
+    const editStep = reEditing() ? model.steps[options.editing] : null;
+    const view = deleteDialog(steps, impact, lastState.features, { editing: editStep ? { step: editStep, dirty: dirty() } : null });
+    const targetIds = steps.map((step) => step.id);
+    deleteDialogElement.dataset.id = targetIds.join(',');
     $('#timeline-delete-title').textContent = view.title;
     $('#timeline-delete-message').textContent = view.message;
     $('#timeline-delete-note').textContent = view.keepNote;
     $('#timeline-delete-note').hidden = !view.keepNote;
+    $('#timeline-delete-edit').textContent = view.editNote;
+    $('#timeline-delete-edit').hidden = !view.editNote;
     const list = $('#timeline-delete-dependents');
     list.replaceChildren(...view.dependents.map((item) => {
       const row = document.createElement('li');
@@ -262,28 +406,37 @@ export function createTimelineUI({ editor, onEdit }) {
       button.textContent = choice.label;
       if (choice.dependents === 'delete' || !view.dependents.length) button.classList.add('danger');
       button.addEventListener('click', () => {
-        const target = stepOf(deleteDialogElement.dataset.id);
         deleteDialogElement.close();
-        if (target) void run(() => editor.deleteFeature(target.index, { dependents: choice.dependents }));
+        void confirmDelete(targetIds, choice.dependents, returnFocus);
       });
       return button;
     }));
     deleteDialogElement.showModal();
     $('#timeline-delete-cancel').focus();
   }
+  async function confirmDelete(ids, dependents, returnFocus) {
+    if (!stepsOf(ids).length || !(await endEdit({ ask: false }))) return false;
+    const indices = stepsOf(ids).map((step) => step.index);
+    if (!indices.length) return false;
+    const done = await run(() => (indices.length === 1 ? editor.deleteFeature(indices[0], { dependents }) : editor.deleteFeatures(indices, { dependents })));
+    if (returnFocus) {
+      const next = nodes[Math.min(indices[0], nodes.length - 1)];
+      if (next && !next.disabled) { next.focus({ preventScroll: true }); reveal(next); } else if (!marker.hidden) marker.focus({ preventScroll: true });
+    }
+    return done;
+  }
   $('#timeline-delete-cancel').addEventListener('click', () => deleteDialogElement.close());
 
   // ---- Context menu -----------------------------------------------------------------
   function openMenu(id, at) {
-    const step = stepOf(id);
-    if (!step) return;
-    menuId = id;
-    const actions = stepActions(model, step.index, { locked: locked() });
+    if (!stepOf(id)) return;
+    menuIds = targetsFor(selection, id);
+    const actions = actionsFor(menuIds);
     for (const item of menuItems) {
       const key = item.dataset.action;
       item.disabled = !actions[key];
       item.title = actions.reasons?.[key] ?? '';
-      if (key === 'suppress') item.textContent = actions.suppressLabel;
+      item.textContent = key === 'suppress' ? actions.suppressLabel : key === 'delete' ? actions.deleteLabel : menuLabels.get(item);
     }
     menu.hidden = false;
     const box = menu.getBoundingClientRect();
@@ -295,19 +448,19 @@ export function createTimelineUI({ editor, onEdit }) {
   function closeMenu({ restore = false } = {}) {
     if (menu.hidden) return;
     menu.hidden = true;
-    const id = menuId;
-    menuId = null;
-    if (restore) nodes.find((node) => node.dataset.id === id)?.focus();
+    const ids = menuIds;
+    menuIds = [];
+    if (restore) nodeOf(ids.at(-1))?.focus();
   }
   menuItems.forEach((item) => item.addEventListener('click', () => {
-    const id = menuId;
+    const ids = menuIds;
     const action = item.dataset.action;
     closeMenu({ restore: true });
-    if (action === 'edit') void edit(id);
-    else if (action === 'rename') openRename(id);
-    else if (action === 'suppress') void toggleSuppressed(id);
-    else if (action === 'delete') void openDelete(id);
-    else if (action === 'roll') void rollHere(id);
+    if (action === 'edit') void edit(ids[0]);
+    else if (action === 'rename') void rename(ids);
+    else if (action === 'suppress') void suppress(ids);
+    else if (action === 'delete') void openDelete(ids, { returnFocus: true });
+    else if (action === 'roll') void rollHere(ids);
   }));
   menu.addEventListener('keydown', (event) => {
     const enabled = menuItems.filter((item) => !item.disabled);
@@ -332,14 +485,16 @@ export function createTimelineUI({ editor, onEdit }) {
   // ---- Rendering --------------------------------------------------------------------
   function refresh() { render(editor.state, options); }
 
-  // `locked` is true while a tool, edit session or rebuild runs. `picker` ({ canPick, pick }) turns
-  // the tiles into pick targets (Pattern ▸ Features) instead of selectable steps. `owners[index]` lists the
-  // components that own the bodies step `index` made or edited ({ id, name, color }), drawn as swatches.
+  // `locked` is true while a new-feature tool, a session the timeline cannot end, or a rebuild runs. `editing` is the index of the
+  // step an open re-edit session edits, when `endEdit(how)` ('cancel' as Esc, 'apply' as OK; resolves once done) can end it:
+  // the step is marked and the strip stays usable (see the top of this file). `picker` ({ canPick, pick }) turns the tiles into
+  // pick targets (Pattern ▸ Features) instead of selectable steps. `owners[index]` lists the components that own the bodies step
+  // `index` made or edited ({ id, name, color }), drawn as swatches.
   function render(state, next = options) {
     lastState = state;
-    options = { locked: Boolean(next.locked), picker: next.picker ?? null, owners: next.owners ?? [] };
+    options = { locked: Boolean(next.locked), picker: next.picker ?? null, owners: next.owners ?? [], editing: Number.isInteger(next.editing) ? next.editing : null, endEdit: next.endEdit ?? null };
     model = timelineModel(state);
-    if (selectedId && !stepOf(selectedId)) selectedId = null;
+    selection = pruneSelection(selection, order());
     const markerFocused = document.activeElement === marker;
     const nextSignature = JSON.stringify([model.steps.map((step) => [step.id, step.title, step.status, step.glyph, step.description, step.suppressed]), options.owners.map((list) => list.map(({ id, color, name }) => [id, color, name]))]);
     if (nextSignature !== signature) {
@@ -350,7 +505,7 @@ export function createTimelineUI({ editor, onEdit }) {
       if (focused) nodes.find((node) => node.dataset.id === focused)?.focus({ preventScroll: true });
     }
     nodes.forEach((node, index) => {
-      node.disabled = options.picker ? !options.picker.canPick(index) : options.locked || busy;
+      node.disabled = options.picker ? !options.picker.canPick(index) : hardLocked();
     });
     placeMarker();
     if (markerFocused) marker.focus({ preventScroll: true });
@@ -359,6 +514,9 @@ export function createTimelineUI({ editor, onEdit }) {
     if (options.picker?.picked) nodes.forEach((node, index) => { const picked = Boolean(options.picker.picked(index)); node.setAttribute('aria-pressed', String(picked)); node.dataset.picked = String(picked); });
     else nodes.forEach((node) => { delete node.dataset.picked; });
     paintDetail();
+    // The step being edited is brought into view once, when its edit opens.
+    const editId = editingId();
+    if (editId !== revealed) { revealed = editId; if (editId) reveal(nodeOf(editId)); }
     empty.hidden = model.count > 0;
     const can = navigable();
     transport.start.disabled = !can || model.position === 0;
@@ -369,19 +527,21 @@ export function createTimelineUI({ editor, onEdit }) {
     root.dataset.count = String(model.count);
     root.dataset.rolledBack = String(model.rolledBack);
     root.dataset.busy = String(busy);
-    if (!menu.hidden && (options.locked || busy)) closeMenu();
+    if (!menu.hidden && hardLocked()) closeMenu();
   }
 
   return {
     render,
     closeMenu,
     // True while a timeline dialog owns the keyboard, so global shortcuts stay out of its way.
-    modalOpen: () => renameDialog.open || deleteDialogElement.open || !menu.hidden,
+    modalOpen: () => renameDialog.open || deleteDialogElement.open || discardDialogElement.open || !menu.hidden,
     select,
     // The Browser's Delete on a canvas, decal or construction row: the same dialog (dependents listed) as the timeline's.
-    requestDelete: (id) => openDelete(id),
+    requestDelete: (id) => openDelete([id]),
     // The Browser's Edit Feature on a body: the step that made it, opened as activating its tile does.
     edit: (id) => edit(id),
-    get selectedId() { return selectedId; },
+    // The last step clicked (the one single-step commands use) and every selected step, in timeline order.
+    get selectedId() { return selection.primary; },
+    get selectedIds() { return [...selection.ids]; },
   };
 }

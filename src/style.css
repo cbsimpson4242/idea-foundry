@@ -258,7 +258,7 @@ canvas { display: block; touch-action: none; }
 .transport button:disabled { opacity: 0.35; }
 #timeline h2 { color: var(--muted); }
 /* The step strip takes the whole bar after the transport and heading; the selected step's details are a screen-reader status (#timeline-detail). */
-#timeline-features { position: relative; display: flex; flex: 1 1 0; align-items: center; gap: 6px; min-width: 0; height: 100%; overflow-x: auto; scrollbar-width: thin; }
+#timeline-features { position: relative; display: flex; flex: 1 1 0; align-items: center; gap: 6px; min-width: 0; height: 100%; overflow-x: auto; scrollbar-width: thin; user-select: none; }
 .timeline-feature { position: relative; display: flex; flex: none; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border-color: var(--line-soft); border-radius: 4px; background: #191a1d; color: #c9d2dd; }
 .timeline-feature svg { display: block; }
 .timeline-feature:hover:not(:disabled) { background: #222327; color: #fff; }
@@ -271,6 +271,10 @@ canvas { display: block; touch-action: none; }
 /* Selected step: blue ring. Marker: amber bar between steps. They never share a look. */
 .timeline-feature[aria-pressed="true"] { border-color: var(--accent); background: #2b4863; color: #fff; box-shadow: 0 0 0 2px var(--accent-soft); }
 .timeline-feature:disabled { opacity: 0.45; }
+/* The step an open re-edit session edits (aria-current="step"): a green frame and tab, apart from the blue selection and the amber marker. */
+.timeline-feature[data-editing="true"] { border: 2px solid #5fd08a; background: #1f3a2b; color: #fff; box-shadow: 0 0 0 2px #5fd08a55; }
+.timeline-feature[data-editing="true"]::before { content: ""; position: absolute; left: 6px; right: 6px; top: -4px; height: 3px; border-radius: 2px; background: #5fd08a; pointer-events: none; }
+.timeline-feature[data-editing="true"][aria-pressed="true"] { box-shadow: 0 0 0 2px var(--accent); }
 .timeline-marker { position: relative; flex: none; align-self: center; width: 8px; height: 34px; margin: 0 -2px; border-radius: 3px; background: #e8a23a; cursor: ew-resize; touch-action: none; }
 .timeline-marker::before { content: ""; position: absolute; left: 50%; top: -3px; width: 12px; height: 7px; margin-left: -6px; border-radius: 2px 2px 0 0; background: #e8a23a; clip-path: polygon(0 0, 100% 0, 50% 100%); }
 .timeline-marker:hover { background: #f5b955; }
@@ -286,16 +290,16 @@ canvas { display: block; touch-action: none; }
 #timeline-menu button:disabled { opacity: 0.4; }
 #timeline-menu button:hover:not(:disabled), #timeline-menu button:focus-visible { background: var(--accent-soft); outline: 0; }
 #timeline-menu hr { margin: 4px 0; border: 0; border-top: 1px solid var(--line-soft); }
-#timeline-rename, #timeline-delete, #sketch-discard { max-width: min(420px, calc(100vw - 32px)); padding: 14px 16px; background: var(--panel); border: 1px solid var(--line-soft); border-radius: 5px; box-shadow: 0 10px 30px #000a; color: var(--text); }
-#timeline-rename::backdrop, #timeline-delete::backdrop, #sketch-discard::backdrop { background: #0007; }
-#timeline-rename h3, #timeline-delete h3, #sketch-discard h3 { margin: 0 0 8px; font-size: 13px; }
+#timeline-rename, #timeline-delete, #timeline-discard, #sketch-discard { max-width: min(420px, calc(100vw - 32px)); padding: 14px 16px; background: var(--panel); border: 1px solid var(--line-soft); border-radius: 5px; box-shadow: 0 10px 30px #000a; color: var(--text); }
+#timeline-rename::backdrop, #timeline-delete::backdrop, #timeline-discard::backdrop, #sketch-discard::backdrop { background: #0007; }
+#timeline-rename h3, #timeline-delete h3, #timeline-discard h3, #sketch-discard h3 { margin: 0 0 8px; font-size: 13px; }
 #timeline-rename input { width: 100%; padding: 4px 6px; border: 1px solid var(--line-soft); border-radius: 3px; background: #101112; color: inherit; font: inherit; }
-#timeline-rename p, #timeline-delete p, #sketch-discard p { margin: 8px 0; font-size: 12px; }
+#timeline-rename p, #timeline-delete p, #timeline-discard p, #sketch-discard p { margin: 8px 0; font-size: 12px; }
 #timeline-delete ul { max-height: 160px; margin: 8px 0; padding: 4px 6px 4px 22px; overflow: auto; background: #101112; border: 1px solid #212226; border-radius: 3px; font-size: 12px; }
-#timeline-rename footer, #timeline-delete footer, #sketch-discard footer { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+#timeline-rename footer, #timeline-delete footer, #timeline-discard footer, #sketch-discard footer { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 10px; }
 #timeline-delete-choices { display: flex; flex-wrap: wrap; gap: 8px; }
-#timeline-rename .primary { background: var(--accent-soft); border-color: var(--accent); }
-#timeline-delete button.danger, #sketch-discard button.danger { background: #6b2f33; border-color: #d9605a; }
+#timeline-rename .primary, #timeline-discard .primary { background: var(--accent-soft); border-color: var(--accent); }
+#timeline-delete button.danger, #timeline-discard button.danger, #sketch-discard button.danger { background: #6b2f33; border-color: #d9605a; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 #view-controls { position: absolute; top: 10px; right: 10px; z-index: 2; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none; }

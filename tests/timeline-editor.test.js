@@ -203,3 +203,49 @@ test('historical input geometry survives concurrent previews and is fenced by ed
   assert.equal(await obsolete, null, 'a response from a cancelled session cannot update a new session');
   editor.cancel();
 });
+
+test('several steps delete and suppress together as ONE Undo step, with one dependents choice', async (t) => {
+  const editor = make(t);
+  await add(editor, box()); await add(editor, box(100)); await add(editor, move('f1')); await add(editor, box(200));
+  // Deleting f2 and f4 together: nothing depends on them, one rebuild, one Undo.
+  assert.deepEqual(editor.deleteImpact([1, 3]).dependents, []);
+  const undoDepth = async () => { let n = 0; while (editor.state.canUndo) { await editor.undo(); n++; } for (let i = 0; i < n; i++) await editor.redo(); return n; };
+  const before = await undoDepth();
+  assert.ok(await editor.deleteFeatures([3, 1]));
+  assert.deepEqual(ids(editor), ['f1', 'f3']);
+  assert.equal(await undoDepth(), before + 1, 'one Undo step for the whole selection');
+  assert.ok(await editor.undo());
+  assert.deepEqual(ids(editor), ['f1', 'f2', 'f3', 'f4'], 'one Undo brings both back');
+  // f1 with f2: the Move of f1 depends on them, so the choice is required once.
+  assert.deepEqual(editor.deleteImpact([0, 1]).dependents.map((entry) => entry.feature.id), ['f3']);
+  assert.equal(await editor.deleteFeatures([0, 1]), false, 'no implicit cascade choice');
+  assert.ok(await editor.deleteFeatures([0, 1], { dependents: 'delete' }));
+  assert.deepEqual(ids(editor), ['f4']);
+  assert.ok(await editor.undo());
+  assert.deepEqual(ids(editor), ['f1', 'f2', 'f3', 'f4']);
+  // Suppress two, then unsuppress both: one Undo step each.
+  const depth = await undoDepth();
+  assert.ok(await editor.setFeaturesSuppressed([1, 3], true));
+  assert.deepEqual(statuses(editor), ['active', 'suppressed', 'active', 'suppressed']);
+  assert.equal(editor.state.mesh.volume, 15000);
+  assert.equal(await undoDepth(), depth + 1);
+  assert.ok(await editor.setFeaturesSuppressed([1, 2, 3], false), 'already-active steps in the list are left alone');
+  assert.deepEqual(statuses(editor), ['active', 'active', 'active', 'active']);
+  assert.ok(await editor.undo());
+  assert.deepEqual(statuses(editor), ['active', 'suppressed', 'active', 'suppressed']);
+  assert.equal(await editor.setFeaturesSuppressed([], true), false);
+  assert.equal(await editor.deleteFeatures([9]), false);
+});
+
+test('while a step is open for editing its index is the draft index; batch commands wait until the edit ends', async (t) => {
+  const editor = make(t);
+  await add(editor, box()); await add(editor, box(100));
+  assert.ok(editor.begin(null, 1));
+  assert.equal(editor.state.draftIndex, 1);
+  assert.equal(await editor.deleteFeatures([0]), false, 'the editor is not idle during an edit session');
+  assert.equal(await editor.setFeaturesSuppressed([0], true), false);
+  editor.cancel();
+  assert.equal(editor.state.draft, null);
+  assert.ok(await editor.deleteFeatures([1]));
+  assert.deepEqual(ids(editor), ['f1']);
+});

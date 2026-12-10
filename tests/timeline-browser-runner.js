@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { createServer, preview } from 'vite';
-import { exerciseTimeline, exerciseTimelineDelete } from './timeline-browser.js';
+import { exerciseTimeline, exerciseTimelineDelete, exerciseTimelineReEdit } from './timeline-browser.js';
 import { exerciseInspectTimelineAssets, exerciseInspectTimelineComponents, exerciseInspectTimelineEdits, exerciseInspectTimelineQueries, exerciseInspectTimelineRounds } from './inspect-timeline-browser.js';
 import { browserModes } from './browser-modes.js';
 
 // The timeline itself, then the timeline together with Inspect (queries, components, assets, rounds). TIMELINE_ONLY=a,b selects exercises by name; TIMELINE_DEV_ONLY=1 skips production.
-const EXERCISES = [exerciseTimeline, exerciseTimelineDelete, exerciseInspectTimelineQueries, exerciseInspectTimelineEdits, exerciseInspectTimelineComponents, exerciseInspectTimelineAssets, exerciseInspectTimelineRounds]
+const EXERCISES = [exerciseTimeline, exerciseTimelineDelete, exerciseTimelineReEdit, exerciseInspectTimelineQueries, exerciseInspectTimelineEdits, exerciseInspectTimelineComponents, exerciseInspectTimelineAssets, exerciseInspectTimelineRounds]
   .filter((exercise) => !process.env.TIMELINE_ONLY || process.env.TIMELINE_ONLY.split(',').includes(exercise.name));
 
 await mkdir('.cache', { recursive: true });

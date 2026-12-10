@@ -1084,7 +1084,8 @@ Click a tile to select it. Double-click or right-click **Edit Feature** to open 
 Use the beginning/back/forward/end controls, drag the amber marker, or focus the marker and
 press the arrow keys or Home/End to view earlier model stages. Future tiles remain dimmed;
 future bodies, sketches and planes are absent from the viewport and picking lists.
-Navigation is separate from Undo/Redo. Finish or cancel an active command before navigating.
+Navigation is separate from Undo/Redo. Finish or cancel an active command before navigating
+(see below for what the steps themselves do while a step is being edited).
 The tiles span the whole bottom bar; when they overflow, the mouse wheel anywhere over the bar
 (or a horizontal trackpad swipe) scrolls them sideways without moving the marker or the selection.
 A tile's tooltip names its step.
@@ -1092,7 +1093,53 @@ A tile's tooltip names its step.
 Creating while rolled back inserts the feature at the marker and advances it past the new
 step, preserving the later recipes. Rolling forward rebuilds those steps. Right-click also
 offers **Rename**, **Suppress/Unsuppress**, **Roll Here** and **Delete**. Keyboard alternatives:
-Shift+F10 opens the menu, F2 renames, Delete opens deletion, and Alt+Enter edits.
+Shift+F10 opens the menu, F2 renames, Delete or Backspace opens deletion, and Alt+Enter edits.
+
+**Selecting several steps.** A plain click selects one step. Ctrl+click (Cmd+click on macOS)
+toggles a step in or out of the selection. Shift+click selects the contiguous range from the
+anchor to the clicked step, in either direction. The anchor is the last step you plain-clicked
+or Ctrl-clicked, including one you toggled out. Shift+Ctrl+click adds the range to the
+selection. Shift+Left/Right on a focused step extends the selection from the anchor. Steps
+after the marker can be selected too, and selecting never moves the marker. Right-clicking a
+selected step opens the menu for the whole selection; right-clicking any other step selects
+only that step first. On a selection, **Delete** asks about the dependents of all the steps in
+one dialog. **Suppress** suppresses them all, or offers **Unsuppress** when every selected step
+is already suppressed. **Roll Here** moves the marker to after the last selected step. Each
+of these is one Undo step. **Edit Feature** and **Rename** need exactly one step and are
+disabled for a multi-selection. Delete from the keyboard acts on the selection when the
+focused step is part of it, otherwise on the focused step. Focus then moves to the step that
+takes the first deleted step's place. Selected steps carry `aria-selected="true"`.
+
+**While a step is being edited.** This covers any existing step reopened for editing: from
+the timeline, from its face on the canvas (a fillet or chamfer), or from the Browser. The
+step gets a green frame and `aria-current="step"`, apart from the blue selection and the
+amber marker. It is also scrolled into view. The marker keeps showing how far the model is
+rolled back. The strip stays usable, and these interactions are defined:
+
+- **Delete** (menu, Delete or Backspace) works on the edited step and on any other step. The
+  delete dialog opens while the edit is still open and says the edit will be cancelled.
+  **Cancel** in the dialog keeps you editing. Choosing a Delete option cancels the edit as Esc
+  does, restoring the accepted step, then deletes in one Undo step. Undo brings back the
+  accepted step, not the unapplied values.
+- **Clicking or double-clicking another step** ends the edit the way Esc does, then selects
+  that step or opens it. Ctrl, Shift and Shift+Arrow selection that reaches another step works
+  the same way. Clicking the edited step itself only selects it, and opening it again does
+  nothing.
+- **Unapplied changes are never lost silently.** If the edit differs from the accepted step,
+  the timeline first asks **Apply**, **Discard** or **Keep Editing**. Esc in that dialog also
+  keeps editing. Apply commits the edit as OK does, as one Undo step. If the edit cannot be
+  applied, it stays open and nothing else happens.
+- **Rename, Suppress/Unsuppress and Roll Here** end the edit in the same way (asking first
+  when there are unapplied changes), then act.
+- **The marker and the playback controls** (beginning/back/forward/end, dragging, and the
+  marker's keys) wait until you finish or cancel the edit. Moving the marker would change
+  which later steps the open preview rebuilds. To roll somewhere else, use **Roll Here**,
+  which ends the edit first.
+- **Right-click** and moving focus with the arrow keys never end the edit. Only the command you
+  choose does. Enter still means OK and Esc still means Cancel for the open edit.
+
+Creating a new feature, and editing a sketch (which has its own Finish and Cancel Sketch),
+still lock the timeline as before. Pattern > Features still turns the steps into pick targets.
 
 Deletion lists transitive dependents and requires an explicit choice to delete them together
 or keep their recipes for repair. Independent features stay. Suppression retains the recipe

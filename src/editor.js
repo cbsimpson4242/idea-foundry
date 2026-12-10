@@ -535,22 +535,34 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
       const document = features().with(index, renamed);
       return evaluate(document, null, timelinePosition, null, metadataHistory[cursor], { operation: 'rename' });
     },
-    setFeatureSuppressed(index, suppressed) {
-      if (!idle() || !Number.isInteger(index) || !features()[index] || typeof suppressed !== 'boolean') return Promise.resolve(false);
-      if (Boolean(features()[index].timelineSuppressed) === suppressed) return Promise.resolve(true);
-      const changed = { ...features()[index] };
-      if (suppressed) changed.timelineSuppressed = true; else delete changed.timelineSuppressed;
-      const document = features().with(index, changed);
+    setFeatureSuppressed(index, suppressed) { return this.setFeaturesSuppressed([index], suppressed); },
+    // Suppress or unsuppress several steps (a timeline multi-selection) as ONE Undo step and one rebuild.
+    setFeaturesSuppressed(indices, suppressed) {
+      const list = [...new Set(Array.isArray(indices) ? indices : [])];
+      if (!idle() || !list.length || !list.every((index) => Number.isInteger(index) && features()[index]) || typeof suppressed !== 'boolean') return Promise.resolve(false);
+      const changing = list.filter((index) => Boolean(features()[index].timelineSuppressed) !== suppressed);
+      if (!changing.length) return Promise.resolve(true);
+      const document = features().map((feature, index) => {
+        if (!changing.includes(index)) return feature;
+        const changed = { ...feature };
+        if (suppressed) changed.timelineSuppressed = true; else delete changed.timelineSuppressed;
+        return changed;
+      });
       return evaluate(document, null, timelinePosition, null, metadataHistory[cursor], { operation: suppressed ? 'suppress' : 'unsuppress' });
     },
+    // `index` is one step or a list of steps deleted together (timeline-view.js deleteDialog asks about their dependents once).
     deleteImpact(index) { return deletionImpact(features(), index); },
-    deleteFeature(index, options = {}) {
-      if (!idle() || !Number.isInteger(index) || !features()[index]) return Promise.resolve(false);
-      const impact = deletionImpact(features(), index);
+    deleteFeature(index, options = {}) { return this.deleteFeatures([index], options); },
+    // Delete several steps (a timeline multi-selection) as ONE Undo step and one rebuild. When any later step depends on them,
+    // `options.dependents` must say whether those are deleted too ('delete') or kept as repairable errors ('keep').
+    deleteFeatures(indices, options = {}) {
+      const list = [...new Set(Array.isArray(indices) ? indices : [])];
+      if (!idle() || !list.length || !list.every((index) => Number.isInteger(index) && features()[index])) return Promise.resolve(false);
+      const impact = deletionImpact(features(), list);
       if (impact.dependents.length && !['keep', 'delete'].includes(options.dependents)) {
         error = 'Choose whether to keep or delete the dependent steps.'; publish(); return Promise.resolve(false);
       }
-      const removed = new Set([index, ...(options.dependents === 'delete' ? impact.dependents.map((item) => item.index) : [])]);
+      const removed = new Set([...list, ...(options.dependents === 'delete' ? impact.dependents.map((item) => item.index) : [])]);
       const document = features().filter((_, i) => !removed.has(i));
       const position = timelinePosition - [...removed].filter((i) => i < timelinePosition).length;
       return evaluate(document, null, position, null, metadataHistory[cursor], { operation: 'delete' });

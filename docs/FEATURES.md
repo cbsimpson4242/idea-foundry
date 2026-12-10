@@ -1285,6 +1285,15 @@ and from every edge or point list the viewport is asked to pick from; the docume
    Length, Tab, a Width and Enter. Live length/width labels follow the edges, and a
    rectangle can be sized in any direction (negative values flip it). The first label
    holds the cursor with its text selected, so a typed number replaces the size.
+   **Centre snap** (Fusion's, for every primitive's first click: a Box's corner, a Cylinder's, Sphere's, Torus's or Coil's centre):
+   on a face, the face's centre shows a diamond marker and a click within 10 pixels of it lands exactly on it ("Centered"). Every
+   circular edge bounding the support face (a hole in it, a round face's outline) also shows a marker at its circle's centre, and so
+   does a circular or arc edge the pointer passes anywhere on the shown model (another body, a parallel face, a boss beside it) or
+   the circles bounding the face under the pointer; a marker stays while the pointer travels to it. A click within 8 pixels of a
+   marker (it highlights) puts the anchor exactly on that circle's axis, projected onto the support plane, so a cylinder drawn there
+   is concentric with the hole; with both a marker and the face centre in reach the nearer one wins. Hold Alt to place freely.
+   Hidden bodies offer no markers, and neither do edges a section analysis cuts away. The primitive stores the plain plane
+   position (`u`, `v`), not a reference to the edge: it does not follow the hole if the hole moves later.
 3. The box appears with the height last committed for a box (25 mm the first time). Drag the blue **height arrow**
    or the four white **corner arrows**, or type in the panel / the on-canvas Length,
    Width and Height labels: Height holds the cursor, and **Tab / Shift+Tab go round the
@@ -1313,11 +1322,13 @@ and from every edge or point list the viewport is asked to pick from; the docume
    curved). Ctrl/Shift/Cmd+click adds or removes faces, a click on empty space or
    **Esc** clears, and a left drag is not a click. The status bar names the selection.
    With exactly one flat face selected, **Create ▸ Box/Cylinder** uses it as the
-   placement straight away. No other tool consumes a selection yet.
+   placement straight away (a face of a body inside a component too, and with a section analysis shown). A face tinted by an open
+   command, such as the plane face an open Section Analysis picked, is that command's input, not a selection: starting a
+   primitive then accepts the analysis and asks for a plane or face. No other tool consumes a selection yet.
 
 ## Reposition while creating
 
-Until OK/Enter, a Box or Cylinder (new, or re-edited from the timeline when no Move follows it) can be moved: drag the translate gizmo's arrows or plane handles, or type Position X/Y/Z (the sketch anchor in world millimetres). The position is stored on the feature (`u`, `v` and a `lift` along its plane's normal), so creating-and-placing is one Undo step, features sitting on its faces follow it, and Esc discards everything. Rotation is not offered during creation; use Move/Copy afterwards.
+Until OK/Enter, a Box or Cylinder (new, or re-edited from the timeline when no Move follows it) can be moved: drag the translate gizmo's arrows or plane handles, or type Position X/Y/Z (the sketch anchor in world millimetres). The position is stored on the feature (`u`, `v` and a `lift` along its plane's normal), so creating-and-placing is one Undo step, features sitting on its faces follow it, and Esc discards everything. Rotation is not offered during creation; use Move/Copy afterwards. While an arrow or plane handle drags it in its plane, the footprint centre snaps exactly onto the support face's centre (within 10 pixels) or onto the centre of any circular edge about the plane's normal on the shown model (within 8 pixels; the circle's marker shows it snapped), the nearer one winning; Alt drags freely.
 
 ## Drag snapping
 

@@ -767,7 +767,15 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  // pointer and show no hover) and they are re-projected once, when a whole frame has passed without the view changing and no
  // button is held, or at once when the buttons are released (the end of an orbit or pan) -- before the next pointer event.
  let shownCache=null,sketchGroups=new Map(),noticeSignature='',patternGlyphCount=0;
- let drawnEntries=[],lastView=null,viewSerial=0,settleRequest=0,buttonsHeld=false;
+ let drawnEntries=[],lastView=null,viewSerial=0,settleRequest=0,buttonsHeld=false,pointerAt=null;
+ // The finished profile under the pointer ({sketch, key}): the paths are hidden, so the GPU draws the hover CSS gives the path
+ // (`.sk-profile:hover`, styled as `.sk-profile.selected`). It follows the paths' own pointer events, and is looked up again
+ // where the pointer is once the targets have followed a camera move.
+ let hoverProfile=null;
+ const profileOf=node=>node instanceof Element&&node.matches('g[data-gpu] > .sk-profile')?{sketch:node.parentNode.dataset.sketch,key:node.dataset.profile}:null;
+ function setHover(next){if((next?.sketch??null)===(hoverProfile?.sketch??null)&&(next?.key??null)===(hoverProfile?.key??null))return;hoverProfile=next;draw();}
+ layer.addEventListener('pointerover',event=>setHover(profileOf(event.target)));
+ layer.addEventListener('pointerout',event=>{if(!profileOf(event.relatedTarget))setHover(null);});
  const gpuSketches=typeof viewport?.setSketchLines==='function';
  // Computed styles of the SVG classes the GPU draws (style.css stays the one place they are set), read once per class list from
  // probes outside the layer.
@@ -775,7 +783,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  const drawingStyles=new Map();
  const styleOf=(tag,className)=>{
   const key=tag+' '+className;let style=drawingStyles.get(key);
-  if(!style){const node=styleProbe[tag];node.setAttribute('class',className);style=drawingStyle(getComputedStyle(node));if(style.fill||style.stroke)drawingStyles.set(key,style);}
+  if(!style){const node=styleProbe[tag];node.setAttribute('class',className);style=drawingStyle(getComputedStyle(node));node.removeAttribute('class');if(style.fill||style.stroke)drawingStyles.set(key,style);}
   return style;
  };
  const triangulate=(contour,holes)=>ShapeUtils.triangulateShape(contour.map(([u,v])=>new Vector2(u,v)),holes.map(ring=>ring.map(([u,v])=>new Vector2(u,v))));
@@ -785,6 +793,8 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   const view=viewKey();
   for(const entry of sketchGroups.values())reprojectGroup(entry,view);
   layer.removeAttribute('data-view-moving');
+  const under=pointerAt?document.elementFromPoint(pointerAt.x,pointerAt.y):null;
+  hoverProfile=profileOf(under);if(hoverProfile)draw();
  }
  // Settles the targets once a frame has passed with the view as it is (and no button held: the release settles them then).
  function requestSettle(){
@@ -795,6 +805,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  }
  const pointerButtons=event=>{
   buttonsHeld=event.type==='pointercancel'?false:event.buttons!==0;
+  pointerAt=event.type==='pointercancel'?null:{x:event.clientX,y:event.clientY};
   if(!layer.hasAttribute('data-view-moving')||buttonsHeld)return;
   if(event.type==='pointermove')requestSettle();else settleHits();
  };
@@ -857,7 +868,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
    });
    entry.paths.push({node:path,d:null,loops:[profile.outer,...profile.holes].map(loop=>({points:worldPoints(frame,loop.polygon),close:true}))});
    group.append(path);
-   if(gpuSketches){const fill=styleOf('path',path.getAttribute('class')).fill;if(fill){const t=profileTriangles([profile.outer,...profile.holes].map(loop=>loop.polygon),triangulate);drawing.push({kind:'fill',points:worldPoints(frame,t.points),triangles:t.triangles,color:fill});}}
+   if(gpuSketches){const fill=styleOf('path',path.getAttribute('class')).fill,hover=selectedProfile?fill:styleOf('path','sk-profile selected').fill;if(fill||hover){const t=profileTriangles([profile.outer,...profile.holes].map(loop=>loop.polygon),triangulate);drawing.push({kind:'fill',profile:profile.key,points:worldPoints(frame,t.points),triangles:t.triangles,color:fill,hover});}}
   }
   for(const e of s.entities){
    if(e.kind==='point'){
@@ -876,7 +887,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
    group.append(path);
    if(gpuSketches&&curve){const style=styleOf('path',path.getAttribute('class')),loop=entry.paths.at(-1).loops[0];drawing.push({kind:'line',points:loop.points,close:loop.close,color:style.stroke,width:style.width,dash:style.dash});}
   }
-  if(gpuSketches)entry.chunk=sketchChunk(drawing);
+  entry.drawing=drawing;entry.hover=undefined;
   return entry;
  }
  function draw(){
@@ -902,7 +913,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   // The layer keeps the finished sketches' groups; everything else in it is drawn afresh. Groups go in the order of `items`.
   const cached=new Set([...sketchGroups.values()].map(entry=>entry.group));
   for(const child of [...layer.children])if(!cached.has(child))child.remove();
-  const notices=[],kept=new Set(),entries=[];let placed=0;
+  const notices=[],kept=new Set(),entries=[];let placed=0,chunksChanged=false;
   const placeGroup=node=>{const at=layer.children[placed];if(at!==node)layer.insertBefore(node,at??null);placed++;};
   patternGlyphCount=0;
   for(const s of items){
@@ -916,6 +927,9 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
     let entry=sketchGroups.get(s.id);
     if(!entry||entry.key!==key){entry?.group.remove();entry=buildFinishedGroup(s,analysis,{...flags,extruding,profiles,picked,pre});entry.key=key;sketchGroups.set(s.id,entry);}
     kept.add(s.id);entries.push(entry);
+    // The GPU buffers: the entry's drawing with the hovered profile (none while the view moves) drawn hovered.
+    const hover=gpuSketches&&!moving&&hoverProfile?.sketch===s.id?hoverProfile.key:null;
+    if(gpuSketches&&entry.hover!==hover){entry.hover=hover;entry.chunk=sketchChunk(entry.drawing.map(item=>item.profile!==undefined&&item.profile===hover?{...item,color:item.hover}:item));chunksChanged=true;}
     if(!moving)reprojectGroup(entry,view);
     placeGroup(entry.group);
     continue;
@@ -970,7 +984,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   // Groups of sketches no longer shown (hidden, deleted, being edited) leave the layer and the cache.
   while(layer.children.length>placed)layer.lastElementChild.remove();
   for(const id of [...sketchGroups.keys()])if(!kept.has(id))sketchGroups.delete(id);
-  if(gpuSketches&&(entries.length!==drawnEntries.length||entries.some((entry,i)=>entry!==drawnEntries[i]))){drawnEntries=entries;viewport.setSketchLines(mergeChunks(entries.map(entry=>entry.chunk)));}
+  if(gpuSketches&&(chunksChanged||entries.length!==drawnEntries.length||entries.some((entry,i)=>entry!==drawnEntries[i]))){drawnEntries=entries;viewport.setSketchLines(mergeChunks(entries.map(entry=>entry.chunk)));}
   const noticeKey=JSON.stringify(notices);
   if(noticeKey!==noticeSignature){
    noticeSignature=noticeKey;profileNotices.replaceChildren();profileNotices.hidden=!notices.length;

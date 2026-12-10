@@ -208,12 +208,12 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         success = true;
       }
     } catch (cause) {
+      // A quiet preview that fails says so to its caller only (a superseded one too: what the kernel refused is still worth
+      // knowing); when it is the newest request, the draft goes back to what the screen still shows.
+      if (live() && job.quiet) job.failure = message(cause) || 'The preview failed.';
       if (live() && latest()) {
-        if (job.quiet) {
-          // A quiet preview that fails says so to its caller only; the draft goes back to what the screen still shows.
-          job.failure = message(cause);
-          if (draft && job.before) { draft.feature = job.before.feature; draft.resolved = job.before.resolved; }
-        } else error = message(cause);
+        if (job.quiet) { if (draft && job.before) { draft.feature = job.before.feature; draft.resolved = job.before.resolved; } }
+        else error = message(cause);
       }
     } finally {
       const current = live() && latest();
@@ -437,8 +437,9 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
       return true;
     },
     // `options.quiet`: a failure sets no error (the last good preview stays on screen and the draft stays the feature it shows) and
-    // the promise resolves to { ok, stale, error } instead of a boolean: `stale` when a newer request superseded this one. The
-    // Fillet / Chamfer drag uses it to hold at the largest size that fits (round-limit.js).
+    // the promise resolves to { ok, stale, error } instead of a boolean: `stale` when a newer request superseded this one. A
+    // superseded request that was built still says how it went (`ok`, or the kernel's `error`); one dropped before it was built
+    // has neither. The Fillet / Chamfer drag uses it to hold at the largest size that fits (round-limit.js).
     // A request identical to the newest one (waiting or being built) or to the one on screen asks the kernel for nothing: a drag
     // whose pointer events land on a size already asked for repeats no build. It answers when that request does (at once for
     // the one on screen).

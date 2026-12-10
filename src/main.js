@@ -933,6 +933,8 @@ function drawDragFrame() {
   const state = editor.state;
   render(state, { drag: dragFrameFits(state) });
 }
+// What the dragged command changed about itself (the Fillet / Chamfer size search) is drawn as a drag frame while the drag lasts.
+const renderInDrag = (state = editor.state) => render(state, { drag: dragFrameFits(state) });
 const scheduleDragRender = () => {
   if (dragFrame) return;
   dragFrame = requestAnimationFrame(() => { dragFrame = 0; drawDragFrame(); });
@@ -1007,7 +1009,7 @@ const roundPacer = createExactPacer({
     if (roundSession.held && !limitSettled(roundSession.limit, roundSession.held.wanted)) return;
     const candidate = candidateRound();
     // Already the exact picture of these sizes, and nothing else is being built: nothing to ask for.
-    if (!state.previewPending && !state.error && state.previewFeature && roundEqual(state.previewFeature, candidate)) { render(state); return; }
+    if (!state.previewPending && !state.error && state.previewFeature && roundEqual(state.previewFeature, candidate)) { renderInDrag(state); return; }
     // A drag asks quietly: a size the kernel refuses holds the drag at the largest size that fits (roundLimitResult).
     roundExact({ quiet: true });
   },
@@ -1044,7 +1046,7 @@ function instantCommand({ instant, candidate, ready, preview = (feature) => edit
       const feature = candidate();
       if (!feature) return;
       // Already the exact picture of this candidate, and nothing else is being built: nothing to ask for.
-      if (!state.previewPending && !state.error && state.previewFeature && equal(state.previewFeature, feature)) { render(state); return; }
+      if (!state.previewPending && !state.error && state.previewFeature && equal(state.previewFeature, feature)) { renderInDrag(state); return; }
       void preview(feature);
     },
   });
@@ -4213,7 +4215,13 @@ function roundExact({ quiet = false, size = null } = {}) {
   const asked = size ?? Math.abs(toNumber(activeRoundSet(session).texts[handle]));
   if (!quiet) { void editor.preview(feature); return; }
   void editor.preview(feature, { quiet: true }).then((result) => {
-    if (roundSession !== session || session.exactSerial !== serial || result?.stale) return;
+    if (roundSession !== session) return;
+    if (session.exactSerial !== serial || result?.stale) {
+      // Superseded, but built: whether its size fitted still holds for the same round, so a drag that outruns the kernel still
+      // stops at the largest size that fits (the next pointer event holds it; the newest request's answer drives the search).
+      if ((result?.ok || result?.error) && roundLimitKey(session, handle) === key) session.limit = recordLimit(limitFor(session.limit, key), asked, result.ok, { probe: size !== null });
+      return;
+    }
     roundLimitResult(session, key, asked, result, size !== null);
   });
 }
@@ -4242,7 +4250,7 @@ function roundLimitResult(session, key, asked, result, probe) {
   // What the drag wants now (the pointer may have moved on since this was asked), or what was asked.
   const wanted = session.wanted ?? asked;
   const { size, held } = heldSize(session.limit, wanted);
-  if (!held) { if (session.held) { session.held = null; render(editor.state); } return; }
+  if (!held) { if (session.held) { session.held = null; renderInDrag(); } return; }
   session.held = { wanted, size };
   if (size !== null) {
     const set = activeRoundSet(session);
@@ -4254,12 +4262,12 @@ function roundLimitResult(session, key, asked, result, probe) {
     }
   }
   const next = nextLimitProbe(session.limit, wanted);
-  if (next !== null) { roundExact({ quiet: true, size: next }); render(editor.state); return; }
-  if (size === null) { session.held = null; roundExact(); render(editor.state); return; }
+  if (next !== null) { roundExact({ quiet: true, size: next }); renderInDrag(); return; }
+  if (size === null) { session.held = null; roundExact(); renderInDrag(); return; }
   // Settled: show the exact result of the largest size that fits, unless it is on screen already.
   const state = editor.state;
   if (!(state.previewFeature && roundEqual(state.previewFeature, candidateRound()) && !state.previewPending)) roundExact({ quiet: true });
-  render(state);
+  renderInDrag(state);
 }
 // The status bar's note while a drag is held at the largest size that fits.
 const roundHeldNote = (session) => (session?.held && session.held.size !== null ? ` · largest that fits${limitSettled(session.limit, session.held.wanted) ? '' : ' (searching…)'}` : '');

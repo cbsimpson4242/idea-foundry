@@ -580,10 +580,20 @@ test('a quiet preview: a refusal sets no error, keeps the last good preview and 
   const first = editor.preview({ ...round(3), id }, { quiet: true });
   const second = editor.preview({ ...round(4), id }, { quiet: true });
   const third = editor.preview({ ...round(5), id }, { quiet: true });
-  assert.equal((await second).stale, true);
+  assert.deepEqual(await second, { ok: false, stale: true, error: '' }, 'dropped before it was built: nothing to say');
   assert.equal((await third).ok, true);
-  await first;
+  assert.deepEqual(await first, { ok: true, stale: true, error: '' }, 'superseded but built: it fitted');
   assert.equal(editor.state.previewFeature.size, 5);
+  // A superseded request the kernel refused says so (with no error on screen): a drag faster than the kernel still learns it.
+  const tooLarge = editor.preview({ ...round(50), id }, { quiet: true });
+  const fits = editor.preview({ ...round(2.5), id }, { quiet: true });
+  const outrun = await tooLarge;
+  assert.equal(outrun.ok, false);
+  assert.equal(outrun.stale, true);
+  assert.ok(outrun.error, 'the kernel\'s reason');
+  assert.equal(editor.state.error, '');
+  assert.equal((await fits).ok, true);
+  assert.equal(editor.state.previewFeature.size, 2.5);
   // The same refusal asked out loud shows the kernel's reason, as a typed size does.
   assert.equal(await editor.preview({ ...round(50), id }), false);
   assert.notEqual(editor.state.error, '');

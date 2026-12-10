@@ -17,6 +17,7 @@
 import { cast, getOC, makeBox, makeCompound, measureVolume } from 'replicad';
 import { PRIMITIVES } from './primitives.js';
 import { frameOf, planeFromNormal, samePlane } from './frames.js';
+import { offsetCollapseReason } from './face-ops.js';
 
 const free = (items) => items.forEach((item) => { try { item?.delete(); } catch { /* already freed */ } });
 const tuple = (point) => { try { return point.toTuple(); } finally { point.delete(); } };
@@ -162,6 +163,94 @@ function offsetFace(face, distance) {
     if (faces.length !== 1) { free(faces); throw new Error('the face cannot be offset by this distance'); }
     return faces[0];
   } finally { range.delete(); builder.delete(); }
+}
+
+// How far a cylindrical, conical, spherical or toroidal face can be offset before it collapses (face-ops.js offsetLimits
+// reads it): { surface, radius, shrinks, limit, hole? }. `shrinks` is the sign of the distance that makes the face smaller (+1
+// for a concave face such as a bore wall, whose outward normal points at the axis; -1 for a boss or a ball), and an offset of
+// `limit` or more that way collapses the face. OCCT's offset of a cylinder by more than its radius is the cylinder of radius
+// |r - d| on the same axis (it wraps through the axis and grows again), so this bound is checked before anything is built.
+//   cylinder, sphere: the radius.  torus: the tube (minor) radius.
+//   cone: the new apex must not pass the face's narrow end. The offset moves the apex along the axis by |d| / sin(semi-angle),
+//   and the narrow end, at radius rho, lies rho / tan(semi-angle) from the apex, so limit = rho * cos(semi-angle) (zero for a
+//   cone face that ends at its apex: it cannot be shrunk). Past it the extended neighbour at the narrow end (a flat top, say)
+//   meets the cone's other nappe. A narrow end held by a coaxial cylinder of the same radius (a countersink or a chamfer into a
+//   bore) has no such bound: the cylinder trims the new cone before its apex, so the cone gets no record.
+// `hole`: a concave cylinder, cone or sphere that goes at least half way round its axis, which Delete fills. Null for every other face. `neighbours()` lists the faces
+// that share an edge with it (asked only for a cone).
+export function offsetCollapse(face, neighbours = () => []) {
+  const surface = { CYLINDRE: 'cylinder', CONE: 'cone', SPHERE: 'sphere', TORUS: 'torus' }[face.geomType];
+  if (!surface) return null;
+  // This OCCT build cannot hand out gp_Cone or gp_Torus, so the radii come from exact points of the surface (BRepAdaptor D0 at
+  // raw parameters inside the face's UV bounds): on these four surfaces u turns about the axis, so a u-iso line is a circle round
+  // the axis; a v-iso line of a torus is its tube's section and of a sphere a great circle.
+  try {
+    const at = (u, v) => tuple(face.pointOnSurface(u, v));
+    const uCircle = (v) => uCircleOf(face, v);
+    const vCircle = (u) => circleThrough(at(u, 0.1), at(u, 0.5), at(u, 0.9));
+    const p = at(0.5, 0.5);
+    const n = tuple(face.normalAt(p));
+    let radius, limit, centre;
+    if (surface === 'cone') {
+      const [a, b] = [uCircle(0), uCircle(1)];
+      const along = Math.hypot(...a.centre.map((value, i) => value - b.centre[i]));
+      // cos(semi-angle) from the two end circles; a face that ends at its apex has a circle of radius zero there.
+      const cos = along / (Math.hypot(along, a.radius - b.radius) || 1);
+      const narrow = a.radius <= b.radius ? a : b;
+      radius = narrow.radius;
+      limit = radius * cos;
+      centre = uCircle(0.5).centre;
+      if (radius > 0 && along > 0 && heldByCylinder(narrow, a.centre, b.centre.map((value, i) => (value - a.centre[i]) / along), neighbours())) return null;
+    } else {
+      const circle = surface === 'cylinder' ? uCircle(0.5) : vCircle(0.5);
+      ({ radius, centre } = circle);
+      limit = radius;
+    }
+    if (!Number.isFinite(limit) || !centre.every(Number.isFinite)) return null;
+    // From the axis, the centre or the tube's centre circle to the point: the direction in which the face grows.
+    const radial = p.map((value, i) => value - centre[i]);
+    const shrinks = dot(n, radial) < 0 ? 1 : -1;
+    // A hole goes round its axis (at least half way: a bore may be two half faces); a concave fillet does not.
+    const uv = face.UVBounds;
+    const hole = shrinks > 0 && surface !== 'torus' && uv.uMax - uv.uMin >= Math.PI - 1e-9;
+    return { surface, radius, shrinks, limit, ...(hole ? { hole: true } : {}) };
+  } catch {
+    return null;
+  }
+}
+// The circle of a cylinder or cone face at the fraction `v` of its v range (u turns about the axis).
+function uCircleOf(face, v) {
+  const at = (u) => tuple(face.pointOnSurface(u, v));
+  return circleThrough(at(0.1), at(0.5), at(0.9));
+}
+// Is the circle (a cone's narrow end) the end of a neighbouring cylinder on the same axis and of the same radius?
+function heldByCylinder(circle, origin, axis, faces) {
+  const tolerance = 1e-6 * Math.max(1, circle.radius);
+  return faces.some((other) => {
+    if (other.geomType !== 'CYLINDRE') return false;
+    try {
+      const { centre, radius } = uCircleOf(other, 0.5);
+      const rel = centre.map((value, i) => value - origin[i]);
+      const off = rel.map((value, i) => value - axis[i] * dot(rel, axis));
+      return Math.abs(radius - circle.radius) <= tolerance && Math.hypot(...off) <= tolerance;
+    } catch { return false; }
+  });
+}
+// offsetCollapse for each face of a list (indices `only`, default all); the neighbours are found once, and only for a cone.
+export function faceCollapses(faces, only = null) {
+  let neighbours = null;
+  const near = (index) => () => { neighbours ??= faceNeighbours(faces); return [...neighbours[index]].map((at) => faces[at]); };
+  return (only ?? faces.map((_, index) => index)).map((index) => offsetCollapse(faces[index], near(index)));
+}
+// The circle through three points: { centre, radius } (radius 0 at the first point when they coincide).
+function circleThrough(a, b, c) {
+  const u = b.map((value, i) => value - a[i]), w = c.map((value, i) => value - a[i]);
+  const cross = (x, y) => [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
+  const n = cross(u, w), nn = dot(n, n);
+  const scale = Math.max(dot(u, u), dot(w, w));
+  if (!(nn > 1e-24 * scale * scale)) return { centre: a, radius: 0 };
+  const offset = cross(w, n).map((value, i) => (dot(u, u) * value + dot(w, w) * cross(n, u)[i]) / (2 * nn));
+  return { centre: a.map((value, i) => value + offset[i]), radius: Math.hypot(...offset) };
 }
 
 // Exact distance from a point to a shape; `inner` when the point lies inside a solid.
@@ -361,6 +450,9 @@ export function offsetFaceBodies(feature, bodies, history = []) {
   try {
     const chosenIndices = resolveFaceIndices(faces, target, feature.faces, history, 'A face to offset no longer exists. Select the faces again.');
     const chosen = chosenIndices.map((index) => faces[index]);
+    // A curved face offset to zero radius (or a cone past its apex) is refused, never wrapped through its axis.
+    const collapsed = offsetCollapseReason(faceCollapses(faces, chosenIndices), feature.distance);
+    if (collapsed) throw new Error(collapsed);
     const neighbours = faceNeighbours(faces);
     const [lo, hi] = boundsOf(target.shape);
     const reach = 2 * Math.hypot(...hi.map((value, axis) => value - lo[axis])) + 4 * Math.abs(feature.distance) + 20;

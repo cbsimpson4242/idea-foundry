@@ -62,6 +62,77 @@ test('Offset Face refuses a collapsing offset', () => {
   refused([box, { id: 'f2', type: 'offset-face', body: 'f1', faces: faceOf([box], top), distance: -25 }], /collapses/);
 });
 
+// A collapsing curved face is refused, never wrapped through its axis (OCCT's offset of a cylinder by more than its radius is the
+// cylinder of radius |r - d|, which used to reopen a hole that was being closed).
+const throughHole = (diameter = 10, u = 20, v = 15, id = 'f2') => ({ id, type: 'cylinder', operation: 'cut', placement: { origin: 'XY' }, u, v, diameter, height: 20 });
+const offsetOf = (features, faces, distance, body = 'f1') => [...features, { id: 'x1', type: 'offset-face', body, faces, distance }];
+test('Offset Face on a through-hole wall narrows the bore exactly and refuses to pass zero radius', () => {
+  const drilled = [box, throughHole()];
+  const mesh = run(drilled);
+  const [record] = mesh.faces.filter(wall);
+  const { radius, limit, ...kind } = record.collapse;
+  assert.deepEqual(kind, { surface: 'cylinder', shrinks: 1, hole: true }, 'the face record carries the limit');
+  near(assert, radius, 5, 1e-12);
+  near(assert, limit, 5, 1e-12);
+  const faces = [shellFaceReference(record)];
+  for (const d of [1, 4.9, -3]) {
+    const result = run(offsetOf(drilled, faces, d));
+    near(assert, result.volume, 24000 - PI * (5 - d) ** 2 * 20);
+    near(assert, result.faces.find(wall).cylinder.radius, 5 - d, 1e-9);
+  }
+  for (const d of [5, 6, 10, 115]) refused(offsetOf(drilled, faces, d), /collapses the cylindrical hole wall: its radius \(5 mm\) would shrink to zero\. Keep the distance under 5 mm\. To close the hole, select all of its faces and use Modify ▸ Delete/);
+  // With two bores selected the narrower one sets the limit.
+  const two = [box, throughHole(10, 12, 15), throughHole(6, 30, 15, 'f3')];
+  const walls = facesOf(two, wall);
+  assert.equal(walls.length, 2);
+  near(assert, run(offsetOf(two, walls, 2)).volume, 24000 - PI * (9 + 1) * 20);
+  refused(offsetOf(two, walls, 3), /radius \(3 mm\)/);
+});
+test('Offset Face on a boss, a ball, a groove and a cone: each stops where its face would collapse', () => {
+  const boss = [box, { id: 'f2', type: 'cylinder', operation: 'join', placement: { face: { feature: 'f1', normal: '+z' } }, u: 20, v: 15, diameter: 10, height: 10 }];
+  const bossWall = faceOf(boss, wall);
+  near(assert, run(offsetOf(boss, bossWall, 3)).volume, 24000 + PI * 64 * 10);
+  near(assert, run(offsetOf(boss, bossWall, -4.5)).volume, 24000 + PI * 0.25 * 10);
+  refused(offsetOf(boss, bossWall, -5), /collapses the cylindrical face: its radius \(5 mm\).*Keep the distance above -5 mm\.$/);
+  // A spherical pocket of radius 8 (half a ball cut into the top face) and a toroidal groove with a 2 mm tube.
+  const pocket = [box, { id: 'f2', type: 'sphere', operation: 'cut', placement: { frame: { axis: 'z', sign: 1, offset: 20 } }, u: 20, v: 15, diameter: 16 }];
+  const ball = facesOf(pocket, (face) => face.surface === 'SPHERE');
+  near(assert, run(offsetOf(pocket, ball, 6)).volume, 24000 - 2 / 3 * PI * 8);
+  refused(offsetOf(pocket, ball, 8), /spherical hole wall: its radius \(8 mm\)/);
+  const groove = [box, { id: 'f2', type: 'torus', operation: 'cut', placement: { frame: { axis: 'z', sign: 1, offset: 20 } }, u: 20, v: 15, diameter: 16, tube: 4, position: 'center' }];
+  refused(offsetOf(groove, facesOf(groove, (face) => face.surface === 'TORUS'), 2), /toroidal face: its tube radius \(2 mm\)/);
+  // An inside corner's fillet is concave but no hole: no Delete hint.
+  const notch = [box, { id: 'f2', type: 'box', operation: 'cut', placement: { origin: 'XY' }, u: 20, v: 0, length: 20, width: 15, height: 20 }];
+  const inner = { a: [20, 15, 0], m: [20, 15, 10], b: [20, 15, 20] };
+  const corner = [...notch, { id: 'f3', type: 'round', body: 'f1', edges: [inner], kind: 'fillet', size: 3 }];
+  const blend = facesOf(corner, wall);
+  assert.equal(blend.length, 1);
+  assert.deepEqual(run(corner).faces.find(wall).collapse.shrinks, 1);
+  assert.throws(() => run(offsetOf(corner, blend, 3)), (error) => /collapses the cylindrical face: its radius \(3 mm\)/.test(error.message) && !/Delete/.test(error.message));
+  // A cone frustum (radius 8 at z = 0 to 3 at z = 10, semi-angle atan 0.5): an inward offset by d takes d / cos from every radius
+  // at the flat ends, until its apex would pass the top at 3 * cos = 2.683 mm.
+  const trapezoid = sketchOf({ id: 'tr', placement: { origin: 'XZ' }, points: { a: [0, 0], b: [8, 0], c: [3, 10], d: [0, 10] }, lines: { e1: ['a', 'b'], e2: ['b', 'c'], e3: ['c', 'd'], e4: ['d', 'a'] } });
+  const frustumCone = [trapezoid, { id: 'rv', type: 'revolve', sketch: 'tr', profiles: keys(trapezoid), axis: { origin: 'Z' }, angle: 360, extent: { type: 'full' }, operation: 'new' }];
+  const coneFace = facesOf(frustumCone, (face) => face.surface === 'CONE');
+  const cos = 2 / Math.sqrt(5);
+  const frustumVolume = (d) => { const [a, b] = [8 - d / cos, 3 - d / cos]; return PI * 10 / 3 * (a * a + a * b + b * b); };
+  near(assert, run(offsetOf(frustumCone, coneFace, -2.5, 'rv')).volume, frustumVolume(2.5));
+  near(assert, run(offsetOf(frustumCone, coneFace, 1, 'rv')).volume, frustumVolume(-1));
+  refused(offsetOf(frustumCone, coneFace, -3, 'rv'), /conical face: its apex would pass the face's narrow end \(radius 3 mm\)\. Keep the distance above -2\.683 mm/);
+});
+test('A countersink held by its bore offsets past the apex rule; a pointed drill tip cannot be shrunk', () => {
+  const top = { kind: 'face', body: 'f1', index: 5, center: [20, 15, 20], planar: true, source: { feature: 'f1', normal: '+z' } };
+  const hole = (rest) => ({ id: 'h1', type: 'hole', placement: 'point', face: top, point: [20, 15, 20], holeType: 'simple', tap: 'simple', diameter: 6, ...rest });
+  // A 90° countersink from radius 10 down to the 3 mm bore: an offset d into the hole leaves it radius 10 - d * sqrt(2) at the top.
+  const sunk = [box, hole({ holeType: 'countersink', csinkDiameter: 20, csinkAngle: 90, extent: 'all' })];
+  const removed = (top) => PI * 9 * 20 + PI * (top - 3) / 3 * (top * top + 3 * top + 9) - PI * 9 * (top - 3);
+  const cone = facesOf(sunk, (face) => face.surface === 'CONE');
+  near(assert, run(sunk).volume, 24000 - removed(10));
+  near(assert, run(offsetOf(sunk, cone, 3)).volume, 24000 - removed(10 - 3 * Math.SQRT2));
+  const blind = [box, hole({ extent: 'distance', depth: 10, drillPoint: 'angle', drillAngle: 90 })];
+  refused(offsetOf(blind, facesOf(blind, (face) => face.surface === 'CONE'), 1), /conical hole wall: it already ends at its apex/);
+});
+
 // ---- Delete Face -----------------------------------------------------------------------------
 const edgeX = { a: [0, 0, 20], m: [20, 0, 20], b: [40, 0, 20] };
 const fillet = { id: 'f2', type: 'round', body: 'f1', edges: [edgeX], kind: 'fillet', size: 4 };
@@ -80,6 +151,22 @@ test('Delete Face fills a hole and removes a boss', () => {
   const bossFaces = facesOf([box, boss], (face) => wall(face) || (face.normal === '+z' && face.bounds.max[2] > 29));
   assert.equal(bossFaces.length, 2);
   near(assert, run([box, boss, { id: 'f3', type: 'delete-face', body: 'f1', faces: bossFaces }]).volume, 24000);
+});
+test('Delete Face closes through, counterbored and countersunk holes (Fusion closes a hole with Delete, not Offset Face)', () => {
+  const top = { kind: 'face', body: 'f1', index: 5, center: [20, 15, 20], planar: true, source: { feature: 'f1', normal: '+z' } };
+  const hole = (rest) => ({ id: 'h1', type: 'hole', placement: 'point', face: top, point: [20, 15, 20], holeType: 'simple', tap: 'simple', diameter: 6, extent: 'all', ...rest });
+  // Every face of the hole: its walls and, for a counterbore, the step between them.
+  const ofHole = (face) => face.surface === 'CYLINDRE' || face.surface === 'CONE' || (face.normal === '+z' && face.bounds.max[2] < 19.999);
+  for (const variant of [{}, { holeType: 'counterbore', cboreDiameter: 12, cboreDepth: 5 }, { holeType: 'countersink', csinkDiameter: 12, csinkAngle: 90 }, { holeType: 'counterbore', cboreDiameter: 12, cboreDepth: 5, extent: 'distance', depth: 10, drillPoint: 'flat' }]) {
+    const drilled = [box, hole(variant)];
+    const faces = facesOf(drilled, ofHole);
+    const healed = run([...drilled, { id: 'd1', type: 'delete-face', body: 'f1', faces }]);
+    near(assert, healed.volume, 24000);
+    assert.equal(bodyFaces(healed, 'f1'), 6, `${variant.holeType ?? 'simple'} ${variant.extent ?? 'through'}: the block is whole again`);
+  }
+  // The counterbore's two walls without the step between them cannot be closed: the message asks for the whole hole.
+  const cbore = [box, hole({ holeType: 'counterbore', cboreDiameter: 12, cboreDepth: 5 })];
+  refused([...cbore, { id: 'd1', type: 'delete-face', body: 'f1', faces: facesOf(cbore, wall) }], /cannot close the gap/);
 });
 test('Delete Face refuses a face its neighbours cannot close', () => {
   refused([box, { id: 'f2', type: 'delete-face', body: 'f1', faces: faceOf([box], top) }], /cannot be extended to close the gap/);

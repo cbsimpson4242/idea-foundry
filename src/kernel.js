@@ -2,7 +2,7 @@ import { initializeMeshSimplifier } from './mesh-simplify.js';
 import { shellBodies } from './shell-kernel.js';
 import { threadCylinder, threadBodies, cosmeticThreadSegments, transformThread } from './thread-kernel.js';
 import { splitBodies } from './split-kernel.js';
-import { deleteFaceBodies, draftBodies, isValidShape, moveFaceBodies, offsetFaceBodies, removeBodies, replaceFaceBodies, splitFaceBodies } from './face-ops-kernel.js';
+import { deleteFaceBodies, draftBodies, isValidShape, faceCollapses, moveFaceBodies, offsetFaceBodies, removeBodies, replaceFaceBodies, splitFaceBodies } from './face-ops-kernel.js';
 import { scaleBodies } from './scale-kernel.js';
 import {isAssetFeature} from './asset-features.js';
 import {applyAssetFeature,isSolidBody,meshAssetDisplay,moveMeshBody,transformFastener,transformLibraryLink} from './asset-kernel.js';
@@ -1909,6 +1909,8 @@ function displayBody(body) {
   const owners = new Map(ownerList.map((owner) => [owner.hashCode, owner]));
   // `index` is the face's position in the body's exact face list, which Inspect > Measure resolves again later.
   const indices = new Map(ownerList.map((owner, index) => [owner.hashCode, index]));
+  // How far Offset Face may shrink each curved face (face-ops.js offsetLimits).
+  const collapses = faceCollapses(ownerList);
   const faces = mesh.faceGroups.map((group) => {
     const owner = owners.get(group.faceId);
     // The surface type and the centre are each asked of OCCT once per face (each is a new adaptor or a surface integral there);
@@ -1923,6 +1925,7 @@ function displayBody(body) {
       center, surface,
       cylinder: surface === 'CYLINDRE' ? threadCylinder(owner) : null,
       axis: AXIAL_SURFACES.has(surface) ? surfaceAxis(owner) : null,
+      collapse: collapses[indices.get(group.faceId)] ?? null,
       round: owner ? roundOf(surface, center, body.marks) : null,
       faceCount: ownerList.length,
     };
@@ -1960,7 +1963,7 @@ function meshBodies(bodies, features) {
     for (const face of structuredClone(display.faces)) {
       faces.push({
         body: body.id, start: triangleOffset + face.start, count: face.count, index: face.index,
-        surface: face.surface, cylinder: face.cylinder, ...(face.axis ? { axis: face.axis } : {}), plane: face.plane, normal: face.normal || null, bounds: face.bounds, center: face.center,
+        surface: face.surface, cylinder: face.cylinder, ...(face.axis ? { axis: face.axis } : {}), ...(face.collapse ? { collapse: face.collapse } : {}), plane: face.plane, normal: face.normal || null, bounds: face.bounds, center: face.center,
         ref: face.plane && !body.moved && !body.source && !body.fastener ? matchFaceRef(face, features) : null,
         round: face.round, ...(body.kind?{kind:body.kind}:{}), ...(face.meshGroup?{meshGroup:face.meshGroup}:{}), ...(face.faceCount?{faceCount:face.faceCount}:{}),
         moved: Boolean(body.moved),

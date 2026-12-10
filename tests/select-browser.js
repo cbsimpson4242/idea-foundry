@@ -25,6 +25,15 @@ const waitPre = (page, pattern) => page.waitForFunction((source) => new RegExp(s
 const NONE = { body: 0, component: 0, face: 0, edge: 0, vertex: 0, sketch: 0 };
 const only = (extra) => ({ ...NONE, ...extra });
 const away = (page) => page.mouse.move(8, 8);
+// Esc clears the selection; an edges-only selection arms Fillet (Auto Fillet, as in Plasticity), which the first Esc puts away.
+async function escape(page) {
+  for (let presses = 0; presses < 3; presses++) {
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(50);
+    const left = await page.evaluate(() => Boolean(document.querySelector('#status').dataset.roundArmed) || JSON.parse(document.querySelector('#viewport').dataset.edges || '[]').length > 0);
+    if (!left) return;
+  }
+}
 const filter = (page, name) => page.locator(`#select-bar .select-filter[data-filter=${name}]`);
 const bluish = ([r, g, b]) => b > r + 35;
 const grayish = ([r, g, b]) => Math.abs(b - r) < 25 && Math.abs(g - r) < 25;
@@ -164,7 +173,7 @@ export async function exerciseSelection(page, mode = 'development') {
   assert.equal(await page.locator('#gizmo').isVisible(), true);
   await page.keyboard.press('Escape');
   await page.locator('#move-panel').waitFor({ state: 'hidden' });
-  await page.keyboard.press('Escape');
+  await escape(page);
   await waitCounts(page, NONE);
   // Extrude consumes the clicked face.
   await click(page, topA);
@@ -176,7 +185,7 @@ export async function exerciseSelection(page, mode = 'development') {
   assert.deepEqual([extrudeDraft.type, extrudeDraft.plane.axis, extrudeDraft.plane.sign, extrudeDraft.plane.offset], ['extrude', 'z', 1, A.max[2]], 'Extrude is on the clicked face');
   await page.keyboard.press('Escape');
   await page.locator('#extrude-panel').waitFor({ state: 'hidden' });
-  await page.keyboard.press('Escape');
+  await escape(page);
   await waitCounts(page, NONE);
   await click(page, topA);
   await waitCounts(page, only({ face: 1 }));
@@ -201,7 +210,7 @@ export async function exerciseSelection(page, mode = 'development') {
   await page.locator('#select-through').click();
   await page.locator('#select-tool').click();
   assert.equal(await bar.isVisible(), false, 'main Select activation closes popup');
-  await page.keyboard.press('Escape');
+  await escape(page);
   await waitCounts(page, NONE);
   await click(page, topA);
   await waitCounts(page, only({ face: 1 }));
@@ -337,7 +346,7 @@ export async function exerciseSelection(page, mode = 'development') {
 
   // ---- Box: window vs crossing ----------------------------------------------------------------------------------------
   console.log('selection: Box: window vs crossing');
-  await page.keyboard.press('Escape');
+  await escape(page);
   await waitCounts(page, NONE);
   const frame = rectAround(project, A.min, A.max);
   const topLeft = { x: frame.left, y: frame.top };
@@ -360,14 +369,14 @@ export async function exerciseSelection(page, mode = 'development') {
   // Select Through: the same window still takes just that body.
   await configureSelect(page, page.locator('#select-through'));
   assert.equal(await page.locator('#select-through').getAttribute('aria-pressed'), 'true');
-  await page.keyboard.press('Escape');
+  await escape(page);
   await waitCounts(page, NONE);
   await drag(page, topLeft, bottomRight);
   await waitCounts(page, only({ body: 1 }));
   await configureSelect(page, page.locator('#select-through'));
   // A crossing (right to left) that merely touches one edge takes that whole body, not the touched edge and its faces.
   const near = 5;
-  await page.keyboard.press('Escape');
+  await escape(page);
   await waitCounts(page, NONE);
   await drag(page, { x: edgeA.x + near, y: edgeA.y + near }, { x: edgeA.x - near, y: edgeA.y - near });
   await waitCounts(page, only({ body: 1 }));
@@ -394,20 +403,20 @@ export async function exerciseSelection(page, mode = 'development') {
   assert.deepEqual(await boxHook(), { mode: 'crossing', hits: 2 });
   // Components are used only when the Bodies filter is off and Components is on (an explicit opt-in). Body1 belongs to one.
   await configureSelect(page, filter(page, 'bodies'));
-  await page.keyboard.press('Escape');
+  await escape(page);
   await waitCounts(page, NONE);
   await drag(page, topLeft, bottomRight);
   await waitCounts(page, only({ component: 1, body: 1 }));
   assert.deepEqual((await state(page)).component, [componentId]);
   assert.deepEqual((await state(page)).body, ['f1'], "the component's own body, not a second owner");
-  await page.keyboard.press('Escape');
+  await escape(page);
   await waitCounts(page, NONE);
   await drag(page, { x: bothBodies.right, y: bothBodies.bottom }, { x: bothBodies.left, y: bothBodies.top });
   await waitCounts(page, only({ component: 1, body: 1 }));
   assert.deepEqual((await state(page)).body, ['f1'], 'the root-owned body has no component of its own, so the box leaves it out');
   await restoreFilters();
   // With the default filters a box takes the bodies, not their components: no body-and-component duplicates.
-  await page.keyboard.press('Escape');
+  await escape(page);
   await waitCounts(page, NONE);
   await drag(page, { x: bothBodies.right, y: bothBodies.bottom }, { x: bothBodies.left, y: bothBodies.top });
   await waitCounts(page, only({ body: 2 }));
@@ -415,7 +424,7 @@ export async function exerciseSelection(page, mode = 'development') {
   // From this view Body1 shows three faces, nine edges and seven corners; the far corner and the three edges meeting there are hidden.
   await configureSelect(page, filter(page, 'bodies'));
   await configureSelect(page, filter(page, 'components'));
-  await page.keyboard.press('Escape');
+  await escape(page);
   await waitCounts(page, NONE);
   await drag(page, topLeft, bottomRight);
   await waitCounts(page, only({ face: 3, edge: 9, vertex: 7 }));
@@ -443,13 +452,13 @@ export async function exerciseSelection(page, mode = 'development') {
   const frontFace = rectAround(project, A.min, [A.max[0], A.min[1], A.max[2]], 6);
   const frontWindow = [{ x: frontFace.left, y: frontFace.top }, { x: frontFace.right, y: frontFace.bottom }];
   await selectMode('face');
-  await page.keyboard.press('Escape');
+  await escape(page);
   await waitCounts(page, NONE);
   await drag(page, ...frontWindow);
   await waitCounts(page, only({ face: 1 }));
   assert.deepEqual(await faces(page), ['Body1 -y'], 'Faces mode: a window around one face takes that face only');
   // A small crossing on the top front edge touches the top and front faces, and the hidden back faces behind it: only the two.
-  await page.keyboard.press('Escape');
+  await escape(page);
   await waitCounts(page, NONE);
   await drag(page, { x: edgeA.x + near, y: edgeA.y + near }, { x: edgeA.x - near, y: edgeA.y - near });
   await waitCounts(page, only({ face: 2 }));
@@ -463,7 +472,7 @@ export async function exerciseSelection(page, mode = 'development') {
   assert.deepEqual((await faces(page)).sort(), ['Body1 +x', 'Body1 +z', 'Body1 -y'], 'a Shift crossing over the front face adds the side face it touches');
   // Edges mode: the four edges of the front face; with Through also the hidden bottom edge behind it.
   await selectMode('edge');
-  await page.keyboard.press('Escape');
+  await escape(page);
   await waitCounts(page, NONE);
   await drag(page, ...frontWindow);
   await waitCounts(page, only({ edge: 4 }));
@@ -472,7 +481,7 @@ export async function exerciseSelection(page, mode = 'development') {
   await drag(page, ...frontWindow);
   await waitCounts(page, only({ edge: 5 }));
   await configureSelect(page, page.locator('#select-through'));
-  await page.keyboard.press('Escape');
+  await escape(page);
   await waitCounts(page, NONE);
   await drag(page, { x: edgeA.x + near, y: edgeA.y + near }, { x: edgeA.x - near, y: edgeA.y - near });
   await waitCounts(page, only({ edge: 1 }));
@@ -489,7 +498,7 @@ export async function exerciseSelection(page, mode = 'development') {
   assert.ok((await state(page)).vertex.every((key) => frontCorners.some((p) => near3(pointOf(key), p))), 'Vertices mode: the corners of the front face');
   // Bodies mode is the whole body, as ever.
   await selectMode('body');
-  await page.keyboard.press('Escape');
+  await escape(page);
   await waitCounts(page, NONE);
   await drag(page, topLeft, bottomRight);
   await waitCounts(page, only({ body: 1 }));
@@ -497,14 +506,14 @@ export async function exerciseSelection(page, mode = 'development') {
   await drag(page, ...frontWindow);
   assert.deepEqual(await counts(page), only({ body: 1 }), 'Bodies mode: a window around one face holds no whole body and changes nothing');
   await selectMode('all');
-  await page.keyboard.press('Escape');
+  await escape(page);
   await waitCounts(page, NONE);
   assert.deepEqual(Object.values((await options(page)).filters), [true, true, true, true, true, true, true, true]);
 
   // ---- Selecting through overlapping geometry ---------------------------------------------------------------------------
   console.log('selection: Selecting through overlapping geometry');
   // The stack offers the front face, its body and owning component, then the back (+y) face.
-  await page.keyboard.press('Escape');
+  await escape(page);
   await waitCounts(page, NONE);
   await click(page, topA, { keys: ['Alt'] });
   await waitCounts(page, only({ face: 1 }));
@@ -601,7 +610,7 @@ export async function exerciseSelection(page, mode = 'development') {
   await click(page, topA);
   await click(page, empty, { keys: ['Control'] });
   assert.deepEqual(await counts(page), only({ face: 1 }), 'an additive click on empty space keeps the selection');
-  await page.keyboard.press('Escape');
+  await escape(page);
   await waitCounts(page, NONE);
   await click(page, topA);
   await configureSelect(page, page.locator('#select-clear'));
@@ -685,14 +694,14 @@ export async function exerciseSelection(page, mode = 'development') {
   assert.equal(await sketchRow.getAttribute('data-selected-curves'), '1');
   assert.match(await page.locator('#status').innerText(), /1 sketch curve selected/);
   // The Browser's Select button selects every curve of that sketch and the viewport follows.
-  await page.keyboard.press('Escape');
+  await escape(page);
   await waitCounts(page, NONE);
   assert.equal(await sketchRow.getAttribute('aria-selected'), 'false');
   await sketchRow.locator('.sketch-select').click();
   await waitCounts(page, only({ sketch: sketch.entities.length }));
   assert.equal(await page.locator('.sk-entity.picked').count(), sketch.entities.length);
   // With the default filters a box never takes sketch curves (a click, the Browser button or an Edges-mode box does); hidden sketches are not selectable; filters are respected.
-  await page.keyboard.press('Escape');
+  await escape(page);
   await waitCounts(page, NONE);
   const ring = after(onCircle(0));
   const ringPoints = Array.from({length: 64}, (_, i) => after(onCircle(i * Math.PI / 32)));
@@ -706,7 +715,7 @@ export async function exerciseSelection(page, mode = 'development') {
   await waitCounts(page, only({ sketch: 1 }));
   assert.match((await state(page)).sketch[0], new RegExp(`^${sketch.id}\\|`));
   await selectMode('all');
-  await page.keyboard.press('Escape');
+  await escape(page);
   await waitCounts(page, NONE);
   await page.keyboard.press('Escape');
   await configureSelect(page, filter(page, 'sketch'));
@@ -737,7 +746,7 @@ export async function exerciseSelection(page, mode = 'development') {
   let view = await createProjector(page);
   await selectMode('edge');
   await configureSelect(page, page.locator('#select-through'));
-  await page.keyboard.press('Escape');
+  await escape(page);
   await waitCounts(page, NONE);
   for (const [index, [x, y]] of [[B.min[0], B.min[1]], [B.max[0], B.min[1]], [B.max[0], B.max[1]], [B.min[0], B.max[1]]].entries()) {
     const thin = rectAround(view, [x, y, B.min[2]], [x, y, B.max[2]], 4);
@@ -767,7 +776,7 @@ export async function exerciseSelection(page, mode = 'development') {
     await page.mouse.dblclick(point.x, point.y);
     for (const key of keys.toReversed()) await page.keyboard.up(key);
   };
-  await page.keyboard.press('Escape');
+  await escape(page);
   await waitCounts(page, NONE);
   await doubleClick(alongFront(B.max[2]));
   await waitCounts(page, only({ edge: 8 }));
@@ -824,6 +833,6 @@ export async function exerciseSelection(page, mode = 'development') {
   assert.deepEqual(await faces(page), ['Body2 +z']);
   assert.equal(await chainCount(), asked, 'no face chain was asked for');
   await selectMode('all');
-  await page.keyboard.press('Escape');
+  await escape(page);
   await waitCounts(page, NONE);
 }

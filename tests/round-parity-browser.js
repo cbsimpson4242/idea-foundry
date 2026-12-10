@@ -22,7 +22,6 @@ const accepted = (page, count) => until(page, (expected) => {
 }, count);
 const draftWhere = (page, test) => until(page, (source) => {
   const s = document.querySelector('#status');
-  // eslint-disable-next-line no-new-func
   return s.dataset.state === 'ready' && s.dataset.roundDraft && new Function('d', `return ${source}`)(JSON.parse(s.dataset.roundDraft));
 }, test);
 const timelineTiles = (page) => page.locator('.timeline-feature').count();

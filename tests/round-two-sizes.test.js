@@ -184,13 +184,15 @@ test('sizes that do not fit are refused with a message, not rounded off to somet
   assert.throws(() => run([cylinder, round('fillet', 6, 2, [rim(cyl, 10)])]), /reaches the axis|reaches past the face/);
 });
 
-test('an elliptical fillet is refused on an inside edge and on faces it cannot follow', () => {
+test('a two-size fillet works on an inside edge too, and a two-distance chamfer still does', () => {
   const notch = { id: 'f2', type: 'box', operation: 'cut', placement: { origin: 'XY' }, u: 4, v: -1, length: 12, width: 12, height: 5 };
   const base = run([box, notch]);
   // The floor of the notch meets its wall in an inside (concave) corner.
   const inside = base.edges.find((edge) => edge.convex === false);
   assert.ok(inside, 'the notch has an inside edge');
-  assert.throws(() => run([box, notch, { id: 'f3', type: 'round', body: 'f1', edges: [reference(inside)], kind: 'fillet', size: 1, size2: 2 }]), /outside \(convex\) edge/);
+  const mesh = run([box, notch, { id: 'f3', type: 'round', body: 'f1', edges: [reference(inside)], kind: 'fillet', size: 1, size2: 2 }]);
+  near(mesh.volume - base.volume, (2 - Math.PI * 2 / 4) * 10, 1e-6);
+  assert.equal(madeFace(mesh, 'f3').length, 1);
   // One radius, or a two-distance chamfer, is still fine there.
   assert.doesNotThrow(() => run([box, notch, { id: 'f3', type: 'round', body: 'f1', edges: [reference(inside)], kind: 'fillet', size: 1 }]));
   assert.doesNotThrow(() => run([box, notch, { id: 'f3', type: 'round', body: 'f1', edges: [reference(inside)], kind: 'chamfer', size: 1, size2: 1.5 }]));
@@ -316,4 +318,189 @@ test('the edge between a chamfer cone and the cylinder wall takes a two-size fil
   const mesh = run([cylinder, roundOf('f2', 'chamfer', 2, undefined, rim(run([cylinder]), 0)), roundOf('f3', 'fillet', 0.5, 1, seam)]);
   near(chamfered.volume - mesh.volume, revolvedBlend(seam, 0.5, 1), 1e-3);
   assert.equal(madeFace(mesh, 'f3').length, 1);
+});
+
+// ---- Inside (concave) edges ------------------------------------------------------------------
+// On an inside edge a two-size fillet adds the region between the corner and the quarter ellipse (A along face A, B along
+// face B): A·B − πA·B/4 per unit length at a right angle.
+const spandrel = (a, b) => a * b * (1 - Math.PI / 4);
+// An L: a 40 × 30 × 20 block with a 40 × 10 × 40 step along its front; the inside edge runs along x at y = 10, z = 20.
+const lower = { id: 'f1', type: 'box', operation: 'new', placement: { origin: 'XY' }, u: 0, v: 0, length: 40, width: 30, height: 20 };
+const step = { id: 'f2', type: 'box', operation: 'join', placement: { origin: 'XY' }, u: 0, v: 0, length: 40, width: 10, height: 40 };
+const ell = [lower, step];
+const insideOf = (mesh) => mesh.edges.find((edge) => edge.convex === false && edge.curve === 'LINE' && near2(edge.m[1], 10) && near2(edge.m[2], 20));
+const near2 = (a, b) => Math.abs(a - b) < 1e-6;
+const inL = (id, kind, size, size2, edges, extra = {}) => ({ id, type: 'round', body: 'f1', edges: edges.map(reference), kind, size, ...(size2 === undefined ? {} : { size2 }), ...extra });
+
+test('an inside straight edge takes a two-size fillet: the exact elliptical fill, A on the floor and B up the wall', () => {
+  const base = run(ell);
+  const edge = insideOf(base);
+  assert.ok(edge && edge.k === 1, 'the L has a right-angled inside edge');
+  // Face A is the floor (it leaves the edge horizontally, along +y), face B the wall (up, +z).
+  assert.deepEqual(edge.u.map((u) => u.map((value) => value + 0)), [[0, 1, 0], [0, 0, 1]]);
+  const mesh = run([...ell, inL('f3', 'fillet', 2, 3, [edge])]);
+  near(mesh.volume - base.volume, spandrel(2, 3) * 40, 1e-9);
+  const made = madeFace(mesh, 'f3');
+  assert.equal(made.length, 1);
+  assert.equal(made[0].plane, null, 'the blend is curved');
+  // Every vertex of the blend lies on the ellipse centred 2 mm out on the floor and 3 mm up the wall.
+  const points = faceVertices(mesh, made[0]);
+  assert.ok(points.length > 8);
+  for (const [, y, z] of points) near(((y - 12) / 2) ** 2 + ((z - 23) / 3) ** 2, 1, 1e-5);
+  assert.ok(new Set(points.map(([, y, z]) => Math.hypot(y - 12, z - 23).toFixed(2))).size > 3, 'not a circle');
+  near(Math.max(...points.map(([, y]) => y)), 12, 1e-9);
+  near(Math.max(...points.map(([, , z]) => z)), 23, 1e-9);
+  // The fill ends flush on the two end faces, which stay single faces: the body has exactly one face more than before.
+  assert.equal(mesh.faces.length, base.faces.length + 1);
+  // The re-edit handles find the edge frame again.
+  assert.deepEqual(mesh.roundFrames.f3[0].u, edge.u);
+  assert.equal(mesh.roundFrames.f3[0].convex, false);
+});
+
+test('swapping A and B on an inside edge swaps where the fill touches the floor and the wall', () => {
+  const base = run(ell);
+  const mesh = run([...ell, inL('f3', 'fillet', 3, 2, [insideOf(base)])]);
+  near(mesh.volume - base.volume, spandrel(3, 2) * 40, 1e-9);
+  const points = faceVertices(mesh, madeFace(mesh, 'f3')[0]);
+  for (const [, y, z] of points) near(((y - 13) / 3) ** 2 + ((z - 22) / 2) ** 2, 1, 1e-5);
+  near(Math.max(...points.map(([, y]) => y)), 13, 1e-9);
+  near(Math.max(...points.map(([, , z]) => z)), 22, 1e-9);
+});
+
+// A 40 × 40 × 5 plate with a Ø10 boss 15 mm high in the middle: the inside edge is the circle r = 5 at z = 5.
+const plate = { id: 'f1', type: 'box', operation: 'new', placement: { origin: 'XY' }, u: -20, v: -20, length: 40, width: 40, height: 5 };
+const boss = { id: 'f2', type: 'cylinder', operation: 'join', placement: { origin: 'XY' }, u: 0, v: 0, diameter: 10, height: 15 };
+const footOf = (mesh) => mesh.edges.find((edge) => edge.convex === false && edge.curve === 'CIRCLE');
+// Pappus: the spandrel (area A·B(1 − π/4), centroid A(10 − 3π)/(12 − 3π) out from the corner) turned round the boss axis at r = 5.
+const bossFill = (a, b) => 2 * Math.PI * (5 + a * (10 - 3 * Math.PI) / (12 - 3 * Math.PI)) * spandrel(a, b);
+
+test('an inside circular edge (a boss on a plate) takes a revolved two-size fillet, exact by Pappus', () => {
+  const base = run([plate, boss]);
+  const foot = footOf(base);
+  assert.ok(foot, 'the boss meets the plate in an inside circle');
+  near(Math.hypot(foot.m[0], foot.m[1]), 5);
+  const mesh = run([plate, boss, inL('f3', 'fillet', 2, 4, [foot])]);
+  near(mesh.volume - base.volume, bossFill(2, 4), 1e-6);
+  const made = madeFace(mesh, 'f3');
+  assert.equal(made.length, 1);
+  const points = faceVertices(mesh, made[0]);
+  // A runs 2 mm out across the plate, B 4 mm up the boss.
+  near(Math.max(...points.map(([x, y]) => Math.hypot(x, y))), 7, 1e-6);
+  near(Math.max(...points.map(([, , z]) => z)), 9, 1e-6);
+  // Swapped: 4 mm out, 2 mm up.
+  const swapped = run([plate, boss, inL('f3', 'fillet', 4, 2, [foot])]);
+  near(swapped.volume - base.volume, bossFill(4, 2), 1e-6);
+  const other = faceVertices(swapped, madeFace(swapped, 'f3')[0]);
+  near(Math.max(...other.map(([x, y]) => Math.hypot(x, y))), 9, 1e-6);
+  near(Math.max(...other.map(([, , z]) => z)), 7, 1e-6);
+});
+
+test('an inside arc that ends on a flat face through its axis takes the revolved fill over the arc only', () => {
+  // A plate on x < 0 with the boss centred on its end face: half the boss stands on the plate.
+  const half = { ...plate, u: -20, length: 20 };
+  const base = run([half, boss]);
+  const arc = footOf(base);
+  assert.ok(arc && Math.hypot(arc.a[0] - arc.b[0], arc.a[1] - arc.b[1]) > 9, 'a half-circle inside edge');
+  const mesh = run([half, boss, inL('f3', 'fillet', 2, 4, [arc])]);
+  near(mesh.volume - base.volume, bossFill(2, 4) / 2, 1e-6);
+  assert.equal(madeFace(mesh, 'f3').length, 1);
+  assert.equal(mesh.faces.length, base.faces.length + 1, 'the fill ends flush on the plate end face');
+});
+
+test('two-distance and distance-and-angle chamfers on inside edges put A and B on the right faces', () => {
+  const base = run(ell);
+  const edge = insideOf(base);
+  for (const [a, b] of [[2, 3], [3, 2]]) {
+    const mesh = run([...ell, inL('f3', 'chamfer', a, b, [edge])]);
+    near(mesh.volume - base.volume, 0.5 * a * b * 40, 1e-9);
+    const [face] = madeFace(mesh, 'f3');
+    near(face.bounds.max[1], 10 + a, 1e-9);
+    near(face.bounds.max[2], 20 + b, 1e-9);
+  }
+  const angled = run([...ell, inL('f3', 'chamfer', 2, undefined, [edge], { chamferType: 'angle', angle: 30 })]);
+  near(angled.volume - base.volume, 0.5 * 2 * 2 * Math.tan(Math.PI / 6) * 40, 1e-9);
+  const [face] = madeFace(angled, 'f3');
+  near(face.bounds.max[1], 12, 1e-9);
+  near(face.bounds.max[2], 20 + 2 * Math.tan(Math.PI / 6), 1e-6);
+  // The boss foot: a cone with legs 2 out and 3 up, by Pappus.
+  const bossBase = run([plate, boss]);
+  const cone = run([plate, boss, inL('f3', 'chamfer', 2, 3, [footOf(bossBase)])]);
+  near(cone.volume - bossBase.volume, 2 * Math.PI * (5 + 2 / 3) * 0.5 * 2 * 3, 1e-9);
+});
+
+test('one fillet feature rounds outside and inside edges with two sizes, edge by edge', () => {
+  const base = run(ell);
+  const inside = insideOf(base);
+  // The top front edge of the step (y = 0, z = 40) and the back top edge of the block (y = 30, z = 20) are outside edges.
+  const outside = base.edges.filter((edge) => edge.convex && edge.curve === 'LINE' && edge.a[0] !== edge.b[0] && ((near2(edge.m[1], 0) && near2(edge.m[2], 40)) || (near2(edge.m[1], 30) && near2(edge.m[2], 20))));
+  assert.equal(outside.length, 2);
+  const mesh = run([...ell, inL('f3', 'fillet', 2, 3, [outside[0], inside, outside[1]])]);
+  // (OCCT measures the volume of a body cut by an elliptical tool to about 1e-5 of the result, as above.)
+  near(mesh.volume - base.volume, (1 - 2) * spandrel(2, 3) * 40, 1e-4);
+  assert.equal(madeFace(mesh, 'f3').length, 3);
+  assert.deepEqual(mesh.roundFrames.f3.map((frame) => frame.convex), [true, false, true]);
+  // As separate edge sets with their own sizes too.
+  const sets = run([...ell, inL('f3', 'fillet', 2, 3, [inside], { sets: [{ edges: [reference(outside[0])], size: 1, size2: 2 }] })]);
+  near(sets.volume - base.volume, (spandrel(2, 3) - spandrel(1, 2)) * 40, 1e-4);
+});
+
+test('a two-size fillet on an inside edge that does not fit is refused, not approximated', () => {
+  const base = run(ell);
+  const edge = insideOf(base);
+  // The wall above the floor is 20 mm high and the floor 20 mm deep.
+  assert.throws(() => run([...ell, inL('f3', 'fillet', 2, 25, [edge])]), /OCCT round failed: The fillet reaches past the face it sits on/);
+  assert.throws(() => run([...ell, inL('f3', 'fillet', 25, 2, [edge])]), /OCCT round failed: The fillet reaches past the face it sits on/);
+  assert.doesNotThrow(() => run([...ell, inL('f3', 'fillet', 20, 19, [edge])]));
+  // A rib whose end is rounded: its inside edge runs on into a curved face, where the fill cannot end exactly.
+  const rib = { id: 'f2', type: 'box', operation: 'join', placement: { origin: 'XY' }, u: -10, v: -2, length: 20, width: 4, height: 15 };
+  const end = { id: 'f3', type: 'cylinder', operation: 'join', placement: { origin: 'XY' }, u: 10, v: 0, diameter: 4, height: 15 };
+  const ribbed = run([plate, rib, end]);
+  const side = ribbed.edges.find((edge) => edge.convex === false && edge.curve === 'LINE' && near2(edge.m[1], 2) && near2(edge.m[2], 5));
+  assert.ok(side, 'the rib meets the plate in a straight inside edge');
+  assert.throws(() => run([plate, rib, end, { id: 'f4', type: 'round', body: 'f1', edges: [reference(side)], kind: 'fillet', size: 1, size2: 2 }]), /stop at one flat face; here it ends at a curved face/);
+  assert.doesNotThrow(() => run([plate, rib, end, { id: 'f4', type: 'round', body: 'f1', edges: [reference(side)], kind: 'fillet', size: 1 }]));
+});
+
+test('a later round on the same body still finds its edges after an inside two-size fillet', () => {
+  const base = run(ell);
+  const first = run([...ell, inL('f3', 'fillet', 2, 3, [insideOf(base)])]);
+  const top = first.edges.find((edge) => edge.convex && edge.curve === 'LINE' && near2(edge.m[1], 0) && near2(edge.m[2], 40));
+  const mesh = run([...ell, inL('f3', 'fillet', 2, 3, [insideOf(base)]), inL('f4', 'fillet', 1, 2, [top])]);
+  near(mesh.volume - base.volume, (spandrel(2, 3) - spandrel(1, 2)) * 40, 1e-4);
+  assert.equal(madeFace(mesh, 'f3').length, 1);
+  assert.equal(madeFace(mesh, 'f4').length, 1);
+});
+
+test('a partition in an open box: its inside edges run into the walls and stop flush on them', () => {
+  const part = (id, u, v, length, width, height, operation = 'join') => ({ id, type: 'box', operation, placement: { origin: 'XY' }, u, v, length, width, height });
+  // A 60 × 60 floor 5 mm thick, two side walls 4 mm thick and a 4 mm partition across the middle, all 40 mm high.
+  const features = [part('f1', 0, 0, 60, 60, 5, 'new'), part('f2', 0, 0, 4, 60, 40), part('f3', 56, 0, 4, 60, 40), part('f4', 0, 28, 60, 4, 40)];
+  const base = run(features);
+  const feet = base.edges.filter((edge) => edge.convex === false && edge.curve === 'LINE' && near2(edge.m[2], 5) && Math.abs(edge.a[0] - edge.b[0]) > 1 && (near2(edge.m[1], 28) || near2(edge.m[1], 32)));
+  assert.equal(feet.length, 2, 'the partition stands on the floor in two inside edges, each 52 mm long between the side walls');
+  const mesh = run([...features, { id: 'f5', type: 'round', body: 'f1', edges: feet.map(reference), kind: 'fillet', size: 6, size2: 3 }]);
+  near(mesh.volume - base.volume, 2 * spandrel(6, 3) * 52, 1e-9);
+  assert.equal(madeFace(mesh, 'f5').length, 2);
+  // The vertical inside edges where the partition meets the side walls end on the floor and on the top faces.
+  const corners = base.edges.filter((edge) => edge.convex === false && edge.curve === 'LINE' && Math.abs(edge.a[2] - edge.b[2]) > 1);
+  assert.equal(corners.length, 4);
+  const upright = run([...features, { id: 'f5', type: 'round', body: 'f1', edges: corners.map(reference), kind: 'fillet', size: 3, size2: 2 }]);
+  near(upright.volume - base.volume, 4 * spandrel(3, 2) * 35, 1e-9);
+  assert.equal(madeFace(upright, 'f5').length, 4);
+});
+
+test('an inside edge whose end face is slanted: the fill is cut off exactly on that face', () => {
+  // The L with its x = 0 end cut on a vertical plane at 30° to the end: the inside edge now starts at x = 10 / √3.
+  const slanted = [...ell, { id: 'p', type: 'plane', method: 'angle', axis: { axis: 'z' }, angle: 60 },
+    { id: 'c', type: 'box', operation: 'cut', placement: { construction: 'p' }, u: -50, v: -50, length: 100, width: 100, height: -100 }];
+  const base = run(slanted);
+  const [edge] = base.edges.filter((item) => item.convex === false);
+  near(Math.min(edge.a[0], edge.b[0]), 10 / Math.sqrt(3));
+  for (const [a, b] of [[2, 3], [3, 2]]) {
+    const mesh = run([...slanted, { id: 'f5', type: 'round', body: 'f1', edges: [reference(edge)], kind: 'fillet', size: a, size2: b }]);
+    // Each slice of the fill at y runs from the end plane x = y / √3 to x = 40: (40 − ȳ / √3) times the area, ȳ its centroid.
+    const centroid = 10 + a * (10 - 3 * Math.PI) / (12 - 3 * Math.PI);
+    near(mesh.volume - base.volume, spandrel(a, b) * (40 - centroid / Math.sqrt(3)), 1e-5);
+    assert.equal(mesh.faces.length, base.faces.length + 1, 'the cut-off end lies in the slanted end face');
+  }
 });

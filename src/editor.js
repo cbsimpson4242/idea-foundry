@@ -47,6 +47,12 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
   let operation = '';
   let error = '';
   let revision = 0;
+  // `epoch` fences everything a preview may not outlive: an edit session that ended (Apply, Cancel, a new begin), a discarded
+  // preview, an Undo/Redo or other change, Stop. `revision` also counts every preview request; `shownRevision` is the request
+  // whose result is on screen (previewMesh) and `shownKey` its candidate (previewKey).
+  let epoch = 0;
+  let shownRevision = 0;
+  let shownKey = null;
   let previewMesh = null;
   let previewFeature = null;
   let previewPending = false;
@@ -79,12 +85,12 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
     history = [...history.slice(0,cursor+1),features()];
     positions = [...positions.slice(0,cursor+1),timelinePosition];
     metadataHistory = [...metadataHistory.slice(0,cursor+1),next]; entryIds = [...entryIds.slice(0,cursor+1),++entrySerial]; cursor++;
-    revision++; error=''; publish(); return true;
+    supersede(); error=''; publish(); return true;
   };
   const moveHistory = nextCursor => {
     if (!jsonEqual(history[nextCursor], history[cursor]) || positions[nextCursor] !== timelinePosition) return evaluate(history[nextCursor], nextCursor, positions[nextCursor], null, metadataHistory[nextCursor], { operation: nextCursor < cursor ? 'undo' : 'redo' });
     positions[cursor]=timelinePosition;
-    cursor=nextCursor; revision++; error=''; publish(); return Promise.resolve(true);
+    cursor=nextCursor; supersede(); error=''; publish(); return Promise.resolve(true);
   };
 
   // A document with its expressions evaluated (parameters.js): the features with their current values and the features whose
@@ -133,17 +139,23 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
   };
   const publish = () => onChange(state());
   const idle = () => !pending && !draft;
-  const clearQueuedPreview = () => { queuedPreview?.resolve(false); queuedPreview = null; };
+  const clearQueuedPreview = () => { queuedPreview?.settle(queuedPreview.quiet ? { ok: false, stale: true, error: '' } : false); queuedPreview = null; };
+  // Two preview requests ask for the same build: the same candidate, options and quietness.
+  const sameRequest = (a, b) => Boolean(a && b) && a.quiet === b.quiet && jsonEqual(a.options ?? null, b.options ?? null) && jsonEqual(a.feature, b.feature);
   const clearPreview = () => {
     previewMesh = null; previewFeature = null; previewPending = false; previewStates = null;
+    shownRevision = revision; shownKey = null;
     clearQueuedPreview();
   };
+  // A change that no preview asked for before it may outlive: its results are dropped, even those newer than the screen.
+  const supersede = () => { epoch++; return ++revision; };
 
   // Fast path: one cached kernel evaluation. Exact failures carry a feature id, so
   // only that recipe and its dependents are omitted on retry. Transport/fatal failures
   // have no feature id and leave the accepted document and model untouched.
   const stepLabel = (document, id) => { const feature = document.find((item) => item.id === id); return feature ? feature.name || featureName(document, id) : ''; };
-  async function rebuild(document, position, { requiredId = null, options, request = revision, current = () => request === revision, failures: seed = null } = {}) {
+  // `retry()`: whether a failed later step may be left out and the build run again (a superseded preview does not).
+  async function rebuild(document, position, { requiredId = null, options, request = revision, current = () => request === revision, retry = () => true, failures: seed = null } = {}) {
     const failures = new Map(seed ?? []);
     for (;;) {
       if (!current()) return null;
@@ -165,31 +177,50 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         if (!current()) return null;
         const id = cause?.featureId;
         if (!id || id === requiredId || failures.has(id) || !plan.active.some((feature) => feature.id === id)) throw cause;
+        if (!retry()) return null;
         failures.set(id, message(cause));
       }
     }
   }
 
+  // One preview build at a time; while it runs, only the newest request waits (an older queued one is dropped unbuilt). A finished
+  // build is shown when its request is newer than the preview on screen and its session (epoch) still stands, even when a newer
+  // request is already waiting: a drag that has no instant preview then shows every exact result as it arrives (as Plasticity
+  // does) instead of only the last one. Only the newest request settles the preview (previewPending) or reports a failure; an
+  // older one that failed is forgotten. Its promise resolves as superseded (false, or { stale: true }) either way: callers act
+  // only on the result of their newest request. OK (apply) always evaluates the current candidate itself.
   async function runPreview() {
     if (activePreview || !queuedPreview) return;
     const job = queuedPreview;
     queuedPreview = null;
     activePreview = job;
     let success = false;
+    const live = () => job.epoch === epoch;
+    const latest = () => job.revision === revision;
     try {
-      const built = await rebuild(job.document, job.limit, { requiredId: job.shown.id, options: job.options, request: job.revision, failures: job.failures });
-      if (built && job.revision === revision) {
+      const built = await rebuild(job.document, job.limit, { requiredId: job.shown.id, options: job.options, current: live, retry: latest, failures: job.failures });
+      if (built && live() && job.revision > shownRevision) {
         previewMesh = built.mesh;
         previewStates = built.states;
         previewFeature = job.options?.inferProfileOperation ? { ...job.shown, operation: built.result.operation } : job.shown;
+        shownRevision = job.revision;
+        shownKey = { request: job.request, resolved: job.shown };
         success = true;
       }
     } catch (cause) {
-      if (job.revision === revision) error = message(cause);
+      // A quiet preview that fails says so to its caller only (a superseded one too: what the kernel refused is still worth
+      // knowing); when it is the newest request, the draft goes back to what the screen still shows.
+      if (live() && job.quiet) job.failure = message(cause) || 'The preview failed.';
+      if (live() && latest()) {
+        if (job.quiet) { if (draft && job.before) { draft.feature = job.before.feature; draft.resolved = job.before.resolved; } }
+        else error = message(cause);
+      }
     } finally {
-      if (job.revision === revision) { previewPending = false; publish(); }
+      const current = live() && latest();
+      if (current) previewPending = false;
+      if (current || success) publish();
       if (activePreview === job) { activePreview = null; void runPreview(); }
-      job.resolve(success);
+      job.settle(job.quiet ? { ok: success, stale: !current, error: job.failure ?? '' } : success && current);
     }
   }
 
@@ -197,7 +228,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
   // document's expressions into its features and keeps its model parameter names (parameters.js settleNames). `strict` (a
   // parameter change) refuses the whole change when any step that builds now would fail, naming it.
   async function evaluate(document, nextCursor, position, requiredId = null, nextMetadata = metadataHistory[cursor], { strict = false, options, operation: kind = nextCursor === 'view' ? 'marker' : 'change' } = {}) {
-    const request = ++revision;
+    const request = supersede();
     clearQueuedPreview();
     activePreview = null;
     previewPending = false;
@@ -283,7 +314,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         ready = prepared(document, nextMetadata);
         document = ready.document;
       } catch (cause) { return { ok: false, error: message(cause) }; }
-      const request = ++revision;
+      const request = supersede();
       clearQueuedPreview();
       activePreview = null;
       previewPending = false;
@@ -402,13 +433,45 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         const plan = timelinePlan(withDraft(feature), draftLimit());
         draft.resolved = plan.resolved.find((item) => item.id === feature.id) ?? null;
       } catch { /* Invalid recipes remain editable. */ }
-      clearPreview(); error = ''; publish();
+      supersede(); clearPreview(); error = ''; publish();
       return true;
     },
+    // `options.quiet`: a failure sets no error (the last good preview stays on screen and the draft stays the feature it shows) and
+    // the promise resolves to { ok, stale, error } instead of a boolean: `stale` when a newer request superseded this one. A
+    // superseded request that was built still says how it went (`ok`, or the kernel's `error`); one dropped before it was built
+    // has neither. The Fillet / Chamfer drag uses it to hold at the largest size that fits (round-limit.js).
+    // A request identical to the newest one (waiting or being built) or to the one on screen asks the kernel for nothing: a drag
+    // whose pointer events land on a size already asked for repeats no build. It answers when that request does (at once for
+    // the one on screen).
     preview(feature, options) {
-      if (!draft || pending || (draft.index !== null && feature?.id !== draft.feature.id)) return Promise.resolve(false);
+      const quiet = Boolean(options?.quiet);
+      if (quiet) { options = { ...options }; delete options.quiet; if (!Object.keys(options).length) options = undefined; }
+      const refuse = (stale = true, failure = '') => Promise.resolve(quiet ? { ok: false, stale, error: failure } : false);
+      if (!draft || pending || (draft.index !== null && feature?.id !== draft.feature.id)) return refuse();
+      const request = { quiet, options, feature };
+      const asked = (job) => Boolean(job) && job.epoch === epoch && sameRequest(job.request, request);
+      if (asked(queuedPreview)) { draft.feature = deepFreeze(feature); return queuedPreview.wait(); }
+      if (asked(activePreview) || (shownKey && sameRequest(shownKey.request, request))) {
+        revision++;
+        clearQueuedPreview();
+        draft.feature = deepFreeze(feature);
+        error = '';
+        if (asked(activePreview)) {
+          // The build in flight is the newest request again: its result settles the preview.
+          activePreview.revision = revision;
+          draft.resolved = activePreview.shown;
+          previewPending = true;
+          publish(); return activePreview.wait();
+        }
+        // Back to the candidate on screen: an older build still running is not shown over it.
+        shownRevision = revision;
+        draft.resolved = shownKey.resolved;
+        previewPending = false;
+        publish(); return Promise.resolve(quiet ? { ok: true, stale: false, error: '' } : true);
+      }
       revision++;
       clearQueuedPreview();
+      const before = quiet ? { feature: draft.feature, resolved: draft.resolved } : null;
       draft.feature = deepFreeze(feature);
       error = '';
       let document, plan, failures;
@@ -420,18 +483,21 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         if (entry?.status !== 'active') throw new Error(entry?.error || 'The edited feature is not active.');
         draft.resolved = plan.resolved.find((item) => item.id === feature.id);
       } catch (cause) {
+        if (quiet) { draft.feature = before.feature; draft.resolved = before.resolved; previewPending = false; publish(); return refuse(false, message(cause)); }
         error = message(cause); previewPending = false; publish();
         return Promise.resolve(false);
       }
       previewPending = true;
       // A final reference plane changes no solid geometry.
       if (isReferenceFeature(feature) && draftPosition() === draftLimit() - 1 && (draft.index === null || featureStates[draft.index]?.status === 'active')) {
-        previewMesh = mesh; previewFeature = draft.resolved; previewPending = false;
-        publish(); return Promise.resolve(true);
+        previewMesh = mesh; previewFeature = draft.resolved; previewPending = false; shownRevision = revision; shownKey = { request, resolved: draft.resolved };
+        publish(); return Promise.resolve(quiet ? { ok: true, stale: false, error: '' } : true);
       }
-      const result = new Promise((resolve) => {
-        queuedPreview = { shown: draft.resolved, document, failures, limit: draftLimit(), revision, resolve, options: { ...sessionOptions(options), preview: true } };
-      });
+      const waiters = [];
+      const job = { shown: draft.resolved, document, failures, limit: draftLimit(), revision, epoch, request, quiet, before, options: { ...sessionOptions(options), preview: true },
+        wait: () => new Promise((resolve) => waiters.push(resolve)), settle: (value) => { for (const resolve of waiters.splice(0)) resolve(value); } };
+      queuedPreview = job;
+      const result = job.wait();
       // The kernel gets the job before the interface redraws for it: the redraw (tens of milliseconds on a detailed part) then
       // overlaps the build instead of delaying it.
       void runPreview(); publish(); return result;
@@ -439,9 +505,9 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
     discardPreview() {
       if (!draft || pending) return;
       // Keep activePreview. The worker is still inside that build; clearing the
-      // marker lets the next preview dispatch another one. The bumped revision
+      // marker lets the next preview dispatch another one. The bumped epoch
       // fences a late result, and the job's finally starts only the newest candidate.
-      revision++;
+      supersede();
       clearPreview();
       error = '';
       publish();
@@ -466,7 +532,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         : (isMove(feature) && isIdentityMove(feature) && !feature.copy) || (isFaceEdit(feature) && isIdentityFaceEdit(feature));
       const session = draft.session;
       if (unchanged) {
-        revision++; activePreview = null; draft = null; clearPreview(); error = ''; endSession(session); if(!commitMetadata(nextMetadata))publish(); return true;
+        supersede(); activePreview = null; draft = null; clearPreview(); error = ''; endSession(session); if(!commitMetadata(nextMetadata))publish(); return true;
       }
       // A refused Apply keeps the command (and its session) open for another value.
       const applied = await evaluate(document, null, limit, feature.id, nextMetadata, { options: sessionOptions(undefined, session, feature.id), operation: 'apply' });
@@ -485,7 +551,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
     },
     cancel() {
       if (!draft) return;
-      revision++;
+      supersede();
       const wasPending = pending || Boolean(activePreview);
       const session = draft.session;
       draft = null; clearPreview(); activePreview = null; pending = false; operation = ''; error = '';
@@ -503,7 +569,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
     abort() {
       if (!pending && !activePreview && !previewPending) return '';
       const stopped = pending ? operation || 'operation' : 'preview';
-      revision++;
+      supersede();
       clearQueuedPreview(); activePreview = null; previewPending = false;
       pending = false; operation = ''; error = '';
       if (kernel.stop) kernel.stop(); else kernel.cancel?.();

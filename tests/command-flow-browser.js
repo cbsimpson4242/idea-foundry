@@ -63,8 +63,14 @@ async function closePalette(page) {
   await page.keyboard.press('Escape');
   await page.locator('#command-palette').waitFor({ state: 'hidden' });
 }
+// In a Fillet session a right click accepts it (as in Plasticity), so there the menu is opened with a right press that moves.
 async function openRadial(page, at = { x: 700, y: 560 }) {
-  await page.mouse.click(at.x, at.y, { button: 'right' });
+  if (await page.evaluate(() => document.querySelector('#status').dataset.rounding === 'true')) {
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down({ button: 'right' });
+    await page.mouse.move(at.x + 30, at.y, { steps: 4 });
+    await page.mouse.up({ button: 'right' });
+  } else await page.mouse.click(at.x, at.y, { button: 'right' });
   await page.waitForFunction(() => !document.querySelector('#radial-menu').hidden, null, { timeout: 10000 });
   return page.evaluate(() => [...document.querySelectorAll('#radial-ring .radial-item')].map((node) => ({ key: node.dataset.command, label: node.querySelector('.radial-label').textContent, disabled: node.getAttribute('aria-disabled') === 'true', fixed: node.dataset.fixed === 'true' })));
 }

@@ -10,8 +10,10 @@ test('automatic preview metadata is fenced/coalesced with the matching mesh and 
  const b=editor.preview({...f,distance:-5},{inferProfileOperation:'f2'});
  const c=editor.preview({...f,distance:7,operation:'new'});
  assert.equal(await b,false,'intermediate request coalesced');
- requests.shift().resolve({mesh:{volume:999},operation:'cut'});assert.equal(await a,false,'stale inferred operation discarded');
- assert.equal(editor.state.previewFeature,null);assert.equal(requests.length,1);
+ requests.shift().resolve({mesh:{volume:999},operation:'cut'});assert.equal(await a,false,'superseded: its caller hears so');
+ // The finished build is shown (newer than the screen) with the operation inferred for that very build, never for another.
+ assert.equal(editor.state.previewFeature.distance,10);assert.equal(editor.state.previewFeature.operation,'cut');assert.equal(editor.state.previewMesh.volume,999);
+ assert.equal(editor.state.previewPending,true);assert.equal(requests.length,1);
  requests.shift().resolve({volume:7});assert.equal(await c,true);assert.equal(editor.state.previewFeature.operation,'new');assert.equal(editor.state.previewMesh.volume,7);
  const d=editor.preview({...f,distance:20},{inferProfileOperation:'f2'});const old=requests.shift();editor.cancel();old.resolve({mesh:null,operation:'cut'});assert.equal(await d,false);assert.equal(editor.state.previewFeature,null);
  editor.begin(f);const e=editor.preview(f,{inferProfileOperation:'f2'});requests.shift().resolve({mesh:null,operation:'cut'});assert.equal(await e,true);assert.equal(editor.state.previewMesh,null);assert.equal(editor.state.previewFeature.operation,'cut');

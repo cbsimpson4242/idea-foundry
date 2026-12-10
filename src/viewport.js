@@ -16,6 +16,7 @@ import { frameCounters, tally } from './frame-counters.js';
 import { buildScreenIndex, projectPoints, screenTriangles } from './screen-pick.js';
 import { chooseSupport } from './support-pick.js';
 import { bodyPickable, pickableMesh } from './hidden-pick.js';
+import { createSketchDrawingView } from './sketch-drawing-view.js';
 
 const DEFAULT_CAMERA = [100, -140, 100];
 const VIEW_ANIMATION_MS = 280;
@@ -218,7 +219,7 @@ export function createViewport(container, onViewChange = () => {}) {
   model.add(instantOverlay.group);
   let instantShown = { proxy: null, geometry: null };
   // The overlay's programs are compiled with the first model, not at the first proxy: a drag's first frame then costs no
-  // compile (hundreds of milliseconds on a software renderer, long enough to look like a resting pointer).
+  // compile (hundreds of milliseconds on a software renderer, long enough to look like a resting pointer). See warmPrograms.
   let instantWarm = false;
   let instantMask = { geometry: null, body: null };
   // Footprint on a support plane (a rectangle, a circle...): the sketch-style outline
@@ -281,6 +282,10 @@ export function createViewport(container, onViewChange = () => {}) {
   let ghostShown = false;
   let ghostKey = '';
   scene.add(ghost);
+  // Finished sketches' profiles, curves and point marks (sketch-drawing-view.js, setSketchLines): drawn last, over everything, as the
+  // SVG sketch layer above the canvas drew them. Never picked and never counted as model triangles.
+  const sketchDrawing = createSketchDrawingView();
+  scene.add(sketchDrawing.mesh);
   const analysisMaterials = [material,selectedMaterial,toolMaterial,edgeMaterial,faceHighlightMaterial,selectionLayer.paint,preselectLayer.paint,inspectSelectedLayer.paint,inspectHoverLayer.paint];
   const analyses = createAnalysisView({scene,materials:analysisMaterials,model:()=>({geometry,faces,bodies:shownBodies})});
   const surfaceHit=(caster=raycaster,object=model)=>{tally('raycasts');return analyses.nearest(caster,object);};
@@ -810,6 +815,50 @@ export function createViewport(container, onViewChange = () => {}) {
     setCameraData('viewHeight', String(camera.viewHeight()));
   };
   const frame = () => { frameRequest = 0; draw(); };
+  // Every program a command and its handle drags draw with is compiled with the first model, not in the middle of a drag. A
+  // command shows the model in its draft look (setDraft: the body materials transparent), and a drag adds the instant preview's
+  // overlay (instant-clip.js: its surface, lines and tint, which follow the body's look), so the programs of both looks are made,
+  // with the overlay. Making a program only starts its compile: its first use (three.js reads its link status and logs then) waits
+  // for it to finish, which mid-drag costs hundreds of milliseconds on a software renderer. So each program is also used once here,
+  // as soon as it is ready (KHR_parallel_shader_compile tells without waiting) or, without that extension, one per task while the
+  // page is otherwise idle.
+  function warmPrograms() {
+    const looks = [material, selectedMaterial, toolMaterial, ...colorKinds].filter((item) => !item.userData.displayStyle && !appearancePaints.isAppearance(item));
+    const saved = looks.map((item) => [item, item.transparent]);
+    const shown = instantOverlay.group.visible;
+    const programs = new Set();
+    // An empty proxy: the overlay's geometry takes the attributes a real one has (three.js makes another program without normals).
+    const none = new Float32Array(0);
+    if (!shown) instantOverlay.update({ kind: 'warm', count: 0, regions: null, surface: { positions: none, normals: none, own: none }, lines: { positions: none, own: none }, tint: true });
+    instantOverlay.group.visible = true;
+    // The finished sketches' program too (its first sketch then costs no compile).
+    sketchDrawing.mesh.visible = true;
+    try {
+      for (const draft of [false, true]) {
+        for (const item of looks) { item.transparent = draft; item.needsUpdate = true; }
+        instantOverlay.sync();
+        // Every program of each material: a transparent double-sided one (the tint) is drawn in two passes, back faces first.
+        for (const item of renderer.compile(scene, camera)) for (const program of renderer.properties.get(item).programs?.values() ?? []) programs.add(program);
+      }
+    } catch { /* compiled at first use instead */ }
+    sketchDrawing.mesh.visible = false;
+    for (const [item, transparent] of saved) { item.transparent = transparent; item.needsUpdate = true; }
+    if (!shown) instantOverlay.update(null);
+    instantOverlay.sync();
+    instantOverlay.group.visible = shown;
+    const waiting = [...programs];
+    let polls = 0; // a context that is lost never says a program is ready: give up after half a minute
+    const finish = () => {
+      if (disposed || !waiting.length || ++polls > 600) return;
+      const ready = waiting.findIndex((program) => program.isReady());
+      if (ready >= 0) {
+        const [program] = waiting.splice(ready, 1);
+        try { program.getUniforms(); } catch { /* a program three.js has released */ }
+      }
+      setTimeout(finish, ready >= 0 ? 0 : 50);
+    };
+    setTimeout(finish, 0);
+  }
   const render = () => {
     viewChanged();
     if (!frameRequest && !disposed) frameRequest = requestAnimationFrame(frame);
@@ -890,6 +939,15 @@ export function createViewport(container, onViewChange = () => {}) {
       ghost.visible = true;
       renderer.render(scene, camera);
       ghost.visible = false;
+      model.visible = Boolean(geometry);
+    }
+    if (sketchDrawing.shown) {
+      references.group.visible = false;
+      model.visible = false;
+      sketchDrawing.mesh.visible = true;
+      sketchDrawing.prepare(renderer);
+      renderer.render(scene, camera);
+      sketchDrawing.mesh.visible = false;
       model.visible = Boolean(geometry);
     }
     viewChanged();
@@ -1496,6 +1554,13 @@ export function createViewport(container, onViewChange = () => {}) {
       instantOverlay.sync();
       render();
     },
+    // Finished sketches as GPU geometry: `merged` is sketch-drawing.js mergeChunks' arrays (null: none). Called only when what the
+    // sketches show changes (content, which are shown, selection, pre-selection, layer mode); camera frames redraw it as it is.
+    setSketchLines(merged) {
+      sketchDrawing.set(merged);
+      renderer.domElement.dataset.sketchVertices = String(merged?.vertices ?? 0);
+      render();
+    },
     // A command's ghost: `spec` { positions, normals, lines, holes } (hole-preview.js holeGhost) or null. canvas[data-ghost] is
     // { triangles, holes: [{ origin, direction, depth, tip }] } while one shows, else empty.
     setGhost(spec) {
@@ -1631,9 +1696,7 @@ export function createViewport(container, onViewChange = () => {}) {
       stamps.push(performance.now());
       if (next && !instantWarm) {
         instantWarm = true;
-        instantOverlay.group.visible = true;
-        try { renderer.compile(scene, camera); } catch { /* compiled at first use instead */ }
-        instantOverlay.group.visible = false;
+        warmPrograms();
       }
       if (next && reframe) fit(true);
       else render();
@@ -1653,6 +1716,7 @@ export function createViewport(container, onViewChange = () => {}) {
       resize.disconnect();
       navigation.dispose();
       pivotMarker.remove();
+      sketchDrawing.dispose();
       geometry?.dispose();
       bodyPickGeometry?.dispose();
       emptyGeometry.dispose();

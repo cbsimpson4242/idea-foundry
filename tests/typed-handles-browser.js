@@ -348,7 +348,7 @@ export async function exerciseTypedRoundShell(page) {
   await page.getByRole('button', { name: 'Fit view', exact: true }).click();
   await page.mouse.move(8, 8);
 
-  // Fillet: select the top edge on the x = 40 side, drag A, release, type the radius.
+  // Fillet: select the top edge on the x = 40 side, drag its handle, release, type the radius.
   const near = (await createProjector(page))([40, 15, 20]);
   await page.mouse.move(near.x + 4, near.y);
   await page.mouse.move(near.x, near.y);
@@ -374,11 +374,12 @@ export async function exerciseTypedRoundShell(page) {
   await ready(page);
   await pillIs(page, { mode: 'edit', key: 'a' });
   await page.waitForFunction(() => document.activeElement?.closest('.gizmo-field') && document.activeElement.selectionStart === 0 && document.activeElement.selectionEnd === document.activeElement.value.length, null, { timeout: 10000 });
-  const roundHandleB = await page.evaluate(() => { const r = document.querySelector('#round-gizmo .rg-handle.rg-b .rg-disc').getBoundingClientRect(); const x = r.x + r.width / 2, y = r.y + r.height / 2; return document.elementFromPoint(x, y)?.closest('[data-handle]')?.dataset.handle; });
-  assert.equal(roundHandleB, 'round-b', 'the field leaves handle B uncovered');
+  const roundHandle = await page.evaluate(() => { const r = document.querySelector('#round-gizmo .rg-handle.rg-a .rg-disc').getBoundingClientRect(); const x = r.x + r.width / 2, y = r.y + r.height / 2; return document.elementFromPoint(x, y)?.closest('[data-handle]')?.dataset.handle; });
+  assert.equal(roundHandle, 'round-a', 'the field leaves the handle uncovered');
+  assert.equal(await page.locator('#round-gizmo .rg-handle.rg-b').evaluate((e) => e.hasAttribute('hidden')), true, 'one handle (an equal round), not A and B');
   await page.keyboard.type('2');
   assert.equal(await page.locator('#round-size').inputValue(), '2');
-  assert.equal(await page.locator('#round-size2').inputValue(), '2', 'B follows A, as when A is typed in the panel');
+  assert.equal(await page.locator('#round-size2').inputValue(), '2', 'the one handle\'s size is both sides of the edge');
   await page.waitForFunction(() => JSON.parse(document.querySelector('#status').dataset.roundDraft || 'null')?.size === 2 && document.querySelector('#status').dataset.state === 'ready', null, { timeout: 30000 });
   await page.keyboard.press('Enter');
   await count(2, 'rounding');

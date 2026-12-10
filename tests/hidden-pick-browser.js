@@ -25,6 +25,9 @@ async function hover(page, point) {
 }
 async function clearSelection(page) {
   await away(page);
+  // An edge selection arms Fillet (Auto Fillet, as in Plasticity): the first Esc puts the armed Fillet away and keeps the
+  // selection, the second clears it.
+  if (await page.locator('#status').getAttribute('data-round-armed')) await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => Object.values(JSON.parse(document.querySelector('#viewport').dataset.selectState || '{}')).every((keys) => !keys.length), null, { timeout: 5000 });
 }

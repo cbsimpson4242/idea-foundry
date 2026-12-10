@@ -1,8 +1,9 @@
 // Zoom-adaptive snapping for every handle drag that changes a length: a new primitive's height, diameter and corner arrows,
 // the Move gizmo's arrows and plane squares (Move/Copy and a new primitive's position), the face gizmo's push arrow (Press Pull,
-// face Extrude, a construction plane's offset), a profile Extrude's arrow, the Fillet / Chamfer, Offset Face and Shell handles,
-// a Hole's depth, a sketch circle's radius and a pattern's spacing (the Fillet / Chamfer handles through round-drag.js, which caps the
-// step at 1 mm and starts at 1 mm). Pure: no DOM; the viewport is only asked how far a pixel is.
+// face Extrude, a construction plane's offset), a profile Extrude's arrow, the Offset Face and Shell handles, a Hole's depth, a
+// sketch circle's radius and a pattern's spacing. The Fillet / Chamfer handle is the exception: it follows the pointer 1:1 in
+// 0.1 mm (round-drag.js), as in Plasticity, using handlePerPixel below for the rate. Pure: no DOM; the viewport is only asked how
+// far a pixel is.
 //
 // Why: a fixed 0.1 mm step means nothing when one screen pixel covers half a millimetre (zoomed out on a 100 mm mug every pixel of
 // pointer motion lands on a different, awkward value such as 81.9), and a step taken from the camera's distance to its orbit

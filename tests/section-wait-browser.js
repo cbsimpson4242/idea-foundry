@@ -24,14 +24,25 @@ export function drilledBlocks() {
 // The cut area of one block at any height inside it.
 const BLOCK_AREA = SIZE * SIZE - HOLES * Math.PI * RADIUS * RADIUS;
 
-// Every worker and what is posted to it; the messages the panel shows, in order.
+// Every worker, what is posted to it and which workers were stopped; the messages the panel shows, in order.
+// While `window.__holdAnalysis` is set, the analysis worker's answers (not its progress) wait in `window.__held`: the calculation
+// is then still running as far as the app can tell, however fast this machine cuts, so Cancel is pressed during it every time.
 export function instrument() {
   delete window.showSaveFilePicker; delete window.showOpenFilePicker;
-  window.__workers = []; window.__posts = []; window.__messages = [];
+  window.__workers = []; window.__posts = []; window.__messages = []; window.__terminated = []; window.__held = []; window.__holdAnalysis = false;
   const Native = window.Worker;
   window.Worker = class extends Native {
     constructor(url, options) { super(url, options); window.__workers.push(options?.name ?? 'analysis'); this.__name = options?.name ?? 'analysis'; }
     postMessage(message, transfer) { window.__posts.push({ worker: this.__name, kind: message?.kind ?? 'evaluate', op: message?.request?.op, bodies: Array.isArray(message?.bodies) }); return super.postMessage(message, transfer); }
+    terminate() { window.__terminated.push(this.__name); return super.terminate(); }
+    get onmessage() { return super.onmessage; }
+    set onmessage(handler) {
+      super.onmessage = typeof handler !== 'function' ? handler : (event) => {
+        const answer = event.data && event.data.id !== undefined && !event.data.progress && !event.data.type;
+        if (this.__name === 'analysis' && answer && window.__holdAnalysis) window.__held.push(() => handler.call(this, event));
+        else handler.call(this, event);
+      };
+    }
   };
   new MutationObserver(() => {
     const text = document.querySelector('#solid-analysis-message')?.textContent ?? '';
@@ -64,16 +75,25 @@ export async function exerciseSectionWait(page, { file, shots, mode }) {
   const buildMs = Date.now() - opened;
   await page.mouse.move(8, 8);
 
-  // 1. Cancel while the first section is still being prepared: the panel closes, nothing is drawn or kept.
+  // 1. Cancel while the first section is still being computed: the calculation is stopped (its worker with it), the panel
+  // closes, nothing is drawn or kept. The cut of this model takes well under a second on a fast machine, less than the steps
+  // below take, so its answer is held back until Cancel has been pressed (instrument): Cancel always meets a running calculation.
   await open(page);
   await page.waitForFunction(() => document.querySelector('#viewport').dataset.sectionPicking === 'true');
+  await page.evaluate(() => { window.__holdAnalysis = true; });
   await page.locator('#section-support').selectOption('origin:XY');
   await page.waitForFunction(() => JSON.parse(document.querySelector('#viewport').dataset.solidAnalysis || 'null')?.busy === true, null, { timeout: 10000 });
   assert.equal(await page.locator('#solid-analysis-cancel').textContent(), 'Cancel computation');
+  const stoppedBefore = (await page.evaluate(() => window.__terminated)).filter((name) => name === 'analysis').length;
   await page.locator('#solid-analysis-cancel').click();
   assert.equal(await page.locator('#solid-analysis-panel').isVisible(), false);
+  assert.equal((await page.evaluate(() => window.__terminated)).filter((name) => name === 'analysis').length, stoppedBefore + 1, 'Cancel stops the running calculation');
+  // The stopped worker's answer, if it came, reaches the app now: it is ignored.
+  await page.evaluate(() => { window.__holdAnalysis = false; for (const deliver of window.__held.splice(0)) deliver(); });
+  await page.waitForTimeout(100);
   assert.deepEqual(await caps(page), [], 'a cancelled section draws nothing');
   assert.equal(await page.locator('.analysis-row').count(), 0, 'Cancel keeps nothing');
+  assert.equal(await page.locator('#solid-analysis-panel').isVisible(), false, 'a late answer does not reopen the panel');
   await messages(page);
 
   // 2. Start again with nothing selected: opening the panel already starts the analysis engine and hands the model over.

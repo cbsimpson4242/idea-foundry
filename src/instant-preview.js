@@ -32,9 +32,10 @@
 // there is no valid candidate; the exact build failed (state.error: the error shows, and no proxy implies a success); the exact
 // result of the candidate is on screen; there is no base; or the provider cannot build this candidate. That null is the fallback.
 // Proxies are display only: they are never saved, exported, picked on or committed. OK (Apply) always evaluates the candidate
-// exactly, whatever is on screen. A stale exact result (for an earlier candidate: one asked for when a drag paused, arriving after
-// it went on) is not the candidate's, so it never replaces a newer proxy; the editor's own revision fencing already drops results
-// of superseded requests.
+// exactly, whatever is on screen. An exact result for an earlier candidate (one asked for when a drag paused, arriving after it went
+// on) is not the candidate's, so it never replaces a newer proxy: exact() compares the preview's feature with the candidate. The
+// editor shows such a result as its preview (it is newer than the preview on screen), which a drag with no proxy draws directly;
+// it drops results of a cancelled command, a discarded preview or an ended session (editor.js preview).
 
 import { dot, length, scale, sub } from './round-section.js';
 

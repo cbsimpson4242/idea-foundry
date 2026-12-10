@@ -1,11 +1,10 @@
 import { formatMm } from './box-params.js';
 import { MIN_ROUND_SIZE } from './round.js';
-import { ROUND_FIRST_SIZE } from './round-drag.js';
 
 // The size a new Fillet / Chamfer opens with. Pure: no DOM.
 //
 // A new round (F, the ribbon, Modify menu, Press Pull on an edge, the palette or radial menu), and a new edge set, starts small:
-// 1 mm, the first rung of the handle drag (round-drag.js), so the preview is a small round and a drag carries on from it. It
+// 1 mm, so the preview is a small round and a drag of the handle carries on from it (round-drag.js). It
 // never starts at the size of an earlier round, which on another edge can be far too large (an 18.5 mm fillet remembered from a
 // big part opened on a 1.5 mm wall). Re-editing a round opens it with its own stored sizes, which this module never touches.
 //
@@ -16,7 +15,7 @@ import { ROUND_FIRST_SIZE } from './round-drag.js';
 //     as the size has not been set by hand.
 // The face width is read from the display mesh of the faces beside the edge. That only picks a starting value: the round itself
 // is built and checked by OpenCascade like any other size.
-export const ROUND_START_SIZE = ROUND_FIRST_SIZE;
+export const ROUND_START_SIZE = 1;
 export const ROUND_START_SHARE = 0.4;
 export const ROUND_START_FALLBACKS = [0.5, 0.2, 0.1];
 

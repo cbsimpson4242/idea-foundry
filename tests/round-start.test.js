@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { SNAP_PIXELS } from '../src/drag-snap.js';
 import { createRemembered } from '../src/remembered.js';
-import { ROUND_FIRST_SIZE, roundDragScale, roundDragValue } from '../src/round-drag.js';
+import { ROUND_DRAG_STEP, roundDragValue } from '../src/round-drag.js';
 import { MIN_ROUND_SIZE } from '../src/round.js';
 import { ROUND_START_SIZE, edgeRoom, faceReach, roundStartSize, roundTexts, smallerRoundStart, startedRoundTexts } from '../src/round-start.js';
 
@@ -31,9 +30,8 @@ function wallEdge({ top, side, k = 1, faces = [0, 1], u = [[-1, 0, 0], [0, 0, -1
   return { mesh, record: { key: 'e', body: 'f1', a: [0, 0, 0], m: [0, 10, 0], b: [0, 20, 0], u, k, faces } };
 }
 
-test('a new round starts at 1 mm, the drag\'s first rung, whatever was committed before', () => {
+test('a new round starts at 1 mm whatever was committed before', () => {
   assert.equal(ROUND_START_SIZE, 1);
-  assert.equal(ROUND_START_SIZE, ROUND_FIRST_SIZE, 'the start is a rung of the handle drag');
   // An 18.5 mm fillet committed earlier (the reported case) is in the browser's remembered values: it has no say.
   const storage = new Map();
   const remembered = createRemembered({ storage: { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) } });
@@ -125,29 +123,23 @@ test('when the kernel refuses the start, smaller starts are tried in turn, then 
   assert.equal(smallerRoundStart(Number.NaN), null);
 });
 
-test('a drag from the start size, or from a size between rungs, never jumps on the first move', () => {
+test('a drag from the start size, or from a smaller start or a typed size, never jumps on the first move', () => {
+  // The handle is pointer-true (round-drag.js): the size moves with the pointer from where it was, rounded to 0.1 mm.
   for (const perPixel of [0.01, 0.05, 0.2, 0.9, 5]) {
-    const scale = roundDragScale(perPixel);
-    // From the 1 mm start: the first pixels either way keep 1 mm; the next rung comes a full step later.
-    for (const px of [1, 2, -1, -2]) assert.equal(roundDragValue(ROUND_START_SIZE, px, scale), 1, `${perPixel} mm/px, ${px} px`);
-    // From a start made smaller for a thin wall (0.6 mm) or a typed size (2.37 mm): it holds until a rung is reached, and the
-    // values only grow with the pointer.
-    for (const start of [0.6, 0.3, 2.37]) {
-      for (const px of [1, -1]) assert.equal(roundDragValue(start, px, scale), start, `${perPixel} mm/px from ${start}: ${px} px holds`);
+    for (const start of [ROUND_START_SIZE, 0.6, 0.3, 2.37]) {
+      assert.equal(roundDragValue(start, 0, perPixel), start, `${perPixel} mm/px from ${start}: the press keeps it`);
+      for (const px of [1, -1]) {
+        const moved = roundDragValue(start, px, perPixel);
+        assert.ok(Math.abs(moved - start) <= perPixel + ROUND_DRAG_STEP / 2 + 1e-9, `${perPixel} mm/px from ${start}: ${px} px gives ${moved}`);
+      }
       const values = [];
-      for (let px = 0; px <= 40; px++) values.push(roundDragValue(start, px, scale));
+      for (let px = 0; px <= 40; px++) values.push(roundDragValue(start, px, perPixel));
       assert.ok(values.every((value, index) => !index || value >= values[index - 1]), `${perPixel} mm/px from ${start}: ${values}`);
-      assert.ok(values.at(-1) > start, `${perPixel} mm/px from ${start}: it grows (${values})`);
-      // After the first rung reached, the next ones come no faster than one per 8 px.
-      const changes = values.map((value, index) => (index && value !== values[index - 1] ? index : null)).filter((index) => index !== null);
-      for (let at = 1; at < changes.length; at++) assert.ok(changes[at] - changes[at - 1] >= SNAP_PIXELS - 1, `${perPixel} mm/px from ${start}: ${values}`);
       const back = [];
-      for (let px = 0; px >= -40; px--) back.push(roundDragValue(start, px, scale));
+      for (let px = 0; px >= -40; px--) back.push(roundDragValue(start, px, perPixel));
       assert.ok(back.every((value, index) => !index || value <= back[index - 1]), `${perPixel} mm/px from ${start} back: ${back}`);
     }
   }
-  // Zoomed out (1 mm step, 8 px a step): from 0.6 mm the next rung, 1 mm, is 0.4 of a step (3.2 px) away; zero 0.6 of one.
-  const out = roundDragScale(0.9);
-  assert.deepEqual([1, 3, 4, 8, 12].map((px) => roundDragValue(0.6, px, out)), [0.6, 0.6, 1, 1, 2]);
-  assert.deepEqual([-1, -4, -5, -9].map((px) => roundDragValue(0.6, px, out)), [0.6, 0.6, 0, 0]);
+  // From the 0.6 mm start of a thin wall at 0.05 mm/px: 0.7 after two pixels, zero after twelve back, then a chamfer.
+  assert.deepEqual([2, 8, -12, -14].map((px) => roundDragValue(0.6, px, 0.05)), [0.7, 1, 0, -0.1]);
 });

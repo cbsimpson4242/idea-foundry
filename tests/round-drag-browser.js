@@ -6,11 +6,12 @@ import { armFileChooser } from './file-chooser.js';
 import { createProjector } from './projection.js';
 import { serializeProject } from '../src/project.js';
 
-// The reported case: a 300 mm flange with a 40 mm counterbore (over a 20 mm through hole), seen whole, so one pixel covers
-// most of a millimetre. Selecting the counterbore's top rim and barely dragging A or B used to give a 55 mm fillet that the
-// kernel refused at once (the drag took a 5-10 mm step and followed the pointer 1:1). Now a drag starts at 1 mm and adds at
-// most 1 mm per 8 px; dragging a handle back past the edge turns the round into a chamfer and forward again into a fillet,
-// the panel following live, and the session stays one Undo step (Esc drops the switch with the rest).
+// A 300 mm flange with a 40 mm counterbore (12 mm deep, over a 20 mm through hole), seen whole, so one pixel covers most of a
+// millimetre. The Fillet / Chamfer handle works as in Plasticity: one handle on the line bisecting the two faces, the size
+// following the pointer 1:1 (rounded to 0.1 mm; Ctrl whole millimetres, Alt free), out for a fillet and back past the edge for a
+// chamfer. A size too large for the 12 mm counterbore wall holds at the largest that fits instead of showing an error; a typed
+// one that does not fit still shows the kernel's reason. A second size brings handles A and B; the counterbore's inside floor
+// rim gets the instant preview too.
 const CENTRE = [100, 0];
 const RIM = { radius: 20, z: 30 };
 const FLANGE = [
@@ -48,6 +49,7 @@ const panel = (page) => page.evaluate(() => {
     chamferType: shown('round-chamfer-type') ? document.querySelector('#round-chamfer-type').value : null,
     kind: document.querySelector('#round-gizmo').dataset.kind,
     step: Number(document.querySelector('#round-gizmo').dataset.snapStep),
+    status: document.querySelector('#status').textContent,
     error: [document.querySelector('#round-error'), document.querySelector('#dimension-error')].filter((e) => e && !e.hidden && e.textContent.trim()).map((e) => e.textContent).join(' '),
   };
 });
@@ -66,6 +68,7 @@ async function handle(page, id) {
     return {
       x: box.left + Number(disc.getAttribute('cx')), y: box.top + Number(disc.getAttribute('cy')), dx: (x2 - x1) / length, dy: (y2 - y1) / length,
       anchor: { x: box.left + Number(anchor.getAttribute('cx')), y: box.top + Number(anchor.getAttribute('cy')) }, size: Number(element.dataset.size),
+      single: element.hasAttribute('data-single'), held: element.hasAttribute('data-held'), label: host.querySelector(`.rg-label.rg-${which}`).textContent,
     };
   }, id);
 }
@@ -83,27 +86,27 @@ async function open(page, project) {
   await settled(page);
 }
 
-// Hover round the counterbore's top rim until the rim itself pre-selects, then click it.
-async function clickRim(page) {
+// Hover round a circle of the counterbore (its top rim, or its floor rim at z = 18) until that circle pre-selects, then click it.
+async function clickCircle(page, z) {
   const project = await createProjector(page);
   for (let step = 0; step < 36; step++) {
     const angle = (step / 36) * Math.PI * 2;
-    const point = project([CENTRE[0] + RIM.radius * Math.cos(angle), CENTRE[1] + RIM.radius * Math.sin(angle), RIM.z]);
+    const point = project([CENTRE[0] + RIM.radius * Math.cos(angle), CENTRE[1] + RIM.radius * Math.sin(angle), z]);
     await page.mouse.move(point.x + 3, point.y + 3);
     await page.mouse.move(point.x, point.y);
     const hit = await page.evaluate(() => document.querySelector('#viewport').dataset.preselectEdge);
     const points = hit ? hit.split('|').slice(1).map((tuple) => tuple.split(',').map(Number)) : [];
-    if (points.length && points.every((p) => Math.abs(p[2] - RIM.z) < 1e-4 && Math.abs(Math.hypot(p[0] - CENTRE[0], p[1] - CENTRE[1]) - RIM.radius) < 1e-3)) {
+    if (points.length && points.every((p) => Math.abs(p[2] - z) < 1e-4 && Math.abs(Math.hypot(p[0] - CENTRE[0], p[1] - CENTRE[1]) - RIM.radius) < 1e-3)) {
       await page.mouse.click(point.x, point.y);
       await page.waitForFunction(() => JSON.parse(document.querySelector('#viewport').dataset.edges || '[]').length === 1, null, { timeout: 5000 });
       return;
     }
   }
-  assert.fail('no visible point of the counterbore rim could be picked');
+  assert.fail(`no visible point of the counterbore circle at z = ${z} could be picked`);
 }
 
-// Press a handle, move the pointer `along` px from the press along the handle's line (negative: back past the edge), one
-// pixel at a time, and say what the panel shows there. The pointer stays down.
+// Press a handle and move the pointer `along` px from the press along the handle's line (negative: back past the edge), one
+// pixel at a time; the pointer stays down.
 async function press(page, grip) {
   await page.mouse.move(grip.x, grip.y);
   await page.mouse.down();
@@ -119,126 +122,140 @@ async function dragTo(page, drag, along) {
   await page.waitForTimeout(50);
   return panel(page);
 }
+// Screen pixels per millimetre along the handle's line: the handle's anchor (where the edge was clicked, as in Plasticity) and one
+// millimetre out along its line (the outward bisector), from the camera.
+async function pixelsPerMm(page) {
+  const { anchor, dir } = await page.locator('#round-gizmo .rg-handle.rg-a').evaluate((element) => ({ anchor: JSON.parse(element.dataset.anchor), dir: JSON.parse(element.dataset.dir) }));
+  const length = Math.hypot(...dir);
+  const project = await createProjector(page);
+  const [p, q] = [project(anchor), project(anchor.map((value, axis) => value + dir[axis] / length))];
+  return Math.hypot(q.x - p.x, q.y - p.y);
+}
+const tenth = (value) => Math.round(value * 10) / 10;
 
 export async function exerciseRoundDrag(page, project) {
   await open(page, project);
-  // Zoomed out: the whole 300 mm flange is in view and a pixel at the rim covers most of a millimetre.
   const projector = await createProjector(page);
   const [p, q] = [projector([CENTRE[0] - 50, 0, RIM.z]), projector([CENTRE[0] + 50, 0, RIM.z])];
   const mmPerPixel = 100 / Math.hypot(q.x - p.x, q.y - p.y);
-  assert.ok(mmPerPixel > 0.5 && mmPerPixel < 1.5, `zoomed out as reported (${mmPerPixel.toFixed(2)} mm per px)`);
+  assert.ok(mmPerPixel > 0.5 && mmPerPixel < 1.5, `zoomed out: ${mmPerPixel.toFixed(2)} mm per px`);
 
-  // 1. The idle handles of the selected rim: a 15 px drag of A starts at 1 mm and stays at a couple of millimetres.
-  await clickRim(page);
-  let gripA = await handle(page, 'a');
-  assert.ok(gripA && await handle(page, 'b'), 'both handles are shown on the rim');
-  let drag = await press(page, gripA);
-  let seen = [];
-  for (const along of [2, 5, 8, 12, 15]) seen.push(await dragTo(page, drag, along));
-  const sizes = seen.map((state) => Number(state.a));
-  assert.equal(seen[0].step, 1, `zoomed out the step is 1 mm, not ${seen[0].step} mm`);
-  assert.deepEqual(sizes.slice(0, 2), [0, 1], `the first value off zero is 1 mm (${sizes})`);
-  assert.ok(sizes.every((size, index) => !index || size >= sizes[index - 1]), `it only grows (${sizes})`);
-  assert.ok(sizes.at(-1) >= 1 && sizes.at(-1) <= 3, `a 15 px drag gives a few millimetres, not ~55 (${sizes})`);
-  assert.equal(seen.at(-1).b, seen.at(-1).a, 'B follows A');
-  await settled(page);
-  let state = await panel(page);
-  assert.deepEqual([state.title, state.pressed, state.error], ['FILLET', 'fillet', ''], `a fillet the kernel accepts (${state.error})`);
-  let round = await draft(page);
-  assert.deepEqual([round.kind, round.size, round.size2], ['fillet', sizes.at(-1), undefined]);
+  // 1. The selected rim's one handle: the size follows the pointer 1:1 along the bisector, rounded to 0.1 mm, and the handle
+  //    stays under the pointer.
+  await clickCircle(page, RIM.z);
+  let grip = await handle(page, 'a');
+  assert.ok(grip?.single && !await handle(page, 'b'), 'one handle on the rim, not A and B');
+  let drag = await press(page, grip);
+  const ppm = await pixelsPerMm(page);
+  let state = await dragTo(page, drag, 7);
+  assert.equal(state.step, 0.1);
+  let expected = 7 / ppm;
+  assert.ok(Math.abs(Number(state.a) - expected) <= 0.05 + 0.02 * expected, `7 px is ${expected.toFixed(3)} mm, shown ${state.a}`);
+  assert.ok(Math.abs(Number(state.a) * 10 - Math.round(Number(state.a) * 10)) < 1e-9, `on the 0.1 mm grid (${state.a})`);
+  assert.equal(state.b, state.a, 'one size for both faces');
+  assert.deepEqual([state.title, state.pressed, state.error], ['FILLET', 'fillet', '']);
+  let now = await handle(page, 'a');
+  assert.ok(Math.hypot(now.x - (grip.x + grip.dx * 7), now.y - (grip.y + grip.dy * 7)) < 1.5, `the handle stays under the pointer (${JSON.stringify(now)})`);
 
-  // 2. Back through zero: zero keeps the kind and shows nothing (no error); past it the round is an Equal Distance chamfer of
-  //    the same size; forward again a fillet. The panel and the handle follow every step.
-  state = await dragTo(page, drag, 1);
-  assert.deepEqual([state.a, state.title, state.error], ['0', 'FILLET', ''], 'at zero the kind stays and no error is shown');
-  state = await dragTo(page, drag, -5);
-  assert.deepEqual([state.title, state.pressed, state.kind, state.a, state.labelA, state.labelB, state.chamferType], ['CHAMFER', 'chamfer', 'chamfer', '1', 'Distance', null, 'equal'],
-    `past zero it is a 1 mm Equal Distance chamfer (${JSON.stringify(state)})`);
-  assert.ok((await handle(page, 'a')).size === -1, 'the handle is drawn on the chamfer side');
-  state = await dragTo(page, drag, -13);
-  assert.equal(state.a, '2');
-  await settled(page);
-  round = await draft(page);
-  assert.deepEqual([round.kind, round.size, round.size2], ['chamfer', 2, undefined], 'the chamfer previews');
-  assert.equal((await panel(page)).error, '');
-  state = await dragTo(page, drag, 14);
-  assert.deepEqual([state.title, state.pressed, state.labelA, state.labelB, state.a, state.b], ['FILLET', 'fillet', 'Radius A', 'Radius B', '2', '2'], `forward again a fillet (${JSON.stringify(state)})`);
-  await page.mouse.up();
-  await settled(page);
-
-  // 3. B on its own, then A back past zero: the sizes differ, so the chamfer is Two Distances with B kept; forward again the
-  //    fillet keeps both sizes.
-  const gripB = await handle(page, 'b');
-  drag = await press(page, gripB);
+  // 2. Ctrl rounds to whole millimetres; Alt is free (three decimals).
+  await page.keyboard.down('Control');
   state = await dragTo(page, drag, 9);
-  assert.deepEqual([state.a, state.b], ['2', '3'], `dragging B leaves A alone (${JSON.stringify(state)})`);
-  await page.mouse.up();
-  await settled(page);
-  gripA = await handle(page, 'a');
-  drag = await press(page, gripA);
-  state = await dragTo(page, drag, -24);
-  assert.deepEqual([state.title, state.chamferType, state.labelA, state.labelB, state.a, state.b], ['CHAMFER', 'two', 'Distance A', 'Distance B', '1', '3'],
-    `Two Distances, B kept (${JSON.stringify(state)})`);
-  state = await dragTo(page, drag, -1);
-  assert.deepEqual([state.title, state.a, state.b], ['FILLET', '2', '3'], `back to the fillet with both sizes (${JSON.stringify(state)})`);
-  // Past zero once more: Two Distances again, B still kept.
-  state = await dragTo(page, drag, -22);
-  assert.deepEqual([state.title, state.a, state.b], ['CHAMFER', '1', '3']);
-  await page.mouse.up();
-  await settled(page);
-  const gripB2 = await handle(page, 'b');
-  assert.equal(gripB2.size, -3, 'B is drawn on the chamfer side too');
-  drag = await press(page, gripB2);
-  state = await dragTo(page, drag, -8);
-  assert.deepEqual([state.title, state.chamferType, state.a, state.b], ['CHAMFER', 'two', '1', '4'], `dragging a chamfer's handle outwards makes it larger (${JSON.stringify(state)})`);
-  // B itself dragged forward past zero makes the fillet, and back the chamfer (Two Distances, A kept).
-  state = await dragTo(page, drag, 32);
-  assert.deepEqual([state.title, state.a, state.b], ['FILLET', '1', '1'], `B forward past zero: a fillet, A kept (${JSON.stringify(state)})`);
-  state = await dragTo(page, drag, 18);
-  assert.deepEqual([state.title, state.a, state.b], ['CHAMFER', '1', '1'], `and back (${JSON.stringify(state)})`);
-  await page.mouse.up();
+  await page.keyboard.up('Control');
+  assert.equal(state.step, 1);
+  assert.equal(Number(state.a), Math.round(9 / ppm), `Ctrl: ${state.a} for ${(9 / ppm).toFixed(3)}`);
+  await page.keyboard.down('Alt');
+  state = await dragTo(page, drag, 11);
+  await page.keyboard.up('Alt');
+  expected = 11 / ppm;
+  assert.ok(Math.abs(Number(state.a) - expected) <= 0.003 + 0.02 * expected, `Alt: ${state.a} for ${expected.toFixed(4)}`);
+  assert.notEqual(Number(state.a), tenth(Number(state.a)), `three decimals, off the 0.1 mm grid (${state.a})`);
   await settled(page);
   assert.equal((await panel(page)).error, '');
 
-  // 4. OK commits the chamfer the drag made as one feature, one Undo step.
+  // 3. Back through zero: an Equal Distance chamfer the size of the travel past the edge; forward again a fillet.
+  state = await dragTo(page, drag, -6);
+  expected = tenth(Number(state.a));
+  assert.deepEqual([state.title, state.pressed, state.kind, state.labelA, state.labelB, state.chamferType], ['CHAMFER', 'chamfer', 'chamfer', 'Distance', null, 'equal'], JSON.stringify(state));
+  assert.ok(Math.abs(Number(state.a) - 6 / ppm) <= 0.05 + 0.02 * 6 / ppm, `the chamfer is the travel past the edge (${state.a} vs ${(6 / ppm).toFixed(3)})`);
+  assert.ok((await handle(page, 'a')).size < 0, 'the handle is drawn on the chamfer side');
+  await settled(page);
+  let round = await draft(page);
+  assert.deepEqual([round.kind, round.size, round.size2, (await panel(page)).error], ['chamfer', Number(state.a), undefined, '']);
+  state = await dragTo(page, drag, 5);
+  assert.deepEqual([state.title, state.pressed, state.a, state.b], ['FILLET', 'fillet', state.a, state.a]);
+
+  // 4. Too large for the 12 mm counterbore wall: no error, the drag holds at the largest size that fits and says so.
+  state = await dragTo(page, drag, 40);
+  assert.ok(40 / ppm > 20, 'the pointer asks for far more than fits');
+  await page.waitForFunction(() => {
+    const s = document.querySelector('#status');
+    return s.dataset.state === 'ready' && /largest that fits/.test(s.textContent) && !/searching/.test(s.textContent);
+  }, null, { timeout: 120000 });
+  state = await panel(page);
+  const held = Number(state.a);
+  assert.equal(state.error, '', 'no error during the drag');
+  assert.ok(held > 3 && held < 12, `held below the wall depth (${held})`);
+  now = await handle(page, 'a');
+  assert.ok(now.held && /largest that fits/.test(now.label), `the handle says it is held (${JSON.stringify(now)})`);
+  assert.equal(now.size, held, 'the handle stopped at the held size');
   round = await draft(page);
-  assert.equal(round.kind, 'chamfer');
+  assert.deepEqual([round.kind, round.size], ['fillet', held], 'the exact preview is of the held size');
+  await page.mouse.up();
+  await settled(page);
+  assert.equal((await panel(page)).error, '');
+  // It is the largest on the 0.1 mm grid: a tenth more, typed, is refused with the kernel's reason (typed sizes are not held).
+  await page.getByLabel('Radius A', { exact: true }).fill(String(tenth(held + 0.1)));
+  await page.waitForFunction(() => /(too large|reaches past|fit|failed)/i.test(document.querySelector('#dimension-error').textContent + document.querySelector('#round-error').textContent), null, { timeout: 60000 });
+  await page.getByLabel('Radius A', { exact: true }).fill(String(held));
+  await settled(page);
+  assert.equal((await panel(page)).error, '');
+
+  // 5. A second size brings A and B; OK makes one round feature with both; Undo is one step; the timeline tile re-edits it with
+  //    both handles.
+  await page.getByLabel('Radius A', { exact: true }).fill('6.2');
+  await page.getByLabel('Radius B', { exact: true }).fill('4.3');
+  await settled(page);
+  const gripA = await handle(page, 'a'), gripB = await handle(page, 'b');
+  assert.ok(gripA && gripB && !gripA.single && !gripB.single, 'two sizes: A and B');
+  assert.match(gripA.label, /^A · 6.2 mm$/);
+  assert.match(gripB.label, /^B · 4.3 mm$/);
   await page.locator('#round-ok').click();
   await accepted(page, project.count + 1);
   const made = (await features(page)).at(-1);
-  assert.deepEqual([made.type, made.kind, made.size, made.size2 ?? made.size], ['round', 'chamfer', round.size, round.size2 ?? round.size]);
+  assert.deepEqual([made.type, made.kind, made.size, made.size2], ['round', 'fillet', 6.2, 4.3]);
   await page.getByRole('button', { name: 'Undo' }).click();
   await accepted(page, project.count);
   await page.getByRole('button', { name: 'Redo' }).click();
   await accepted(page, project.count + 1);
+  await page.locator('.timeline-feature').nth(project.count).dblclick();
+  await page.waitForFunction(() => document.querySelector('#status').dataset.rounding === 'true', null, { timeout: 10000 });
+  await settled(page);
+  assert.match((await handle(page, 'a'))?.label ?? '', /^A · 6.2 mm$/);
+  assert.match((await handle(page, 'b'))?.label ?? '', /^B · 4.3 mm$/);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('#status').dataset.rounding, null, { timeout: 10000 });
+  assert.deepEqual(((f) => [f.size, f.size2])((await features(page)).at(-1)), [6.2, 4.3], 'Esc changed nothing');
   await page.getByRole('button', { name: 'Undo' }).click();
   await accepted(page, project.count);
 
-  // 5. Esc discards a drag's switch with the rest: the chamfer never reaches the timeline.
+  // 6. The counterbore's floor rim is an inside (concave) edge: dragging its handle draws the round at once (the instant
+  //    preview), and the exact preview follows when the pointer rests.
   await page.mouse.move(8, 8);
-  await clickRim(page);
-  gripA = await handle(page, 'a');
-  drag = await press(page, gripA);
-  state = await dragTo(page, drag, -13);
-  assert.equal(state.title, 'CHAMFER');
-  await page.mouse.up();
-  await settled(page);
-  // On the way: Distance and Angle survives a trip into a fillet (A kept, B following it) and back.
-  await page.locator('#round-chamfer-type').selectOption('angle');
-  await page.getByLabel('Chamfer Angle', { exact: true }).fill('30');
-  await settled(page);
-  gripA = await handle(page, 'a');
-  assert.equal(gripA.size, -2);
-  drag = await press(page, gripA);
-  state = await dragTo(page, drag, 24);
-  assert.deepEqual([state.title, state.labelA, state.a, state.labelB, state.b], ['FILLET', 'Radius A', '1', 'Radius B', '1'], `a fillet keeps A only (${JSON.stringify(state)})`);
-  state = await dragTo(page, drag, 6);
-  assert.deepEqual([state.title, state.chamferType, state.a, state.b], ['CHAMFER', 'angle', '1', null], `back to Distance and Angle (${JSON.stringify(state)})`);
-  assert.equal(await page.getByLabel('Chamfer Angle', { exact: true }).inputValue(), '30', 'with its angle');
+  await clickCircle(page, 18);
+  grip = await handle(page, 'a');
+  assert.ok(grip?.single, 'one handle on the floor rim');
+  drag = await press(page, grip);
+  await page.keyboard.down('Alt');
+  await page.mouse.move(grip.x + grip.dx * 2, grip.y + grip.dy * 2);
+  await page.mouse.move(grip.x + grip.dx * 3, grip.y + grip.dy * 3);
+  const instant = await page.evaluate(() => ({ kind: document.querySelector('canvas').dataset.instantPreview, size: document.querySelector('#round-size').value }));
+  await page.keyboard.up('Alt');
+  assert.equal(instant.kind, 'round', `the inside rim is drawn at once (${JSON.stringify(instant)})`);
   await page.mouse.up();
   await settled(page);
   round = await draft(page);
-  assert.deepEqual([round.kind, round.chamferType, round.size, round.angle], ['chamfer', 'angle', 1, 30]);
+  assert.deepEqual([round.kind, round.size, (await panel(page)).error], ['fillet', Number(instant.size), '']);
+  assert.equal(await page.evaluate(() => document.querySelector('canvas').dataset.instantPreview), '', 'the exact preview replaced it');
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !document.querySelector('#status').dataset.rounding, null, { timeout: 10000 });
   assert.equal((await features(page)).length, project.count, 'nothing was committed');

@@ -1,81 +1,63 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { SNAP_PIXELS } from '../src/drag-snap.js';
-import { ROUND_FIRST_SIZE, ROUND_MAX_STEP, ladderPosition, ladderValue, roundDragScale, roundDragValue, roundKindSwitch } from '../src/round-drag.js';
+import { ROUND_DRAG_STEP, ROUND_WHOLE_STEP, roundDragRounding, roundDragValue, roundKindSwitch } from '../src/round-drag.js';
 
-// The Fillet / Chamfer handles' drag rate and the Fillet <-> Chamfer switch through zero (src/round-drag.js).
+// The Fillet / Chamfer handle's drag mapping (pointer-true, as in Plasticity) and the Fillet <-> Chamfer switch through zero
+// (src/round-drag.js).
 
-test('the step is drag-snap\'s, never coarser than 1 mm, and a step never takes less than 8 px', () => {
-  assert.equal(ROUND_MAX_STEP, 1);
-  assert.equal(ROUND_FIRST_SIZE, 1);
-  // Zoomed out on a 300 mm flange (0.9 mm per px): drag-snap would take 10 mm; the round takes 1 mm per 8 px.
-  assert.deepEqual(roundDragScale(0.9), { step: 1, rate: 1 / SNAP_PIXELS });
-  // Far out (5 mm per px): still 1 mm per 8 px.
-  assert.deepEqual(roundDragScale(5), { step: 1, rate: 1 / SNAP_PIXELS });
-  // An ordinary view (0.17 mm per px, drag-snap's 2 mm): 1 mm per 8 px.
-  assert.deepEqual(roundDragScale(0.17), { step: 1, rate: 1 / SNAP_PIXELS });
-  // Zoomed in enough for a finer step: drag-snap's own choice, and the size follows the pointer 1:1.
-  assert.deepEqual(roundDragScale(0.05), { step: 0.5, rate: 0.05 });
-  assert.deepEqual(roundDragScale(0.01), { step: 0.1, rate: 0.01 });
-  // A step kept from the last drag (drag-snap's hold) is capped too.
-  assert.equal(roundDragScale(0.9, 10).step, 1);
-  // Nothing known about the rate: the finest step, at 8 px.
-  assert.deepEqual(roundDragScale(Number.NaN), { step: 0.1, rate: 0.1 / SNAP_PIXELS });
-  assert.deepEqual(roundDragScale(Infinity), { step: 1, rate: 1 / SNAP_PIXELS });
-  for (const perPixel of [0.001, 0.01, 0.03, 0.1, 0.2, 0.5, 1, 3, 20]) {
-    const { step, rate } = roundDragScale(perPixel);
-    assert.ok(step <= 1 && step / rate >= SNAP_PIXELS - 1e-9, `${perPixel} mm/px: ${step} mm over ${step / rate} px`);
+test('the size follows the pointer 1:1 along the handle, rounded to 0.1 mm, at any zoom', () => {
+  assert.equal(ROUND_DRAG_STEP, 0.1);
+  assert.equal(ROUND_WHOLE_STEP, 1);
+  // Zoomed out (0.9 mm per px): 15 px of travel is 13.5 mm, not a ladder's 2 mm.
+  assert.equal(roundDragValue(0, 15, 0.9), 13.5);
+  // Zoomed in (0.013 mm per px): 37 px is 0.481 mm, rounded to 0.5.
+  assert.equal(roundDragValue(0, 37, 0.013), 0.5);
+  // No minimum first value: the first pixel off zero is the first tenth that is reached.
+  assert.equal(roundDragValue(0, 1, 0.07), 0.1);
+  assert.equal(roundDragValue(0, 1, 0.04), 0, 'less than half a tenth stays zero');
+  // Every pixel counts (no rate limit): consecutive pixels at 0.1 mm per px give consecutive tenths.
+  const values = [];
+  for (let px = 0; px <= 30; px++) values.push(roundDragValue(0, px, 0.1));
+  assert.deepEqual(values, values.map((_, px) => Math.round(px) / 10));
+  // Off-grid rates land on tidy numbers, never on floating-point dust.
+  for (const perPixel of [0.0137, 0.173, 0.3, 0.77, 1.91]) {
+    for (let px = -40; px <= 40; px += 3) {
+      const value = roundDragValue(0, px, perPixel);
+      assert.ok(Math.abs(value - px * perPixel) <= 0.05 + 1e-9, `${px} px at ${perPixel}: ${value}`);
+      assert.ok(String(value).replace('-', '').length <= 6 && Math.abs(value * 10 - Math.round(value * 10)) < 1e-9, `tidy: ${value}`);
+    }
   }
 });
 
-test('the ladder: zero, then 1 mm, then on by the step, the same either side of zero', () => {
-  assert.deepEqual([-2.6, -1.4, -0.6, -0.4, 0, 0.4, 0.6, 1.4, 1.6, 2.6].map((position) => ladderValue(position, 1)), [-3, -1, -1, 0, 0, 0, 1, 1, 2, 3]);
-  assert.deepEqual([0.04, 0.06, 0.16, 0.26].map((position) => ladderValue(position, 0.1)), [0, 1, 1.1, 1.2]);
-  assert.deepEqual([0.3, 0.8, 1.3].map((position) => ladderValue(position, 0.5)), [1, 1.5, 2]);
-  assert.ok(Object.is(ladderValue(-0.1, 1), 0), 'no negative zero');
-  // Every rung is written without floating-point dust.
-  for (let rung = 1; rung < 200; rung++) assert.equal(String(ladderValue(rung * 0.1, 0.1)).length <= 4, true);
-  // ladderPosition is its inverse on the rungs; a size below the first rung sits proportionally below it.
-  for (const value of [-7, -1, 0, 1, 1.5, 12]) assert.equal(ladderValue(ladderPosition(value, 0.5), 0.5), value);
-  assert.equal(ladderPosition(0.5, 0.2), 0.1);
-  assert.equal(ladderPosition(Number.NaN, 1), 0);
+test('a drag continues from the size it starts on and runs through zero to the other sign', () => {
+  assert.equal(roundDragValue(3, 0, 0.9), 3, 'the press itself changes nothing');
+  assert.equal(roundDragValue(2.37, 0, 0.9), 2.37, 'nor does it move a typed size');
+  assert.equal(roundDragValue(2.37, 1, 0.25), 2.6, 'the first move rounds what it reaches');
+  assert.deepEqual([-2, -4, -6].map((px) => roundDragValue(3, px, 1)), [1, -1, -3]);
+  assert.ok(Object.is(roundDragValue(1, -10, 0.1), 0), 'no negative zero');
+  // A chamfer's handle is negative: outwards (more negative) it grows, inwards it runs through zero into a fillet.
+  assert.deepEqual([-5, 5, 20, 30].map((px) => roundDragValue(-2, px, 0.2)), [-3, -1, 2, 4]);
+  // Halves round away from zero the same either side of it.
+  assert.deepEqual([roundDragValue(0, 1, 0.25), roundDragValue(0, -1, 0.25)], [0.3, -0.3]);
+  assert.deepEqual([0, 3, 5].map((px) => roundDragValue(Number.NaN, px, 1)), [0, 3, 5], 'no size yet is zero');
+  // Nothing known about the rate: the size stays.
+  assert.equal(roundDragValue(4, 10, Number.NaN), 4);
+  assert.equal(roundDragValue(4, 10, 0), 4);
+  assert.equal(roundDragValue(4, 10, Infinity), 4);
 });
 
-test('a drag from zero starts at 1 mm and a small drag gives a few millimetres at any zoom', () => {
-  for (const perPixel of [0.01, 0.05, 0.2, 0.5, 0.9, 2, 10]) {
-    const scale = roundDragScale(perPixel);
-    const values = [];
-    for (let px = 0; px <= 15; px++) values.push(roundDragValue(0, px, scale));
-    const moved = values.filter(Boolean);
-    assert.equal(moved[0], 1, `${perPixel} mm/px: the first value off zero is 1 mm (${values})`);
-    assert.ok(values.at(-1) <= 3, `${perPixel} mm/px: 15 px gives at most a few mm (${values})`);
-    assert.ok(values.every((value, index) => !index || value >= values[index - 1]), `${perPixel} mm/px: it only grows (${values})`);
-    // Steps after the first are the step, and arrive no faster than one per 8 px.
-    const changes = values.map((value, index) => (index && value !== values[index - 1] ? index : null)).filter((index) => index !== null);
-    for (let at = 1; at < changes.length; at++) assert.ok(changes[at] - changes[at - 1] >= SNAP_PIXELS - 1, `${perPixel} mm/px: ${values}`);
-  }
-  // Zoomed out: 1 mm per 8 px from the first millimetre (2 mm at 15 px).
-  const out = roundDragScale(0.9);
-  assert.deepEqual([3, 5, 11, 13, 15, 40].map((px) => roundDragValue(0, px, out)), [0, 1, 1, 2, 2, 5]);
-  // Zoomed in close (0.1 mm step): 1, 1.1, 1.2 ...
-  const close = roundDragScale(0.01);
-  assert.deepEqual([4, 6, 16, 26].map((px) => roundDragValue(0, px, close)), [0, 1, 1.1, 1.2]);
-});
-
-test('a drag continues from the size it starts on, at the same rate, and runs through zero to the other sign', () => {
-  const scale = roundDragScale(0.9);
-  assert.equal(roundDragValue(3, 0, scale), 3, 'the press itself changes nothing');
-  assert.equal(roundDragValue(2.37, 0, scale), 2.37, 'nor does it move a typed size');
-  assert.deepEqual([3, 5, 8, 16].map((px) => roundDragValue(3, px, scale)), [3, 4, 4, 5]);
-  assert.deepEqual([-8, -16, -24, -32, -40].map((px) => roundDragValue(3, px, scale)), [2, 1, 0, -1, -2]);
-  // A chamfer's handle is negative: outwards it grows, inwards it runs through zero into a fillet.
-  assert.deepEqual([-8, 8, 16, 24, 32].map((px) => roundDragValue(-2, px, scale)), [-3, -1, 0, 1, 2]);
-  // A typed size below 1 mm: one step either way reaches 1 mm or zero.
-  assert.deepEqual([5, -5].map((px) => roundDragValue(0.5, px, scale)), [1, 0]);
-  // Alt: free values at the same rate, no ladder.
-  assert.equal(roundDragValue(0, 10, scale, true), 1.25);
-  assert.equal(roundDragValue(1, -12, scale, true), -0.5);
-  assert.deepEqual([0, 3, 5].map((px) => roundDragValue(Number.NaN, px, scale)), [0, 0, 1], 'no size yet is zero');
+test('Ctrl snaps to whole millimetres; Alt is free (three decimals)', () => {
+  assert.deepEqual(roundDragRounding(), { step: 0.1, decimals: 1 });
+  assert.deepEqual(roundDragRounding({ whole: true }), { step: 1, decimals: 0 });
+  assert.deepEqual(roundDragRounding({ free: true }), { step: 0.001, decimals: 3 });
+  assert.equal(roundDragValue(0, 13, 0.37, { whole: true }), 5, '4.81 mm to 5');
+  assert.equal(roundDragValue(0, 13, 0.37), 4.8);
+  assert.equal(roundDragValue(0, 13, 0.37, { free: true }), 4.81);
+  assert.equal(roundDragValue(0, 7, 0.0731, { free: true }), 0.512);
+  assert.equal(roundDragValue(2.37, 3, 0.2, { whole: true }), 3, 'a whole-millimetre drag lands on whole millimetres from a typed size');
+  assert.equal(roundDragValue(0.2, -2, 0.2, { whole: true }), 0);
+  // Alt wins over Ctrl, as Alt is free everywhere.
+  assert.equal(roundDragValue(0, 13, 0.37, { whole: true, free: true }), 4.81);
 });
 
 test('switching to a chamfer keeps the other size: equal sizes give Equal Distance, different ones Two Distances', () => {
@@ -112,4 +94,32 @@ test('switching to a fillet: Two Distances keeps both sizes, Equal Distance and 
   // Handle B dragged from Two Distances into a Variable session's fillet: Constant, so B keeps its handle.
   assert.equal(roundKindSwitch({ ...two, radiusType: 'variable' }, { ...two, radiusType: 'variable', equal: false }, 'fillet', 'b').radiusType, 'constant');
   assert.equal(roundKindSwitch({ ...two, radiusType: 'variable' }, { ...two, radiusType: 'variable', equal: false }, 'fillet', 'a').radiusType, 'variable');
+});
+
+test('follow mode: D grows a fillet outwards, C a chamfer back through the edge, never past zero', async () => {
+  const { roundFollowValue } = await import('../src/round-drag.js');
+  // 0.05 mm per pixel: 40 px out is 2 mm.
+  assert.equal(roundFollowValue(0, 40, 0.05, 'fillet'), 2);
+  assert.equal(roundFollowValue(0, -40, 0.05, 'fillet'), 0, 'D back past the edge stops at zero');
+  assert.equal(roundFollowValue(0, -40, 0.05, 'chamfer'), -2, 'C grows inwards');
+  assert.equal(roundFollowValue(0, 40, 0.05, 'chamfer'), 0, 'C outwards stops at zero');
+  // From an existing size, either sign: its magnitude carries over to the key's kind.
+  assert.equal(roundFollowValue(3, 0, 0.05, 'chamfer'), -3, 'C on a 3 mm fillet: a 3 mm chamfer before the pointer moves');
+  assert.equal(roundFollowValue(-3, 20, 0.05, 'fillet'), 4);
+  assert.equal(roundFollowValue(2.37, 0, 0.05, 'fillet'), 2.37, 'no travel keeps a typed size exactly');
+  assert.equal(roundFollowValue(0, 43, 0.05, 'fillet', { whole: true }), 2, 'Ctrl: whole millimetres');
+  assert.equal(roundFollowValue(0, 43.3, 0.05, 'fillet', { free: true }), 2.165, 'Alt: free');
+});
+
+test('follow mode: A turns the chamfer angle with the pointer about the anchor', async () => {
+  const { roundFollowAngle } = await import('../src/round-drag.js');
+  assert.equal(roundFollowAngle(45, 0), 45);
+  assert.equal(roundFollowAngle(45, Math.PI / 12), 60);
+  assert.equal(roundFollowAngle(45, -Math.PI / 12), 30);
+  assert.equal(roundFollowAngle(45, Math.PI), 89, 'kept below 90°');
+  assert.equal(roundFollowAngle(45, -Math.PI), 1, 'kept above 0°');
+  assert.equal(roundFollowAngle(45, 0.1), 51, 'whole degrees');
+  assert.equal(roundFollowAngle(45, 0.1, { whole: true }), 50, 'Ctrl: 5°');
+  assert.equal(roundFollowAngle(45, 0.1, { free: true }), 50.7, 'Alt: 0.1°');
+  assert.equal(roundFollowAngle(undefined, 0), 45, 'no angle yet starts at 45°');
 });

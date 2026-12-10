@@ -229,7 +229,9 @@ export function createModifyUI({ editor, viewport, changed, canStart, prepare, k
     const n = unit([0, 1, 2].map((axis) => [0, 1, 2].reduce((sum, k) => sum + mesh.normals[corner(k) * 3 + axis], 0)));
     return { anchor: at, dir: n };
   }
+  // The distance handle snaps as the other length handles do (drag-snap.js's zoom-adaptive step), not pointer-true as Fillet's.
   const gizmo = gizmoHost ? createRoundGizmo(gizmoHost, viewport, {
+    snapping: 'adaptive',
     onStart() {
       if (busy() || session.type !== 'offset-face') return false;
       dragStart = Number(session.texts.distance) || 0;

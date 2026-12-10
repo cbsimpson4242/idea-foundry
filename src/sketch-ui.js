@@ -17,7 +17,10 @@ import { CLICKS, OPEN_ENDED, polygonSides } from './sketch-create.js';
 import { constraintStatus, fixedPoints, NAMES } from './sketch-solver.js';
 import { CONSTRAINT_PICKS, constraintFor, dimensionFor, dimensionGeometry, dimensionText, GLYPHS, glyphAnchors, labelPoint } from './sketch-dimension.js';
 import { breakSketch, chamferGeometry, chamferSketch, extendSketch, filletGeometry, filletSketch, mirrorSketch, moveSketch, offsetGeometry, offsetSide, offsetSketch, selectionCentre, trimPreview, trimSketch } from './sketch-modify.js';
-import { analyzeSketch } from './sketch-profiles.js';
+import { analyzeSketchCached, sketchAnalysisKey } from './sketch-profiles.js';
+import { screenPath } from './sketch-screen-path.js';
+import { drawingStyle, mergeChunks, profileTriangles, sketchChunk } from './sketch-drawing.js';
+import { ShapeUtils, Vector2 } from 'three';
 import { planePoint, frameOf, toPlaneCoordinates } from './frames.js';
 import { createPatternHandles } from './pattern-handles.js';
 import { createSketchPattern, updateSketchPattern, normalizeSketchPattern, patternSlots } from './sketch-patterns.js';
@@ -223,7 +226,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   let source;try{source=resolveFeatures(featuresBefore(editor.state,index??Infinity)).find(f=>f.id===feature.sketch);}catch{source=null;}
   if(!source)return false;
   extrudeFrame=frameOf(source.plane);
-  const profiles=analyzeSketch(source).profiles.filter(p=>feature.profiles.includes(p.key));
+  const profiles=analyzeSketchCached(source).profiles.filter(p=>feature.profiles.includes(p.key));
   // What the instant preview sweeps: the sketch plane and the chosen profiles' loops (open curves alone have none).
   extrudeSource=feature.curves?.length?null:{plane:source.plane,profiles};
   let centre=profiles.reduce((sum,p)=>sum.map((v,i)=>v+p.centroid[i]/profiles.length),[0,0]);
@@ -270,13 +273,13 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   }
   // Nothing selected straight after Finish Sketch: the sketch just finished, when it has exactly one closed profile, is the profile.
   if(!profileSelection&&!idleSel.size&&justFinished&&editor.state.features===justFinished.features){
-   const source=geo().find(f=>f.id===justFinished.id),report=source?analyzeSketch(source):null;
+   const source=geo().find(f=>f.id===justFinished.id),report=source?analyzeSketchCached(source):null;
    if(report&&!report.error&&report.profiles.length===1){profileSelection={sketch:source.id,keys:[report.profiles[0].key]};}
   }
   // Nothing suitable selected: main.js opens Extrude empty, waiting for a profile or a face to be picked.
   if(!profileSelection)return false;
   if(!canStart())return true;
-  const source=geo().find(f=>f.id===profileSelection.sketch);if(!source){profileSelection=null;say('The sketch is no longer in the model.');return true;}const analysis=analyzeSketch(source);
+  const source=geo().find(f=>f.id===profileSelection.sketch);if(!source){profileSelection=null;say('The sketch is no longer in the model.');return true;}const analysis=analyzeSketchCached(source);
   if(analysis.error||!profileSelection.keys.length){say(analysis.error||'Select a closed profile.');return true;}
   beginExtrusion({type:'profile-extrude',sketch:source.id,profiles:[...profileSelection.keys],distance:10,operation:'new'});return true;
  }
@@ -292,7 +295,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  function extrudeHint(){
   const sketches=geo().filter(f=>f.type==='sketch'&&!hidden.has(f.id));
   if(!sketches.length)return '';
-  const report=analyzeSketch(sketches.at(-1));
+  const report=analyzeSketchCached(sketches.at(-1));
   return report.error||(!report.profiles.length?'This sketch has no closed profile: open or construction-only geometry cannot be extruded.':'');
  }
  // Object snaps (sketch-snap.js): an existing point, an intersection, a midpoint, a centre or a circle's quadrant within
@@ -752,72 +755,204 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  const svgPath=(points,close=false)=>points.map((p,i)=>{const q=viewport.project(planePoint(plane,...p));return `${i?'L':'M'}${q.x.toFixed(2)},${q.y.toFixed(2)}`;}).join(' ')+(close?' Z':'');
  function profilePath(profile){return [profile.outer,...profile.holes].map(loop=>svgPath(loop.polygon,true)).join(' ');}
  function curvePath(s,e){const curve=curveOf(s,e);return curve?svgPath(curveSamples(curve,96),e.kind==='circle'||e.kind==='ellipse'):'';}
- function draw(){
-  if(!viewport)return;
-  drawExtrusion();
-  layer.replaceChildren();
-  if(phase!=='draw'){controls.replaceChildren();controls.dataset.signature='';}layer.setAttribute('viewBox',`0 0 ${container.clientWidth} ${container.clientHeight}`);
-  const state=lastState||editor.state;
+ // Finished (not drafted) sketches are drawn by the GPU from a cache, so that a camera change costs no JavaScript per curve:
+ // `shownCache` holds the shown sketches of one model state (resolved once per state, visibility and draft), and `sketchGroups` one
+ // entry per shown sketch, built once per sketch content and plane, selection and layer mode (the group key in draw): its GPU
+ // buffers (sketch-drawing.js; all shown sketches go to viewport.setSketchLines in one mesh, only when an entry or their order
+ // changes) and an SVG group of the same profiles, curves and point marks, kept as invisible pointer targets (hover, picks,
+ // double-click; style.css `g[data-gpu]`). Hidden sketches have no entry. The sketch being drafted is drawn in SVG and rebuilt on
+ // every draw, as its handles, dimensions and glyphs follow every pointer move.
+ //
+ // The pointer targets follow the camera lazily: while the view moves the layer is marked `data-view-moving` (the targets take no
+ // pointer and show no hover) and they are re-projected once, when a whole frame has passed without the view changing and no
+ // button is held, or at once when the buttons are released (the end of an orbit or pan) or the pointer moves with no button held
+ // -- before the next pointer event, so a click always meets the profiles where they are drawn, even just after the view changed
+ // (Finish Sketch, a view-cube turn). Pointer moves come at most once a frame, so that costs at most one re-projection a frame.
+ let shownCache=null,sketchGroups=new Map(),noticeSignature='',patternGlyphCount=0;
+ let drawnEntries=[],lastView=null,viewSerial=0,settleRequest=0,buttonsHeld=false,pointerAt=null;
+ // The finished profile under the pointer ({sketch, key}): the paths are hidden, so the GPU draws the hover CSS gives the path
+ // (`.sk-profile:hover`, styled as `.sk-profile.selected`). It follows the paths' own pointer events, and is looked up again
+ // where the pointer is once the targets have followed a camera move.
+ let hoverProfile=null;
+ const profileOf=node=>node instanceof Element&&node.matches('g[data-gpu] > .sk-profile')?{sketch:node.parentNode.dataset.sketch,key:node.dataset.profile}:null;
+ function setHover(next){if((next?.sketch??null)===(hoverProfile?.sketch??null)&&(next?.key??null)===(hoverProfile?.key??null))return;hoverProfile=next;draw();}
+ layer.addEventListener('pointerover',event=>setHover(profileOf(event.target)));
+ layer.addEventListener('pointerout',event=>{if(!profileOf(event.relatedTarget))setHover(null);});
+ const gpuSketches=typeof viewport?.setSketchLines==='function';
+ // Computed styles of the SVG classes the GPU draws (style.css stays the one place they are set), read once per class list from
+ // probes outside the layer.
+ const styleProbe=(()=>{const svg=el('svg',{'aria-hidden':'true',width:0,height:0,'data-sketch-style-probe':''});svg.style.cssText='position:absolute;left:0;top:0;width:0;height:0;overflow:hidden;visibility:hidden;pointer-events:none';const probes={path:el('path'),circle:el('circle',{r:3})};svg.append(probes.path,probes.circle);container.append(svg);return probes;})();
+ const drawingStyles=new Map();
+ const styleOf=(tag,className)=>{
+  const key=tag+' '+className;let style=drawingStyles.get(key);
+  if(!style){const node=styleProbe[tag];node.setAttribute('class',className);style=drawingStyle(getComputedStyle(node));node.removeAttribute('class');if(style.fill||style.stroke)drawingStyles.set(key,style);}
+  return style;
+ };
+ const triangulate=(contour,holes)=>ShapeUtils.triangulateShape(contour.map(([u,v])=>new Vector2(u,v)),holes.map(ring=>ring.map(([u,v])=>new Vector2(u,v))));
+ function settleHits(){
+  if(settleRequest){cancelAnimationFrame(settleRequest);settleRequest=0;}
+  if(!layer.hasAttribute('data-view-moving'))return;
+  const view=viewKey();
+  for(const entry of sketchGroups.values())reprojectGroup(entry,view);
+  layer.removeAttribute('data-view-moving');
+  const under=pointerAt?document.elementFromPoint(pointerAt.x,pointerAt.y):null;
+  hoverProfile=profileOf(under);if(hoverProfile)draw();
+ }
+ // Settles the targets once a frame has passed with the view as it is (and no button held: the release settles them then).
+ function requestSettle(){
+  if(settleRequest)return;
+  let seen=viewSerial;
+  const check=()=>{settleRequest=0;if(buttonsHeld||!layer.hasAttribute('data-view-moving'))return;if(seen!==viewSerial){seen=viewSerial;settleRequest=requestAnimationFrame(check);return;}settleHits();};
+  settleRequest=requestAnimationFrame(()=>{seen=viewSerial;settleRequest=requestAnimationFrame(check);});
+ }
+ const pointerButtons=event=>{
+  buttonsHeld=event.type==='pointercancel'?false:event.buttons!==0;
+  pointerAt=event.type==='pointercancel'?null:{x:event.clientX,y:event.clientY};
+  if(!layer.hasAttribute('data-view-moving')||buttonsHeld)return;
+  settleHits();
+ };
+ for(const type of ['pointerdown','pointermove','pointerup','pointercancel'])window.addEventListener(type,pointerButtons,true);
+ const sketchValueKeys=new WeakMap();
+ const sketchValueKey=s=>{let key=sketchValueKeys.get(s);if(key===undefined){key=JSON.stringify(s.plane??null)+'\n'+sketchAnalysisKey(s);sketchValueKeys.set(s,key);}return key;};
+ function shownSketches(state){
+  const hiddenKey=[...hidden].sort().join('\n'),excluded=['draw','spat'].includes(phase)?state.draft?.id:undefined;
+  if(shownCache&&shownCache.state===state&&shownCache.hiddenKey===hiddenKey&&shownCache.excluded===excluded)return shownCache;
   // Match the authoritative solid preview, including a successful empty result.
   // Resolve downstream sketch supports against the previewed upstream feature,
   // not the accepted history; Cancel naturally returns both to accepted state.
   // A previewed new step (a Move of sketches) is included at the marker too (timeline-view.js previewDocument).
   const shownFeatures=state.previewFeature?(geometryFeatures(state).some(f=>f.id===state.previewFeature.id)?geometryFeatures(state).map(f=>f.id===state.previewFeature.id?state.previewFeature:f):previewDocument(state)):geometryFeatures(state);
   let resolved=[];try{resolved=resolveFeatures(shownFeatures);}catch{ /* document errors appear in main status */ }
-  const items=resolved.filter(f=>f.type==='sketch'&&!hidden.has(f.id)&&!(['draw','spat'].includes(phase)&&state.draft?.id===f.id)).map(f=>live(f,state));
+  const all=resolved.filter(f=>f.type==='sketch');
+  const items=all.filter(f=>!hidden.has(f.id)&&!(excluded!==undefined&&excluded===f.id)).map(f=>live(f,state));
+  shownCache={state,hiddenKey,excluded,items,number:new Map(all.map((f,i)=>[f.id,i+1]))};
+  return shownCache;
+ }
+ // The view as six projected points (unrounded) and the canvas size: equal keys project every point alike.
+ const viewKey=()=>`${container.clientWidth}x${container.clientHeight}:`+[[0,0,0],[1,0,0],[0,1,0],[0,0,1],[1,1,1],[1,2,3]].map(p=>{const q=viewport.project(p);return `${q.x},${q.y}`;}).join(';');
+ // World points (x, y, z flat) of plane points (their screen path: sketch-screen-path.js).
+ const worldPoints=(frame,points)=>{const out=new Float64Array(points.length*3);points.forEach(([u,v],i)=>{for(let a=0;a<3;a++)out[i*3+a]=frame.origin[a]+frame.right[a]*u+frame.up[a]*v;});return out;};
+ function reprojectGroup(entry,view){
+  if(entry.view===view)return;
+  entry.view=view;
+  for(const item of entry.paths){const d=item.loops.map(loop=>screenPath(loop.points,loop.close,viewport.project)).join(' ');if(item.d!==d){item.d=d;item.node.setAttribute('d',d);}}
+  for(const item of entry.marks){const q=viewport.project(item.point);item.node.setAttribute('cx',q.x);item.node.setAttribute('cy',q.y);}
+ }
+ // A finished sketch's group: its closed profiles (picked on the idle canvas, in the open Extrude and in a profile Extrude of this
+ // sketch), its curves and its point marks. `mode` is what the group's classes and pointer handling depend on (all in its key).
+ function buildFinishedGroup(s,analysis,mode){
+  const frame=frameOf(s.plane),entry={group:el('g',{'data-sketch':s.id,'data-draft':'false'}),paths:[],marks:[],view:null,chunk:null};
+  const {group}=entry,drawing=[];
+  if(gpuSketches)group.setAttribute('data-gpu','');
+  for(const profile of analysis.profiles){
+   const selectedProfile=mode.profiles.includes(profile.key);
+   const path=el('path',{class:`sk-profile${selectedProfile?' selected':''}`,'fill-rule':'evenodd','data-profile':profile.key});
+   path.style.pointerEvents=mode.idle||mode.waiting||mode.extruding?'fill':'none';
+   if(mode.waiting)path.addEventListener('pointerdown',event=>{
+    if(event.button!==0)return;
+    event.preventDefault();event.stopPropagation();
+    extrudePick(s.id,profile.key);
+   });
+   else if(mode.extruding)path.addEventListener('pointerdown',event=>{
+    if(event.button!==0)return;
+    event.preventDefault();event.stopPropagation();
+    toggleExtrusionProfile(profile.key);
+   });
+   else if(!mode.active)path.addEventListener('pointerdown',event=>{
+    if(event.button!==0||!canStart())return;
+    event.preventDefault();event.stopPropagation();
+    const additive=event.ctrlKey||event.metaKey||event.shiftKey;
+    const old=profileSelection?.sketch===s.id?profileSelection.keys:[];
+    profileSelection={sketch:s.id,keys:additive?(old.includes(profile.key)?old.filter(k=>k!==profile.key):[...old,profile.key]):[profile.key]};
+    // A profile picked by hand (even picked off again) ends the after-Finish rule: E then extrudes what is selected, or opens empty.
+    justFinished=null;
+    error='';changed();refresh();
+   });
+   entry.paths.push({node:path,d:null,loops:[profile.outer,...profile.holes].map(loop=>({points:worldPoints(frame,loop.polygon),close:true}))});
+   group.append(path);
+   if(gpuSketches){const fill=styleOf('path',path.getAttribute('class')).fill,hover=selectedProfile?fill:styleOf('path','sk-profile selected').fill;if(fill||hover){const t=profileTriangles([profile.outer,...profile.holes].map(loop=>loop.polygon),triangulate);drawing.push({kind:'fill',profile:profile.key,points:worldPoints(frame,t.points),triangles:t.triangles,color:fill,hover});}}
+  }
+  for(const e of s.entities){
+   if(e.kind==='point'){
+    const mark=el('circle',{r:3,class:`sk-entity sk-point-mark${e.construction?' construction':''}`,'data-entity':e.id});
+    entry.marks.push({node:mark,point:planePoint(s.plane,...coordinates(s,e.p))});group.append(mark);
+    if(gpuSketches){const style=styleOf('circle',mark.getAttribute('class'));drawing.push({kind:'mark',point:entry.marks.at(-1).point,radius:3,color:style.stroke,width:style.width});}
+    continue;
+   }
+   const key=s.id+'|'+e.id;
+   const path=el('path',{class:`sk-entity${e.construction?' construction':''}${e.projected!==undefined?' projected':''}${mode.picked.has(key)?' picked':''}${mode.pre===key?' pre':''}`,'data-entity':e.id});
+   if(mode.patternPicking){path.style.pointerEvents='stroke';path.addEventListener('pointerdown',ev=>{if(ev.button!==0)return;ev.preventDefault();ev.stopPropagation();patternPick(s.id,e.id);});}
+   else if(mode.active||!mode.canStart)path.style.pointerEvents='none';
+   path.addEventListener('dblclick',()=>edit((lastState||editor.state).features.findIndex(f=>f.id===s.id)));
+   const curve=curveOf(s,e);
+   entry.paths.push({node:path,d:null,loops:curve?[{points:worldPoints(frame,curveSamples(curve,96)),close:e.kind==='circle'||e.kind==='ellipse'}]:[]});
+   group.append(path);
+   if(gpuSketches&&curve){const style=styleOf('path',path.getAttribute('class')),loop=entry.paths.at(-1).loops[0];drawing.push({kind:'line',points:loop.points,close:loop.close,color:style.stroke,width:style.width,dash:style.dash});}
+  }
+  entry.drawing=drawing;entry.hover=undefined;
+  return entry;
+ }
+ function draw(){
+  if(!viewport)return;
+  drawExtrusion();
+  const width=container.clientWidth,height=container.clientHeight,view=viewKey();
+  // A view other than the last draw's: the camera (or the canvas) moved, and the finished sketches' targets wait for it to settle.
+  if(lastView!==null&&view!==lastView&&gpuSketches){viewSerial++;if(sketchGroups.size&&!layer.hasAttribute('data-view-moving'))layer.setAttribute('data-view-moving','');requestSettle();}
+  lastView=view;
+  const moving=layer.hasAttribute('data-view-moving');
+  if(phase!=='draw'){controls.replaceChildren();controls.dataset.signature='';}
+  const box=`0 0 ${width} ${height}`;if(layer.getAttribute('viewBox')!==box)layer.setAttribute('viewBox',box);
+  const state=lastState||editor.state;
+  const shown=shownSketches(state);
+  const items=[...shown.items];
   if(['draw','spat'].includes(phase)&&draft)items.push({...sketch(),plane,id:state.draft?.id,draft:true});
   const currentPlane=plane;
-  profileNotices.replaceChildren();profileNotices.hidden=true;
+  // What the finished sketches' groups depend on besides their content (groupKey).
+  const flags={active:active(),canStart:canStart(),idleEnabled,waiting:!active()&&extrudeWaiting(),patternPicking:Boolean(patternPicking()),phase};
+  flags.idle=!flags.active&&flags.canStart&&idleEnabled;
+  const picksBySketch=new Map();for(const key of idleSel){const id=key.slice(0,key.indexOf('|'));if(!picksBySketch.has(id))picksBySketch.set(id,new Set());picksBySketch.get(id).add(key);}
+  const flagKey=JSON.stringify(flags);
+  // The layer keeps the finished sketches' groups; everything else in it is drawn afresh. Groups go in the order of `items`.
+  const cached=new Set([...sketchGroups.values()].map(entry=>entry.group));
+  for(const child of [...layer.children])if(!cached.has(child))child.remove();
+  const notices=[],kept=new Set(),entries=[];let placed=0,chunksChanged=false;
+  const placeGroup=node=>{const at=layer.children[placed];if(at!==node)layer.insertBefore(node,at??null);placed++;};
+  patternGlyphCount=0;
   for(const s of items){
-   plane=s.plane;
-   const group=el('g',{'data-sketch':s.id,'data-draft':String(Boolean(s.draft))});layer.append(group);
-   const analysis=analyzeSketch(s);
-   // Fully constrained geometry is drawn differently (computed when not dragging; cached by value).
-   if(s.draft&&!drag)status=constraintStatus(s);
-   const done=s.draft&&status?status.entities:new Set(),donePoints=s.draft&&status?status.points:new Set();
-   if(!active()&&(canStart()||extrudeWaiting())&&analysis.error){
-    const notice=document.createElement('p');notice.dataset.profileError=s.id;notice.textContent=`Sketch ${resolved.filter(f=>f.type==='sketch').findIndex(f=>f.id===s.id)+1}: ${analysis.error}`;profileNotices.append(notice);profileNotices.hidden=false;
+   const analysis=analyzeSketchCached(s);
+   if(!flags.active&&(flags.canStart||extrudeWaiting())&&analysis.error)notices.push([s.id,`Sketch ${shown.number.get(s.id)??0}: ${analysis.error}`]);
+   if(!s.draft){
+    const extruding=phase==='extrude'&&extrusion?.sketch===s.id&&!extrusion.curves?.length&&!extrudeOptions.picking&&!state.pending;
+    const profiles=phase==='extrude'?(extrusion&&extrusion.sketch===s.id?extrusion.profiles:[]):(profileSelection&&profileSelection.sketch===s.id?profileSelection.keys:[]);
+    const picked=picksBySketch.get(s.id)??new Set(),pre=idlePre!==null&&idlePre.startsWith(s.id+'|')?idlePre:null;
+    const key=[sketchValueKey(s),flagKey,extruding,profiles.join('\n'),[...picked].join('\n'),pre].join('\u0000');
+    let entry=sketchGroups.get(s.id);
+    if(!entry||entry.key!==key){entry?.group.remove();entry=buildFinishedGroup(s,analysis,{...flags,extruding,profiles,picked,pre});entry.key=key;sketchGroups.set(s.id,entry);}
+    kept.add(s.id);entries.push(entry);
+    // The GPU buffers: the entry's drawing with the hovered profile (none while the view moves) drawn hovered.
+    const hover=gpuSketches&&!moving&&hoverProfile?.sketch===s.id?hoverProfile.key:null;
+    if(gpuSketches&&entry.hover!==hover){entry.hover=hover;entry.chunk=sketchChunk(entry.drawing.map(item=>item.profile!==undefined&&item.profile===hover?{...item,color:item.hover}:item));chunksChanged=true;}
+    if(!moving)reprojectGroup(entry,view);
+    placeGroup(entry.group);
+    continue;
    }
-   // A closed profile takes a click on the idle canvas (selection), in the open Extrude waiting for its pick (`extrudeWaiting`),
-   // and in a profile Extrude of this sketch (add or remove it).
-   const waiting=!active()&&extrudeWaiting();
-   const extruding=phase==='extrude'&&extrusion?.sketch===s.id&&!extrusion.curves?.length&&!extrudeOptions.picking&&!state.pending;
+   plane=s.plane;
+   const group=el('g',{'data-sketch':s.id,'data-draft':'true'});placeGroup(group);
+   // Fully constrained geometry is drawn differently (computed when not dragging; cached by value).
+   if(!drag)status=constraintStatus(s);
+   const done=status?status.entities:new Set(),donePoints=status?status.points:new Set();
    for(const profile of analysis.profiles){
-    const selectedProfile=phase==='extrude'?Boolean(extrusion&&extrusion.sketch===s.id&&extrusion.profiles.includes(profile.key)):Boolean(profileSelection&&profileSelection.sketch===s.id&&profileSelection.keys.includes(profile.key));
+    const selectedProfile=Boolean(profileSelection&&profileSelection.sketch===s.id&&profileSelection.keys.includes(profile.key));
     const path=el('path',{d:profilePath(profile),class:`sk-profile${selectedProfile?' selected':''}`,'fill-rule':'evenodd','data-profile':profile.key});
-    const idle=!active()&&canStart()&&idleEnabled;
-    path.style.pointerEvents=idle||waiting||extruding?'fill':'none';
-    if(waiting)path.addEventListener('pointerdown',event=>{
-     if(event.button!==0)return;
-     event.preventDefault();event.stopPropagation();
-     extrudePick(s.id,profile.key);
-    });
-    else if(extruding)path.addEventListener('pointerdown',event=>{
-     if(event.button!==0)return;
-     event.preventDefault();event.stopPropagation();
-     toggleExtrusionProfile(profile.key);
-    });
-    else if(!active())path.addEventListener('pointerdown',event=>{
-     if(event.button!==0||!canStart())return;
-     event.preventDefault();event.stopPropagation();
-     const additive=event.ctrlKey||event.metaKey||event.shiftKey;
-     const old=profileSelection?.sketch===s.id?profileSelection.keys:[];
-     profileSelection={sketch:s.id,keys:additive?(old.includes(profile.key)?old.filter(k=>k!==profile.key):[...old,profile.key]):[profile.key]};
-     // A profile picked by hand (even picked off again) ends the after-Finish rule: E then extrudes what is selected, or opens empty.
-     justFinished=null;
-     error='';changed();refresh();
-    });
+    path.style.pointerEvents='none';
     group.append(path);
    }
    for(const e of s.entities){
-    if(e.kind==='point'){
-     // Draft points are drawn (and picked) as point handles below; finished ones as a small mark.
-     if(!s.draft){const q=viewport.project(planePoint(plane,...coordinates(s,e.p)));group.append(el('circle',{cx:q.x,cy:q.y,r:3,class:`sk-entity sk-point-mark${e.construction?' construction':''}`,'data-entity':e.id}));}
-     continue;
-    }
-    const picked=s.draft&&(mod.picks.some(q=>q.id===e.id)||mod.chain.includes(e.id)||mod.objects.includes(e.id)||mod.line===e.id||picks.some(q=>q.id===e.id));
-    const path=el('path',{d:curvePath(s,e),class:`sk-entity${e.construction?' construction':''}${e.projected!==undefined?' projected':''}${s.draft&&done.has(e.id)?' constrained':''}${s.draft&&selected.includes(e.id)?' selected':''}${picked?' modify-pick':''}${s.draft&&mod.hover?.id===e.id?' hover':''}${!s.draft&&idleSel.has(s.id+'|'+e.id)?' picked':''}${!s.draft&&idlePre===s.id+'|'+e.id?' pre':''}`,'data-entity':e.id});
-    if(s.draft)path.addEventListener('pointerdown',event=>{
+    // Draft points are drawn (and picked) as point handles below.
+    if(e.kind==='point')continue;
+    const picked=mod.picks.some(q=>q.id===e.id)||mod.chain.includes(e.id)||mod.objects.includes(e.id)||mod.line===e.id||picks.some(q=>q.id===e.id);
+    const path=el('path',{d:curvePath(s,e),class:`sk-entity${e.construction?' construction':''}${e.projected!==undefined?' projected':''}${done.has(e.id)?' constrained':''}${selected.includes(e.id)?' selected':''}${picked?' modify-pick':''}${mod.hover?.id===e.id?' hover':''}`,'data-entity':e.id});
+    path.addEventListener('pointerdown',event=>{
      if(event.button!==0)return;
      event.preventDefault();event.stopPropagation();
      if(phase==='spat'){pickSketchPatternEntity(e.id);return;}
@@ -826,11 +961,10 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
      if(MODIFY.includes(tool)){const p=raw(event);if(p)modifyPick(e.id,p);}
      else if(tool!=='select'){const d=drawPoint(event);if(d)take(d.p,!event.altKey,d);}else select(e.id,event);
     });
-    else { if(patternPicking()){path.style.pointerEvents='stroke';path.addEventListener('pointerdown',ev=>{if(ev.button!==0)return;ev.preventDefault();ev.stopPropagation();patternPick(s.id,e.id);});}else if(active()||!canStart())path.style.pointerEvents='none'; path.addEventListener('dblclick',()=>edit(state.features.findIndex(f=>f.id===s.id))); }
     group.append(path);
    }
    if(s.draft){
-    for(const pat of (s.patterns??[])){const gp=pat.glyph?.point;if(!gp)continue;const gq=viewport.project(planePoint(plane,...gp));if(!Number.isFinite(gq.x+gq.y))continue;const gx=Math.max(14,Math.min(container.clientWidth-14,gq.x-22)),gy=Math.max(14,gq.y-24);group.append(el('path',{d:`M${gq.x},${gq.y}L${gx},${gy}`,class:'pattern-leader','data-pattern-leader':pat.id}));const gdot=el('circle',{cx:gx,cy:gy,r:8,class:'sketch-repeat-glyph','data-pattern':pat.id,'data-anchor-x':gq.x,'data-anchor-y':gq.y,'aria-label':'Edit sketch pattern '+pat.id,role:'button',tabindex:'0'});if(s.draft){gdot.style.cursor='pointer';gdot.addEventListener('pointerdown',ev=>{if(ev.button!==0)return;ev.preventDefault();ev.stopPropagation();if(phase==='draw')openSketchPattern(pat.id);});}group.append(gdot);}
+    for(const pat of (s.patterns??[])){const gp=pat.glyph?.point;if(!gp)continue;const gq=viewport.project(planePoint(plane,...gp));if(!Number.isFinite(gq.x+gq.y))continue;const gx=Math.max(14,Math.min(container.clientWidth-14,gq.x-22)),gy=Math.max(14,gq.y-24);group.append(el('path',{d:`M${gq.x},${gq.y}L${gx},${gy}`,class:'pattern-leader','data-pattern-leader':pat.id}));const gdot=el('circle',{cx:gx,cy:gy,r:8,class:'sketch-repeat-glyph','data-pattern':pat.id,'data-anchor-x':gq.x,'data-anchor-y':gq.y,'aria-label':'Edit sketch pattern '+pat.id,role:'button',tabindex:'0'});if(s.draft){gdot.style.cursor='pointer';gdot.addEventListener('pointerdown',ev=>{if(ev.button!==0)return;ev.preventDefault();ev.stopPropagation();if(phase==='draw')openSketchPattern(pat.id);});}group.append(gdot);patternGlyphCount++;}
    for(const p of (phase==='spat'?[]:s.points)){
      const q=viewport.project(planePoint(plane,p.u,p.v));
      const dot=el('circle',{cx:q.x,cy:q.y,r:4,class:`sk-point${selected.includes(p.id)||picks.some(k=>k.id===p.id)?' selected':''}${donePoints.has(p.id)?' constrained':''}`,'data-point':p.id});
@@ -848,6 +982,15 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
     }
     drawAnnotations(group,s);
    }
+  }
+  // Groups of sketches no longer shown (hidden, deleted, being edited) leave the layer and the cache.
+  while(layer.children.length>placed)layer.lastElementChild.remove();
+  for(const id of [...sketchGroups.keys()])if(!kept.has(id))sketchGroups.delete(id);
+  if(gpuSketches&&(chunksChanged||entries.length!==drawnEntries.length||entries.some((entry,i)=>entry!==drawnEntries[i]))){drawnEntries=entries;viewport.setSketchLines(mergeChunks(entries.map(entry=>entry.chunk)));}
+  const noticeKey=JSON.stringify(notices);
+  if(noticeKey!==noticeSignature){
+   noticeSignature=noticeKey;profileNotices.replaceChildren();profileNotices.hidden=!notices.length;
+   for(const [id,text] of notices){const notice=document.createElement('p');notice.dataset.profileError=id;notice.textContent=text;profileNotices.append(notice);}
   }
   plane=currentPlane;
   if(phase==='draw'){
@@ -966,6 +1109,8 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  }
 
  function placePatternGlyphs(){
+ // Only the drafted sketch has pattern glyphs: without any, nothing is measured (no layout on every camera frame).
+ if(!patternGlyphCount)return;
  const cr=container.getBoundingClientRect(),rect=e=>{const b=e.getBoundingClientRect();return {left:b.left-cr.left,top:b.top-cr.top,right:b.right-cr.left,bottom:b.bottom-cr.top};};
  const obstacles=[...container.querySelectorAll('.sk-handles circle,#sketch-controls label,#sketch-panel:not([hidden]),#sketch-pattern-panel:not([hidden]),.viewcube')].map(rect);
  for(const glyph of layer.querySelectorAll('[data-pattern]')){
@@ -1178,7 +1323,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
    b.setAttribute('aria-label',`Select constraint ${c.id}`);b.setAttribute('aria-pressed',String(selected.includes(c.id)));b.disabled=shared.pending;
    b.addEventListener('click',event=>select(c.id,event));list.append(b);
   }
-  const analysis=draft?analyzeSketch(sketch()):null;
+  const analysis=draft?analyzeSketchCached(sketch()):null;
   $('#sketch-profiles').textContent=analysis?(analysis.error||`${analysis.profiles.length} closed profiles · ${analysis.openCount} open chains`):'';
   // Fusion's per-sketch constraint state, the driven-dimension offer and the dimension options.
   const st=draft&&!drag?constraintStatus(sketch()):status;

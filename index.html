@@ -189,7 +189,7 @@
           </div>
           <div class="ribbon-group"><div class="ribbon-tools">
             <button id="tool-press-pull" class="tool" type="button" disabled title="Press Pull (Q) — offset a face, fillet an edge or extrude a sketch profile, depending on what you select" aria-label="Press Pull"><svg aria-hidden="true"><use href="#i-press-pull" /></svg></button>
-            <button id="tool-round" class="tool" type="button" disabled title="Fillet (F) — round edges; click an edge, then drag handle A or B" aria-label="Fillet command"><svg aria-hidden="true"><use href="#i-fillet" /></svg></button>
+            <button id="tool-round" class="tool" type="button" disabled title="Fillet (F) — round edges; click an edge, then drag its handle out for a fillet or in for a chamfer" aria-label="Fillet command"><svg aria-hidden="true"><use href="#i-fillet" /></svg></button>
             <button id="tool-chamfer" class="tool" type="button" disabled title="Chamfer — bevel edges by a distance, two distances or a distance and an angle" aria-label="Chamfer command"><svg aria-hidden="true"><use href="#i-chamfer" /></svg></button>
                         <button id="tool-pattern" class="tool" type="button" disabled title="Pattern &#8212; Rectangular, Circular, or Path" aria-label="Pattern"><svg aria-hidden="true"><use href="#i-pattern-rect" /></svg></button>
             <button id="tool-combine" class="tool" type="button" disabled title="Combine — merge bodies with Join, Cut or Intersect" aria-label="Combine"><svg aria-hidden="true"><use href="#i-combine" /></svg></button>
@@ -314,6 +314,7 @@
           </span>
           <hr />
           <button type="button" id="select-through" aria-pressed="false" title="Select through — a box also takes hidden bodies, and repeated clicks at one spot step through the overlapping items (Alt+click does that anyway)"><svg aria-hidden="true"><use href="#i-eye" /></svg><span>Through</span><span class="select-check" aria-hidden="true">✓</span></button>
+          <button type="button" id="select-auto-fillet" aria-pressed="true" title="Auto Fillet — selecting edges starts Fillet at once, as Plasticity's Auto-invoke commands preference does: drag its handle, or press D (fillet) or C (chamfer) and move; Esc puts it away and keeps the selection"><svg aria-hidden="true"><use href="#i-isocurve" /></svg><span>Auto Fillet</span><span class="select-check" aria-hidden="true">✓</span></button>
           <hr />
           <button type="button" id="select-clear" disabled aria-label="Clear selection" title="Clear selection (Esc)">Clear</button>
           <span id="select-count" role="status" aria-live="polite"></span>
@@ -800,7 +801,7 @@
               <button type="button" data-round-kind="fillet" aria-pressed="true" title="Fillet — a rounded blend" aria-label="Fillet">◜</button>
               <button type="button" data-round-kind="chamfer" aria-pressed="false" title="Chamfer — a flat cut" aria-label="Chamfer">◸</button>
             </span></div>
-          <div class="panel-row"><span class="row-label" id="round-size-label" title="Along the face that leaves the edge more horizontally (handle A)">Radius A</span><span class="field"><input id="round-size" name="size" aria-label="Radius A" type="number" step="any" inputmode="decimal"><span class="unit">mm</span></span></div>
+          <div class="panel-row"><span class="row-label" id="round-size-label" title="The size on both faces with the one handle; with two sizes, along the face that leaves the edge more horizontally (handle A)">Radius A</span><span class="field"><input id="round-size" name="size" aria-label="Radius A" type="number" step="any" inputmode="decimal"><span class="unit">mm</span></span></div>
           <div class="panel-row" id="round-size2-row"><span class="row-label" id="round-size2-label" title="Along the other face (handle B)">Radius B</span><span class="field"><input id="round-size2" name="size2" aria-label="Radius B" type="number" step="any" inputmode="decimal"><span class="unit">mm</span></span></div>
           <div class="panel-row" id="round-end-row" hidden><span class="row-label" id="round-end-label" title="The radius at the other end of each edge; it changes linearly along the edge">End Radius</span><span class="field"><input id="round-end" name="end" aria-label="End Radius" type="number" step="any" inputmode="decimal"><span class="unit">mm</span></span></div>
           <div class="panel-row" id="round-angle-row" hidden><span class="row-label" id="round-angle-label" title="The angle between the chamfer face and face A">Angle</span><span class="field"><input id="round-angle" name="angle" aria-label="Chamfer Angle" type="number" step="any" inputmode="decimal"><span class="unit">deg</span></span></div>
@@ -810,7 +811,7 @@
           <div class="panel-row"><label class="row-label" for="round-chain">Tangent Chain</label><input id="round-chain" type="checkbox" checked title="OpenCascade always blends a whole chain of tangent edges. Turned off, an edge that continues tangentially is refused instead."></div>
           <div class="panel-row"><span class="row-label">Edge Sets</span><span class="round-sets"><span id="round-sets" class="round-sets" role="group" aria-label="Edge sets"></span><button id="round-add-set" type="button" title="Add an edge set with its own size: then click edges, faces, or a body in the Browser" aria-label="Add edge set">+</button></span></div>
           <p id="round-error" class="panel-error" role="alert" hidden></p>
-          <footer><span class="info" title="Drag handle A or B on the model: each sets the size along one of the two faces that meet at the edge, and B follows A until you set it on its own. Drag a handle back past the edge for a chamfer, forward again for a fillet. Different sizes make a chamfer at another angle, or a fillet with an elliptical section. Or type the sizes. Alt turns snapping off. Enter confirms, Esc cancels." aria-hidden="true">i</span>
+          <footer><span class="info" title="Drag the handle on the model: out for a fillet, back past the edge for a chamfer; the size follows the pointer in 0.1 mm steps, Ctrl in whole millimetres, Alt freely. A size too large for the edge stops at the largest that fits. A different Radius B (or Two Distances) gives handles A and B, one along each face: a fillet with an elliptical section, or a chamfer at another angle. Or type the sizes. Enter confirms, Esc cancels." aria-hidden="true">i</span>
             <button id="round-ok" class="primary" type="button" disabled>OK</button><button id="round-cancel" type="button">Cancel</button></footer>
         </section>
         <section id="plane-panel" role="group" aria-label="Construction geometry" hidden>

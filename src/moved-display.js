@@ -80,10 +80,28 @@ function movedEdge(edge, body, { turn, place }) {
   return next;
 }
 
+// Point and direction maps of a pattern instance's rigid transform ({ rotation: { degrees, axis, point }, translation }, pattern.js
+// transformPatternPoint): rotate about the axis through `point`, then translate.
+export function patternMaps(transform) {
+  const { degrees, axis, point } = transform.rotation;
+  const a = degrees * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+  const turn = (v) => {
+    const k = axis[0] * v[0] + axis[1] * v[1] + axis[2] * v[2];
+    const x = [axis[1] * v[2] - axis[2] * v[1], axis[2] * v[0] - axis[0] * v[2], axis[0] * v[1] - axis[1] * v[0]];
+    return [0, 1, 2].map((i) => v[i] * c + x[i] * s + axis[i] * k * (1 - c));
+  };
+  const place = (p) => { const r = turn([p[0] - point[0], p[1] - point[1], p[2] - point[2]]); return [0, 1, 2].map((i) => point[i] + r[i] + transform.translation[i]); };
+  return { turn, place };
+}
+
 // The display record of `body` (id) moved by `move`. Triangle order and face/edge indices are unchanged by a rigid motion, so
 // every record keeps its place; the volume is unchanged. The record is marked `carried`: it agrees with a rebuild to rounding.
 export function movedDisplay(display, move, body) {
-  const maps = rigidMaps(move);
+  return { ...transformedDisplay(display, rigidMaps(move), body), carried: true };
+}
+
+// The display record of `body` (id) carried by any rigid motion given as point and direction maps ({ place, turn }), unmarked.
+export function transformedDisplay(display, maps, body) {
   const { turn, place } = maps;
   const mesh = { ...display.mesh, vertices: mapTriples(display.mesh.vertices, place), normals: mapTriples(display.mesh.normals, turn) };
   const faces = display.faces.map((face) => {
@@ -97,5 +115,5 @@ export function movedDisplay(display, move, body) {
   });
   const edges = display.edges.map((edge) => movedEdge(edge, body, maps));
   const selectionEdges = display.selectionEdges ? display.selectionEdges.map((edge) => movedEdge(edge, body, maps)) : undefined;
-  return { ...display, mesh, faces, edges, ...(selectionEdges ? { selectionEdges } : {}), carried: true };
+  return { ...display, mesh, faces, edges, ...(selectionEdges ? { selectionEdges } : {}) };
 }

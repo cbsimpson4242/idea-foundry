@@ -89,7 +89,9 @@
     "bench:kernel-reuse": "node tests/kernel-reuse-benchmark.js",
     "bench:section-live": "node tests/section-live-benchmark.js",
     "bench:open-cache": "node tests/open-cache-benchmark.js",
-    "bench:project-open": "node tests/project-open-benchmark.js"
+    "bench:project-open": "node tests/project-open-benchmark.js",
+    "bench:pattern-speed": "node tests/pattern-speed-benchmark.js",
+    "bench:pattern-preview": "node tests/pattern-preview-benchmark.js"
   },
   "dependencies": {
     "replicad": "1.2.0",

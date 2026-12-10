@@ -908,6 +908,21 @@ ambiguous faces ask for a timeline tile instead of substituting the owning body.
   accepts one history step; **Cancel/Esc** restores accepted geometry. Releasing a
   drag, Tab, click-away and camera navigation do not accept. Timeline icons reopen
   using pre-pattern bodies. Missing references/invalid geometry refuse visibly.
+- Speed of many-instance Bodies patterns (any kind): a preview resumes from the model before the pattern step and
+  redraws no other body. Copies are exact transformed solids. The coincidence test, which compares every copy with
+  every body, measures each body's exact bounding box and volume once per step rather than once per comparison. Each
+  copy is drawn with its source's tessellation, face and edge records carried through the copy's rigid transform,
+  rather than tessellating every copy and reading its faces and edges from OCCT again. Preview, OK, reopening and the
+  geometry cache all draw copies this way, so they give the same model. A copy that a later step consumes is never
+  drawn. One exception: a source shown only provisionally (a Move preview's carried record) gives its copies
+  provisional records, which OK rebuilds by tessellation. Quantities typed while a preview builds are coalesced: the
+  build in flight finishes and only the newest value builds next.
+
+  Measured with `npm run bench:pattern-preview` (production build, a slat patterned about Z beside two filleted, drilled
+  bodies, on a loaded development machine): Quantity 35 went from about 2.5 s to 0.24 s from keystroke to exact preview
+  on screen, and Quantity 100 from 6.6 s to 0.47 s. `npm run bench:pattern-speed` gives the kernel's own phases in Node.
+  Features patterns repeat a Boolean per instance and re-mesh the bodies they change, so they are not faster (Combined
+  Booleans is the faster mode there).
 - Features mode also repeats Offset Face, Draft, Delete Face, Replace Face, Move Face and Mirror by
   their exact material change (the step runs once, and each body's before/after Boolean difference is
   added and removed at every instance, like fillets and face edits); Split Face (no material change),

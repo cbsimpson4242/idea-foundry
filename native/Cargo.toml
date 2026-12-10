@@ -1,0 +1,14 @@
+# Idea Foundry native core (stage 0: OCCT benchmark). See docs/NATIVE.md.
+[workspace]
+resolver = "2"
+members = ["crates/foundry-kernel", "crates/foundry-bench"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[profile.release]
+opt-level = 3
+debug = false

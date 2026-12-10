@@ -1,0 +1,12 @@
+[package]
+name = "foundry-kernel"
+description = "Rust core of Idea Foundry over a thin C facade on Open CASCADE Technology (stage 0: what the benchmark needs)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+links = "foundry_occt"
+build = "build.rs"
+
+[build-dependencies]
+cc = "=1.2.41"

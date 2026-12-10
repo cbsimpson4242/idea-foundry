@@ -46,7 +46,7 @@ const correctness = {
 const viteDefines = { __OCCT_MULTI_JS__: 'readonly', __OCCT_MULTI_WASM__: 'readonly' };
 
 export default [
-  { ignores: ['dist/**', 'node_modules/**', '.cache/**'] },
+  { ignores: ['dist/**', 'node_modules/**', '.cache/**', 'native/target/**', 'native/bench-out/**'] },
   {
     files: ['**/*.js'],
     languageOptions: { ecmaVersion: 'latest', sourceType: 'module' },
@@ -60,4 +60,6 @@ export default [
   // which run inside the page, so the browser globals are declared there too.
   { files: ['tests/**/*.js'], languageOptions: { globals: { ...globals.node, ...globals.browser } } },
   { files: ['*.config.js'], languageOptions: { globals: globals.node } },
+  // The native benchmark's runners run in Node; workloads.js and chromium-worker.js also run in a Chromium worker.
+  { files: ['native/bench/**/*.js'], languageOptions: { globals: { ...globals.node, ...globals.browser, ...globals.worker } } },
 ];

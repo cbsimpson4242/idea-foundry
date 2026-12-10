@@ -23,3 +23,7 @@ Thumbs.db
 
 # Local tool settings
 .claude/settings.local.json
+
+# Native benchmark (native/): Rust build output and benchmark results
+native/target/
+native/bench-out/

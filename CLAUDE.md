@@ -31,6 +31,9 @@ and no TypeScript. Geometry comes from OpenCascade (OCCT) compiled to WebAssembl
 - `tests/*.test.js`: Node `node:test` unit and integration tests, many against the real OCCT kernel.
   `tests/*-runner.js`, `tests/*-browser.js`, `tests/*-run.js`: Playwright browser runners. `tests/*benchmark*.js`:
   benchmarks, not part of any gate. `tests/fixtures/`: project and DXF fixtures.
+- `native/`: stage 0 of the native core (docs/NATIVE.md): a Cargo workspace with a thin C facade over OCCT, a benchmark
+  binary, the shared workloads and the WebAssembly runners in `native/bench/`, and `native/scripts/bootstrap.sh` /
+  `compare.sh`. Not part of the app, its build or the CI gates.
 - `docs/`: `FEATURES.md` (behaviour of every command), `PROJECT_STORE.md` (store contract; `deploy/store.py` and
   `src/store-client.js` follow it), and per-tool design documents.
 

@@ -29,6 +29,34 @@ Replicad also depends on OpenType.js (MIT) and Flatbush (ISC); all resolved
 transitive dependencies are recorded in `package-lock.json`. Their original
 license texts are installed alongside the packages in `node_modules/`.
 
+## Native benchmark (`native/`, stage 0)
+
+The native benchmark (`docs/NATIVE.md`) is not part of the app and is not distributed. Its bootstrap downloads the
+components below into a per-user cache on the machine that runs it; nothing of them is committed.
+
+| Component | Version | License | How it is used |
+| --- | --- | --- | --- |
+| Open CASCADE Technology (OCCT) | 8.0.1 and 8.0.2, conda-forge `occt` `novtk` builds | LGPL-2.1 with the Open CASCADE exception | Linked **dynamically** (`libTK*.so`, found through an rpath to the cache); not modified. Source: https://github.com/Open-Cascade-SAS/OCCT |
+| OCCT's conda-forge runtime dependencies | as pinned in `native/env/*.lock` | libstdc++, libgcc, libgomp: GPL-3.0 with the GCC Runtime Library Exception; FreeImage: FreeImage Public License or GPL-2.0/3.0; FreeType: FTL or GPL-2.0; LibRaw: LGPL-2.1 or CDDL-1.0; fontconfig, expat, lcms2, libdeflate, X11, xcb, Xau, Xdmcp: MIT-style; OpenEXR, Imath, libwebp, zstd: BSD-3-Clause; OpenJPEG, OpenJPH, jxrlib: BSD-2-Clause; LERC: Apache-2.0; libpng, libtiff, libjpeg-turbo, zlib, xz: their own permissive licenses | Shared libraries loaded with OCCT (most through OCCT's TKService); installed from conda-forge with checksums |
+| micromamba | 2.4.0 | BSD-3-Clause | Installs the pinned conda-forge packages (https://github.com/mamba-org/mamba) |
+| CMake | 4.3.6 | BSD-3-Clause | Only for the optional `bootstrap.sh --from-source` build of OCCT (https://cmake.org) |
+
+Rust crates (versions locked in `native/Cargo.lock`, compiled into the benchmark binary or its build script):
+
+| Crate | Version | License |
+| --- | --- | --- |
+| cc (build) | 1.2.41 | MIT OR Apache-2.0 |
+| find-msvc-tools (build, via cc) | 0.1.17 | MIT OR Apache-2.0 |
+| shlex (build, via cc) | 1.3.0 | MIT OR Apache-2.0 |
+| serde_json | 1.0.145 | MIT OR Apache-2.0 |
+| serde_core | 1.0.230 | MIT OR Apache-2.0 |
+| itoa | 1.0.19 | MIT OR Apache-2.0 |
+| ryu | 1.0.23 | Apache-2.0 OR BSL-1.0 |
+| memchr | 2.8.4 | Unlicense OR MIT |
+
+`Cargo.lock` also lists serde, serde_derive, proc-macro2, quote, syn and unicode-ident (MIT OR Apache-2.0; unicode-ident
+also Unicode-3.0) as optional dependencies of serde_json; they are not compiled for this benchmark.
+
 ## Development-only tooling
 
 - Vite 6.4.5 — MIT: https://github.com/vitejs/vite

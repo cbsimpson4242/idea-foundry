@@ -1,0 +1,82 @@
+{
+  "schema": 1,
+  "description": "Shared workload definition for the stage 0 native-versus-WebAssembly benchmark. Read by native/bench/workloads.js (WebAssembly in Node and in Chromium) and by the native bench binary. Lengths are millimetres, angles radians unless named otherwise. Every case lists the OCCT calls it makes; see docs/NATIVE.md for where each one comes from in the app.",
+  "display_mesh": { "tolerance": 0.1, "angular_tolerance": 0.2, "source": "src/kernel.js MESH_OPTIONS; meshed as replicad-opencascadejs ReplicadMeshExtractor does: BRepTools::Clean, BRepMesh_IncrementalMesh(shape, tolerance, false, angular, parallel), then per-face nodes, normals and triangles copied out" },
+  "boolean": { "simplify": true, "simplify_linear_tolerance": 0.001, "simplify_angular_tolerance": null, "source": "replicad cutShape / fuseShapes / intersectShapes: no fuzzy value, no glue, default options, then SimplifyResult(true, true, 0.001)" },
+  "equivalence": { "volume_rel": 1e-6, "area_rel": 1e-6, "topology": "exact", "mesh_triangles_rel": 0.01 },
+  "cases": [
+    {
+      "id": "holes-sequential",
+      "title": "Plate with a grid of holes, one Boolean cut per hole",
+      "source": "A Features pattern of a Hole or Cut with the default booleans 'per-instance' (src/kernel.js applyRepeatedTool): one replicad cut per instance on the growing body",
+      "plate": [100, 100, 10],
+      "hole_radius_of_pitch": 0.3,
+      "sizes": { "small": { "grid": 4 }, "medium": { "grid": 8 }, "large": { "grid": 12 } }
+    },
+    {
+      "id": "holes-combined",
+      "title": "Plate with a grid of holes, one Boolean with every hole as a tool",
+      "source": "A Features pattern with booleans 'combined' (src/kernel.js booleanOf): BRepAlgoAPI_Cut with SetArguments, SetTools, SetNonDestructive(true), SimplifyResult(true, true, 0.001)",
+      "plate": [100, 100, 10],
+      "hole_radius_of_pitch": 0.3,
+      "sizes": { "small": { "grid": 4 }, "medium": { "grid": 8 }, "large": { "grid": 16 } }
+    },
+    {
+      "id": "fillet-bosses",
+      "title": "Fillet every boss edge of a plate with a grid of square bosses",
+      "source": "Join (combined fuse) of the bosses, then Fillet (src/kernel.js round step): BRepFilletAPI_MakeFillet(shape, ChFi3d_Rational), one Add(radius, edge) per edge. Edges: every edge whose midpoint is at or above the plate top and strictly inside the plate outline (boss tops, boss sides and the concave boss roots)",
+      "plate": [100, 100, 10],
+      "boss_side_of_pitch": 0.4,
+      "boss_height": 6,
+      "radius": 1,
+      "sizes": { "small": { "grid": 2 }, "medium": { "grid": 4 }, "large": { "grid": 6 } }
+    },
+    {
+      "id": "shell-filleted",
+      "title": "Shell of the filleted boss plate, bottom face removed",
+      "source": "Shell (src/shell-kernel.js offset): BRepOffsetAPI_MakeThickSolid.MakeThickSolidByJoin(shape, [bottom face], -thickness, 1e-5, BRepOffset_Skin, false, false, GeomAbs_Arc, false). Input built as in fillet-bosses (setup phases, not in the total)",
+      "plate": [100, 100, 10],
+      "boss_side_of_pitch": 0.4,
+      "boss_height": 6,
+      "radius": 1,
+      "thickness": 0.8,
+      "offset_tolerance": 1e-5,
+      "sizes": { "small": { "grid": 1 }, "medium": { "grid": 2 }, "large": { "grid": 3 } }
+    },
+    {
+      "id": "thread-external",
+      "title": "Modeled external M10x1.5 thread cut into a cylinder",
+      "source": "Thread, modeled (src/thread-kernel.js cutter and threadBodies): profile with a root arc, helix spine (replicad makeHelix), BRepOffsetAPI_MakePipeShell Frenet + MakeSolid, ceil(length/pitch)+2 translated turns joined by BRepAlgoAPI_Fuse (GlueFull, fuzzy pitch*1e-5, non-destructive), Common with a clip cylinder, Cut from the blank (neither simplified), BRepCheck_Analyzer",
+      "thread": { "pitch": 1.5, "major": 9.968, "pitch_diameter": 8.993721420742506, "minor": 8.127696016958067, "root_radius": 0.21650635094610937 },
+      "blank_extra_length": 5,
+      "mesh_tolerance": "min(0.05, pitch / 64), angular 0.2 (src/kernel.js displayMeshOptions for threaded bodies)",
+      "sizes": { "small": { "turns": 6 }, "medium": { "turns": 12 }, "large": { "turns": 24 } }
+    },
+    {
+      "id": "loft-twisted",
+      "title": "Smooth Loft through twisted polygon sections",
+      "source": "Loft (src/form-kernel.js): BRepOffsetAPI_ThruSections(true, false, 1e-6) with AddWire per section and the default compatibility check. Section i: a closed polygon of straight edges, radius base + amplitude * sin(i), turned by twist * i about Z, at height spacing * i; x and y snapped to a 1e-9 mm grid (floor(v * 1e9 + 0.5) / 1e9) so both sides loft bit-identical points",
+      "polygon_sides": 24,
+      "base_radius": 20,
+      "amplitude": 4,
+      "twist_degrees": 7.5,
+      "spacing": 8,
+      "sizes": { "small": { "sections": 4 }, "medium": { "sections": 12 }, "large": { "sections": 32 } }
+    },
+    {
+      "id": "step-roundtrip",
+      "title": "STEP export and re-import of the filleted boss plate",
+      "source": "STEP writing as replicad blobSTEP (STEPControl_Writer, write.step.schema 5, Transfer AsIs) and reading as src/imported-brep.js readSTEP (STEPControl_Reader, SetSystemLengthUnit(1), TransferRoots, OneShape). Both in memory: Emscripten MEMFS file on the WebAssembly side, a std::stringstream natively. Input built as in fillet-bosses (setup phases)",
+      "plate": [100, 100, 10],
+      "boss_side_of_pitch": 0.4,
+      "boss_height": 6,
+      "radius": 1,
+      "sizes": { "small": { "grid": 2 }, "medium": { "grid": 4 }, "large": { "grid": 6 } }
+    }
+  ],
+  "profiles": {
+    "quick": { "sizes": ["small"], "warmup": 1, "repetitions": 3 },
+    "default": { "sizes": ["small", "medium"], "warmup": 1, "repetitions": 5 },
+    "full": { "sizes": ["small", "medium", "large"], "warmup": 1, "repetitions": 7 }
+  }
+}

@@ -116,6 +116,54 @@ function validateTool(tool, sketches, missing) {
   else throw new Error(missing);
 }
 
+// ---- Offset Face collapse limits ---------------------------------------------------------------------
+// A curved face's collapse record (face-ops-kernel.js offsetCollapse, carried on the mesh face records as `collapse`):
+// { surface: 'cylinder' | 'cone' | 'sphere' | 'torus', radius, shrinks: 1 | -1, limit, hole? }. An offset of `limit` or more in
+// the `shrinks` direction collapses the face (a radius through zero, a cone past its apex), and is refused rather than wrapped
+// through the axis. With several faces the most restrictive one sets each bound.
+// The open interval of distances the faces allow: { min, max, low, high } (low/high: the records that set the bounds).
+export function offsetLimits(collapses = []) {
+  let min = -Infinity, max = Infinity, low = null, high = null;
+  for (const record of collapses) {
+    if (!record || !Number.isFinite(record.limit) || record.limit < 0) continue;
+    if (record.shrinks > 0 && record.limit < max) { max = record.limit; high = record; }
+    if (record.shrinks < 0 && -record.limit > min) { min = -record.limit; low = record; }
+  }
+  return { min, max, low, high };
+}
+// A radius read from the surface may be a rounding error above its value (3.0000000000000004): a distance within OCCT's
+// confusion of a limit collapses the face too.
+const tolerance = (bound) => (Number.isFinite(bound) ? 1e-7 * Math.max(1, Math.abs(bound)) : 0);
+const SURFACE_NAMES = { cylinder: 'cylindrical', cone: 'conical', sphere: 'spherical', torus: 'toroidal' };
+// Why `distance` collapses a face ('' when it does not). `format` writes millimetres (default: three decimals).
+export function offsetCollapseReason(collapses, distance, format = (value) => String(Math.round(value * 1000) / 1000 + 0)) {
+  if (!Number.isFinite(distance)) return '';
+  const { min, max, low, high } = offsetLimits(collapses);
+  const record = distance >= max - tolerance(max) ? high : distance <= min + tolerance(min) ? low : null;
+  if (!record) return '';
+  const what = record.hole ? `${SURFACE_NAMES[record.surface]} hole wall` : `${SURFACE_NAMES[record.surface]} face`;
+  const why = record.surface === 'cone' ? (record.radius > 0 ? `its apex would pass the face's narrow end (radius ${format(record.radius)} mm)` : 'it already ends at its apex')
+    : `its ${record.surface === 'torus' ? 'tube radius' : 'radius'} (${format(record.radius)} mm) would shrink to zero`;
+  const keep = !(record.limit > 0) ? 'It cannot be offset in this direction.' : record.shrinks > 0 ? `Keep the distance under ${format(record.limit)} mm.` : `Keep the distance above ${format(-record.limit)} mm.`;
+  const hint = record.hole ? ' To close the hole, select all of its faces and use Modify ▸ Delete.' : '';
+  return `The offset collapses the ${what}: ${why}. ${keep}${hint}`;
+}
+// A dragged distance held just short of the limits: the last multiple of the drag's snap `step` inside them, or (when no
+// multiple is, or with no step) the limit less 0.001 mm. A value inside the limits is returned as it is.
+export function clampOffsetDistance(value, collapses, step = 0) {
+  const { min, max } = offsetLimits(collapses);
+  const inside = (bound, sign) => {
+    const room = sign * bound;
+    let held = step > 0 ? Math.floor(room / step - 1e-9) * step : 0;
+    if (!(held > 0) || held >= room) held = Math.floor(room * 1000 - 1e-6) / 1000;
+    if (!(held > 0)) held = room / 2;
+    return sign * Number(held.toFixed(6));
+  };
+  if (value >= max - tolerance(max)) return max > 0 ? inside(max, 1) : value;
+  if (value <= min + tolerance(min)) return min < 0 ? inside(min, -1) : value;
+  return value;
+}
+
 // The concrete planes a step needs, resolved against the features before it.
 export function resolveFaceOp(feature, ctx) {
   validateFaceOp(feature);

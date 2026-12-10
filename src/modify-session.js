@@ -6,7 +6,7 @@
 // model before the step, because the preview has already changed the faces being picked.
 import { shellFaceReference } from './shell.js';
 import { resolveFace } from './shell-session.js';
-import { validateFaceOp } from './face-ops.js';
+import { clampOffsetDistance, offsetCollapseReason, validateFaceOp } from './face-ops.js';
 import { expressionRecorder } from './expression-field.js';
 
 export const MODIFY_COMMANDS = {
@@ -100,8 +100,19 @@ function featureFromTexts(session, id, num) {
   }
 }
 export function invalidReason(session) {
-  try { validateFaceOp(featureOfSession(session, 'x')); return ''; } catch (cause) { return cause instanceof Error ? cause.message : String(cause); }
+  try { validateFaceOp(featureOfSession(session, 'x')); } catch (cause) { return cause instanceof Error ? cause.message : String(cause); }
+  return collapseReason(session);
 }
+// Offset Face: the collapse records of the selected faces (face-ops.js offsetLimits), from the model before the step.
+const collapsesOf = (session) => faceRecords(session).map((face) => face.collapse ?? null);
+// Why the typed or dragged distance collapses a selected face ('' when it does not, and for the other commands): a bore offset
+// to zero radius is refused at once, before the kernel is asked, rather than wrapped through its axis.
+export function collapseReason(session, format) {
+  if (session?.type !== 'offset-face') return '';
+  return offsetCollapseReason(collapsesOf(session), featureOfSession(session, 'x').distance, format);
+}
+// A dragged distance, held just short of where a selected face would collapse (`step`: the drag's snap step).
+export const clampedDistance = (session, value, step = 0) => (session?.type === 'offset-face' ? clampOffsetDistance(value, collapsesOf(session), step) : value);
 // Same body and selection (values may lag one pending preview, so typing never flashes the unchanged model).
 export const samePicture = (a, b) => Boolean(a && b) && a.type === b.type && a.body === b.body &&
   JSON.stringify([a.faces?.map((face) => face.index), a.bodies, a.pull, a.tool, a.sides, a.kind]) === JSON.stringify([b.faces?.map((face) => face.index), b.bodies, b.pull, b.tool, b.sides, b.kind]);

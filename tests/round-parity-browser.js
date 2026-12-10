@@ -143,6 +143,8 @@ export async function exerciseRoundParity(page) {
   await page.keyboard.press('d');
   await until(page, () => document.querySelector('#round-gizmo').dataset.follow === 'fillet' && document.querySelector('#status').dataset.rounding === 'true');
   assert.equal((await features(page)).length, 1, 'still nothing committed');
+  // Armed, it opens with no size, as Plasticity's does: not at the 1 mm start a Fillet opened with F gets (round-start.js).
+  assert.ok(!((await draft(page))?.size > 0), `an armed Fillet opens with no size (${JSON.stringify(await draft(page))})`);
   await page.mouse.move(start.x + 40 * handle.dx, start.y + 40 * handle.dy, { steps: 5 });
   await draftWhere(page, "d.kind === 'fillet' && d.size > 0.5");
   const followed = (await draft(page)).size;

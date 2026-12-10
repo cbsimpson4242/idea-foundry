@@ -109,10 +109,10 @@ export function patternTransforms(f,context) {
   const start=at(offset);
   result=patternKeys(f).map((key,i)=>{const sample=at(offset+indexAt(i,symmetric)*step);return make(key,sub3(sample.point,start.point),f.orientation==='path'?align(start.tangent,sample.tangent,start.point):identity,start.point,sample.tangent);});
  }
- // Different parameters may place equivalent copies; reject duplicate rigid transforms.
+ // Different parameters may place equivalent copies; reject duplicate rigid transforms (each instance's probe points made once).
+ const probed=result.map(t=>[[0,0,0],[1,0,0],[0,1,0]].map(p=>transformPatternPoint(t,p)));
  for(let i=0;i<result.length;i++)for(let j=0;j<i;j++){
-  const probes=[[0,0,0],[1,0,0],[0,1,0]].map(p=>sub3(transformPatternPoint(result[i],p),transformPatternPoint(result[j],p)));
-  if(probes.every(p=>Math.hypot(...p)<1e-7))fail('coincident instances.');
+  if(probed[i].every((p,k)=>Math.hypot(...sub3(p,probed[j][k]))<1e-7))fail('coincident instances.');
  }
  return result;
 }

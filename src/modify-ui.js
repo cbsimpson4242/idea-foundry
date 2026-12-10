@@ -7,7 +7,7 @@ import { createRemembered } from './remembered.js';
 import { fieldNumber } from './expression-field.js';
 import { describeFaceOp, isFaceOp } from './face-ops.js';
 import {
-  MODIFY_COMMANDS, clearField, faceRecords, featureOfSession, fieldLabel, invalidReason, isSolidBody, newModifySession, pickBody, pickFace,
+  MODIFY_COMMANDS, clampedDistance, clearField, collapseReason, faceRecords, featureOfSession, fieldLabel, invalidReason, isSolidBody, newModifySession, pickBody, pickFace,
   pickPoint, pickPull, pickTool, planeRefOfFace, samePicture, seedSession, sessionFromFeature, toolOfFace,
 } from './modify-session.js';
 import { createRoundGizmo } from './round-gizmo.js';
@@ -243,7 +243,9 @@ export function createModifyUI({ editor, viewport, changed, canStart, prepare, k
     },
     onChange(_id, value) {
       if (!session || dragStart === null) return;
-      const next = Math.round(value * 1e4) / 1e4;
+      // The handle stops just short of where a selected face would collapse (a bore at zero radius, a cone at its apex): it
+      // never drags through, and the label shows the value it stopped at.
+      const next = clampedDistance(session, Math.round(value * 1e4) / 1e4, Number(gizmoHost?.dataset.snapStep) || 0);
       session.texts.distance = formatMm(next);
       session.notice = '';
       if (isValid()) void editor.preview(candidate()); else editor.discardPreview();
@@ -320,7 +322,8 @@ export function createModifyUI({ editor, viewport, changed, canStart, prepare, k
     }
     el.sketch.value = session.tool?.kind === 'sketch' ? session.tool.sketch : '';
     el.sketch.disabled = locked || !options.length;
-    const text = session.notice || (state.error && isDraft() ? state.error : '');
+    // A distance that would collapse a selected face says why (and, for a hole, how to close it) without asking the kernel.
+    const text = session.notice || collapseReason(session, formatMm) || (state.error && isDraft() ? state.error : '');
     showFailure(el.note, text, { command: state.draft?.type ?? 'modify' });
     el.ok.disabled = locked || !isValid();
     renderGizmo(locked);

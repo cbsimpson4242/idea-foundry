@@ -91,7 +91,9 @@
     "bench:open-cache": "node tests/open-cache-benchmark.js",
     "bench:project-open": "node tests/project-open-benchmark.js",
     "bench:interaction-cost": "node tests/interaction-cost-benchmark.js",
-    "bench:interaction-browser": "node tests/interaction-cost-browser.js"
+    "bench:interaction-browser": "node tests/interaction-cost-browser.js",
+    "bench:pattern-speed": "node tests/pattern-speed-benchmark.js",
+    "bench:pattern-preview": "node tests/pattern-preview-benchmark.js"
   },
   "dependencies": {
     "replicad": "1.2.0",

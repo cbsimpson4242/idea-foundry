@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  deleteDialog, displayName, featuresAfter, featuresBefore, geometryFeatures, geometryToken, movedLater, positionText, previewDocument,
-  stepActions, stepTitle, timelineModel, timelinePositionOf, touchedLater,
+  deleteDialog, discardDialog, displayName, featuresAfter, featuresBefore, geometryFeatures, geometryToken, movedLater, positionText, previewDocument,
+  selectionActions, stepActions, stepTitle, timelineModel, timelinePositionOf, touchedLater,
 } from '../src/timeline-view.js';
 
 const box = (id, extra = {}) => ({ id, type: 'box', operation: 'new', placement: { origin: 'XY' }, u: 0, v: 0, length: 10, width: 10, height: 10, ...extra });
@@ -132,6 +132,50 @@ test('the delete dialog lists dependents and offers both ways forward, never a s
   assert.deepEqual(free.choices, [{ dependents: 'keep', label: 'Delete' }]);
   assert.equal(free.keepNote, '');
   assert.match(free.message, /Undo brings it back/);
+});
+
+test('several selected steps: Edit and Rename are off, Suppress acts on all, Roll Here goes after the last, Delete is one dialog', () => {
+  const model = timelineModel(rolled);
+  const many = selectionActions(model, [2, 0]);
+  assert.deepEqual([many.edit, many.rename, many.suppress, many.delete, many.roll], [false, false, true, true, true]);
+  assert.match(many.reasons.edit, /one step/);
+  assert.equal(many.suppressLabel, 'Suppress 2 Steps');
+  assert.equal(many.suppressed, true);
+  assert.equal(many.deleteLabel, 'Delete 2 Steps…');
+  assert.equal(many.rollTo, 3, 'after the last selected step');
+  const mixed = selectionActions(model, [0, 1]);
+  assert.equal(mixed.suppressLabel, 'Suppress 2 Steps', 'a mix suppresses them all');
+  const allOff = selectionActions(timelineModel({ features: [box('f1', { timelineSuppressed: true }), box('f2', { timelineSuppressed: true })] }), [0, 1]);
+  assert.deepEqual([allOff.suppressLabel, allOff.suppressed], ['Unsuppress 2 Steps', false]);
+  assert.equal(selectionActions(model, [1, 3]).roll, false, 'the marker already sits after the last of them');
+  assert.equal(stepActions(model, 0).deleteLabel, 'Delete…');
+});
+
+test('during a re-edit every command stays available except opening the step already open', () => {
+  const model = timelineModel(rolled);
+  const self = stepActions(model, 2, { editing: 2 });
+  assert.deepEqual([self.edit, self.rename, self.suppress, self.delete, self.roll], [false, true, true, true, true]);
+  assert.match(self.reasons.edit, /open for editing/);
+  const other = stepActions(model, 0, { editing: 2 });
+  assert.equal(other.edit, true, 'opening another step ends the open edit first (timeline-ui.js)');
+});
+
+test('the delete dialog for several steps asks once, and says what happens to an open edit', () => {
+  const model = timelineModel(rolled);
+  const two = deleteDialog([model.steps[0], model.steps[4]], { dependents: [] }, features);
+  assert.equal(two.title, 'Delete 2 steps?');
+  assert.match(two.message, /Box 1 and Box 3 will be removed from the timeline\. One Undo brings them back\./);
+  assert.deepEqual(two.choices, [{ dependents: 'keep', label: 'Delete' }]);
+  assert.equal(two.editNote, '');
+  const deps = deleteDialog([model.steps[0], model.steps[1]], { dependents: [{ index: 2, feature: features[2] }] }, features);
+  assert.match(deps.message, /1 later step depends on them/);
+  const self = deleteDialog(model.steps[2], { dependents: [] }, features, { editing: { step: model.steps[2], dirty: true } });
+  assert.match(self.editNote, /Move 1 is open for editing: the edit is cancelled, then the step is deleted/);
+  const other = deleteDialog(model.steps[0], { dependents: [] }, features, { editing: { step: model.steps[2], dirty: true } });
+  assert.match(other.editNote, /open edit of Move 1 is cancelled first and its unapplied changes are discarded/);
+  const clean = deleteDialog(model.steps[0], { dependents: [] }, features, { editing: { step: model.steps[2], dirty: false } });
+  assert.equal(clean.editNote, 'The open edit of Move 1 is cancelled first.');
+  assert.match(discardDialog(model.steps[2]).title, /Unapplied changes to Move 1/);
 });
 
 // Inspect queries, picks and retained analyses are valid for exactly one geometry token: the model on screen, not the complete list.

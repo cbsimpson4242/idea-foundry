@@ -154,7 +154,8 @@ function edgeProxy(mesh, record, round, set, own, circles) {
   const setbacks = roundSetbacks(round, set, { alpha, k: record.k });
   if (!setbacks || !setbacks.every((value) => Number.isFinite(value) && value > 0)) return { reason: 'sizes this preview cannot draw' };
   const [sA, sB] = setbacks;
-  // The elliptical fillet is built on outside edges only (round-elliptic.js); the kernel refuses it here, so nothing is drawn.
+  // A two-size fillet on an inside edge is the kernel's exact elliptical fill (round-elliptic.js), fused on rather than cut: this
+  // preview does not draw it, so it previews exactly (every finished build shown while a handle is dragged).
   if (concave && round.kind === 'fillet' && Math.abs(sA - sB) > 1e-9 * Math.max(sA, sB)) return { reason: 'two sizes on an inside edge' };
   const conicWeight = round.kind === 'fillet' ? 2 * (1 - Math.cos(alpha)) : 0; // 4 sin²(alpha/2)
   const tolerance = Math.max(FACE_TOLERANCE, 0.02 * Math.max(sA, sB));

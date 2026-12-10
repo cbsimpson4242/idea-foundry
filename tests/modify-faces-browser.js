@@ -149,6 +149,74 @@ export async function exerciseOffsetAndPressPull(page) {
   assert.equal((await features(page)).length, 2, 'Esc adds nothing');
 }
 
+// ---- Offset Face on a hole wall stops at zero radius; Delete closes the hole ------------------------------------------
+// A 40 x 30 x 20 block with a 10 mm through-hole at the origin (a project file, so the hole does not depend on the Cylinder tool).
+export async function exerciseOffsetHoleLimit(page) {
+  const path = fileURLToPath(new URL('./fixtures/offset-hole-v1.foundry.json', import.meta.url));
+  await armFileChooser(page);
+  const chooser = page.waitForEvent('filechooser');
+  await page.locator('#file-menu-button').click();
+  await page.locator('#file-open').click();
+  await (await chooser).setFiles(path);
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#status').dataset.features ?? '[]').length === 2, null, { timeout: 30000 });
+  await ready(page);
+  const drilled = (radius) => 24000 - PI * radius * radius * 20;
+  await near(page, 'volume', drilled(5));
+  await fit(page);
+  // The far side of the bore (from the front-right view) shows through the opening; Press Pull on it is Offset Face.
+  const farWall = [-5 * Math.SQRT1_2, 5 * Math.SQRT1_2, 17];
+  await clickWorld(page, farWall);
+  await page.keyboard.press('q');
+  await modifying(page, 'offset-face');
+  assert.equal(await page.locator('#modify-faces').textContent(), '1 face');
+  // A positive distance moves the wall out of the body, into the hole: the bore narrows exactly.
+  await page.locator('#modify-distance').fill('1');
+  await near(page, 'previewVolume', drilled(4));
+  const first = await handleOf(page);
+  await page.locator('#modify-distance').fill('2');
+  await near(page, 'previewVolume', drilled(3));
+  await page.waitForFunction(([x, y]) => {
+    const disc = document.querySelector('#modify-gizmo .rg-handle.rg-d .rg-disc');
+    const box = document.querySelector('#viewport').getBoundingClientRect();
+    return Math.hypot(box.left + Number(disc.getAttribute('cx')) - x, box.top + Number(disc.getAttribute('cy')) - y) > 2;
+  }, [first.x, first.y], { timeout: 10000 });
+  const grip = await handleOf(page);
+  assert.equal(grip.owner, 'round-d', 'the distance handle owns its pixels');
+  // Dragging far past the radius: the handle stops just short of 5 mm instead of wrapping to a growing bore.
+  const along = { x: grip.x - first.x, y: grip.y - first.y };
+  const length = Math.hypot(along.x, along.y);
+  await page.mouse.move(grip.x, grip.y);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + along.x / length * 400, grip.y + along.y / length * 400, { steps: 20 });
+  const step = Number(await page.locator('#modify-gizmo').getAttribute('data-snap-step'));
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#status').dataset.modifyDraft).distance > 3, null, { timeout: 15000 });
+  const held = (await draft(page)).distance;
+  assert.ok(held < 5 && held >= 5 - Math.max(step, 0.001) - 1e-9, `the drag stops at the last step below the radius (${held} mm, step ${step} mm)`);
+  assert.equal(await page.locator('#modify-gizmo .rg-label.rg-d').textContent(), `${held} mm`, 'the label shows the held value');
+  await page.mouse.up();
+  await near(page, 'previewVolume', drilled(5 - held), 0.05);
+  assert.equal(await page.locator('#modify-distance').inputValue(), String(held));
+  // Typing past the radius is refused in the panel, with how to close the hole instead.
+  await page.locator('#modify-distance').fill('115');
+  await noted(page, 'collapses the cylindrical hole wall: its radius \\(5 mm\\) would shrink to zero');
+  assert.match(await page.locator('#modify-note').textContent(), /select all of its faces and use Modify ▸ Delete/);
+  assert.equal(await page.locator('#modify-ok').isDisabled(), true, 'a collapsing distance cannot be applied');
+  assert.equal(await read(page, 'previewVolume'), null, 'no preview of a reopened hole');
+  await page.keyboard.press('Escape');
+  await notModifying(page);
+  await near(page, 'volume', drilled(5));
+  // Fusion closes a hole with Delete: the hole's one wall, deleted, leaves the solid block.
+  await menu(page, '#modify-menu-delete-face');
+  await modifying(page, 'delete-face');
+  // (The wall may still be selected from Press Pull, which pre-fills the field.)
+  if ((await draft(page)).faces.length === 0) await clickWorld(page, farWall);
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#status').dataset.modifyDraft).faces.length === 1, null, { timeout: 15000 });
+  await near(page, 'previewVolume', 24000);
+  await page.locator('#modify-ok').click();
+  await accepted(page, 3);
+  await near(page, 'volume', 24000);
+}
+
 // ---- Draft, Scale, Remove ------------------------------------------------------------------------------
 export async function exerciseDraftScaleRemove(page) {
   await makeBox(page, [0, 0], [40, 30], 20);

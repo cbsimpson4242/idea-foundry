@@ -17,7 +17,9 @@ export function roundDragRounding({ whole = false, free = false } = {}) {
 }
 
 // The signed size a drag from `start` gives after `travel` pixels of pointer travel along the handle (negative: back towards and
-// past zero). No travel gives `start` back untouched, so pressing a handle never moves a typed size such as 2.37.
+// past zero). No travel gives `start` back untouched, so pressing a handle never moves a typed size such as 2.37, and a start off
+// the step (typed, or a smaller start for a thin wall, round-start.js) never moves against the pointer: it holds until the rounded
+// size passes it the way the pointer goes.
 export function roundDragValue(start, travel, perPixel, { whole = false, free = false } = {}) {
   const from = Number.isFinite(start) ? start : 0;
   if (!travel || !Number.isFinite(travel) || !(perPixel > 0) || !Number.isFinite(perPixel)) return from;
@@ -25,7 +27,8 @@ export function roundDragValue(start, travel, perPixel, { whole = false, free = 
   const value = from + travel * perPixel;
   // Halves rounded away from zero, so a signed size rounds the same either side of zero; no negative zero.
   const rounded = Math.sign(value) * Math.round(Math.abs(value) / step + 1e-9) * step;
-  return Number(rounded.toFixed(decimals)) + 0;
+  const result = Number(rounded.toFixed(decimals)) + 0;
+  return (travel > 0 ? result < from : result > from) ? from : result;
 }
 
 // A handle dragged through zero turns the round into the other `kind`, as the panel's Type buttons do, keeping what it can.

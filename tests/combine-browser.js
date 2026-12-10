@@ -340,7 +340,8 @@ export async function exerciseCombine(page, screenshots = null, mode = 'developm
   assert.equal(await operation.inputValue(), 'join');
   assert.equal(await keep.isChecked(), false);
   assert.equal(await page.locator('#undo').isDisabled(), true);
-  assert.equal(await page.locator('.timeline-feature').first().isDisabled(), true, 'the timeline is locked while editing');
+  assert.equal(await page.locator('#timeline-back').isDisabled(), true, 'the timeline marker waits while editing');
+  assert.equal(await tile.getAttribute('aria-current'), 'step', 'the step being edited is marked on the timeline');
   // Safe downstream change: Cut instead of Join; the Move of f1 still applies.
   await operation.selectOption('cut');
   await previewIs(page, 10000 + 10000, 2);

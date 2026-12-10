@@ -1242,7 +1242,13 @@
       <p id="timeline-delete-message"></p>
       <ul id="timeline-delete-dependents" aria-label="Dependent steps"></ul>
       <p id="timeline-delete-note" class="muted"></p>
+      <p id="timeline-delete-edit" class="muted" hidden></p>
       <footer><button id="timeline-delete-cancel" type="button">Cancel</button><span id="timeline-delete-choices"></span></footer>
+    </dialog>
+    <dialog id="timeline-discard" aria-labelledby="timeline-discard-title" aria-describedby="timeline-discard-message">
+      <h3 id="timeline-discard-title">Unapplied changes</h3>
+      <p id="timeline-discard-message"></p>
+      <footer><button id="timeline-discard-keep" type="button">Keep Editing</button><button id="timeline-discard-ok" class="danger" type="button">Discard</button><button id="timeline-discard-apply" class="primary" type="button">Apply</button></footer>
     </dialog>
     <dialog id="sketch-discard" aria-labelledby="sketch-discard-title" aria-describedby="sketch-discard-message">
       <h3 id="sketch-discard-title">Cancel Sketch</h3>

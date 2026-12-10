@@ -50,20 +50,30 @@ async function moveBy(page, from, along, steps = 6) {
 }
 const close = (a, b, tolerance = 1e-3) => Math.abs(a - b) <= tolerance * Math.max(1, Math.abs(b));
 
-export async function makeBox(page) {
+export async function makeBox(page, { from = [0, 0], to = [30, 20], height = null, count = 1 } = {}) {
   await page.getByRole('button', { name: 'Create Box', exact: true }).click();
   await pickPlane(page, 'XY');
-  const a = await pointerTo(page, 'XY', [0, 0]);
+  const a = await pointerTo(page, 'XY', from);
   await page.mouse.move(a.x, a.y);
   await page.mouse.click(a.x, a.y);
   await expectTool(page, 'size');
-  const b = await pointerTo(page, 'XY', [30, 20]);
+  const b = await pointerTo(page, 'XY', to);
   await page.mouse.move(b.x, b.y, { steps: 3 });
   await page.mouse.click(b.x, b.y);
   await expectTool(page, 'edit');
+  if (height !== null) await page.getByLabel('Height', { exact: true }).fill(String(height));
   await page.keyboard.press('Enter');
-  await accepted(page, 1);
+  await accepted(page, count);
   await page.mouse.move(8, 8);
+}
+// Hover `point` (model coordinates) until an edge pre-selects, then click it.
+async function clickEdge(page, point) {
+  const at = (await createProjector(page))(point);
+  await page.mouse.move(at.x + 4, at.y);
+  await page.mouse.move(at.x, at.y);
+  await page.waitForFunction(() => document.querySelector('#viewport').dataset.preselectEdge !== '', null, { timeout: 5000 });
+  await page.mouse.click(at.x, at.y);
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#viewport').dataset.edges).length === 1, null, { timeout: 5000 });
 }
 
 // A 30 x 20 x 25 box. The edge used throughout is the top edge on the x = 30 side, 20 mm long: face A
@@ -286,4 +296,70 @@ export async function exerciseRound(page) {
   await page.waitForFunction(() => JSON.parse(document.querySelector('#viewport').dataset.edges).length === 0, null, { timeout: 5000 });
   assert.equal(await page.locator('#round-gizmo').isHidden(), true);
   assert.equal((await features(page)).length, 1, 'nothing was committed');
+
+  // 13. A new round opened with F starts at 1 mm whatever was committed before: an 18.5 mm fillet and chamfer are in the
+  //     browser's remembered values here (as an earlier version kept them, and opened every new round at that size). The one
+  //     handle is drawn at 1 mm, and a drag from it carries on from 1 mm, pointer-true, without a jump on its first moves.
+  await page.evaluate(() => localStorage.setItem('idea-foundry.last-values', JSON.stringify({ version: 1, values: { 'fillet.size': '18.5', 'chamfer.size': '18.5' } })));
+  await clickEdge(page, [30, 10, 25]);
+  await page.keyboard.press('f');
+  await page.waitForFunction(() => document.querySelector('#status').dataset.rounding === 'true', null, { timeout: 5000 });
+  assert.equal(await fieldValue(page, 'Radius A'), '1', 'a new fillet starts at 1 mm, not at a remembered 18.5 mm');
+  assert.equal(await fieldValue(page, 'Radius B'), '1', 'B follows A');
+  await volumeNear(page, 'previewVolume', box - (1 - Math.PI / 4) * 1 * length);
+  round = await draft(page);
+  assert.deepEqual([round.kind, round.size, round.size2], ['fillet', 1, undefined], 'the 1 mm fillet previews at once');
+  gripA = await handle(page, 'a');
+  assert.ok(gripA.single, 'the one handle');
+  assert.match(gripA.label, /^1 mm$/);
+  assert.equal(await page.locator('#round-gizmo .rg-handle.rg-a').getAttribute('data-size'), '1', 'the handle is drawn at 1 mm');
+  await page.mouse.move(gripA.x, gripA.y);
+  await page.mouse.down();
+  const step = Number(await page.locator('#round-gizmo').getAttribute('data-snap-step'));
+  const sizes = [];
+  for (let along = 1; along <= 24; along++) {
+    await page.mouse.move(gripA.x + gripA.dx * along, gripA.y + gripA.dy * along);
+    await page.waitForTimeout(30);
+    sizes.push(Number(await fieldValue(page, 'Radius A')));
+  }
+  assert.ok(sizes.at(-1) > 1, `the drag grew it (${sizes})`);
+  // Pointer-true: 24 px gave sizes.at(-1) - 1 mm, so one pixel is worth about a 24th of that; no move adds more than two pixels'
+  // worth and a rounding step (no jump), and none takes size away.
+  const perMove = 2 * (sizes.at(-1) - 1) / 24 + step + 1e-9;
+  assert.ok(sizes.every((size, index) => { const before = index ? sizes[index - 1] : 1; return size >= before && size - before <= perMove; }),
+    `it grows from 1 mm with the pointer, at most ${perMove.toFixed(3)} mm a move (${sizes})`);
+  await page.mouse.up();
+  await settled(page);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('#status').dataset.rounding, null, { timeout: 5000 });
+  // Chamfer: Equal Distance at 1 mm; Distance and Angle keeps the 1 mm with a 45° angle.
+  await page.locator('#tool-chamfer').click();
+  await page.waitForFunction(() => document.querySelector('#status').dataset.rounding === 'true', null, { timeout: 5000 });
+  assert.equal(await page.locator('#round-title').innerText(), 'CHAMFER');
+  assert.equal(await page.locator('#round-chamfer-type').inputValue(), 'equal');
+  assert.equal(await page.locator('#round-size').inputValue(), '1', 'a new chamfer starts at 1 mm');
+  await volumeNear(page, 'previewVolume', box - 0.5 * 1 * length);
+  await page.locator('#round-chamfer-type').selectOption('angle');
+  assert.equal(await page.locator('#round-size').inputValue(), '1');
+  assert.equal(await fieldValue(page, 'Chamfer Angle'), '45');
+  await volumeNear(page, 'previewVolume', box - 0.5 * 1 * length);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('#status').dataset.rounding, null, { timeout: 5000 });
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#viewport').dataset.edges).length === 0, null, { timeout: 5000 });
+
+  // 14. Beside a thin wall the start is smaller: on a 1.5 mm plate's long edge 40% of the wall, 0.6 mm.
+  await makeBox(page, { from: [50, 0], to: [80, 20], height: 1.5, count: 2 });
+  await page.locator('#fit').click();
+  await settled(page);
+  await clickEdge(page, [80, 10, 1.5]);
+  await page.keyboard.press('f');
+  await page.waitForFunction(() => document.querySelector('#status').dataset.rounding === 'true', null, { timeout: 5000 });
+  assert.equal(await fieldValue(page, 'Radius A'), '0.6', 'a 1.5 mm wall starts the fillet at 0.6 mm');
+  await settled(page);
+  assert.equal((await draft(page)).size, 0.6);
+  assert.equal(await page.locator('#dimension-error').isHidden(), true, 'the kernel takes it');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('#status').dataset.rounding, null, { timeout: 5000 });
+  assert.equal((await features(page)).length, 2, 'nothing was committed');
 }

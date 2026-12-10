@@ -48,3 +48,28 @@ export function roundKindSwitch(session, start, kind, dragged) {
   const two = session.chamferType === 'two';
   return { kind, chamferType: session.chamferType, radiusType: two && dragged === 'b' ? 'constant' : session.radiusType, follow: !two };
 }
+
+// Follow mode, as in Plasticity's Fillet: D (fillet distance) or C (chamfer distance) makes the size follow the pointer with no
+// button held, from where the pointer was when the key was pressed, until a click fixes it. The size runs from the one it had
+// (`start`, either sign: only its magnitude is kept) by the pointer's travel along the handle's line, pointer-true and rounded as
+// a drag is (roundDragValue): D grows outwards and gives a fillet, C grows back through the edge and gives a chamfer. The key
+// chooses the kind, so the value never crosses zero into the other one; it stops at zero. -> the signed value (> 0 fillet,
+// < 0 chamfer, 0 none).
+export function roundFollowValue(start, travel, perPixel, mode, keys = {}) {
+  const sign = mode === 'chamfer' ? -1 : 1;
+  const magnitude = roundDragValue(Math.abs(Number.isFinite(start) ? start : 0), sign * (Number.isFinite(travel) ? travel : 0), perPixel, keys);
+  return sign * Math.max(0, magnitude) + 0;
+}
+
+// The A key (chamfer angle), as in Plasticity: the angle follows the pointer turning about the handle's anchor on screen, from the
+// angle it had (`start`, degrees) by the turn (`turn`, radians, counter-clockwise positive), until a click fixes it. Whole degrees;
+// Ctrl rounds to 5°, Alt is free (0.1°). Kept strictly between 0° and 90°, as a Distance and Angle chamfer needs.
+export const ROUND_ANGLE_MIN = 1;
+export const ROUND_ANGLE_MAX = 89;
+export function roundFollowAngle(start, turn, { whole = false, free = false } = {}) {
+  const from = Number.isFinite(start) ? start : 45;
+  const step = free ? 0.1 : whole ? 5 : 1;
+  const value = from + (Number.isFinite(turn) ? turn : 0) * 180 / Math.PI;
+  const rounded = Number((Math.round(value / step) * step).toFixed(1));
+  return Math.min(ROUND_ANGLE_MAX, Math.max(ROUND_ANGLE_MIN, rounded)) + 0;
+}

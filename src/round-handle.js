@@ -62,16 +62,69 @@ export function roundShowsPair({ kind, chamferType, radiusType }, texts, same = 
   return !same(texts?.a, texts?.b);
 }
 
+// Where on an edge a click landed, from its display samples (`points`: a flat world-space list x, y, z, x, y, z, ...) and a
+// projection to the screen (`project(world) -> { x, y }`): the point of the polyline nearest the click on screen, taken back into
+// the model along its segment, and that segment's unit direction. Only places a handle: nothing is measured from it.
+//   -> { point: [x, y, z], tangent: [x, y, z] } or null (fewer than two samples, or a click that is not a point)
+export function nearestOnEdge(points, project, at) {
+  if (!Array.isArray(points) || points.length < 6 || !Number.isFinite(at?.x) || !Number.isFinite(at?.y)) return null;
+  let best = null;
+  for (let i = 0; i + 5 < points.length; i += 3) {
+    const p = points.slice(i, i + 3), q = points.slice(i + 3, i + 6);
+    const tangent = unit([q[0] - p[0], q[1] - p[1], q[2] - p[2]]);
+    if (!tangent) continue;
+    const sp = project(p), sq = project(q);
+    const dx = sq.x - sp.x, dy = sq.y - sp.y;
+    const length2 = dx * dx + dy * dy;
+    const t = length2 > 1e-12 ? Math.min(1, Math.max(0, ((at.x - sp.x) * dx + (at.y - sp.y) * dy) / length2)) : 0;
+    const gap = Math.hypot(sp.x + dx * t - at.x, sp.y + dy * t - at.y);
+    if (!best || gap < best.gap) best = { gap, point: p.map((value, axis) => value + (q[axis] - value) * t), tangent };
+  }
+  return best ? { point: best.point, tangent: best.tangent } : null;
+}
+
+// A vector turned by the smallest rotation that takes the unit direction `from` onto `to` (Rodrigues). An edge's tangent has no
+// sign of its own, so `to` is first flipped to the side of `from`. Turning the face directions measured at an edge's midpoint by
+// the turn of its tangent gives them where the edge was clicked: exactly for a circle (it turns about its own axis), closely for
+// other smooth edges. Parallel tangents leave `v` as it is.
+export function turnWithTangent(v, from, to) {
+  if (!Array.isArray(v) || !Array.isArray(from) || !Array.isArray(to)) return v;
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const target = dot(from, to) < 0 ? to.map((x) => -x) : to;
+  const axis = [from[1] * target[2] - from[2] * target[1], from[2] * target[0] - from[0] * target[2], from[0] * target[1] - from[1] * target[0]];
+  const sin = Math.hypot(axis[0], axis[1], axis[2]);
+  const cos = dot(from, target);
+  if (sin < 1e-9) return v;
+  const k = axis.map((x) => x / sin);
+  const kv = [k[1] * v[2] - k[2] * v[1], k[2] * v[0] - k[0] * v[2], k[0] * v[1] - k[1] * v[0]];
+  const kdv = dot(k, v);
+  return v.map((x, i) => x * cos + kv[i] * sin + k[i] * kdv * (1 - cos) + 0);
+}
+
+// The frame (and `d`) of an edge moved from its midpoint to a clicked point with tangent `tangent` (turnWithTangent).
+export function frameAt(frame, d, tangent) {
+  const along = roundEdgeAlong(frame);
+  if (!along || !Array.isArray(tangent)) return { frame, d };
+  const turn = (v) => turnWithTangent(v, along, tangent);
+  return { frame: { ...frame, u: frame.u.map(turn) }, d: Array.isArray(d) ? turn(d) : d };
+}
+
 // The handles of the first edge that has a frame, as round-gizmo.js takes them. A handle's value is signed: a fillet's size, or
 // minus a chamfer's. `sizes` is { a, b } in millimetres (NaN or missing: none yet); `pair` chooses A and B over the one handle.
 //   single: [{ id: 'a', anchor, dir: the outward bisector (a unit vector), along, value, single: true }]
 //   pair:   [{ id: 'a', ... dir: face A's direction × reach }, { id: 'b', ... }] (reach: a fillet radius's setback factor `k`)
 // `along` is the edge's direction at the anchor (roundEdgeAlong, null without a frame), which the gizmo keeps the handle off.
-export function roundHandleSpecs({ edges, frames, kind, sizes, pair }) {
-  const at = (frames ?? []).findIndex(Boolean);
-  const edge = at >= 0 ? edges?.[at] : null;
-  if (!edge?.m) return [];
-  const frame = frames[at];
+// `place` (optional) is { index, point, tangent }: the edge of the set that was clicked and where (nearestOnEdge); the handles
+// sit there instead of at the first edge's midpoint, as in Plasticity (the handle comes up where the edge was clicked), when that
+// edge has a frame.
+export function roundHandleSpecs({ edges, frames, kind, sizes, pair, place = null }) {
+  const placed = place && frames?.[place.index] && edges?.[place.index] && Array.isArray(place.point) ? place.index : -1;
+  const at = placed >= 0 ? placed : (frames ?? []).findIndex(Boolean);
+  const base = at >= 0 ? edges?.[at] : null;
+  if (!base?.m) return [];
+  const moved = placed >= 0 ? frameAt(frames[at], base.d, place.tangent) : { frame: frames[at], d: base.d };
+  const edge = placed >= 0 ? { ...base, m: place.point, d: moved.d } : base;
+  const frame = moved.frame;
   const magnitude = (id) => { const size = sizes?.[id]; return Number.isFinite(size) ? Math.max(0, size) : 0; };
   const signed = (id) => (kind === 'chamfer' ? -magnitude(id) : magnitude(id)) + 0;
   const along = roundEdgeAlong(frame);

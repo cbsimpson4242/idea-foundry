@@ -50,7 +50,7 @@ async function moveBy(page, from, along, steps = 6) {
 }
 const close = (a, b, tolerance = 1e-3) => Math.abs(a - b) <= tolerance * Math.max(1, Math.abs(b));
 
-async function makeBox(page) {
+export async function makeBox(page) {
   await page.getByRole('button', { name: 'Create Box', exact: true }).click();
   await pickPlane(page, 'XY');
   const a = await pointerTo(page, 'XY', [0, 0]);

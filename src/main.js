@@ -49,7 +49,8 @@ import { buildHoleProxy } from './hole-preview.js';
 import { createEdgeLayer } from './edge-layer.js';
 import { createRoundGizmo } from './round-gizmo.js';
 import { roundKindSwitch } from './round-drag.js';
-import { roundHandleSpecs, roundShowsPair } from './round-handle.js';
+import { nearestOnEdge, roundHandleSpecs, roundShowsPair } from './round-handle.js';
+import { AUTO_FILLET_PREFERENCE, autoFilletEdges, roundSessionKey, selectionKey, splitTypedSign } from './round-auto.js';
 import { heldSize, limitFor, limitSettled, nextLimitProbe, recordLimit } from './round-limit.js';
 import { circleReference, cylinderReference, edgeReference, planeAnchor, planeHandle, referenceGeometry, referenceLabel, vertexReference } from './construction.js';
 import { createConstructionTool, methodResult, methodValueSpec } from './construction-tool.js';
@@ -492,7 +493,7 @@ const commandCancelButton = $('#command-cancel');
 const FLOW_CLOSES = new Set(['measure', 'analysis', 'appearance', 'material']);
 const FLOW_HOLDS = new Set(['sketch', 'jointDrag', 'library']);
 const FLOW_PANELS = { tool: 'box', edit: 'box', move: 'move', face: 'move', extrude: 'extrude', round: 'round', combine: 'combine', shell: 'shell', split: 'split', modify: 'modify', form: 'form', create: 'create', plane: 'plane', pattern: 'pattern', thread: 'thread', align: 'align', assemble: 'assemble', 'profile-extrude': 'extrude', analysis: 'solid-analysis' };
-const FLOW_EXEMPT = new Set(['select-tool', 'select-through', 'select-clear', 'modify-menu-parameters']);
+const FLOW_EXEMPT = new Set(['select-tool', 'select-through', 'select-auto-fillet', 'select-clear', 'modify-menu-parameters']);
 // What a command needs from the model, said when that is all that stands in its way.
 const FLOW_NEEDS = {
   extrude: 'Needs a sketch or a body to extrude', revolve: 'Needs a sketch profile or a body face', sweep: 'Needs a sketch profile or a body face', loft: 'Needs sketch profiles or body faces',
@@ -874,6 +875,8 @@ let faceChainAsk = null;
 let faceChainCount = 0;
 const DOUBLE_CLICK_MS = 400;
 const DOUBLE_CLICK_PX = 4;
+// How far a right press may move and still be a click (Fillet accepts on a right click).
+const RIGHT_CLICK_PX = 5;
 let selectUI;
 let selectView = { mesh: null, assembly: null };
 // Move/Copy: the selected body ids, and the command session (select bodies -> gizmo edit).
@@ -995,6 +998,14 @@ let storeUI;
 let selectedEdgeKeys = [];
 let preselectEdgeKey = null;
 let roundSession = null;
+// Auto-invoke Fillet (round-auto.js), as in Plasticity: an edge selection arms Fillet (its panel and handle) while clicks keep
+// selecting. `armedEdges`: the edge records it is armed with at the last render, or null. `autoFilletDismissed`: the selection Esc
+// (or a Fillet that ended without OK) put it away for. `lastEdgeClick`: { key, point, tangent }, where the last edge was clicked
+// (round-handle.js nearestOnEdge), so the handle comes up there.
+let autoFillet = viewPreferences.get(AUTO_FILLET_PREFERENCE, true, (value) => typeof value === 'boolean');
+let armedEdges = null;
+let autoFilletDismissed = null;
+let lastEdgeClick = null;
 // The round session's instant preview (instant-preview.js, round-proxy.js): while the exact preview of the sizes on the handles is
 // not on screen, the model before the round is drawn with the round's corner regions cut away and its new faces drawn in, at once
 // for every pointer event and typed size. A handle drag asks for the exact build when the pointer rests and when it lets go
@@ -1446,6 +1457,8 @@ function onSelectClick(info) {
     if (owner >= 0) { editRound(owner); return; }
   }
   const pick = { kind: choice.kind, key: choice.key };
+  // Where an edge was clicked: a Fillet of it puts its handle there, as Plasticity does (round-handle.js nearestOnEdge).
+  if (choice.kind === 'edge') lastEdgeClick = edgeClickAt(selectableEdges(selectView.mesh).find((edge) => edge.key === choice.key), at);
   // Double-click on an edge or a face: the first click took it as usual, the second takes its tangent chain on the same body (Shift
   // adds it to the selection). Alt and Through steps and Ctrl toggles never chain: a repeated click there keeps its own meaning.
   if ((choice.kind === 'edge' || choice.kind === 'face') && !info.alt && !options.through && !info.toggle) {
@@ -1490,6 +1503,7 @@ async function selectFaceChain(face, pick, mode) {
 }
 function onSelectBox(rect, info) {
   if (!pickingAllowed(editor.state)) return;
+  lastEdgeClick = null;
   const options = selectOptions();
   // Whole bodies (or components); with both of those filters off, the enabled faces, edges, vertices and sketch curves.
   const items = gatherBoxItems({ viewport, mesh: selectView.mesh, assembly: selectView.assembly, sketch: sketchUI?.idleGeometry() ?? [], options });
@@ -2051,10 +2065,11 @@ try {
   });
   roundGizmo = createRoundGizmo(roundGizmoHost, viewport, {
     onStart(id) {
-      if (!roundSession) {
+      if (!roundSession && armedEdges) startAutoRound();
+      else if (!roundSession) {
         const picked = selectedEdgeRecords(editor.state.mesh);
         if (!picked.length || picked.some(edge => edge.roundable === false) || !selectionAllowed(editor.state) || new Set(picked.map((edge) => edge.body)).size > 1) return false;
-        beginRound(null, roundFromEdges(picked), picked.map((edge) => edge.points), picked.map(frameOfRecord));
+        beginRound(null, roundFromEdges(picked), picked.map((edge) => edge.points), picked.map(frameOfRecord), null, { place: clickedPlace(picked) });
       }
       if (!roundSession || !editor.state.draft || editor.state.pending) return false;
       letGoGizmoField();
@@ -2085,7 +2100,13 @@ try {
       // The Type buttons, title and field labels follow at once.
       if (switched) render(editor.state);
     },
-    onEnd(_id, { cancelled } = {}) {
+    // The A key: the chamfer angle follows the pointer.
+    onAngle(_id, degrees) {
+      if (!roundSession?.drag || !editor.state.draft || editor.state.pending) return;
+      setRoundSize('angle', formatMm(degrees), { live: true });
+      scheduleDragRender();
+    },
+    onEnd(_id, { cancelled, follow } = {}) {
       if (!roundSession) return;
       roundSession.drag = null;
       roundSession.dragStart = null;
@@ -2094,7 +2115,8 @@ try {
       // The exact preview of where the drag let go (the instant preview holds until it arrives).
       roundPacer.end();
       render(editor.state);
-      if (!cancelled) gizmoField?.focus();
+      // After a drag the typed field takes the focus; after a follow (D / C / A) the keys stay the Fillet's, as in Plasticity.
+      if (!cancelled && !follow) gizmoField?.focus();
     },
   });
   shellGizmo = createShellGizmo(shellGizmoHost, viewport, {
@@ -2175,6 +2197,15 @@ for (const [button, key] of [[$('#toggle-grid'), 'grid'], [$('#toggle-origin'), 
     if (key === 'origin' && solidAnalysisUI?.planePicking()) render(editor.state);
   });
 }
+// Auto Fillet (round-auto.js): on by default, as Plasticity's Auto-invoke commands; remembered in this browser (remembered.js).
+const autoFilletButton = $('#select-auto-fillet');
+autoFilletButton.setAttribute('aria-pressed', String(autoFillet));
+autoFilletButton.addEventListener('click', () => {
+  autoFillet = !autoFillet;
+  autoFilletButton.setAttribute('aria-pressed', String(autoFillet));
+  viewPreferences.set(AUTO_FILLET_PREFERENCE, autoFillet);
+  render(editor.state);
+});
 // The grid as it was left (remembered.js); shown when nothing is stored.
 if (viewPreferences.get('grid', true, (value) => typeof value === 'boolean') === false) {
   $('#toggle-grid').setAttribute('aria-pressed', 'false');
@@ -2693,7 +2724,7 @@ function render(state, { drag: dragging = false } = {}) {
   if (moveSession?.phase === 'edit' && !movingDraft) moveSession = null;
   if (faceSession && !facingDraft) { faceSession = null; faceCommand.end(); }
   if (extrudeSession && !extrudingDraft) { extrudeSession = null; extrudeCommand.end(); }
-  if (roundSession && !roundingDraft) { roundGizmo?.cancelDrag(); roundSession = null; roundPacer.cancel(); roundProxyMemo.clear(); }
+  if (roundSession && !roundingDraft) { roundGizmo?.cancelDrag(); roundSession = null; roundPacer.cancel(); roundProxyMemo.clear(); autoFilletDismissed = selectionKey(selectedEdgeKeys); }
   if (shellSession && !shellingDraft) { shellGizmo?.cancelDrag(); shellSession = null; shellCommand.end(); }
   splitUI?.sync(state);
   formUI?.sync(state);
@@ -2948,6 +2979,8 @@ function render(state, { drag: dragging = false } = {}) {
     modifyRoundItem.disabled = roundButton.disabled;
     chamferButton.disabled = roundButton.disabled;
     modifyChamferItem.disabled = roundButton.disabled;
+    // Auto-invoke Fillet: an edge selection arms it (round-auto.js) when Fillet could start now.
+    armedEdges = selecting && !roundButton.disabled ? armedFillet(shownEdges) : null;
     // Shell needs an exact solid; mesh and surface bodies cannot be hollowed.
     shellButton.disabled = unavailable || !(state.mesh?.bodies ?? []).some((body) => isShellBody(state.mesh, body.id)) || state.pending || held;
     modifyShellItem.disabled = shellButton.disabled;
@@ -3125,6 +3158,7 @@ function render(state, { drag: dragging = false } = {}) {
   renderMove(state, { unavailable, movingEdit, facingEdit, historical });
   renderCenterMarker();
   renderExtrude(state, { unavailable, extrudingEdit, historical });
+  if (rounding || !selecting) armedEdges = null;
   renderRound(state, { unavailable, rounding, shownEdges });
   if (!dragging) renderConstruction(state);
   if (!dragging || planing) renderPlane(state, { unavailable, fx, items: planeItems });
@@ -3210,6 +3244,7 @@ function render(state, { drag: dragging = false } = {}) {
     : notice ? notice
     : mixedSelectionText ? mixedSelectionText
     : shownSelection.length ? selectionText(shownSelection, state)
+    : shownEdges.length && armedEdges ? `${shownEdges.length === 1 ? '1 edge' : `${shownEdges.length} edges`} selected · Fillet: drag the handle out for a fillet, in for a chamfer, or press D (fillet) or C (chamfer) and move · Esc puts it away`
     : shownEdges.length ? `${shownEdges.length === 1 ? '1 edge' : `${shownEdges.length} edges`} selected · drag the handle out for a fillet, in for a chamfer · Esc clears`
     : bodyCount ? `OCCT ${bodyCount} ${bodyCount === 1 ? 'body' : 'bodies'} · ${state.mesh.volume.toLocaleString('en-US', { maximumFractionDigits: 3 })} mm³${planeCount ? ` · ${planeCount} construction ${planeCount === 1 ? 'plane' : 'planes'}` : ''}${axisPointText ? ` · ${axisPointText}` : ''}${threadSummary}`
     : planeCount || axisPointText ? `${[planeCount ? plural(planeCount, 'construction plane', 'construction planes') : '', axisPointText].filter(Boolean).join(', ')} · no bodies`
@@ -3305,6 +3340,7 @@ function render(state, { drag: dragging = false } = {}) {
   setData('shellPreviewShown', shelling ? String(shellPreviewShown) : null);
   setData('shellHover', shellHover ? faceId(shellHover) : null);
   setData('rounding', rounding ? 'true' : null);
+  setData('roundArmed', armedEdges ? String(armedEdges.length) : null);
   setData('roundInput', rounding && roundSession.inputMesh ? 'true' : null);
   setData('roundDraft', rounding ? JSON.stringify(state.draft) : null);
   // The instant preview showing (its kind), as canvas[data-instant-preview]; absent while the exact picture is on screen.
@@ -3988,9 +4024,9 @@ function isRoundValid(session) {
 // The handles of the active set (round-handle.js): one on the line bisecting the faces of its first edge, or A and B along each
 // face when the round has two different sizes or a Two Distances chamfer. A handle's value is signed, as round-gizmo.js drags it:
 // a fillet's size, or minus a chamfer's (drawn beyond the edge). `held`: the drag holds at the largest size that fits.
-function roundHandles(edges, frames, kind, texts, pair = false, held = null) {
+function roundHandles(edges, frames, kind, texts, pair = false, held = null, place = null) {
   const sizes = { a: texts ? toNumber(texts.a) : 0, b: texts ? toNumber(texts.b) : 0 };
-  return roundHandleSpecs({ edges, frames, kind, sizes, pair }).map((handle) => {
+  return roundHandleSpecs({ edges, frames, kind, sizes, pair, place }).map((handle) => {
     const amount = handle.size >= MIN_ROUND_SIZE ? `${formatMm(handle.size)} mm` : '';
     const label = !amount ? '' : handle.single ? `${amount}${held && handle.id === held.handle ? ' · largest that fits' : ''}` : `${handle.id.toUpperCase()} · ${amount}${held && handle.id === held.handle ? ' · largest that fits' : ''}`;
     return { ...handle, label, held: Boolean(held && handle.id === held.handle) };
@@ -4017,47 +4053,73 @@ function switchRoundKind(session, kind, dragged) {
 // Which size fields a set shows for the session's options: B only for two sizes; the end radius for Variable; the angle for
 // Distance and Angle.
 const roundShowsB = (session) => (session.kind === 'chamfer' ? session.chamferType === 'two' : session.radiusType === 'constant');
+// The edges an edge selection arms Fillet with (round-auto.js), or null. A dismissal holds only while the selection it was made
+// for stays the same: any change to it (a click, a box, a clear) arms Fillet again.
+function armedFillet(shownEdges) {
+  const keys = selectedEdgeKeys;
+  if (autoFilletDismissed !== null && autoFilletDismissed !== selectionKey(keys)) autoFilletDismissed = null;
+  const others = selection.length + selectedKeys.length + selectedVertexKeys.length + selectedSketchKeys.length + selectedComponentIds.length + (selectedPlaneId ? 1 : 0) + (sketchUI?.selectedProfile ? 1 : 0);
+  const idle = !sketchUI?.active && !roundSession && kernelState === 'ready' && !viewportError;
+  return autoFilletEdges({ enabled: autoFillet, idle, edges: shownEdges.filter(Boolean), others, dismissed: autoFilletDismissed });
+}
+// The handles' place on the active set of `session` (round-handle.js roundHandleSpecs `place`): where its edge was clicked.
+function roundPlace(session, set) {
+  const place = session?.place;
+  if (!place || !set) return null;
+  const index = set.edges.findIndex((edge) => (edge.key ?? edgeKey(session.body, edge.a, edge.m, edge.b)) === place.key);
+  return index >= 0 ? { index, point: place.point, tangent: place.tangent } : null;
+}
+// An armed Fillet (auto-invoke) shows the panel of a new Fillet of the selected edges, with no size yet: this stands in for the
+// session until something is set (startAutoRound).
+const armedRoundView = (edges) => ({
+  body: edges[0].body, edges, kind: 'fillet', chamferType: 'two', radiusType: 'constant', chain: true, frames: edges.map(frameOfRecord),
+  texts: { a: '', b: '', end: '', angle: '45' }, touched: { a: false, b: false }, extra: [], active: 0, place: lastEdgeClick,
+});
 function renderRound(state, { unavailable, rounding, shownEdges }) {
-  roundPanel.hidden = !rounding;
-  const kind = roundSession?.kind ?? 'fillet';
+  const armed = !rounding && armedEdges ? armedRoundView(armedEdges) : null;
+  const session = rounding ? roundSession : armed;
+  roundPanel.hidden = !session;
+  roundPanel.toggleAttribute('data-armed', Boolean(armed));
+  const kind = session?.kind ?? 'fillet';
   roundPanel.dataset.kind = kind;
   const fields = [['a', roundSizeLabel, roundSize], ['b', roundSizeLabel2, roundSize2]];
-  const locked = !rounding || state.pending || unavailable;
-  if (rounding) {
-    const set = activeRoundSet(roundSession);
+  const locked = !session || state.pending || unavailable;
+  if (session) {
+    const set = activeRoundSet(session);
     roundTitle.textContent = kind === 'chamfer' ? 'CHAMFER' : 'FILLET';
-    const count = roundSetsOf(roundSession).reduce((sum, item) => sum + item.edges.length, 0);
+    const count = roundSetsOf(session).reduce((sum, item) => sum + item.edges.length, 0);
     roundEdgesText.textContent = count === 1 ? '1 edge' : `${count} edges`;
-    const word = kind === 'chamfer' ? 'Distance' : roundSession.radiusType === 'chord' ? 'Chord Length' : 'Radius';
-    const showB = roundShowsB(roundSession);
+    const word = kind === 'chamfer' ? 'Distance' : session.radiusType === 'chord' ? 'Chord Length' : 'Radius';
+    const showB = roundShowsB(session);
     for (const [id, label, input] of fields) {
-      label.textContent = showB || kind === 'fillet' && roundSession.radiusType === 'variable' && id === 'a' ? `${word} ${id.toUpperCase()}` : word;
-      if (kind === 'fillet' && roundSession.radiusType === 'variable' && id === 'a') label.textContent = 'Start Radius';
+      label.textContent = showB || kind === 'fillet' && session.radiusType === 'variable' && id === 'a' ? `${word} ${id.toUpperCase()}` : word;
+      if (kind === 'fillet' && session.radiusType === 'variable' && id === 'a') label.textContent = 'Start Radius';
       input.setAttribute('aria-label', label.textContent);
-      setInput(input, set.texts[id]);
-      input.readOnly = state.pending || unavailable || Boolean(roundSession.drag);
-      input.setAttribute('aria-invalid', String(Boolean(state.error)));
+      // A minus being typed (a chamfer, as in Plasticity) stays in the field as typed; the size behind it has no sign.
+      if (!(document.activeElement === input && toNumber(input.value) < 0 && toNumber(input.value) === -toNumber(set.texts[id]))) setInput(input, set.texts[id]);
+      input.readOnly = state.pending || unavailable || Boolean(session.drag);
+      input.setAttribute('aria-invalid', String(Boolean(rounding && state.error)));
     }
     roundSize2Row.hidden = !showB;
-    roundEndRow.hidden = !(kind === 'fillet' && roundSession.radiusType === 'variable');
-    roundAngleRow.hidden = !(kind === 'chamfer' && roundSession.chamferType === 'angle');
+    roundEndRow.hidden = !(kind === 'fillet' && session.radiusType === 'variable');
+    roundAngleRow.hidden = !(kind === 'chamfer' && session.chamferType === 'angle');
     setInput(roundEnd, set.texts.end ?? '');
     setInput(roundAngle, set.texts.angle ?? '');
     roundRadiusRow.hidden = kind !== 'fillet';
     roundChamferRow.hidden = kind !== 'chamfer';
     roundCornerRow.hidden = kind !== 'fillet';
-    roundRadiusType.value = roundSession.radiusType;
-    roundChamferType.value = roundSession.chamferType;
-    roundChain.checked = roundSession.chain !== false;
+    roundRadiusType.value = session.radiusType;
+    roundChamferType.value = session.chamferType;
+    roundChain.checked = session.chain !== false;
     // One button per edge set; the active one takes canvas picks and the size fields.
-    const wanted = roundSetsOf(roundSession).map((item, index) => `${index}:${item.edges.length}:${index === roundSession.active}`).join('|');
+    const wanted = roundSetsOf(session).map((item, index) => `${index}:${item.edges.length}:${index === session.active}`).join('|');
     if (roundSetsHost.dataset.sets !== wanted) {
       roundSetsHost.dataset.sets = wanted;
-      roundSetsHost.replaceChildren(...roundSetsOf(roundSession).map((item, index) => {
+      roundSetsHost.replaceChildren(...roundSetsOf(session).map((item, index) => {
         const button = document.createElement('button');
         button.type = 'button';
         button.dataset.set = String(index);
-        button.setAttribute('aria-pressed', String(index === roundSession.active));
+        button.setAttribute('aria-pressed', String(index === session.active));
         button.textContent = `${index + 1} · ${item.edges.length}`;
         button.title = `Edge set ${index + 1}: ${item.edges.length === 1 ? '1 edge' : `${item.edges.length} edges`}. Click edges, faces or a body in the Browser to add or remove edges.`;
         return button;
@@ -4068,18 +4130,22 @@ function renderRound(state, { unavailable, rounding, shownEdges }) {
   }
   for (const control of [roundRadiusType, roundChamferType, roundChain, roundEnd, roundAngle, roundAddSet, ...roundSetsHost.querySelectorAll('button')]) control.disabled = locked;
   roundKindButtons.forEach((button) => {
-    button.setAttribute('aria-pressed', String(rounding && button.dataset.roundKind === kind));
+    button.setAttribute('aria-pressed', String(Boolean(session) && button.dataset.roundKind === kind));
     button.disabled = locked;
   });
-  roundOk.disabled = locked || !isRoundValid(roundSession);
+  roundOk.disabled = locked || !rounding || !isRoundValid(roundSession);
   showFailure(roundError, rounding ? state.error : '', { command: kind });
-  // The handles: by the first edge of the active set of the open session, or of the idle edge selection.
+  // The handles: by the first edge of the active set of the open session, or of the idle edge selection; where that edge was
+  // clicked when it was (as in Plasticity), else at its midpoint.
   if (rounding) {
     const set = activeRoundSet(roundSession);
     const held = roundSession.held && roundSession.held.size !== null ? { handle: roundSession.limitHandle } : null;
-    roundGizmoState = { handles: roundHandles(set.edges, set.frames, kind, set.texts, roundPairShown(roundSession), held), kind, disabled: state.pending || unavailable, fieldAt: roundSession.fieldHandle ?? null };
+    roundGizmoState = { handles: roundHandles(set.edges, set.frames, kind, set.texts, roundPairShown(roundSession), held, roundPlace(roundSession, set)), kind, disabled: state.pending || unavailable, fieldAt: roundSession.fieldHandle ?? null };
   } else if (shownEdges.length && shownEdges.every(edge => edge.roundable !== false) && new Set(shownEdges.map(edge => edge.body)).size === 1) {
-    roundGizmoState = { handles: roundHandles([shownEdges[0]], [frameOfRecord(shownEdges[0])], 'fillet', null, false), kind: 'fillet', disabled: state.pending || unavailable, fieldAt: null };
+    const at = lastEdgeClick ? shownEdges.findIndex((edge) => edge.key === lastEdgeClick.key) : -1;
+    const edges = at > 0 ? [shownEdges[at]] : [shownEdges[0]];
+    const place = at >= 0 ? { index: 0, point: lastEdgeClick.point, tangent: lastEdgeClick.tangent } : null;
+    roundGizmoState = { handles: roundHandles(edges, [frameOfRecord(edges[0])], 'fillet', null, false, null, place), kind: 'fillet', disabled: state.pending || unavailable, fieldAt: null };
   } else {
     roundGizmoState = { handles: [], kind: 'fillet', disabled: false, fieldAt: null };
   }
@@ -4098,7 +4164,9 @@ const roundTexts = (set, made, expressions = {}) => {
 const setExpressions = (feature, prefix) => Object.fromEntries(Object.entries(feature.expressions ?? {}).filter(([path]) => path.startsWith(prefix) && !path.slice(prefix.length).includes('.')).map(([path, text]) => [path.slice(prefix.length), text]));
 // `points` (flat world-space lists) outline the edges being rounded; a re-edit has only the
 // stored straight-line ends to draw, since the edges themselves are gone from the model.
-function beginRound(index, initial, points, frames = null, inputMesh = null) {
+// `auto`: started from an armed Fillet (auto-invoke): it opens with no size, as Plasticity's does, rather than the last one used.
+// `place`: { key, point, tangent }, where its edge was clicked (the handle sits there).
+function beginRound(index, initial, points, frames = null, inputMesh = null, { auto = false, place = null } = {}) {
   const made = Boolean(initial.size);
   const lines = (edges) => edges.filter((edge) => edge.a.some((value, axis) => value !== edge.b[axis])).map((edge) => [...edge.a, ...edge.b]);
   roundSession = {
@@ -4112,10 +4180,10 @@ function beginRound(index, initial, points, frames = null, inputMesh = null) {
     radiusType: initial.kind === 'fillet' ? radiusTypeOf(initial) : 'constant',
     chain: initial.chain === false ? false : true,
     extra: (initial.sets ?? []).map((set, i) => ({ edges: set.edges.map((edge) => ({ ...edge })), frames: set.edges.map(() => null), points: lines(set.edges), texts: roundTexts(set, true, setExpressions(initial, `sets.${i}.`)), touched: { a: true, b: true } })),
-    active: 0, inputMesh: inputMesh ?? (index === null ? editor.state.mesh : null),
+    active: 0, inputMesh: inputMesh ?? (index === null ? editor.state.mesh : null), auto, place,
   };
   // A new round opens with the size last committed for its type (remembered.js); B follows A as always.
-  const remembered = index === null && !made ? rememberedText(`${initial.kind === 'chamfer' ? 'chamfer' : 'fillet'}.size`, '', { test: positive }) : '';
+  const remembered = index === null && !made && !auto ? rememberedText(`${initial.kind === 'chamfer' ? 'chamfer' : 'fillet'}.size`, '', { test: positive }) : '';
   if (remembered) { Object.assign(roundSession.texts, { a: remembered, b: remembered, end: remembered }); roundSession.touched.a = true; }
   preselectKey = null;
   preselectEdgeKey = null;
@@ -4167,7 +4235,103 @@ function startRound(kind = 'fillet') {
     return;
   }
   selectedKeys = [];
-  beginRound(null, roundFromEdges(picked, kind), picked.map((edge) => edge.points), picked.map(frameOfRecord));
+  beginRound(null, roundFromEdges(picked, kind), picked.map((edge) => edge.points), picked.map(frameOfRecord), null, { place: clickedPlace(picked) });
+}
+// Where one of `records` was last clicked, for the handle (null: none of them was).
+const clickedPlace = (records) => (lastEdgeClick && records.some((edge) => edge.key === lastEdgeClick.key) ? lastEdgeClick : null);
+// An armed Fillet becomes the Fillet session when something is set: the handle is pressed, D / C / A / T is pressed, or the panel
+// is used. It opens with no size (the handle starts from zero, as it is drawn) and the handle where the edge was clicked.
+function startAutoRound() {
+  if (roundSession || !armedEdges) return false;
+  const picked = armedEdges;
+  if (!selectionAllowed(editor.state)) return false;
+  beginRound(null, roundFromEdges(picked), picked.map((edge) => edge.points), picked.map(frameOfRecord), null, { auto: true, place: clickedPlace(picked) });
+  return Boolean(roundSession);
+}
+// The D / C / A / T keys of a Fillet (round-auto.js roundSessionKey), in its session or while it is armed; and, while a value
+// follows the pointer, Enter (fixes it, as Plasticity's Enter does) and a digit (fixes it and types into the handle's field).
+// Esc is not taken: it cancels the session as everywhere. -> true when the key was the Fillet's.
+function roundKey(event) {
+  if (!roundGizmo || editable(event.target) || document.querySelector('dialog[open]')) return false;
+  const live = Boolean(roundSession) && editor.state.draft?.type === 'round' && !editor.state.pending;
+  const following = live ? roundGizmo.following : null;
+  if (following && event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); if (!event.repeat) roundGizmo.endFollow(); return true; }
+  // The handle's typed field takes the focus as the value is fixed; the character goes into it, replacing the value.
+  if (following && /^[-0-9.]$/.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) { roundGizmo.endFollow(); gizmoField?.focus(); return true; }
+  const action = roundSessionKey(event);
+  if (!action) return false;
+  if (live && roundSession.drag && !following) return false;
+  // Armed: A (chamfer angle) needs a distance first, so with none it stays Appearance's key.
+  if (!live && (action === 'angle' || !startAutoRound())) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  if (following) roundGizmo.endFollow();
+  if (action === 'chain') { roundSession.chain = roundSession.chain === false; refreshRound(); return true; }
+  roundFollow(action);
+  return true;
+}
+// D / C: the size follows the pointer from where it is (no button held) until a click; D makes it a fillet and C a chamfer, of the
+// size it had, with one size for both sides of the edge (the one handle). A: the chamfer angle follows the pointer turning about
+// the handle, as a Distance and Angle chamfer; it needs a size first.
+function roundFollow(mode) {
+  if (!roundSession || !editor.state.draft || editor.state.pending) return;
+  const set = activeRoundSet(roundSession);
+  const box = container.getBoundingClientRect();
+  const spot = roundGizmo.spot('a');
+  const at = lastPointer.inside ? { x: lastPointer.x, y: lastPointer.y } : spot ? { x: box.left + spot.x, y: box.top + spot.y } : { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+  if (mode === 'angle') {
+    if (!(Math.abs(toNumber(set.texts.a)) >= MIN_ROUND_SIZE)) { notice = 'Chamfer angle · set a distance first (D or C, or type it)'; render(editor.state); return; }
+    if (roundSession.kind !== 'chamfer' || roundSession.chamferType !== 'angle') {
+      Object.assign(roundSession, { kind: 'chamfer', chamferType: 'angle' });
+      if (!Number.isFinite(toNumber(set.texts.angle, 'deg'))) set.texts.angle = '45';
+      refreshRound();
+    }
+    roundGizmo.follow('a', { ...at, mode: 'angle', angle: toNumber(set.texts.angle, 'deg') });
+    return;
+  }
+  // One size for both sides: B follows A again (a Two Distances chamfer becomes Equal Distance; a Distance and Angle one keeps its angle).
+  for (const item of roundSetsOf(roundSession)) { item.texts.b = item.texts.a; item.touched.b = false; }
+  if (mode === 'chamfer') Object.assign(roundSession, { kind: 'chamfer', chamferType: roundSession.chamferType === 'angle' ? 'angle' : 'equal' });
+  else roundSession.kind = 'fillet';
+  render(editor.state);
+  roundGizmo.follow('a', { ...at, mode });
+}
+// A right click (a press and release that does not move) accepts the open Fillet, as in Plasticity; with no size at all it ends it
+// with nothing made, and a size that is not valid shows why, as OK does.
+function roundRightClick() {
+  if (roundGizmo?.following) roundGizmo.endFollow();
+  if (!roundSession || !editor.state.draft || editor.state.pending) return;
+  const anySize = roundSetsOf(roundSession).some((set) => Number.isFinite(toNumber(set.texts.a)) && toNumber(set.texts.a) !== 0);
+  if (!anySize && !isRoundValid(roundSession)) { cancelAll(); return; }
+  void confirmAndRefocus();
+}
+// A size typed in the panel or the handle's field: a minus makes it a chamfer, as in Plasticity, without rewriting what is being
+// typed (the field keeps "-2"; the size is 2). Taking the minus away again, while still typing, gives back the kind it had.
+function typedRoundSize(id, input) {
+  if (!roundSession) { setRoundSize(id, input.value); return; }
+  const { negative, text } = splitTypedSign(input.value, (value) => toNumber(value), formatMm);
+  const flip = roundSession.typedFlip;
+  let changed = false;
+  if (negative && roundSession.kind !== 'chamfer') {
+    roundSession.typedFlip = { id, kind: roundSession.kind, chamferType: roundSession.chamferType, radiusType: roundSession.radiusType };
+    switchRoundKind(roundSession, 'chamfer', id);
+    changed = true;
+  } else if (!negative && flip?.id === id && toNumber(text) > 0) {
+    Object.assign(roundSession, { kind: flip.kind, chamferType: flip.chamferType, radiusType: flip.radiusType });
+    roundSession.typedFlip = null;
+    changed = true;
+  }
+  setRoundSize(id, text, { both: id === 'a' && !roundPairShown(roundSession) });
+  if (changed) render(editor.state);
+}
+// { key, point, tangent } where `record` was clicked at `at` (container pixels), or null.
+function edgeClickAt(record, at) {
+  const hit = record ? nearestOnEdge(record.points, (point) => viewport.project(point), at) : null;
+  return hit ? { key: record.key, point: hit.point, tangent: hit.tangent } : null;
+}
+function dismissArmedFillet() {
+  autoFilletDismissed = selectionKey(selectedEdgeKeys);
+  render(editor.state);
 }
 function refreshRound() {
   if (roundSession) { roundSession.held = null; roundSession.wanted = null; }
@@ -4305,7 +4469,15 @@ function roundPickAt(event) {
   const open = roundSetsOf(roundSession).every((item) => !item.edges.length);
   const records = (roundSession.inputMesh.edges ?? []).filter((edge) => open || edge.body === roundSession.body);
   const edge = records.length ? viewport.pickInspectEdge(records, event.clientX, event.clientY, 7) : null;
-  if (edge) { roundToggleEdges([edge]); return; }
+  if (edge) {
+    // An edge added by a click takes the handle, at the point clicked.
+    const set = activeRoundSet(roundSession);
+    const adding = !set.edges.some((item) => edgeKey(roundSession.body || edge.body, item.a, item.m, item.b) === edge.key);
+    const place = adding ? edgeClickAt(edge, relativePoint(event)) : null;
+    roundToggleEdges([edge]);
+    if (place && roundSession) { roundSession.place = place; render(editor.state); }
+    return;
+  }
   const face = viewport.pickInputFace(event.clientX, event.clientY);
   if (face) roundToggleEdges(records.filter((item) => item.faces?.includes(face.index) && face.body === item.body));
 }
@@ -4315,10 +4487,16 @@ function roundPickBody(id) {
 }
 roundButton.addEventListener('click', () => startRound());
 roundOk.addEventListener('click', () => { void confirm(); });
-roundCancel.addEventListener('click', cancelAll);
+// Cancel of an armed Fillet puts it away and keeps the selection, as Esc does.
+roundCancel.addEventListener('click', () => { if (!roundSession && armedEdges) { dismissArmedFillet(); return; } cancelAll(); });
 // With the one bisector handle shown (equal sizes), Radius / Distance A is the size of both sides, as the handle is.
-roundSize.addEventListener('input', () => setRoundSize('a', roundSize.value, { both: Boolean(roundSession) && !roundPairShown(roundSession) }));
-roundSize2.addEventListener('input', () => setRoundSize('b', roundSize2.value));
+roundSize.addEventListener('input', () => typedRoundSize('a', roundSize));
+roundSize2.addEventListener('input', () => typedRoundSize('b', roundSize2));
+// The typing is over: a minus typed stays a chamfer.
+for (const input of [roundSize, roundSize2]) input.addEventListener('change', () => { if (roundSession) roundSession.typedFlip = null; });
+// Using the panel of an armed Fillet (a field, a type, an option) opens the Fillet session first, so the control acts on it.
+roundPanel.addEventListener('pointerdown', (event) => { if (!roundSession && armedEdges && event.target.closest('input, select, button') && event.target !== roundCancel) startAutoRound(); }, true);
+roundPanel.addEventListener('focusin', (event) => { if (!roundSession && armedEdges && event.target !== roundCancel) startAutoRound(); });
 roundEnd.addEventListener('input', () => setRoundSize('end', roundEnd.value));
 roundAngle.addEventListener('input', () => setRoundSize('angle', roundAngle.value));
 const roundLive = () => roundSession && editor.state.draft && !editor.state.pending;
@@ -5790,6 +5968,8 @@ function cancelAll() {
   faceSession = null;
   extrudeSession = null;
   if (extrudeEmpty) { extrudeEmpty = null; notice = ''; preselectKey = null; }
+  // A Fillet that ends without OK leaves its edges selected with the Fillet put away (Auto Fillet does not start it again).
+  if (roundSession) autoFilletDismissed = selectionKey(selectedEdgeKeys);
   roundSession = null;
   shellSession = null;
   planeSession = null;
@@ -6817,10 +6997,26 @@ const lastPointer = { x: 0, y: 0, inside: false };
 const onCanvas = (target) => container.contains(target) && !target.closest?.('section, nav, button, input, select, textarea, label, dialog, [role="menu"], [role="toolbar"], #view-cube, .viewcube');
 container.addEventListener('pointermove', (event) => { lastPointer.x = event.clientX; lastPointer.y = event.clientY; lastPointer.inside = true; });
 container.addEventListener('pointerleave', () => { lastPointer.inside = false; });
+// In a Fillet session a right click (press and release without moving) accepts it, as in Plasticity; a right press that moves
+// opens the radial menu there instead, so it stays at hand (as does its ` key).
+let roundRightPress = null;
 container.addEventListener('pointerdown', (event) => {
   if (event.button !== 2 || event.pointerType === 'touch' || commandPalette.open || !onCanvas(event.target)) return;
   event.preventDefault();
+  if (roundSession && editor.state.draft?.type === 'round' && !radialMenu.open) { roundRightPress = { x: event.clientX, y: event.clientY, id: event.pointerId }; return; }
   radialMenu.openAt(event.clientX, event.clientY, { hold: radialGestureAllowed() ? 'pointer' : null });
+});
+window.addEventListener('pointermove', (event) => {
+  if (!roundRightPress || event.pointerId !== roundRightPress.id || Math.hypot(event.clientX - roundRightPress.x, event.clientY - roundRightPress.y) <= RIGHT_CLICK_PX) return;
+  const { x, y } = roundRightPress;
+  roundRightPress = null;
+  radialMenu.openAt(x, y, { hold: null });
+});
+window.addEventListener('pointerup', (event) => {
+  if (event.button !== 2 || !roundRightPress || event.pointerId !== roundRightPress.id) return;
+  roundRightPress = null;
+  event.preventDefault();
+  roundRightClick();
 });
 document.addEventListener('contextmenu', (event) => { if (radialMenu.open || onCanvas(event.target)) event.preventDefault(); });
 // Display style (display-style.js): the canvas control opens a short menu; the palette lists the same entries; Alt+Z flips X-Ray.
@@ -7147,7 +7343,9 @@ if (viewport) {
       // Inside Revolve / Sweep / Loft a click goes to the armed selection field; empty space changes nothing.
       if (phase === 'idle' && formUI.pickAt(event)) render(editor.state);
     } else if (roundSession) {
-      // Inside Fillet / Chamfer a click adds or removes an edge (or every edge of a face) of the active edge set.
+      // Inside Fillet / Chamfer a click adds or removes an edge (or every edge of a face) of the active edge set. It also lets go
+      // of the handle's typed field, so the Fillet's keys (D, C, A, T) are its own again.
+      letGoGizmoField();
       if (phase === 'idle') roundPickAt(event);
     } else if (modifyUI?.active) {
       // Inside Offset Face, Draft, Scale, Split Face, Delete or Remove a click goes to the active field.
@@ -7366,6 +7564,7 @@ window.addEventListener('keydown', (event) => {
     return;
   }
   if (insertUI?.key(event)) return;
+  if (roundKey(event)) return;
   const { phase } = current().state;
   // A key the user assigned in the palette runs its command ahead of any built-in key of the same name. A field keeps its
   // typing, a size being typed keeps its digits, and a key whose command is not offered here falls through to the built-ins.
@@ -7418,6 +7617,12 @@ window.addEventListener('keydown', (event) => {
     labelInputs.length.focus();
     labelInputs.length.value = event.key;
     labelInputs.length.dispatchEvent(new Event('input', { bubbles: true }));
+    return;
+  }
+  // Esc puts an armed Fillet away and keeps the selection, as Esc aborts Plasticity's auto-invoked Fillet; a second Esc clears.
+  if (event.key === 'Escape' && phase === 'idle' && !state.draft && armedEdges && !roundSession) {
+    event.preventDefault();
+    if (!event.repeat) dismissArmedFillet();
     return;
   }
   if (event.key === 'Escape' && phase === 'idle' && !state.draft && (selectionSize(currentSelection()) || selectedPlaneId || sketchUI?.selectedProfile || notice)) {

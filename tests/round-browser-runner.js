@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { exerciseRound } from './round-browser.js';
 import { exerciseRoundCylinder } from './round-cylinder-browser.js';
+import { exerciseRoundParity } from './round-parity-browser.js';
 import { exercisePadFillet, padProjects } from './pad-browser.js';
 import { exerciseRoundDrag, flangeProject } from './round-drag-browser.js';
 import { browserModes } from './browser-modes.js';
@@ -28,6 +29,7 @@ try {
         ['box', exerciseRound, 'one handle on the bisector of an edge makes an equal fillet; a second size brings handles A and B; unequal sizes make an elliptical fillet or a chamfer at another angle with the exact kernel volume; Fillet / Chamfer switching, typed sizes, refusal that stays retryable, Enter makes one round feature, the face or timeline tile reopens both handles, Esc discards, one-step Undo/Redo, equal sizes save a plain round, several edges and the F key'],
         ['cylinder', exerciseRoundCylinder, 'cylinder top rim filleted with its one handle, then handle B (elliptical, exact volume, blend and flat top outlined) and its bottom rim chamfered with two distances; Undo/Redo'],
         ['flange', (page) => exerciseRoundDrag(page, flange), 'zoomed out on a 300 mm flange, the counterbore rim\'s one handle follows the pointer 1:1 in 0.1 mm (Ctrl whole mm, Alt free) and stays under it; back past the edge an Equal Distance chamfer; too large for the 12 mm wall it holds at the largest size that fits with no error (a tenth more, typed, is refused); a second size brings A and B, OK, Undo, timeline re-edit; the inside floor rim draws its instant preview'],
+        ['parity', exerciseRoundParity, 'as in Plasticity: an edge click starts Fillet (panel and handle at the point clicked, nothing in the timeline); Measure still takes the edge; Ctrl+click extends it; Esc puts it away keeping the selection, a second Esc clears; D and C make the size follow the pointer with no button until a click (which selects nothing), a digit types it; A turns the chamfer angle; T toggles tangent edges; a typed minus is a chamfer and the field keeps it as typed; a right drag opens the radial menu, a right click accepts (one Undo step); a double-click still takes a tangent chain and the Fillet covers it; Auto Fillet off is as before'],
         ['pads', (page) => exercisePadFillet(page, pads), 'body on four filleted foot pads opened from a project file: the two pad edges re-edited from 1.2 to 2.3 mm (blend runs onto the rim, exact volume), committed, Undo/Redo, an impossible size refused and retried'],
       ]) {
         const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });

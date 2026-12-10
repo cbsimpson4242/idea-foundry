@@ -122,12 +122,13 @@ async function dragTo(page, drag, along) {
   await page.waitForTimeout(50);
   return panel(page);
 }
-// Screen pixels per millimetre along the handle's line: the edge's midpoint and one millimetre out along the outward bisector
-// (minus the edge's `d`, which points into the material), from the camera.
+// Screen pixels per millimetre along the handle's line: the handle's anchor (where the edge was clicked, as in Plasticity) and one
+// millimetre out along its line (the outward bisector), from the camera.
 async function pixelsPerMm(page) {
-  const [edge] = (await draft(page)).edges;
+  const { anchor, dir } = await page.locator('#round-gizmo .rg-handle.rg-a').evaluate((element) => ({ anchor: JSON.parse(element.dataset.anchor), dir: JSON.parse(element.dataset.dir) }));
+  const length = Math.hypot(...dir);
   const project = await createProjector(page);
-  const [p, q] = [project(edge.m), project(edge.m.map((value, axis) => value - edge.d[axis]))];
+  const [p, q] = [project(anchor), project(anchor.map((value, axis) => value + dir[axis] / length))];
   return Math.hypot(q.x - p.x, q.y - p.y);
 }
 const tenth = (value) => Math.round(value * 10) / 10;

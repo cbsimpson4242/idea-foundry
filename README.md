@@ -25,7 +25,7 @@ native geometry server; everything runs in the browser.
 - **Assemble**: components, joints with all seven motion types, as-built joints, joint origins, rigid groups,
   drive joints, joint limits and motion links.
 - **Inspect**: Measure, Section Analysis, Interference, Center of Mass, curvature, zebra, isocurve, environment
-  map, draft, accessibility and minimum-radius analyses, Design Advice with Plastic Rules, and component tools.
+  map, draft, accessibility and minimum-radius analyses, Design Advice with editable thresholds, and component tools.
 - **Insert**: canvas images, SVG, DXF, decals, STL and STEP import, custom fasteners and a local component library.
 - **Parameters**: user and model parameters with expressions in every dimension field.
 - **Timeline**: marker, rollback, rename, suppress, delete and Edit Feature, with atomic Undo/Redo.

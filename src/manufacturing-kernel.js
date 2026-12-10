@@ -3,7 +3,7 @@ import {surfaceMesh} from './surface-kernel.js';
 import {sampleManufacturingFacesBudgeted} from './manufacturing-sampling.js';
 import {signedDraft,outwardAccessible,createWallThicknessProbe,unitDirection} from './manufacturing-rays.js';
 import {sharpConcaveEdges,narrowVoidGaps} from './manufacturing-details.js';
-import {plasticRule} from './plastic-rules.js';
+import {adviceThresholds} from './design-advice-thresholds.js';
 const EPS=1e-6;
 function selected(bodies,ids){
  const wanted=ids??bodies.filter(b=>!b.inspectOnly).map(b=>b.id);
@@ -62,7 +62,7 @@ export function accessibilityAnalysis(bodies,request,progress=()=>{}){
 }
 export function designAdviceAnalysis(bodies,request,progress=()=>{}){
  const targets=selected(bodies,request.bodies);if(targets.length!==1)throw new Error('Design Advice analyzes one solid body at a time.');
- const body=targets[0],rule=plasticRule(request.rule),direction=unitDirection(request.direction),sampled=sampleManufacturingFacesBudgeted(body,{divisions:request.highQuality?8:4,maxSamples:Math.min(request.highQuality?6000:3000,Math.floor((request.highQuality?20000:10000)/targets.length))},progress);
+ const body=targets[0],limits=adviceThresholds(request.thresholds),direction=unitDirection(request.direction),sampled=sampleManufacturingFacesBudgeted(body,{divisions:request.highQuality?8:4,maxSamples:Math.min(request.highQuality?6000:3000,Math.floor((request.highQuality?20000:10000)/targets.length))},progress);
  const wallProbe=createWallThicknessProbe(body);
  const packets=[],alerts=[],diagnostics=[...sampled.diagnostics];let done=0,classified=0,unclassified=0,excludedBoundary=0,min=Infinity,max=-Infinity,minRef=null,maxRef=null;
  try{for(const packet of sampled.packets){
@@ -76,7 +76,7 @@ export function designAdviceAnalysis(bodies,request,progress=()=>{}){
     // Boundary samples are displayed, but do not create area-region thickness/draft claims:
     // normal rays exactly on a sharp edge can run along a neighbouring wall.
     const eligible=!sample.boundary;if(!eligible)excludedBoundary++;
-    if(eligible&&angle<rule.minDraft-EPS)alerts.push({id:'draft|'+packet.face+'|'+index,type:'draft',ref,value:angle,limit:rule.minDraft,recommendation:'Taper the affected face along the pull direction to meet the assigned minimum draft angle.'});
+    if(eligible&&angle<limits.minDraft-EPS)alerts.push({id:'draft|'+packet.face+'|'+index,type:'draft',ref,value:angle,limit:limits.minDraft,recommendation:'Taper the affected face along the pull direction to meet the minimum draft angle.'});
     let trapped=false;
     if(Math.abs(sample.normal.reduce((n,x,i)=>n+x*direction[i],0))>1e-8){
       trapped=![direction,direction.map(x=>-x)].some(d=>outwardAccessible([body],sample.point,sample.normal,d).accessible);
@@ -88,7 +88,7 @@ export function designAdviceAnalysis(bodies,request,progress=()=>{}){
     if(eligible&&wall.value===null){unclassified++;diagnostics.push({...ref,reason:wall.reason});}
     if(wall.value!==null){
       classified++;if(wall.value<min){min=wall.value;minRef=ref;}if(wall.value>max){max=wall.value;maxRef=ref;}
-      if(wall.value<rule.minThickness-EPS||wall.value>rule.maxThickness+EPS)alerts.push({id:'thickness|'+packet.face+'|'+index,type:'thickness',subtype:wall.value<rule.minThickness?'tooThin':'tooThick',ref,value:wall.value,range:[rule.minThickness,rule.maxThickness],recommendation:'Adjust this sampled wall region to the assigned thickness range; core heavy sections or increase thin walls.'});
+      if(wall.value<limits.minThickness-EPS||wall.value>limits.maxThickness+EPS)alerts.push({id:'thickness|'+packet.face+'|'+index,type:'thickness',subtype:wall.value<limits.minThickness?'tooThin':'tooThick',ref,value:wall.value,range:[limits.minThickness,limits.maxThickness],recommendation:'Adjust this sampled wall region to the thickness range; core heavy sections or increase thin walls.'});
     }
    }
    progress({phase:'designAdvice',current:++done,total:sampled.sampleCount});
@@ -96,14 +96,14 @@ export function designAdviceAnalysis(bodies,request,progress=()=>{}){
   packets.push({...displayPacket(packet,thickness,valid),thickness:new Float64Array(thickness),thicknessValid:new Uint8Array(thicknessValid),draft:new Float64Array(draft),undercut:new Uint8Array(undercut)});
  }
  }finally{wallProbe.dispose();}
- const variation=classified?(max-min)/rule.nominalThickness*100:null;
- if(variation!==null&&variation>rule.maxVariationPct+EPS)alerts.push({id:'thickness|variation',type:'thickness',subtype:'variation',refs:[minRef,maxRef],value:variation,limit:rule.maxVariationPct,recommendation:'Reduce the sampled wall-thickness spread relative to nominal thickness; review transitions between heavy and thin regions.'});
- const gaps=rule.knifeGap>0?narrowVoidGaps(body,rule.knifeGap):{alerts:[],diagnostics:[]};diagnostics.push(...gaps.diagnostics);
+ const variation=classified?(max-min)/limits.nominalThickness*100:null;
+ if(variation!==null&&variation>limits.maxVariationPct+EPS)alerts.push({id:'thickness|variation',type:'thickness',subtype:'variation',refs:[minRef,maxRef],value:variation,limit:limits.maxVariationPct,recommendation:'Reduce the sampled wall-thickness spread relative to nominal thickness; review transitions between heavy and thin regions.'});
+ const gaps=limits.knifeGap>0?narrowVoidGaps(body,limits.knifeGap):{alerts:[],diagnostics:[]};diagnostics.push(...gaps.diagnostics);
  for(let index=0;index<gaps.alerts.length;index++){
-  const gap=gaps.alerts[index];alerts.push({id:'knifeGap|'+gap.faces.join('|'),type:'knifeEdges',refs:gap.faces.map(face=>({body:body.id,face})),points:gap.points,value:gap.distance,limit:rule.knifeGap,recommendation:'Increase the gap or adjust the geometry to meet the assigned knife-edge gap threshold.'});
+  const gap=gaps.alerts[index];alerts.push({id:'knifeGap|'+gap.faces.join('|'),type:'knifeEdges',refs:gap.faces.map(face=>({body:body.id,face})),points:gap.points,value:gap.distance,limit:limits.knifeGap,recommendation:'Increase the gap or adjust the geometry to meet the knife-edge gap threshold.'});
  }
  const regions=groupManufacturingAlerts(alerts,packets);
- return {body:body.id,rule,direction,packets,alerts:regions,diagnostics,summary:{thickness:regions.filter(a=>a.type==='thickness').length,undercuts:regions.filter(a=>a.type==='undercuts').length,draft:regions.filter(a=>a.type==='draft').length,knifeEdges:regions.filter(a=>a.type==='knifeEdges').length},sampling:{...sampled.plan,samples:sampled.sampleCount,classifiedThicknessSamples:classified,unclassifiedSamples:unclassified,excludedBoundarySamples:excludedBoundary,minimumThickness:classified?min:null,maximumThickness:classified?max:null,variationPct:variation,variationDefinition:'100 × (sampled maximum − sampled minimum) / nominal thickness',thicknessMethod:'sampled normal material intervals, verified by midpoint distance to the complete boundary; ambiguous spans are unclassified',knifeEdgeMethod:'bounded facing-face void gaps'}};
+ return {body:body.id,thresholds:limits,direction,packets,alerts:regions,diagnostics,summary:{thickness:regions.filter(a=>a.type==='thickness').length,undercuts:regions.filter(a=>a.type==='undercuts').length,draft:regions.filter(a=>a.type==='draft').length,knifeEdges:regions.filter(a=>a.type==='knifeEdges').length},sampling:{...sampled.plan,samples:sampled.sampleCount,classifiedThicknessSamples:classified,unclassifiedSamples:unclassified,excludedBoundarySamples:excludedBoundary,minimumThickness:classified?min:null,maximumThickness:classified?max:null,variationPct:variation,variationDefinition:'100 × (sampled maximum − sampled minimum) / nominal thickness',thicknessMethod:'sampled normal material intervals, verified by midpoint distance to the complete boundary; ambiguous spans are unclassified',knifeEdgeMethod:'bounded facing-face void gaps'}};
 }
 export function runManufacturingAnalysis(bodies,request,progress){
  if(request?.op==='draft')return draftAnalysis(bodies,request,progress);

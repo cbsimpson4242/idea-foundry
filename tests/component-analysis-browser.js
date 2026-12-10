@@ -30,14 +30,18 @@ async function reparent(page, id, parentName) {
   await page.keyboard.press('Enter');
   await page.waitForFunction(([component, value]) => JSON.parse(document.querySelector('#status').dataset.assembly).components.find((c) => c.id === component).parent === value, [id, parent]);
 }
-async function makeRule(page, name, density) {
-  await page.locator('#plastic-new').click();
-  for (const [key, value] of Object.entries({ name, material: 'Test plastic', nominalThickness: 13, minThickness: 12, maxThickness: 15, maxVariationPct: 10, minDraft: 2, knifeGap: 5, ...(density ? { density } : {}) })) await page.locator('#plastic-' + key).fill(String(value));
-  await page.locator('#plastic-save').click();
+// A custom physical material, added to the design (which arms it) and assigned to a component by clicking its Browser row.
+async function assignMaterial(page, name, density, component) {
+  await page.locator('#material-custom').evaluate((e) => { e.open = true; });
+  await page.locator('#material-custom-name').fill(name);
+  await page.locator('#material-custom-density').fill(String(density));
+  await page.locator('#material-custom-add').click();
+  await page.waitForFunction((text) => [...document.querySelectorAll('#material-design [data-material]')].some((row) => row.dataset.armed === 'true' && row.textContent.startsWith(text)), name);
+  await comp(page, component).locator('.component-name').click();
+  await page.waitForFunction((id) => Boolean(JSON.parse(document.querySelector('#status').dataset.materials || 'null')?.components?.[id]), component);
 }
 
 export async function exerciseComponentAnalysis(page, mode, shots) {
-  await page.evaluate(() => localStorage.removeItem('idea-foundry.plastic-rules.v1'));
   await page.reload();
   await ready(page);
   // f1: 20x20x10 at the origin, f2: overlaps it by 10x10x5 = 500 mm3, f3: a second body of Frame, f4: far away.
@@ -121,17 +125,13 @@ export async function exerciseComponentAnalysis(page, mode, shots) {
   await page.locator('#undo').click();
   await waitVolume(page, total);
 
-  // ---- Centre of Mass: uniform, then material densities from plastic rules assigned to components ---------------------------
-  await page.locator('#plastic-rules-button').click();
-  await makeRule(page, 'Light', 1);
-  await makeRule(page, 'Heavy', 2);
-  await makeRule(page, 'Nodensity', null);
-  const ruleIds = await page.locator('#plastic-default option').evaluateAll((o) => o.filter((x) => x.value).map((x) => [x.textContent, x.value]));
-  const rule = Object.fromEntries(ruleIds);
-  await page.locator(`select[data-component-rule="${frame}"]`).selectOption(rule.Light);
-  await page.locator(`select[data-component-rule="${cover}"]`).selectOption(rule.Heavy);
-  await page.waitForFunction(([id, value]) => JSON.parse(document.querySelector('#status').dataset.assembly).components.find((c) => c.id === id) !== undefined && document.querySelector(`select[data-component-rule="${id}"]`).value === value, [frame, rule.Light]);
-  await page.locator('#plastic-done').click();
+  // ---- Centre of Mass: uniform, then the densities of the physical materials assigned to components ------------------------
+  await openMenu(page, 'modify', 'material');
+  await page.locator('#material-panel').waitFor({ state: 'visible' });
+  await assignMaterial(page, 'Light', 1, frame);
+  await assignMaterial(page, 'Heavy', 2, cover);
+  await page.locator('#material-close').click();
+  await page.locator('#material-panel').waitFor({ state: 'hidden' });
   await openMenu(page, 'inspect', 'centerOfMass');
   await page.locator('input[data-select-by=component]').click();
   await page.locator(`input[data-component="${frame}"]`).check();
@@ -145,17 +145,20 @@ export async function exerciseComponentAnalysis(page, mode, shots) {
   assert.match(mass, /Mass: 13 g/);
   assert.equal(await page.locator('.com-bodies tbody tr').count(), 3);
   if (shots) await page.screenshot({ path: shots + '/' + mode + '-material-mass.png' });
-  // A component whose rule has no density refuses; nothing is invented.
+  // A body with no physical material refuses, naming the body; no other density (a design default, a guess) is used.
   await page.locator('#solid-analysis-cancel').click();
-  await page.locator('#plastic-rules-button').click();
-  await page.locator(`select[data-component-rule="${cover}"]`).selectOption(rule.Nodensity);
-  await page.locator('#plastic-done').click();
+  await openMenu(page, 'modify', 'material');
+  await page.locator('#material-panel').waitFor({ state: 'visible' });
+  await page.locator('#material-design [data-material] [data-remove]').last().click(); // Heavy, the material of Cover, is deleted
+  await page.waitForFunction((id) => !JSON.parse(document.querySelector('#status').dataset.materials || 'null')?.components?.[id], cover);
+  await page.locator('#material-close').click();
+  await page.locator('#material-panel').waitFor({ state: 'hidden' });
   await openMenu(page, 'inspect', 'centerOfMass');
   await page.locator('input[data-select-by=component]').click();
   await page.locator(`input[data-component="${cover}"]`).check();
   await page.locator('#com-mass-mode').selectOption('material');
-  await page.waitForFunction(() => /no density/.test(JSON.parse(document.querySelector('#viewport').dataset.solidAnalysis || 'null')?.error ?? ''), null, { timeout: 60000 });
-  assert.match(await page.locator('#solid-analysis-message').innerText(), /Cover uses plastic rule Nodensity, which has no density/);
+  await page.waitForFunction(() => /no physical material/.test(JSON.parse(document.querySelector('#viewport').dataset.solidAnalysis || 'null')?.error ?? ''), null, { timeout: 60000 });
+  assert.match(await page.locator('#solid-analysis-message').innerText(), /\(in Cover\) has no physical material\. Assign one with Modify > Physical Material, or choose Uniform density\./);
   assert.equal(await page.locator('#solid-analysis-ok').isDisabled(), true);
   await page.locator('#solid-analysis-cancel').click();
   console.log('component analysis', mode, 'ok');

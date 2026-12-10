@@ -1,7 +1,8 @@
 import {frameOf} from './frames.js';
+import {ADVICE_THRESHOLD_DEFAULTS,ADVICE_THRESHOLD_FIELDS,adviceThresholds} from './design-advice-thresholds.js';
 export const MANUFACTURING_COMMANDS=['draft','accessibility','minimumRadius','designAdvice'];
 export const isManufacturing=id=>MANUFACTURING_COMMANDS.includes(id);
-export const manufacturingDefaults=command=>({draft:{flip:false,start:-5,stop:5,tolerance:false,toleranceStart:-1,toleranceStop:1,opacity:100,highQuality:false},accessibility:{flip:false,mode:'first',opacity:100,highQuality:false},minimumRadius:{minimumRadius:0,maximumToolRadius:10,sharpCurves:false,opacity:100,highQuality:false},designAdvice:{flip:false,highQuality:false}})[command];
+export const manufacturingDefaults=command=>({draft:{flip:false,start:-5,stop:5,tolerance:false,toleranceStart:-1,toleranceStop:1,opacity:100,highQuality:false},accessibility:{flip:false,mode:'first',opacity:100,highQuality:false},minimumRadius:{minimumRadius:0,maximumToolRadius:10,sharpCurves:false,opacity:100,highQuality:false},designAdvice:{flip:false,highQuality:false,...ADVICE_THRESHOLD_DEFAULTS}})[command];
 export function manufacturingNumber(text,label='Value'){if(String(text).trim()===''||!Number.isFinite(Number(text)))throw new Error('Enter a finite number for '+label+'.');return Number(text);}
 export const draftLegendTicks=p=>[p.start,(p.start+p.stop)/2,p.stop];
 const range=(n,min,max,label)=>{if(!Number.isFinite(n)||n<min||n>max)throw new Error(label+' must be between '+min+' and '+max+'.');};
@@ -10,6 +11,7 @@ export function validateManufacturing(command,p){
  if(command==='draft'){range(p.start,-90,90,'Gradient start');range(p.stop,-90,90,'Gradient stop');if(p.start>=p.stop)throw new Error('Gradient start must be below stop.');if(p.tolerance){range(p.toleranceStart,-90,90,'Tolerance start');range(p.toleranceStop,-90,90,'Tolerance stop');if(p.toleranceStart>p.toleranceStop)throw new Error('Tolerance start must not exceed stop.');}}
  if(command==='minimumRadius'){range(p.minimumRadius,0,1e9,'Minimum radius');range(p.maximumToolRadius,1e-9,1e9,'Maximum tool radius');if(p.minimumRadius>p.maximumToolRadius)throw new Error('Minimum radius must not exceed maximum tool radius.');}
  if(command==='accessibility'&&!['first','second','both'].includes(p.mode))throw new Error('Choose an accessibility direction mode.');
+ if(command==='designAdvice')adviceThresholds(p);
 }
 export function manufacturingDirection(refs,flip=false){
  const ref=refs.find(r=>r.role==='direction')??{kind:'axis',axis:'z'};
@@ -17,14 +19,15 @@ export function manufacturingDirection(refs,flip=false){
  if(!Array.isArray(v)||v.length!==3||!v.every(Number.isFinite)||Math.hypot(...v)<1e-12)throw new Error('Choose a valid direction.');
  const length=Math.hypot(...v);return v.map(x=>x/length*(flip?-1:1)+0);
 }
-export function manufacturingQuery(item,{occluders,rule}={}){
+export function manufacturingQuery(item,{occluders}={}){
  const {command,params:p,refs}=item;validateManufacturing(command,p);
  const bodies=refs.filter(r=>r.kind==='body').map(r=>r.id);if(!bodies.length)return null;
  const query={op:command,bodies,highQuality:Boolean(p.highQuality)};
  if(command==='minimumRadius')return {...query,minimumRadius:p.minimumRadius,maximumToolRadius:p.maximumToolRadius,sharpCurves:Boolean(p.sharpCurves)};
  query.direction=manufacturingDirection(refs,p.flip);
  if(command==='accessibility')return {...query,mode:p.mode,occluders};
- if(command==='designAdvice'){if(bodies.length!==1)throw new Error('Design Advice needs exactly one body.');if(!rule)throw new Error('Create and assign a Plastic Rule before Analyze.');query.rule=rule;}
+ // Design Advice: one set of thresholds for the whole analysis, from its own panel fields (design-advice-thresholds.js).
+ if(command==='designAdvice'){if(bodies.length!==1)throw new Error('Design Advice needs exactly one body.');query.thresholds=adviceThresholds(p);}
  return query;
 }
 export function manufacturingSummary(result){
@@ -35,7 +38,7 @@ export function manufacturingSummary(result){
 export const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
 const number=(key,label,value,min,max)=>'<label>'+label+'<input id="manufacturing-'+key+'" data-manufacturing-param="'+key+'" type="number" step="any" min="'+min+'" max="'+max+'" value="'+value+'"></label>';
 const check=(key,label,value)=>'<label><input id="manufacturing-'+key+'" data-manufacturing-param="'+key+'" type="checkbox" '+(value?'checked':'')+'>'+label+'</label>';
-export function manufacturingFields(session,{bodies,bodyName,faces,edges,planes,rule}){
+export function manufacturingFields(session,{bodies,bodyName,faces,edges,planes}){
  const {command,params:p,refs}=session,advice=command==='designAdvice';
  let html='<fieldset><legend>'+ (advice?'One solid body':'Bodies')+'</legend>'+bodies.map(id=>'<label class="analysis-body-choice"><input type="'+(advice?'radio':'checkbox')+'" name="manufacturing-body" data-body="'+esc(id)+'" '+(refs.some(r=>r.kind==='body'&&r.id===id)?'checked':'')+'>'+esc(bodyName(id))+'</label>').join('')+'</fieldset>';
  if(!advice)html+='<button type="button" id="analysis-select-all">Select all bodies</button>';
@@ -55,7 +58,7 @@ export function manufacturingFields(session,{bodies,bodyName,faces,edges,planes,
  if(command==='minimumRadius')html+=number('maximumToolRadius','Maximum Tool Radius (mm)',p.maximumToolRadius,1e-9,1e9)+number('minimumRadius','Minimum Radius (mm)',p.minimumRadius,0,1e9)+check('sharpCurves','Sharp Curves',p.sharpCurves);
  if(!advice)html+=number('opacity','Opacity (%)',p.opacity,0,100);
  html+=check('highQuality','High Quality',p.highQuality);
- if(advice)html+='<p id="advice-assigned-rule">'+(rule?'Root component rule: '+esc(rule.name)+' · '+esc(rule.material):'No Plastic Rule assigned. Create a rule with your material and process thresholds before Analyze.')+'</p><button type="button" id="advice-manage-rules">Manage Plastic Rules</button><p class="analysis-note">Analyze explicitly. Review stays open during modeling; edits require Reanalyze. Review uses sampled coverage and the rule’s explicit thresholds.</p>';
+ if(advice)html+='<fieldset id="advice-thresholds"><legend>Thresholds</legend>'+ADVICE_THRESHOLD_FIELDS.map(([key,label,unit])=>number(key,label+' ('+unit+')',p[key],0,unit==='°'?90:unit==='%'?1e6:1e9)).join('')+'<p class="analysis-note" id="advice-thresholds-note">Editable starting values, not a material standard: enter your material’s and process’s limits. The last values used are remembered in this browser.</p></fieldset><p class="analysis-note">Analyze explicitly. Review stays open during modeling; edits require Reanalyze. Review uses sampled coverage and these thresholds.</p>';
  return html;
 }
 export function manufacturingResultText(command,result,params=manufacturingDefaults(command)){

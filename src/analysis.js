@@ -34,7 +34,7 @@ export const ANALYSIS_COMMANDS = Object.freeze([
     ['draft','Draft Analysis','retained','Inspect signed draft relative to a chosen pull direction.'],
     ['accessibility','Accessibility Analysis','retained','Inspect actual solid occlusion along one or both access directions.'],
     ['minimumRadius','Minimum Radius Analysis','retained','Inspect concave radii and identified sharp concave edges.'],
-    ['designAdvice','Design Advice','transient','Review sampled plastic-rule thickness, undercut, draft and knife-gap checks.'],
+    ['designAdvice','Design Advice','transient','Review sampled wall thickness, undercut, draft and knife-gap checks against thresholds typed in its panel.'],
   ].map(([id,label,retention,description])=>Object.freeze({id,label,retention,description,menu:'inspect',icon:({section:'i-section',interference:'i-interference',centerOfMass:'i-center-of-mass',curvatureComb:'i-curvature-comb',curvatureMap:'i-curvature-map',environmentMap:'i-environment-map',isocurve:'i-isocurve',zebra:'i-zebra',draft:'i-draft',accessibility:'i-accessibility',minimumRadius:'i-minimum-radius',designAdvice:'i-design-advice'})[id]})),
   Object.freeze({ id: 'componentColors', label: 'Display Component Colors', shortcut: 'n', modifier: 'shift', menu: 'inspect', icon: 'i-component-colors', retention: RETENTION.view,
     description: 'Color every body by its owning component on the canvas, Browser and Timeline. A view setting; it is not saved in history.' }),

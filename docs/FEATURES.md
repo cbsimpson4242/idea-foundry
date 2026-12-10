@@ -244,12 +244,12 @@ centre and maximum distances where supported. Hover a result to highlight it, or
 The panel remembers precision and secondary display units. Measure never adds a modeling-history
 step, and closing it restores the editor selection.
 
-The Inspect menu also provides **Section Analysis**, **Interference**, **Center of Mass**, **Curvature Comb**, **Curvature Map**, **Environment Map**, **Isocurve**, **Zebra**, **Draft Analysis**, **Accessibility Analysis**, **Minimum Radius Analysis** and **Design Advice**. Section, Center of Mass, surface analyses and manufacturing maps retain Browser items with visibility, Edit and Delete; Interference and Design Advice are transient. Plastic Rules uses explicit material/process thresholds and remembers its library separately from model history. A finished Design Advice review stays open during modeling and requires explicit Reanalyze after changes. Center of Mass is volume-weighted (uniform density, no mass) or, when chosen, mass-weighted by each component's plastic-rule density. These analyses run in their own worker, which takes the modeling engine's exact bodies instead of rebuilding the model. Opening a panel starts that preparation. While it waits, the panel says which of three steps it is on (start the engine, prepare the exact model, compute) and how far it has got. Offset, Angle, Flip and OK reuse the prepared model, and Cancel computation stops the work. Section cuts only the bodies that are shown. See [INSPECT.md](INSPECT.md), [SURFACE_ANALYSIS.md](SURFACE_ANALYSIS.md) and [MANUFACTURING_ANALYSIS.md](MANUFACTURING_ANALYSIS.md) for controls, geometry contracts, display composition and limits.
+The Inspect menu also provides **Section Analysis**, **Interference**, **Center of Mass**, **Curvature Comb**, **Curvature Map**, **Environment Map**, **Isocurve**, **Zebra**, **Draft Analysis**, **Accessibility Analysis**, **Minimum Radius Analysis** and **Design Advice**. Section, Center of Mass, surface analyses and manufacturing maps retain Browser items with visibility, Edit and Delete; Interference and Design Advice are transient. Design Advice takes its thresholds (wall thickness, variation, draft, knife-edge gap) from fields in its panel, prefilled with editable starting values and then with the last values used in this browser. A finished Design Advice review stays open during modeling and requires explicit Reanalyze after changes. Center of Mass is volume-weighted (uniform density, no mass) or, when chosen, mass-weighted by each body's physical-material density (a body with none is named and refused). These analyses run in their own worker, which takes the modeling engine's exact bodies instead of rebuilding the model. Opening a panel starts that preparation. While it waits, the panel says which of three steps it is on (start the engine, prepare the exact model, compute) and how far it has got. Offset, Angle, Flip and OK reuse the prepared model, and Cancel computation stops the work. Section cuts only the bodies that are shown. See [INSPECT.md](INSPECT.md), [SURFACE_ANALYSIS.md](SURFACE_ANALYSIS.md) and [MANUFACTURING_ANALYSIS.md](MANUFACTURING_ANALYSIS.md) for controls, geometry contracts, display composition and limits.
 
 ## Components, imports, hardware and the local library
 
 The Inspect catalog is complete (seventeen commands) with real prerequisites: Browser > **Components** (nested components, visibility, colors,
-Move, plastic-rule assignment; **Shift+N** colors the canvas by component), **Insert** > Import Mesh (STL) / Import STEP / Generate Mesh Face
+Move; **Shift+N** colors the canvas by component), **Insert** > Import Mesh (STL) / Import STEP / Generate Mesh Face
 Groups (**Shift+F** colors face groups) / Custom Bolt, Nut and Washer / Component Library, contextual **Inspect > Validate Imported Body**,
 **Fastener Stack Analysis** and **Find Similar Components** over a browser-local component library (IndexedDB; no cloud). Details, rules and
 limits: [COMPONENT_INSPECT.md](COMPONENT_INSPECT.md).
@@ -1749,9 +1749,7 @@ density, exact OCCT volume and mass; Inspect ▸ Measure body and component rows
 density.
 
 **One source of truth for density** (`bodyDensity` in `src/materials.js`): the body's own physical material (or that of the body it
-was split, copied, mirrored or patterned from), else its component's or the nearest ancestor component's. Only when no physical
-material applies anywhere does the density of the body's Plastic Rule count (Plastic Rules predate physical materials and live in
-the browser's local library); Properties says when that fallback is used. Mass is the exact volume times that density.
+was split, copied, mirrored or patterned from), else its component's or the nearest ancestor component's. A body with no physical material has no density and no mass. Mass is the exact volume times that density.
 
 The document is an ordered list of features
 `{ id, type, operation, placement, u, v, ...parameters }`. A box has

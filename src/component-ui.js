@@ -13,7 +13,7 @@ const esc = (value) => String(value).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', 
 // Browser > Components: the real component tree of the document (state.metadata.assembly). Every change is one editor.setMetadata
 // call, so it is one global Undo step and never touches geometry; there is no second history. Moving a component selects its bodies
 // (recursively) and hands over to the existing Move command.
-export function createComponentUI({ editor, host, container, getBodyIds, getSelection, selectBodies, moveBodies, rules, changed, notify, linkOf = () => null, linkStatus = () => 'unknown', ground = null, documentName = null, partOf = () => null, partMenu = () => [] }) {
+export function createComponentUI({ editor, host, container, getBodyIds, getSelection, selectBodies, moveBodies, changed, notify, linkOf = () => null, linkStatus = () => 'unknown', ground = null, documentName = null, partOf = () => null, partMenu = () => [] }) {
   // Fusion's tree: the document row is the root component; its own bodies sit in the top-level Bodies folder and every other
   // component follows the root folders, each with a caret, its own Bodies folder and its child components nested inside it.
   const folder = host.querySelector('#browser-components');
@@ -92,15 +92,6 @@ export function createComponentUI({ editor, host, container, getBodyIds, getSele
     const parent = await ask({ title: 'Move Component Into', label: 'Parent', value: known.components.find((component) => component.id === id)?.parent ?? ROOT, options });
     if (parent) act({ type: 'reparent', component: id, parent });
   }
-  async function plasticRule(id) {
-    const list = rules.list();
-    if (!list.length) { notify('Create a plastic rule in Document Settings > Plastic Rules first.'); return; }
-    const current = assembly().components.find((component) => component.id === id)?.plasticRule ?? '';
-    const options = [['', 'Inherit from the parent / document'], ...list.map((rule) => [rule.id, rule.name])];
-    const picked = await ask({ title: 'Plastic Rule', label: 'Rule', value: current, options });
-    if (picked !== null && picked !== undefined) act({ type: 'plasticRule', component: id, rule: picked || null });
-  }
-
   const select = (id) => {
     const known = assembly();
     if (!known.components.some((component) => component.id === id)) return;
@@ -121,7 +112,6 @@ export function createComponentUI({ editor, host, container, getBodyIds, getSele
       ['move', 'Move Component…', componentRows(known, getBodyIds()).find((row) => row.id === id).bodies.length > 0],
       ...(ground ? [['ground', component.grounded ? 'Unground' : 'Ground', !isRoot]] : []),
       ['color', 'Cycle Color', true],
-      ['rule', 'Plastic Rule…', true],
       ['rename', 'Rename…', !isRoot],
       ['reparent', 'Move Into…', !isRoot],
       ['remove', 'Delete Component', !isRoot],
@@ -165,7 +155,6 @@ export function createComponentUI({ editor, host, container, getBodyIds, getSele
       move: () => { select(id); moveBodies(); },
       color: () => act({ type: 'cycleColor', component: id }),
       ground: () => ground?.(id, !assembly().components.find((item) => item.id === id)?.grounded),
-      rule: () => plasticRule(id),
       rename: () => rename(id),
       reparent: () => reparent(id),
       remove: () => { if (active === id) active = ROOT; act({ type: 'remove', component: id }); },
@@ -202,15 +191,14 @@ export function createComponentUI({ editor, host, container, getBodyIds, getSele
     const rows = componentRows(known, bodyIds);
     if (!rows.some((row) => row.id === active)) active = ROOT;
     const selected = new Set(getSelection());
-    const rulesList = rules.list();
     const disabled = unavailable || locked();
     const hiddenBodies = new Set(known.hiddenBodies ?? []);
     // Components made from the local library show where they came from, and say so when that source has since been deleted.
     const links = new Map(rows.map((row) => [row.id, row.directBodies.map(linkOf).filter(Boolean)[0] ?? null]));
     const linkState = (row) => { const link = links.get(row.id); return link ? [link.id, link.version, linkStatus(link)] : null; };
     const groundedOf = (row) => Boolean(known.components.find((component) => component.id === row.id)?.grounded);
-    const next = JSON.stringify([rows.map((row) => [row.id, row.name, row.depth, row.hidden, row.effectiveHidden, row.swatch, row.plasticRule, row.directBodies, row.bodies.length, row.shown, linkState(row), groundedOf(row)]),
-      rows.map((row) => row.bodies.length > 0 && row.bodies.every((body) => selected.has(body))), active, disabled, docLabel(), rows.map((row) => partOf(row)), rulesList.map((rule) => rule.id), selected.size > 0, [...collapsed].sort(), [...hiddenBodies].sort()]);
+    const next = JSON.stringify([rows.map((row) => [row.id, row.name, row.depth, row.hidden, row.effectiveHidden, row.swatch, row.directBodies, row.bodies.length, row.shown, linkState(row), groundedOf(row)]),
+      rows.map((row) => row.bodies.length > 0 && row.bodies.every((body) => selected.has(body))), active, disabled, docLabel(), rows.map((row) => partOf(row)), selected.size > 0, [...collapsed].sort(), [...hiddenBodies].sort()]);
     if (next !== signature) {
       signature = next;
       tree.querySelectorAll('.component-row:not(#browser-root), .component-bodies').forEach((row) => row.remove());
@@ -228,7 +216,6 @@ export function createComponentUI({ editor, host, container, getBodyIds, getSele
         item.dataset.grounded = String(groundedOf(row));
         item.setAttribute('role', 'treeitem'); item.setAttribute('aria-level', String(row.depth + 1));
         const label = isRoot ? docLabel() : row.name;
-        const rule = row.plasticRule ? rulesList.find((candidate) => candidate.id === row.plasticRule) : null;
         if (!isRoot) {
           item.draggable = !disabled;
           item.setAttribute('aria-expanded', String(!collapsed.has(row.id)));
@@ -244,7 +231,6 @@ export function createComponentUI({ editor, host, container, getBodyIds, getSele
           + (links.get(row.id) ? `<span class="component-link" data-missing="${linkState(row)[2] === 'missing'}" title="${linkState(row)[2] === 'missing' ? 'Missing source: the library entry was deleted. This component keeps its geometry.' : `Local library · version ${links.get(row.id).version}`}">${linkState(row)[2] === 'missing' ? 'lib ⚠' : 'lib'}</span>` : '')
           + (isRoot ? '' : partMark(row))
           + (groundedOf(row) ? '<span class="component-ground" title="Grounded: joints and dragging never move this component" aria-label="grounded">📌</span>' : '')
-          + (row.plasticRule ? `<span class="component-rule" title="Plastic rule: ${esc(rule?.name ?? 'missing rule')}">${rule ? '◈' : '⚠'}</span>` : '')
           + (isRoot ? `<button type="button" id="component-new" class="folder-action" data-act="new" aria-label="Create Component" title="Create Component"${disabled ? ' disabled' : ''}>+</button>` : '')
           + `<button type="button" class="component-more" data-act="menu" aria-haspopup="menu" aria-label="${esc(row.name)} actions" title="Component actions">⋯</button>`;
         if (isRoot) continue;

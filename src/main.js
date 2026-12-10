@@ -3642,10 +3642,10 @@ function designAppearances(state, mesh) {
     componentMaterialAppearance: (component) => materialAppearanceOfComponent(materials, component),
   });
 }
-// The one density of a body (materials.js): its physical material, else (legacy) the density of its plastic rule.
+// The one density of a body (materials.js): its physical material (its own, else its component's or an ancestor's).
 function densityOfBody(state, body) {
   const assembly = assemblyOf(state.metadata);
-  return bodyDensity(materialsOf(state.metadata), body, { ownerChain: ownerChainOf(assembly), plasticRuleDensity: (id) => solidAnalysisUI?.plasticRuleDensity?.(id) ?? null });
+  return bodyDensity(materialsOf(state.metadata), body, { ownerChain: ownerChainOf(assembly) });
 }
 const exactVolumeOf = (state, body) => state.mesh?.bodies.find((item) => item.id === body)?.volume ?? null;
 // Mass of an Inspect body or component selection: exact OCCT volume times the body density (null fields explain why not).
@@ -3663,9 +3663,8 @@ function inspectMass(entity, detail) {
     grams += massGrams(volume, density.density);
     densities.push(density);
   }
-  const same = densities.every((item) => item.density === densities[0].density && (item.material?.id ?? item.rule?.id) === (densities[0].material?.id ?? densities[0].rule?.id));
-  const label = (item) => (item.material ? item.material.name : `plastic rule ${item.rule?.name ?? ''}`.trim());
-  return { grams, text: formatMass(grams), density: same ? `${densities[0].density} g/cm³ · ${label(densities[0])}` : 'Several materials' };
+  const same = densities.every((item) => item.density === densities[0].density && item.material?.id === densities[0].material?.id);
+  return { grams, text: formatMass(grams), density: same ? `${densities[0].density} g/cm³ · ${densities[0].material.name}` : 'Several materials' };
 }
 function renderProperties(state) {
   propertiesPanel.hidden = !propertiesBody;
@@ -3680,7 +3679,7 @@ function renderProperties(state) {
   const grams = Number.isFinite(density.density) && Number.isFinite(body.volume) ? massGrams(body.volume, density.density) : null;
   const rows = [
     ['Body', bodyName(state, body.id)], ['Component', componentOfBody(assembly, body.id).name],
-    ['Physical Material', material ? `${material.material.name}${material.source === 'component' ? ' (from component)' : ''}` : density.source === 'plastic-rule' ? `None (plastic rule ${density.rule?.name ?? ''})` : 'None'],
+    ['Physical Material', material ? `${material.material.name}${material.source === 'component' ? ' (from component)' : ''}` : 'None'],
     ['Appearance', look?.name ?? 'Default'],
     ['Density', Number.isFinite(density.density) ? `${density.density} g/cm³` : '—'],
     ['Volume', Number.isFinite(body.volume) ? `${body.volume.toLocaleString('en-US', { maximumFractionDigits: 3 })} mm³` : '—'],
@@ -5494,11 +5493,10 @@ if (viewport) {
 }
 if (viewport) solidAnalysisUI=createSolidAnalysisUI({
   getAssembly:()=>assemblyOf(editor.state.metadata),
-  setComponentRule:(component,rule)=>Boolean(componentUI?.act({type:'plasticRule',component,rule})),
   onCreateComponents:(payload)=>Boolean(assetUI?.startOverlaps(payload)),
   viewport,container,kernel,store:analysisStore,getState:()=>editor.state,
   resolveDocument:activeDocument,bodyName,changed:()=>render(editor.state),canStart:()=>canStartCommand(),
-  // One density per body (materials.js): a physical material first; the plastic rule only when none applies.
+  // One density per body (materials.js): its physical material; a body with none has no density.
   physicalDensity:(body)=>{const found=bodyMaterial(materialsOf(editor.state.metadata),body,ownerChainOf(assemblyOf(editor.state.metadata)));return found?{density:found.material.density,material:found.material}:null;},
 });
 if (viewport) assetUI = createAssetUI({
@@ -5537,7 +5535,6 @@ if (viewport && solidAnalysisUI) componentUI = createComponentUI({
   selectBodies: (ids, id) => selectComponentBodies(ids, id),
   moveBodies: () => startMove(),
   ground: (id, on) => { void assembleUI?.ground(id, on).then(() => render(editor.state)); },
-  rules: solidAnalysisUI.rules,
   changed: () => render(editor.state),
   notify: (text) => { notice = text; render(editor.state); },
 });

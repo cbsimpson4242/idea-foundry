@@ -1,8 +1,9 @@
 import {isManufacturing,manufacturingDefaults,manufacturingQuery,manufacturingFields,manufacturingResultText,manufacturingSummary,validateManufacturing,manufacturingNumber} from './manufacturing-ui.js';
-import {createPlasticRulesUI} from './plastic-rules-ui.js';
+import {adviceThresholds,rememberAdviceThresholds,rememberedAdviceThresholds} from './design-advice-thresholds.js';
+import {createRemembered} from './remembered.js';
 import {createAdviceReview} from './design-advice-ui.js';
 import { analysisCommand } from './analysis.js';
-import { componentForBody, effectivePlasticRule, visibleBodyIds } from './components.js';
+import { componentForBody, visibleBodyIds } from './components.js';
 import { componentRows } from './component-model.js';
 import { boltBodies, isStack, stackDefaults, stackFields, stackHardwareRefs, stackMembers, stackOfBody, stackOverlay, stackRequest, stackResultHtml, stackSummary, validateEngagementFactor } from './stack-panel.js';
 import { resolveAnalysisReference, sectionPlane } from './analysis-geometry.js';
@@ -16,7 +17,7 @@ import {draftSectionDisplay,normalizedSectionPlanes,sectionCapStyles,sectionDrag
 
 const escape=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
 const number=n=>Number(n).toLocaleString('en-US',{maximumFractionDigits:6});
-export function createSolidAnalysisUI({viewport,container,kernel,store,getState,getAssembly=()=>null,setComponentRule=()=>false,onCreateComponents=()=>false,resolveDocument:resolveFeatureList,bodyName,changed,canStart=()=>true,physicalDensity=()=>null}) {
+export function createSolidAnalysisUI({viewport,container,kernel,store,getState,getAssembly=()=>null,onCreateComponents=()=>false,resolveDocument:resolveFeatureList,bodyName,changed,canStart=()=>true,physicalDensity=()=>null}) {
   const panel=document.createElement('section');
   panel.id='solid-analysis-panel';panel.hidden=true;panel.tabIndex=-1;panel.setAttribute('role','group');container.append(panel);
   panel.innerHTML='<header><h2 id="solid-analysis-title"></h2><button type="button" id="solid-analysis-close" aria-label="Close analysis">×</button></header><div class="solid-analysis-scroll"><div id="solid-analysis-fields"></div><p id="solid-analysis-message" role="status" aria-live="polite"></p><div id="solid-analysis-results"></div></div><footer><button type="button" id="solid-analysis-compute">Compute</button><button type="button" id="solid-analysis-ok">OK</button><button type="button" id="solid-analysis-cancel">Cancel</button></footer>';
@@ -34,11 +35,8 @@ export function createSolidAnalysisUI({viewport,container,kernel,store,getState,
   const resolveDocument=()=>{const features=geometryFeatures(state());if(resolvedOf.features!==features)resolvedOf={features,value:resolveFeatureList()};return resolvedOf.value;};
   const notify=()=>{if(!inSync)changed();};
   let review=null;
-  const rulesUI=createPlasticRulesUI({container,getAssembly,setComponentRule,changed(){
-    if(session?.command==='designAdvice'){renderFields();change();}
-    if(review){review.stale=true;review.result={...review.result,packets:[]};requestKey='';schedule();adviceUI.render(review);}
-    notify();publish();
-  }});
+  // Design Advice thresholds: the last ones used in this browser (design-advice-thresholds.js), else editable starting values.
+  const remembered=createRemembered();
   const adviceUI=createAdviceReview({container,onChange(){publish();notify();},canReanalyze:()=>canStart(),onClose(){const focus=review?.invoker;review=null;requestKey='';schedule();adviceUI.render(null);publish();notify();if(focus?.isConnected)focus.focus();},onReanalyze(){
     if(!canStart())return;
     start('designAdvice',{bodies:review.refs.filter(r=>r.kind==='body').map(r=>r.id),invoker:document.activeElement});
@@ -67,26 +65,14 @@ export function createSolidAnalysisUI({viewport,container,kernel,store,getState,
   // Bodies, or the bodies of components, as the exact solid ids the worker is asked about.
   const refBodies=ref=>ref.kind==='component'?(resolve(ref).ref?.bodies??[]):ref.kind==='body'?[ref.id]:[];
   const queryBodies=refs=>[...new Set(refs.flatMap(refBodies))];
-  const assemblyKey=()=>{const a=getAssembly();return a?JSON.stringify([a.components.map(c=>[c.id,c.parent,c.name,c.plasticRule]),a.owners]):'';};
-  const ruleAdapter={get:id=>rulesUI.store.get(id),resolve:id=>rulesUI.store.resolve(id)};
-  // The plastic rule of a body is that of its component, else the nearest explicit ancestor, else the root / design default.
-  const ruleOfBody=body=>{
-    const a=getAssembly();if(!a)return rulesUI.store.resolve('root');
-    const owner=componentForBody(a,body),rule=effectivePlasticRule(a,owner.id,ruleAdapter);
-    if(!rule)throw new Error('No plastic rule applies to '+owner.name+'. Assign one in Document Settings > Plastic Rules.');
-    return rule;
-  };
-  // Design Advice judges the one body it analyzes by that body's component rule (see ruleOfBody); these resolve it for a session.
-  const adviceRule=refs=>{const b=refs.find(r=>r.kind==='body');return b?ruleOfBody(b.id):rulesUI.store.resolve('root');};
-  const safeAdviceRule=()=>{try{return adviceRule(session.refs);}catch{return null;}};
-  const adviceProblem=()=>{try{adviceRule(session.refs);return '';}catch(error){return error.message;}};
-  // One density per body (materials.js bodyDensity): its physical material when one applies; only otherwise its plastic rule's.
+  const assemblyKey=()=>{const a=getAssembly();return a?JSON.stringify([a.components.map(c=>[c.id,c.parent,c.name]),a.owners]):'';};
+  // One density per body (materials.js bodyDensity): its physical material, assigned to the body or to its component (or an
+  // ancestor). A body with none cannot be weighed: the message names it.
   const densityOf=body=>{
     const physical=physicalDensity(body);
     if(physical&&Number.isFinite(physical.density)&&physical.density>0)return physical.density;
-    const rule=ruleOfBody(body),owner=componentForBody(getAssembly(),body);
-    if(!Number.isFinite(rule.density)||rule.density<=0)throw new Error(owner.name+' uses plastic rule '+rule.name+', which has no density. Enter a density or choose Uniform Density.');
-    return rule.density;
+    const owner=getAssembly()?componentForBody(getAssembly(),body):null;
+    throw new Error(bodyName(state(),body)+(owner&&owner.id!=='root'?' (in '+owner.name+')':'')+' has no physical material. Assign one with Modify > Physical Material, or choose Uniform density.');
   };
   const massQuery=item=>{
     const bodies=queryBodies(item.refs);
@@ -192,7 +178,7 @@ export function createSolidAnalysisUI({viewport,container,kernel,store,getState,
       }
       for(const item of manufacturingItems()){
         if(!item.refs.every(r=>resolve(r).status==='ok')||(item.command==='designAdvice'&&!session?.computed))continue;
-        const query=manufacturingQuery({...item,refs:item.refs.map(r=>resolve(r).ref)},{occluders:bodyIds(),rule:session?.rule??(item.command==='designAdvice'?adviceRule(item.refs):rulesUI.store.resolve('root'))});
+        const query=manufacturingQuery({...item,refs:item.refs.map(r=>resolve(r).ref)},{occluders:bodyIds()});
         if(query){queries.push({id:item.id,...query});if(item.id!=='preview')tokens.push(store.begin(item.id));}
       }
       for(const item of stackItems()){
@@ -270,7 +256,7 @@ export function createSolidAnalysisUI({viewport,container,kernel,store,getState,
     return '<fieldset class="analysis-select-by"><legend>Select</legend><label><input type="radio" name="select-by" data-select-by="body" '+(by==='body'?'checked':'')+'> Bodies</label><label><input type="radio" name="select-by" data-select-by="component" '+(by==='component'?'checked':'')+'> Components</label></fieldset>'+
       '<fieldset><legend>'+(by==='component'?'Components':'Bodies')+'</legend>'+(by==='component'?componentChoices():bodyChoices())+'</fieldset>'+(by==='body'?'<button type="button" id="analysis-select-all">Select all</button>':'')+
       (session.command==='interference'?'<label><input id="interference-coincident" type="checkbox" '+(session.params.includeCoincidentFaces?'checked':'')+'> Include coincident faces</label>'
-        :'<label>Mass<select id="com-mass-mode"><option value="uniform" '+(session.params.massMode!=='material'?'selected':'')+'>Uniform density (no mass)</option><option value="material" '+(session.params.massMode==='material'?'selected':'')+'>Material density</option></select></label><p class="analysis-note">'+(session.params.massMode==='material'?'Each body takes the density of its physical material (its own, else its component\'s or the nearest ancestor\'s); a body with no physical material falls back to the nearest plastic rule with a density. Every selected body needs a positive density.':'Uniform density: the center is volume-weighted and mass is not computed.')+'</p>');
+        :'<label>Mass<select id="com-mass-mode"><option value="uniform" '+(session.params.massMode!=='material'?'selected':'')+'>Uniform density (no mass)</option><option value="material" '+(session.params.massMode==='material'?'selected':'')+'>Material density</option></select></label><p class="analysis-note">'+(session.params.massMode==='material'?'Each body takes the density of its physical material (its own, else its component\'s or the nearest ancestor\'s). Every selected body needs one: Modify > Physical Material.':'Uniform density: the center is volume-weighted and mass is not computed.')+'</p>');
   }
   const massText=result=>{
     if(result.density!=='material')return '<p>Uniform density · mass unavailable</p>';
@@ -285,7 +271,7 @@ export function createSolidAnalysisUI({viewport,container,kernel,store,getState,
   function renderFields(){
     if(!session)return;
     if(isManufacturing(session.command)){
-      fields.innerHTML=manufacturingFields(session,{bodies:bodyIds(),bodyName:id=>bodyName(state(),id),faces:state().mesh?.faces??[],edges:topology?.edges??[],planes:resolveDocument().filter(f=>f.type==='plane'),rule:safeAdviceRule()});
+      fields.innerHTML=manufacturingFields(session,{bodies:bodyIds(),bodyName:id=>bodyName(state(),id),faces:state().mesh?.faces??[],edges:topology?.edges??[],planes:resolveDocument().filter(f=>f.type==='plane')});
     }else if(isSurface(session.command)){
       fields.innerHTML=surfaceFields(session,{bodies:bodyIds(),bodyName:id=>bodyName(state(),id),faces:state().mesh?.faces??[],edges:topology?.edges?.filter(e=>bodyIds().includes(e.body))??[]});
     }else if(session.command==='section') {
@@ -305,11 +291,11 @@ export function createSolidAnalysisUI({viewport,container,kernel,store,getState,
     panel.setAttribute('aria-label',spec.label);
     $('#solid-analysis-compute').hidden=!['interference','designAdvice','fastenerStack'].includes(session.command);
     $('#solid-analysis-compute').textContent=['designAdvice','fastenerStack'].includes(session.command)?'Analyze':'Compute';
-    $('#solid-analysis-compute').disabled=busy||(isStack(session.command)?!boltBodies(state().mesh?.bodies).length||(session.params.scope==='selected'&&!queryBodies(session.refs).length):session.command==='designAdvice'?session.refs.filter(r=>r.kind==='body').length!==1||session.refs.some(r=>resolve(r).status!=='ok')||!safeAdviceRule():session.refs.length<2);
+    $('#solid-analysis-compute').disabled=busy||(isStack(session.command)?!boltBodies(state().mesh?.bodies).length||(session.params.scope==='selected'&&!queryBodies(session.refs).length):session.command==='designAdvice'?session.refs.filter(r=>r.kind==='body').length!==1||session.refs.some(r=>resolve(r).status!=='ok'):session.refs.length<2);
     $('#solid-analysis-ok').hidden=['interference','designAdvice'].includes(session.command);
     $('#solid-analysis-ok').disabled=session.command==='section'?Boolean(problem)||!session.refs.length||session.finishing||!(exactShown()||sectionPending()):isStack(session.command)?(busy||Boolean(problem)||!session.computed||displayKey!==desiredKey()||!display?.preview):busy||Boolean(problem)||!session.refs.length||displayKey!==desiredKey()||!display||((session.command==='centerOfMass'||isSurface(session.command)||isManufacturing(session.command))&&!display.preview);
     $('#solid-analysis-cancel').textContent=busy?'Cancel computation':'Cancel';
-    message.textContent=problem||(session.command==='designAdvice'?adviceProblem():'')||(session.finishing?'Finishing the section…':'')|| (session.pickingDirection?'Pick a '+session.pickingDirection+' direction in the viewport.':'')|| (busy?progress||analysisProgressText():session.command==='interference'&&!session.computed?'Select two or more bodies, then Compute.':'');
+    message.textContent=problem||(session.finishing?'Finishing the section…':'')|| (session.pickingDirection?'Pick a '+session.pickingDirection+' direction in the viewport.':'')|| (busy?progress||analysisProgressText():session.command==='interference'&&!session.computed?'Select two or more bodies, then Compute.':'');
     const result=displayKey===desiredKey()?display?.preview:null;
     if(isStack(session.command)){
       results.innerHTML=result?stackResultHtml(result,{names:id=>bodyName(state(),id),issuesOnly:Boolean(session.issuesOnly),selected:session.stackRow,bodies:state().mesh?.bodies??[]}):'';
@@ -371,7 +357,7 @@ export function createSolidAnalysisUI({viewport,container,kernel,store,getState,
   function start(command,{editing=null,bodies=[],invoker=document.activeElement}={}) {
     if(session)return;
     const item=editing?store.get(editing):null;
-    session={command,editing,invoker,refs:(isStack(command)?item?.refs.filter(r=>r.kind!=='fastener'):item?.refs)??(command==='section'||command==='curvatureComb'||isStack(command)?[]:bodies.map(id=>({kind:'body',id}))),params:item?.params??(isStack(command)?stackDefaults():isManufacturing(command)?manufacturingDefaults(command):isSurface(command)?surfaceDefaults(command,viewport.viewPose().position):command==='section'?{offset:0,tilt0:0,tilt1:0,flip:false,hatch:true,color:'#e7b76a'}:{includeCoincidentFaces:false,selectBy:'body',massMode:'uniform'}),computed:false,sort:'volume',row:null,overlapPicks:new Set()};
+    session={command,editing,invoker,refs:(isStack(command)?item?.refs.filter(r=>r.kind!=='fastener'):item?.refs)??(command==='section'||command==='curvatureComb'||isStack(command)?[]:bodies.map(id=>({kind:'body',id}))),params:item?.params??(isStack(command)?stackDefaults():isManufacturing(command)?{...manufacturingDefaults(command),...(command==='designAdvice'?rememberedAdviceThresholds(remembered):{})}:isSurface(command)?surfaceDefaults(command,viewport.viewPose().position):command==='section'?{offset:0,tilt0:0,tilt1:0,flip:false,hatch:true,color:'#e7b76a'}:{includeCoincidentFaces:false,selectBy:'body',massMode:'uniform'}),computed:false,sort:'volume',row:null,overlapPicks:new Set()};
     if(command==='section')setPicking(false);
     if(isManufacturing(command)){
       if(!item&&command==='designAdvice')session.refs=session.refs.slice(0,1);
@@ -390,7 +376,7 @@ export function createSolidAnalysisUI({viewport,container,kernel,store,getState,
     }
   }
   function close() {
-    if(!session){if(rulesUI.active)rulesUI.close();return;}
+    if(!session)return;
     const focus=session.invoker;session=null;sessionSerial++;requestSerial++;requestKey='';busy=false;problem='';display=null;displayKey='';provisional=null;
     kernel.cancelAnalysis();panel.hidden=true;handles.hidden=true;delete container.dataset.solidAnalysis;delete container.dataset.sectionPicking;
     schedule();notify();if(focus?.isConnected)focus.focus();
@@ -511,7 +497,6 @@ export function createSolidAnalysisUI({viewport,container,kernel,store,getState,
     session.params[key]=value;change(true);
   });
   fields.addEventListener('click',event=>{
-    if(event.target.id==='advice-manage-rules'){rulesUI.open();return;}
     if(event.target.id==='section-pick'&&session?.command==='section'){setPicking(!planePicking());render();notify();return;}
     if(event.target.id==='manufacturing-pick-face'||event.target.id==='manufacturing-pick-edge'){session.pickingDirection=event.target.id.endsWith('face')?'face':'edge';render();return;}
     const remove=event.target.closest('[data-remove-ref]');if(remove){session.refs.splice(Number(remove.dataset.removeRef),1);renderFields();change();return;}
@@ -548,7 +533,7 @@ export function createSolidAnalysisUI({viewport,container,kernel,store,getState,
     if(row&&session){session.stackRow=session.stackRow===row.dataset.stackRow?null:row.dataset.stackRow;render();changed();}
   });
   $('#solid-analysis-close').onclick=close;$('#solid-analysis-cancel').onclick=close;$('#solid-analysis-ok').onclick=accept;
-  $('#solid-analysis-compute').onclick=()=>{if(session.command==='designAdvice'){try{session.rule=adviceRule(session.refs);}catch(error){problem=error.message;render();return;}}session.computed=true;sessionSerial++;requestKey='';schedule();};
+  $('#solid-analysis-compute').onclick=()=>{if(session.command==='designAdvice'){try{rememberAdviceThresholds(remembered,adviceThresholds(session.params));}catch(error){problem=error.message;render();return;}}session.computed=true;sessionSerial++;requestKey='';schedule();};
   handles.addEventListener('pointerdown',event=>{
     const button=event.target.closest('[data-axis]');if(!button||!session)return;
     event.preventDefault();button.setPointerCapture(event.pointerId);
@@ -566,9 +551,7 @@ export function createSolidAnalysisUI({viewport,container,kernel,store,getState,
   });
   handles.addEventListener('pointerup',()=>{drag=null;});handles.addEventListener('pointercancel',()=>{drag=null;});
   store.subscribe(()=>{schedule();});
-  // The legacy density of a body from its plastic rule, for the one density resolver (materials.js bodyDensity): { density, rule } | null.
-  const plasticRuleDensity=body=>{try{const rule=ruleOfBody(body);return Number.isFinite(rule?.density)&&rule.density>0?{density:rule.density,rule}:null;}catch{return null;}};
-  return {get active(){return Boolean(session)||rulesUI.active;},openRules:()=>rulesUI.open(),rules:rulesUI.store,plasticRuleDensity,start,close,sync,draw,render,toggleBody,selectedBodies:()=>!session||['section','curvatureComb'].includes(session.command)?[]:isManufacturing(session.command)?session.refs.filter(r=>r.kind==='body').map(r=>r.id):isStack(session.command)?(session.stackRow&&displayKey===desiredKey()&&display?.preview?stackMembers(display.preview,session.stackRow):[]):['interference','centerOfMass'].includes(session.command)?queryBodies(session.refs):targetBodies(session.refs),setBodies(ids,component){if(component)toggleComponent(component);},
+  return {get active(){return Boolean(session);},start,close,sync,draw,render,toggleBody,selectedBodies:()=>!session||['section','curvatureComb'].includes(session.command)?[]:isManufacturing(session.command)?session.refs.filter(r=>r.kind==='body').map(r=>r.id):isStack(session.command)?(session.stackRow&&displayKey===desiredKey()&&display?.preview?stackMembers(display.preview,session.stackRow):[]):['interference','centerOfMass'].includes(session.command)?queryBodies(session.refs):targetBodies(session.refs),setBodies(ids,component){if(component)toggleComponent(component);},
     pointerDown(event){press={x:event.clientX,y:event.clientY,id:event.pointerId};},
     planePicking,
     // Pre-selects what a click would choose while picking; true when the hover changed (the caller redraws).
@@ -585,7 +568,7 @@ export function createSolidAnalysisUI({viewport,container,kernel,store,getState,
     prompt:()=>planePicking()?pickPrompt():'',
     statusText:()=>planePicking()?sectionPickStatus(pickContext()):'Inspect analysis · Esc: Close',
     pointerUp(event){if(press&&event.pointerId===press.id&&Math.hypot(event.clientX-press.x,event.clientY-press.y)<=5)pick(event);press=null;},
-    key(event){if(!session||rulesUI.active)return false;if(event.key==='Escape'){close();event.preventDefault();return true;}if(event.key==='Enter'&&!event.target.closest('button,select')){
+    key(event){if(!session)return false;if(event.key==='Escape'){close();event.preventDefault();return true;}if(event.key==='Enter'&&!event.target.closest('button,select')){
       // Commit native input change before deciding whether the matching preview is ready.
       const before=sessionSerial,input=event.target.closest('input');
       if(input&&panel.contains(input))input.blur();

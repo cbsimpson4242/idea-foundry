@@ -46,16 +46,16 @@ test('accessibility includes occluders outside the selected target body',()=>{
   assert.ok(blocked.packets.every(p=>p.body==='part'));
  }finally{lower.shape.delete();upper.shape.delete();}
 });
-test('Design Advice uses assigned physical criteria and marks ambiguous samples rather than invented wall values',()=>{
+test('Design Advice judges by the thresholds of the query and marks ambiguous samples rather than invented wall values',()=>{
  const shape=makeBox([0,0,0],[10,10,10]);
- const rule={id:'example-only',name:'Explicit test rule',material:'Test material',nominalThickness:10,minThickness:9,maxThickness:11,maxVariationPct:20,minDraft:2,knifeGap:.5};
+ const thresholds={nominalThickness:10,minThickness:9,maxThickness:11,maxVariationPct:20,minDraft:2,knifeGap:.5};
  try{
-  const result=designAdviceAnalysis([body(shape)],{bodies:['part'],direction:[0,0,1],rule});
+  const result=designAdviceAnalysis([body(shape)],{bodies:['part'],direction:[0,0,1],thresholds});
   near(result.sampling.minimumThickness,10);near(result.sampling.maximumThickness,10);
   assert.ok(result.sampling.classifiedThicknessSamples>0);assert.ok(result.sampling.unclassifiedSamples>0);
   assert.equal(result.summary.thickness,0);assert.ok(result.summary.draft>0);
   assert.equal(result.summary.undercuts,0);assert.equal(result.summary.knifeEdges,0);
-  assert.equal(result.rule.name,'Explicit test rule');
+  assert.deepEqual(result.thresholds,thresholds);
   assert.match(result.sampling.thicknessMethod,/ambiguous/);
   near(measureVolume(shape),1000);
  }finally{shape.delete();}
@@ -70,14 +70,14 @@ test('a narrow round void on one periodic face is not missed by knife-gap analys
 test('manufacturing queries batch on read-only snapshots without changing modeling checkpoints',()=>{
  const evaluator=createDocumentEvaluator(),feature={id:'f1',type:'box',operation:'new',placement:{origin:'XY'},u:0,v:0,length:10,width:10,height:10};
  const original=resolveFeatures([feature]),changed=resolveFeatures([{...feature,length:20}]);
- const rule={name:'Explicit test rule',material:'Test material',nominalThickness:10,minThickness:9,maxThickness:11,maxVariationPct:20,minDraft:1,knifeGap:.5};
+ const thresholds={nominalThickness:10,minThickness:9,maxThickness:11,maxVariationPct:20,minDraft:1,knifeGap:.5};
  try{
   near(evaluator.evaluate(original).volume,1000);
   const result=evaluator.analyze(original,{op:'batch',queries:[
    {id:'draft',op:'draft',direction:[0,0,1]},
    {id:'radius',op:'minimumRadius',minimumRadius:1,maximumToolRadius:5},
    {id:'access',op:'accessibility',direction:[0,0,1]},
-   {id:'advice',op:'designAdvice',direction:[0,0,1],rule},
+   {id:'advice',op:'designAdvice',direction:[0,0,1],thresholds},
    {id:'invalid',op:'accessibility',direction:[0,0,1],occluders:'invalid'},
   ]});
   for(const item of result.results.slice(0,4))assert.ok(item.result&&!item.error,item.id+': '+item.error);

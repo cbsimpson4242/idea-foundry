@@ -25,22 +25,21 @@ catalog command; it is contextual (**Inspect > Validate Imported Body...**, enab
 
 - Browser > **Components** shows the real tree stored in `state.metadata.assembly`. Each row has an eye (visibility), a color swatch (click = cycle),
   the name (click selects its bodies, nested components included), a body count and an actions menu (right click or the ... button):
-  Select Bodies, New Child Component, Assign Selected Bodies, Move Component..., Cycle Color, Plastic Rule..., Rename (F2), Move Into..., Delete (Del).
+  Select Bodies, New Child Component, Assign Selected Bodies, Move Component..., Cycle Color, Rename (F2), Move Into..., Delete (Del).
 - Every change is one `editor.setMetadata` call: one **global Undo/Redo step**, no geometry replay, no second history. Actions are refused while a
   draft or a pending evaluation exists. Deleting a component moves its bodies and children to its parent.
 - **Component Move** selects the component's bodies and opens the existing Move command; the resulting `move` feature names those bodies.
 - **Visibility** filters the mesh the viewport and Measure see (`src/display-mesh.js`), so a hidden body is not drawn, hit-tested, depth-tested or
   snapped to. The accepted document and analyses of it are unchanged.
 - **Timeline swatches**: each feature shows one swatch per owning component of the bodies it made or edited (a Move across two components shows both).
-- **Plastic Rules**: Document Settings > Plastic Rules now has *Component rules*: each non-root component can name a rule or inherit. The nearest
-  explicit rule wins, then the root rule, then the design default. An assignment whose rule was deleted is an error, never a silent fallback.
 - **Measure > Components** is a real selection filter: click a body (its component is measured) or a Browser component row. The worker measures the
   exact compound of the component's solid bodies (volume, area, centroid, faces, body count, minimum distances). Metadata edits re-resolve the
   component's bodies and re-query; face and edge references are not invalidated by metadata alone.
 - **Interference** and **Center of Mass** choose *Bodies* or *Components*. Component references keep the component id; the body list is resolved at
   query time. Interference between components lists only pairs of bodies from different selected components.
-- **Center of Mass > Mass**: *Uniform density* (volume-weighted, no mass) or *Material density (plastic rules)*: every body takes its component's
-  rule density in g/cm3; mass = volume x density / 1000 and the mass-weighted center are computed by the worker. A rule without a density refuses.
+- **Center of Mass > Mass**: *Uniform density* (volume-weighted, no mass) or *Material density*: every body takes the density of its physical material
+  (its own, else its component's or the nearest ancestor's) in g/cm3; mass = volume x density / 1000 and the mass-weighted center are computed by
+  the worker. A body with no physical material refuses, naming the body.
 - **Interference > Create Components**: tick overlap rows with positive volume, then Create Components. The exact overlap solids are inserted as one
   imported-geometry history step together with one new component per overlap. The original bodies are not edited.
 - **Design Advice** judges the analyzed body by its component's rule; changing a component's rule or ownership makes a finished review stale

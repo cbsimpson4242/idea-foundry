@@ -1,7 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {manufacturingDefaults,validateManufacturing,manufacturingNumber,draftLegendTicks,manufacturingResultText,manufacturingDirection,manufacturingQuery} from '../src/manufacturing-ui.js';
-import {parseRuleLibrary,ruleFromFields} from '../src/plastic-rules-ui.js';
+import {manufacturingDefaults,manufacturingFields,validateManufacturing,manufacturingNumber,draftLegendTicks,manufacturingResultText,manufacturingDirection,manufacturingQuery} from '../src/manufacturing-ui.js';
 import {manufacturingColor,advicePacket} from '../src/manufacturing-display.js';
 test('manufacturing directions resolve actual axes, face/edge vectors and construction normals with Flip',()=>{
  assert.deepEqual(manufacturingDirection([{kind:'axis',axis:'x',role:'direction'}],true),[-1,0,0]);
@@ -11,19 +10,22 @@ test('manufacturing directions resolve actual axes, face/edge vectors and constr
  assert.deepEqual(manufacturingQuery(item,{occluders:['target','blocker']}).bodies,['target']);
  assert.deepEqual(manufacturingQuery(item,{occluders:['target','blocker']}).occluders,['target','blocker']);
 });
-test('manufacturing controls reject invalid bounds and Advice requires an explicit rule and one body',()=>{
+test('manufacturing controls reject invalid bounds and Advice takes its panel thresholds for one body',()=>{
  assert.throws(()=>validateManufacturing('draft',{...manufacturingDefaults('draft'),start:10,stop:5}),/below/);
  assert.throws(()=>validateManufacturing('draft',{...manufacturingDefaults('draft'),tolerance:true,toleranceStart:-91}),/90/);
  assert.throws(()=>validateManufacturing('minimumRadius',{...manufacturingDefaults('minimumRadius'),minimumRadius:11}),/exceed/);
- assert.throws(()=>manufacturingQuery({command:'designAdvice',refs:[{kind:'body',id:'a'}],params:manufacturingDefaults('designAdvice')}),/Plastic Rule/);
+ const advice=manufacturingQuery({command:'designAdvice',refs:[{kind:'body',id:'a'}],params:manufacturingDefaults('designAdvice')});
+ assert.deepEqual(advice.thresholds,{nominalThickness:2,minThickness:1,maxThickness:3,maxVariationPct:25,minDraft:1,knifeGap:.5},'the starting thresholds go with the request');
+ assert.equal(advice.rule,undefined,'no plastic rule');
+ assert.equal(manufacturingQuery({command:'designAdvice',refs:[{kind:'body',id:'a'}],params:{...manufacturingDefaults('designAdvice'),minDraft:3}}).thresholds.minDraft,3);
+ assert.throws(()=>validateManufacturing('designAdvice',{...manufacturingDefaults('designAdvice'),maxThickness:1.5}),/within/);
+ assert.throws(()=>manufacturingQuery({command:'designAdvice',refs:[{kind:'body',id:'a'},{kind:'body',id:'b'}],params:manufacturingDefaults('designAdvice')}),/exactly one body/);
 });
-test('Plastic Rule UI refuses blank thresholds and validates a portable library before mutation',()=>{
- const fields={name:'Explicit',material:'Chosen plastic',nominalThickness:'2',minThickness:'1',maxThickness:'3',maxVariationPct:'20',minDraft:'2',knifeGap:'.5',density:''};
- const rule=ruleFromFields(fields);assert.equal(rule.density,null);
- assert.throws(()=>ruleFromFields({...fields,material:''}),/material/);
- assert.throws(()=>ruleFromFields({...fields,minDraft:''}),/explicitly/);
- const library={rules:[rule],defaultId:rule.id,assignments:[['root',rule.id]]};assert.equal(parseRuleLibrary(JSON.stringify(library)).rules.length,1);
- for(const bad of [{},{...library,rules:[{...rule,density:true}]},{...library,rules:[{...rule,density:[1]}]},{...library,defaultId:null},{...library,rules:[{...rule,material:''}]},{...library,defaultId:0},{...library,rules:[{...rule,density:1,densityUnits:'kg/m³'}]}, {...library,assignments:[['root','missing']]},{...library,rules:[rule,rule]}, {...library,assignments:[['root',rule.id],['root',rule.id]]}])assert.throws(()=>parseRuleLibrary(bad));
+test('the Design Advice panel shows the thresholds as editable fields with a note',()=>{
+ const html=manufacturingFields({command:'designAdvice',params:manufacturingDefaults('designAdvice'),refs:[{kind:'body',id:'a'}]},{bodies:['a'],bodyName:()=>'Body1',faces:[],edges:[],planes:[]});
+ for(const [key,value] of [['nominalThickness',2],['minThickness',1],['maxThickness',3],['maxVariationPct',25],['minDraft',1],['knifeGap',.5]])assert.match(html,new RegExp('id="manufacturing-'+key+'" data-manufacturing-param="'+key+'" type="number"[^>]*value="'+value+'"'));
+ assert.match(html,/Editable starting values/);
+ assert.doesNotMatch(html,/Plastic Rule|advice-manage-rules/);
 });
 test('manufacturing colors preserve unknowns and flat/convex samples never become zero-radius alerts',()=>{
  const p={valid:[1,1,0],values:[0,1,0],applicable:[0,1,0]};

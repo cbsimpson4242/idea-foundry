@@ -87,7 +87,7 @@ export function createMaterialUI({ editor, viewport, container, changed, canStar
       const volume = volumeOf(id);
       if (!Number.isFinite(density.density) || !Number.isFinite(volume)) return `${bodyName(id)}: ${density.problem ?? 'no exact volume'}`;
       total += massGrams(volume, density.density);
-      parts.push(`${bodyName(id)} ${density.material?.name ?? density.rule?.name ?? ''} ${density.density} g/cm³`);
+      parts.push(`${bodyName(id)} ${density.material?.name ?? ''} ${density.density} g/cm³`);
     }
     return `Mass ${formatMass(total)} · ${parts.join(' · ')}`;
   }

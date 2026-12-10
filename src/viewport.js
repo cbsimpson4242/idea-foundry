@@ -16,6 +16,7 @@ import { frameCounters, tally } from './frame-counters.js';
 import { buildScreenIndex, projectPoints, screenTriangles } from './screen-pick.js';
 import { chooseSupport } from './support-pick.js';
 import { bodyPickable, pickableMesh } from './hidden-pick.js';
+import { createSketchDrawingView } from './sketch-drawing-view.js';
 
 const DEFAULT_CAMERA = [100, -140, 100];
 const VIEW_ANIMATION_MS = 280;
@@ -281,6 +282,10 @@ export function createViewport(container, onViewChange = () => {}) {
   let ghostShown = false;
   let ghostKey = '';
   scene.add(ghost);
+  // Finished sketches' profiles, curves and point marks (sketch-drawing-view.js, setSketchLines): drawn last, over everything, as the
+  // SVG sketch layer above the canvas drew them. Never picked and never counted as model triangles.
+  const sketchDrawing = createSketchDrawingView();
+  scene.add(sketchDrawing.mesh);
   const analysisMaterials = [material,selectedMaterial,toolMaterial,edgeMaterial,faceHighlightMaterial,selectionLayer.paint,preselectLayer.paint,inspectSelectedLayer.paint,inspectHoverLayer.paint];
   const analyses = createAnalysisView({scene,materials:analysisMaterials,model:()=>({geometry,faces,bodies:shownBodies})});
   const surfaceHit=(caster=raycaster,object=model)=>{tally('raycasts');return analyses.nearest(caster,object);};
@@ -826,6 +831,8 @@ export function createViewport(container, onViewChange = () => {}) {
     const none = new Float32Array(0);
     if (!shown) instantOverlay.update({ kind: 'warm', count: 0, regions: null, surface: { positions: none, normals: none, own: none }, lines: { positions: none, own: none }, tint: true });
     instantOverlay.group.visible = true;
+    // The finished sketches' program too (its first sketch then costs no compile).
+    sketchDrawing.mesh.visible = true;
     try {
       for (const draft of [false, true]) {
         for (const item of looks) { item.transparent = draft; item.needsUpdate = true; }
@@ -834,6 +841,7 @@ export function createViewport(container, onViewChange = () => {}) {
         for (const item of renderer.compile(scene, camera)) for (const program of renderer.properties.get(item).programs?.values() ?? []) programs.add(program);
       }
     } catch { /* compiled at first use instead */ }
+    sketchDrawing.mesh.visible = false;
     for (const [item, transparent] of saved) { item.transparent = transparent; item.needsUpdate = true; }
     if (!shown) instantOverlay.update(null);
     instantOverlay.sync();
@@ -931,6 +939,15 @@ export function createViewport(container, onViewChange = () => {}) {
       ghost.visible = true;
       renderer.render(scene, camera);
       ghost.visible = false;
+      model.visible = Boolean(geometry);
+    }
+    if (sketchDrawing.shown) {
+      references.group.visible = false;
+      model.visible = false;
+      sketchDrawing.mesh.visible = true;
+      sketchDrawing.prepare(renderer);
+      renderer.render(scene, camera);
+      sketchDrawing.mesh.visible = false;
       model.visible = Boolean(geometry);
     }
     viewChanged();
@@ -1537,6 +1554,13 @@ export function createViewport(container, onViewChange = () => {}) {
       instantOverlay.sync();
       render();
     },
+    // Finished sketches as GPU geometry: `merged` is sketch-drawing.js mergeChunks' arrays (null: none). Called only when what the
+    // sketches show changes (content, which are shown, selection, pre-selection, layer mode); camera frames redraw it as it is.
+    setSketchLines(merged) {
+      sketchDrawing.set(merged);
+      renderer.domElement.dataset.sketchVertices = String(merged?.vertices ?? 0);
+      render();
+    },
     // A command's ghost: `spec` { positions, normals, lines, holes } (hole-preview.js holeGhost) or null. canvas[data-ghost] is
     // { triangles, holes: [{ origin, direction, depth, tip }] } while one shows, else empty.
     setGhost(spec) {
@@ -1692,6 +1716,7 @@ export function createViewport(container, onViewChange = () => {}) {
       resize.disconnect();
       navigation.dispose();
       pivotMarker.remove();
+      sketchDrawing.dispose();
       geometry?.dispose();
       bodyPickGeometry?.dispose();
       emptyGeometry.dispose();

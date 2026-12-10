@@ -443,6 +443,11 @@ canvas { display: block; touch-action: none; }
 .sk-entity.selected { stroke:#fff1a2; stroke-width:3; }
 .sk-profile { fill:#63b4e2; fill-opacity:.12; stroke:none; pointer-events:fill; cursor:pointer; }
 .sk-profile:hover, .sk-profile.selected { fill:#65c8fc; fill-opacity:.34; }
+/* Finished sketches are drawn by the GPU (sketch-drawing.js) from the styles above, their profile hover included; their SVG paths
+   keep those styles but are hidden pointer targets (pointer-events fill and stroke ignore visibility). While the view moves the
+   targets are where the view was: they take no pointer until they follow (sketch-ui.js). */
+#sketch-layer g[data-gpu] > * { visibility:hidden; }
+#sketch-layer[data-view-moving] g[data-gpu] > * { pointer-events:none !important; }
 .sk-point { fill:#a9ddff; stroke:#17354a; stroke-width:1; pointer-events:all; cursor:move; }
 .sk-point.selected { fill:#fff1a2; r:5; }
 .sk-dimension { font:12px system-ui; fill:#d3ebff; paint-order:stroke; stroke:#172633; stroke-width:4; pointer-events:all; cursor:text; }

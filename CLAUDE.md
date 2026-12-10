@@ -58,8 +58,13 @@ one at a time, never in parallel, and run only the runners relevant to your chan
 `npm run test:browser:all`.
 
 The full gate (`npm run test:browser:all`, every suite) runs on GitHub Actions for every push and pull request
-(`.github/workflows/browser.yml`, split into six parallel shards with `BROWSER_SHARD=i/6`; logs are uploaded as
-`browser-logs-*` artifacts). Locally and in cloud sessions, run only the relevant runners and let CI run the rest.
+(`.github/workflows/browser.yml`, split into ten parallel shards with `BROWSER_SHARD=i/10`; logs are uploaded as
+`browser-logs-*` artifacts). Pull requests from this repository are gated by the push run of the same commit; only
+fork pull requests get a separate `pull_request` run. Locally and in cloud sessions, run only the relevant runners
+and let CI run the rest. The smoke suite is two gate rows, `smoke-dev` and `smoke-prod`, one per mode.
+
+Shards are balanced by expected run time from `tests/browser-timings.json` (suite → seconds on CI). To refresh it,
+download a run's `browser-logs-*` artifacts into one directory and run `npm run browser:timings -- <dir>`.
 
 Which runner for which area (`npm run <script>`):
 
@@ -88,8 +93,8 @@ Which runner for which area (`npm run <script>`):
 | Kernel start-up and threading | `test:browser:engine-recovery`, `test:browser:kernel-parallel` |
 
 A new browser runner must be added to `SUITES` (or the commented exclusion list) in `tests/browser-all.js` and get
-a `test:browser:*` script, or `tests/browser-gate.test.js` fails. Its position in `SUITES` decides its CI shard
-(index modulo 6), so keep slow suites spread out.
+a `test:browser:*` script, or `tests/browser-gate.test.js` fails. Its position in `SUITES` does not decide its CI
+shard; until it has an entry in `tests/browser-timings.json` it counts as a median-length suite.
 
 ## Conventions
 

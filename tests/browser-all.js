@@ -7,18 +7,23 @@
 //   BROWSER_MODES=development,production npm run test:browser:all   # every suite in both modes
 //   BROWSER_LOG_DIR=logs/browser npm run test:browser:all
 //   BROWSER_SUITE_TIMEOUT_MINUTES=60 npm run test:browser:all
-//   BROWSER_SHARD=2/6 npm run test:browser:all     # only every 6th suite starting at the 2nd (CI shards)
+//   BROWSER_SHARD=2/10 npm run test:browser:all    # only the 2nd of 10 duration-balanced shards (CI)
 //
-// Sharding (tests/browser-shard.js): BROWSER_SHARD="i/n" keeps the suites whose index in SUITES is i-1 modulo n,
-// after any name filters. .github/workflows/browser.yml runs the full gate this way on GitHub Actions. The order
-// of SUITES therefore decides the shards: keep the slowest suites spread out so no shard runs far longer.
+// Sharding (tests/browser-shard.js): BROWSER_SHARD="i/n" splits the suites left after any name filters into n
+// groups of about equal expected run time, from the per-suite seconds in tests/browser-timings.json (longest
+// first, each to the least-loaded shard), and runs the i-th group. .github/workflows/browser.yml runs the full gate
+// this way on GitHub Actions. The order of SUITES does not decide the shards; a suite missing from the timings file
+// counts as a median suite. Refresh the timings from CI logs with `npm run browser:timings -- <dir>`.
 //
 // Mode policy: by default every suite runs once, against the production build (dist/ served by
 // `vite preview`), and the smoke suite also runs against the Vite dev server, so the dev-server
-// path is still exercised in every gate run. BROWSER_MODES (production, development, or
-// development,production) applies one mode list to every suite instead. The runners read it
-// through tests/browser-modes.js. The production passes need a build, so this script refuses to
-// start without one: run `npm run build` first.
+// path is still exercised in every gate run. Smoke is two rows, smoke-dev and smoke-prod, each
+// pinned to one mode by its third column, so the two passes can run on different shards.
+// BROWSER_MODES (production, development, or development,production) applies one mode list to
+// every unpinned suite instead; a pinned row runs only when that list includes its mode, so smoke
+// never runs twice in the same mode. The runners read their modes through tests/browser-modes.js.
+// The production passes need a build, so this script refuses to start without one: run
+// `npm run build` first.
 //
 // tests/browser-gate.test.js (part of `npm test`) fails when a runner or a test:browser:* script
 // is neither listed here nor in its commented exclusion list.
@@ -26,12 +31,14 @@ import { spawn } from 'node:child_process';
 import { createWriteStream, existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { ALL_BROWSER_MODES, parseBrowserModes } from './browser-modes.js';
-import { parseBrowserShard, shardSuites } from './browser-shard.js';
+import { parseBrowserModes } from './browser-modes.js';
+import { loadBrowserTimings, parseBrowserShard, shardSuites, suiteSeconds } from './browser-shard.js';
 
-// name → runner file. Every runner reads its modes from BROWSER_MODES (see the mode policy above).
+// name → runner file (→ the one mode it is pinned to). Every runner reads its modes from BROWSER_MODES (see the mode
+// policy above).
 const SUITES = [
-  ['smoke', 'tests/browser-smoke.js'],
+  ['smoke-dev', 'tests/browser-smoke.js', 'development'],
+  ['smoke-prod', 'tests/browser-smoke.js', 'production'],
   ['select', 'tests/select-browser-runner.js'],
   ['extrude-drag', 'tests/extrude-drag-runner.js'],
   ['adaptive-snap', 'tests/adaptive-snap-runner.js'],
@@ -101,9 +108,6 @@ const SUITES = [
   ['parameters', 'tests/parameters-browser-runner.js'],
 ];
 
-// Suites that run in both modes when BROWSER_MODES is unset; every other suite runs in production only.
-const BOTH_MODES_BY_DEFAULT = new Set(['smoke']);
-
 let modeOverride = null;
 try {
   modeOverride = process.env.BROWSER_MODES?.trim() ? parseBrowserModes(process.env.BROWSER_MODES) : null;
@@ -111,7 +115,12 @@ try {
   console.error(error.message);
   process.exit(2);
 }
-const suiteModes = (name) => modeOverride ?? (BOTH_MODES_BY_DEFAULT.has(name) ? [...ALL_BROWSER_MODES] : ['production']);
+// A pinned row runs its one mode, or nothing when BROWSER_MODES leaves that mode out; any other row runs
+// BROWSER_MODES, or production when it is unset.
+const suiteModes = ([, , pinned]) => {
+  if (pinned) return !modeOverride || modeOverride.includes(pinned) ? [pinned] : [];
+  return modeOverride ?? ['production'];
+};
 
 let shard = null;
 try {
@@ -127,12 +136,22 @@ if (!matched.length) {
   console.error(`No suite matches ${filters.join(', ')}. Suites: ${SUITES.map(([name]) => name).join(', ')}`);
   process.exit(2);
 }
-const selected = shardSuites(SUITES, matched, shard);
+const runnable = matched.filter((row) => suiteModes(row).length);
+for (const [name, , pinned] of matched.filter((row) => !suiteModes(row).length)) {
+  console.log(`[browser-all] ${name} skipped: BROWSER_MODES=${modeOverride.join(',')} leaves out its ${pinned} mode`);
+}
+if (!runnable.length) {
+  console.error(`No suite to run: BROWSER_MODES=${modeOverride.join(',')} leaves out the mode of every matched suite.`);
+  process.exit(2);
+}
+const timings = loadBrowserTimings();
+const selected = shardSuites(runnable, shard, timings);
 if (shard) {
-  console.log(`[browser-all] shard ${shard.index}/${shard.count}: ${selected.length} of ${matched.length} suites: ${selected.map(([name]) => name).join(', ') || '(none)'}`);
+  const expected = Math.round(selected.reduce((total, [name]) => total + suiteSeconds(timings)(name), 0));
+  console.log(`[browser-all] shard ${shard.index}/${shard.count}: ${selected.length} of ${runnable.length} suites, about ${expected}s: ${selected.map(([name]) => name).join(', ') || '(none)'}`);
   if (!selected.length) process.exit(0);
 }
-if (selected.some(([name]) => suiteModes(name).includes('production')) && !existsSync('dist/index.html')) {
+if (selected.some((row) => suiteModes(row).includes('production')) && !existsSync('dist/index.html')) {
   console.error('dist/index.html is missing: run `npm run build` first (production passes serve dist/).');
   process.exit(2);
 }
@@ -142,8 +161,8 @@ const logDir = process.env.BROWSER_LOG_DIR || join('.cache', 'browser-all', stam
 const timeoutMs = Number(process.env.BROWSER_SUITE_TIMEOUT_MINUTES || 45) * 60_000;
 await mkdir(logDir, { recursive: true });
 console.log(modeOverride
-  ? `[browser-all] mode policy: BROWSER_MODES=${modeOverride.join(',')} for every suite`
-  : `[browser-all] mode policy: production for every suite; ${[...BOTH_MODES_BY_DEFAULT].join(', ')} also in development (BROWSER_MODES=development,production runs every suite in both)`);
+  ? `[browser-all] mode policy: BROWSER_MODES=${modeOverride.join(',')} for every suite; ${SUITES.filter(([, , pinned]) => pinned).map(([name, , pinned]) => `${name} only in ${pinned}`).join(', ')}`
+  : `[browser-all] mode policy: production for every suite except ${SUITES.filter(([, , pinned]) => pinned === 'development').map(([name]) => name).join(', ')} (development); BROWSER_MODES=development,production runs every suite in both`);
 
 function modeLines(output, mode) {
   return output.split('\n').filter((line) => /\bPASS\b/.test(line) && new RegExp(`\\b${mode}\\b`).test(line)).length;
@@ -196,8 +215,9 @@ function runSuite(name, file, modes) {
 }
 
 const results = [];
-for (const [name, file] of selected) {
-  const modes = suiteModes(name);
+for (const row of selected) {
+  const [name, file] = row;
+  const modes = suiteModes(row);
   console.log(`[browser-all] ${name} (${file}, ${modes.join(',')}) …`);
   const result = await runSuite(name, file, modes);
   results.push(result);

@@ -19,6 +19,8 @@ import { CONSTRAINT_PICKS, constraintFor, dimensionFor, dimensionGeometry, dimen
 import { breakSketch, chamferGeometry, chamferSketch, extendSketch, filletGeometry, filletSketch, mirrorSketch, moveSketch, offsetGeometry, offsetSide, offsetSketch, selectionCentre, trimPreview, trimSketch } from './sketch-modify.js';
 import { analyzeSketchCached, sketchAnalysisKey } from './sketch-profiles.js';
 import { screenPath } from './sketch-screen-path.js';
+import { drawingStyle, mergeChunks, profileTriangles, sketchChunk } from './sketch-drawing.js';
+import { ShapeUtils, Vector2 } from 'three';
 import { planePoint, frameOf, toPlaneCoordinates } from './frames.js';
 import { createPatternHandles } from './pattern-handles.js';
 import { createSketchPattern, updateSketchPattern, normalizeSketchPattern, patternSlots } from './sketch-patterns.js';
@@ -753,12 +755,50 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  const svgPath=(points,close=false)=>points.map((p,i)=>{const q=viewport.project(planePoint(plane,...p));return `${i?'L':'M'}${q.x.toFixed(2)},${q.y.toFixed(2)}`;}).join(' ')+(close?' Z':'');
  function profilePath(profile){return [profile.outer,...profile.holes].map(loop=>svgPath(loop.polygon,true)).join(' ');}
  function curvePath(s,e){const curve=curveOf(s,e);return curve?svgPath(curveSamples(curve,96),e.kind==='circle'||e.kind==='ellipse'):'';}
- // Finished (not drafted) sketches are drawn from a cache, so that a camera change costs only a re-projection: `shownCache` holds the
- // shown sketches of one model state (resolved once per state, visibility and draft), and `sketchGroups` one SVG group per shown
- // sketch with the world points of its profiles, curves and point marks, built once per sketch content and plane, selection and
- // layer mode (the group key in draw) and re-projected only when the view changed (viewKey). Hidden sketches have no group. The sketch being
- // drafted is rebuilt on every draw, as its handles, dimensions and glyphs follow every pointer move.
+ // Finished (not drafted) sketches are drawn by the GPU from a cache, so that a camera change costs no JavaScript per curve:
+ // `shownCache` holds the shown sketches of one model state (resolved once per state, visibility and draft), and `sketchGroups` one
+ // entry per shown sketch, built once per sketch content and plane, selection and layer mode (the group key in draw): its GPU
+ // buffers (sketch-drawing.js; all shown sketches go to viewport.setSketchLines in one mesh, only when an entry or their order
+ // changes) and an SVG group of the same profiles, curves and point marks, kept as invisible pointer targets (hover, picks,
+ // double-click; style.css `g[data-gpu]`). Hidden sketches have no entry. The sketch being drafted is drawn in SVG and rebuilt on
+ // every draw, as its handles, dimensions and glyphs follow every pointer move.
+ //
+ // The pointer targets follow the camera lazily: while the view moves the layer is marked `data-view-moving` (the targets take no
+ // pointer and show no hover) and they are re-projected once, when a whole frame has passed without the view changing and no
+ // button is held, or at once when the buttons are released (the end of an orbit or pan) -- before the next pointer event.
  let shownCache=null,sketchGroups=new Map(),noticeSignature='',patternGlyphCount=0;
+ let drawnEntries=[],lastView=null,viewSerial=0,settleRequest=0,buttonsHeld=false;
+ const gpuSketches=typeof viewport?.setSketchLines==='function';
+ // Computed styles of the SVG classes the GPU draws (style.css stays the one place they are set), read once per class list from
+ // probes outside the layer.
+ const styleProbe=(()=>{const svg=el('svg',{'aria-hidden':'true',width:0,height:0,'data-sketch-style-probe':''});svg.style.cssText='position:absolute;left:0;top:0;width:0;height:0;overflow:hidden;visibility:hidden;pointer-events:none';const probes={path:el('path'),circle:el('circle',{r:3})};svg.append(probes.path,probes.circle);container.append(svg);return probes;})();
+ const drawingStyles=new Map();
+ const styleOf=(tag,className)=>{
+  const key=tag+' '+className;let style=drawingStyles.get(key);
+  if(!style){const node=styleProbe[tag];node.setAttribute('class',className);style=drawingStyle(getComputedStyle(node));if(style.fill||style.stroke)drawingStyles.set(key,style);}
+  return style;
+ };
+ const triangulate=(contour,holes)=>ShapeUtils.triangulateShape(contour.map(([u,v])=>new Vector2(u,v)),holes.map(ring=>ring.map(([u,v])=>new Vector2(u,v))));
+ function settleHits(){
+  if(settleRequest){cancelAnimationFrame(settleRequest);settleRequest=0;}
+  if(!layer.hasAttribute('data-view-moving'))return;
+  const view=viewKey();
+  for(const entry of sketchGroups.values())reprojectGroup(entry,view);
+  layer.removeAttribute('data-view-moving');
+ }
+ // Settles the targets once a frame has passed with the view as it is (and no button held: the release settles them then).
+ function requestSettle(){
+  if(settleRequest)return;
+  let seen=viewSerial;
+  const check=()=>{settleRequest=0;if(buttonsHeld||!layer.hasAttribute('data-view-moving'))return;if(seen!==viewSerial){seen=viewSerial;settleRequest=requestAnimationFrame(check);return;}settleHits();};
+  settleRequest=requestAnimationFrame(()=>{seen=viewSerial;settleRequest=requestAnimationFrame(check);});
+ }
+ const pointerButtons=event=>{
+  buttonsHeld=event.type==='pointercancel'?false:event.buttons!==0;
+  if(!layer.hasAttribute('data-view-moving')||buttonsHeld)return;
+  if(event.type==='pointermove')requestSettle();else settleHits();
+ };
+ for(const type of ['pointerdown','pointermove','pointerup','pointercancel'])window.addEventListener(type,pointerButtons,true);
  const sketchValueKeys=new WeakMap();
  const sketchValueKey=s=>{let key=sketchValueKeys.get(s);if(key===undefined){key=JSON.stringify(s.plane??null)+'\n'+sketchAnalysisKey(s);sketchValueKeys.set(s,key);}return key;};
  function shownSketches(state){
@@ -788,8 +828,9 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  // A finished sketch's group: its closed profiles (picked on the idle canvas, in the open Extrude and in a profile Extrude of this
  // sketch), its curves and its point marks. `mode` is what the group's classes and pointer handling depend on (all in its key).
  function buildFinishedGroup(s,analysis,mode){
-  const frame=frameOf(s.plane),entry={group:el('g',{'data-sketch':s.id,'data-draft':'false'}),paths:[],marks:[],view:null};
-  const {group}=entry;
+  const frame=frameOf(s.plane),entry={group:el('g',{'data-sketch':s.id,'data-draft':'false'}),paths:[],marks:[],view:null,chunk:null};
+  const {group}=entry,drawing=[];
+  if(gpuSketches)group.setAttribute('data-gpu','');
   for(const profile of analysis.profiles){
    const selectedProfile=mode.profiles.includes(profile.key);
    const path=el('path',{class:`sk-profile${selectedProfile?' selected':''}`,'fill-rule':'evenodd','data-profile':profile.key});
@@ -816,11 +857,13 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
    });
    entry.paths.push({node:path,d:null,loops:[profile.outer,...profile.holes].map(loop=>({points:worldPoints(frame,loop.polygon),close:true}))});
    group.append(path);
+   if(gpuSketches){const fill=styleOf('path',path.getAttribute('class')).fill;if(fill){const t=profileTriangles([profile.outer,...profile.holes].map(loop=>loop.polygon),triangulate);drawing.push({kind:'fill',points:worldPoints(frame,t.points),triangles:t.triangles,color:fill});}}
   }
   for(const e of s.entities){
    if(e.kind==='point'){
     const mark=el('circle',{r:3,class:`sk-entity sk-point-mark${e.construction?' construction':''}`,'data-entity':e.id});
     entry.marks.push({node:mark,point:planePoint(s.plane,...coordinates(s,e.p))});group.append(mark);
+    if(gpuSketches){const style=styleOf('circle',mark.getAttribute('class'));drawing.push({kind:'mark',point:entry.marks.at(-1).point,radius:3,color:style.stroke,width:style.width});}
     continue;
    }
    const key=s.id+'|'+e.id;
@@ -831,13 +874,19 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
    const curve=curveOf(s,e);
    entry.paths.push({node:path,d:null,loops:curve?[{points:worldPoints(frame,curveSamples(curve,96)),close:e.kind==='circle'||e.kind==='ellipse'}]:[]});
    group.append(path);
+   if(gpuSketches&&curve){const style=styleOf('path',path.getAttribute('class')),loop=entry.paths.at(-1).loops[0];drawing.push({kind:'line',points:loop.points,close:loop.close,color:style.stroke,width:style.width,dash:style.dash});}
   }
+  if(gpuSketches)entry.chunk=sketchChunk(drawing);
   return entry;
  }
  function draw(){
   if(!viewport)return;
   drawExtrusion();
   const width=container.clientWidth,height=container.clientHeight,view=viewKey();
+  // A view other than the last draw's: the camera (or the canvas) moved, and the finished sketches' targets wait for it to settle.
+  if(lastView!==null&&view!==lastView&&gpuSketches){viewSerial++;if(sketchGroups.size&&!layer.hasAttribute('data-view-moving'))layer.setAttribute('data-view-moving','');requestSettle();}
+  lastView=view;
+  const moving=layer.hasAttribute('data-view-moving');
   if(phase!=='draw'){controls.replaceChildren();controls.dataset.signature='';}
   const box=`0 0 ${width} ${height}`;if(layer.getAttribute('viewBox')!==box)layer.setAttribute('viewBox',box);
   const state=lastState||editor.state;
@@ -853,7 +902,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   // The layer keeps the finished sketches' groups; everything else in it is drawn afresh. Groups go in the order of `items`.
   const cached=new Set([...sketchGroups.values()].map(entry=>entry.group));
   for(const child of [...layer.children])if(!cached.has(child))child.remove();
-  const notices=[],kept=new Set();let placed=0;
+  const notices=[],kept=new Set(),entries=[];let placed=0;
   const placeGroup=node=>{const at=layer.children[placed];if(at!==node)layer.insertBefore(node,at??null);placed++;};
   patternGlyphCount=0;
   for(const s of items){
@@ -866,8 +915,8 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
     const key=[sketchValueKey(s),flagKey,extruding,profiles.join('\n'),[...picked].join('\n'),pre].join('\u0000');
     let entry=sketchGroups.get(s.id);
     if(!entry||entry.key!==key){entry?.group.remove();entry=buildFinishedGroup(s,analysis,{...flags,extruding,profiles,picked,pre});entry.key=key;sketchGroups.set(s.id,entry);}
-    kept.add(s.id);
-    reprojectGroup(entry,view);
+    kept.add(s.id);entries.push(entry);
+    if(!moving)reprojectGroup(entry,view);
     placeGroup(entry.group);
     continue;
    }
@@ -921,6 +970,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   // Groups of sketches no longer shown (hidden, deleted, being edited) leave the layer and the cache.
   while(layer.children.length>placed)layer.lastElementChild.remove();
   for(const id of [...sketchGroups.keys()])if(!kept.has(id))sketchGroups.delete(id);
+  if(gpuSketches&&(entries.length!==drawnEntries.length||entries.some((entry,i)=>entry!==drawnEntries[i]))){drawnEntries=entries;viewport.setSketchLines(mergeChunks(entries.map(entry=>entry.chunk)));}
   const noticeKey=JSON.stringify(notices);
   if(noticeKey!==noticeSignature){
    noticeSignature=noticeKey;profileNotices.replaceChildren();profileNotices.hidden=!notices.length;

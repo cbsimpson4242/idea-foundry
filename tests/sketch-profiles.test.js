@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { analyzeSketch, profilesOf } from '../src/sketch-profiles.js';
+import { analyzeSketch, analyzeSketchCached, profilesOf, sketchAnalysisKey } from '../src/sketch-profiles.js';
 import { circleSketch, multi, near, rectangle, sketchOf } from './sketch-fixtures.js';
 
 test('a rectangle is one closed profile with an exact area and a stable key', () => {
@@ -127,4 +127,32 @@ test('profile outlines expose hit-test polygons with holes', () => {
   assert.equal(profile.contains([50, 50]), false, 'inside the hole');
   assert.equal(profile.contains([150, 50]), false);
   assert.ok(profile.centroid.every(Number.isFinite));
+});
+
+test('the cached analysis is computed once per sketch content and equals a fresh analysis', () => {
+  const sketch = multi([{ rect: [100, 100, 0, 0] }, { circle: [30, 50, 50] }]);
+  const first = analyzeSketchCached(sketch);
+  assert.equal(analyzeSketchCached(sketch), first, 'the same object is answered from the cache');
+  // An equal sketch in another object (a new model state) is not analysed again.
+  assert.equal(analyzeSketchCached(structuredClone(sketch)), first);
+  const fresh = analyzeSketch(sketch);
+  assert.deepEqual(first.profiles.map((p) => [p.key, p.area, p.centroid, p.entityIds]), fresh.profiles.map((p) => [p.key, p.area, p.centroid, p.entityIds]));
+  assert.equal(first.openCount, fresh.openCount);
+  assert.ok(Object.isFrozen(first) && Object.isFrozen(first.profiles) && Object.isFrozen(first.profiles[0]), 'the shared result cannot be changed by a caller');
+});
+
+test('a change of the sketch content gives its own analysis; the plane alone does not change the key', () => {
+  const sketch = rectangle(20, 10);
+  const moved = structuredClone(sketch);
+  moved.points[1].u += 5;
+  assert.notEqual(sketchAnalysisKey(moved), sketchAnalysisKey(sketch));
+  const before = analyzeSketchCached(sketch), after = analyzeSketchCached(moved);
+  assert.notEqual(after, before);
+  assert.notEqual(after.profiles[0].area, before.profiles[0].area);
+  assert.equal(sketchAnalysisKey({ ...sketch, plane: 'XY' }), sketchAnalysisKey({ ...sketch, plane: 'XZ' }));
+  // Errors are cached too, and a broken sketch reports the same error as the fresh analysis.
+  const broken = structuredClone(sketch);
+  broken.entities[0].b = broken.entities[0].a;
+  assert.equal(analyzeSketchCached(broken).error, analyzeSketch(broken).error);
+  assert.ok(analyzeSketchCached(broken).error);
 });

@@ -85,3 +85,38 @@ export function profilesOf(sketch) {
   if (!profiles.length) throw new Error('This sketch has no closed profile: draw a closed loop or circle (construction geometry does not count).');
   return profiles;
 }
+
+// analyzeSketch, computed once per sketch content: what the sketch layer redraws on every camera frame. Keyed by the sketch
+// object first (a model state's sketches are new objects only when the state changes), then by the value of what the analysis
+// reads (placement present, points, entities, constraints, projections, patterns), so an unchanged sketch in a new model state
+// is not analysed again. The result is shared: callers must not change it (it is frozen, shallowly, to make that loud).
+const ANALYSIS_CACHE_SIZE = 512;
+const analysisByObject = new WeakMap();
+const analysisByValue = new Map();
+
+export function sketchAnalysisKey(sketch) {
+  if (!sketch || typeof sketch !== 'object') return '';
+  const { placement, points, entities, constraints, projections, patterns } = sketch;
+  return JSON.stringify([Boolean(placement), points, entities, constraints, projections, patterns]);
+}
+
+export function analyzeSketchCached(sketch) {
+  if (!sketch || typeof sketch !== 'object') return analyzeSketch(sketch);
+  const known = analysisByObject.get(sketch);
+  if (known) return known;
+  const key = sketchAnalysisKey(sketch);
+  let result = analysisByValue.get(key);
+  if (result) {
+    // Most recently used last, so the oldest entry is the first to go.
+    analysisByValue.delete(key);
+  } else {
+    result = analyzeSketch(sketch);
+    for (const profile of result.profiles) Object.freeze(profile);
+    Object.freeze(result.profiles);
+    Object.freeze(result);
+  }
+  analysisByValue.set(key, result);
+  if (analysisByValue.size > ANALYSIS_CACHE_SIZE) analysisByValue.delete(analysisByValue.keys().next().value);
+  analysisByObject.set(sketch, result);
+  return result;
+}

@@ -16,7 +16,9 @@ import { SNAP_PIXELS, snapLength, snapStep } from './drag-snap.js';
 //   - the value is signed, as the original one-handle gizmo's was: positive a fillet, negative a chamfer, zero neither. The ladder
 //     is the same on both sides, so a drag goes ... -2, -1, 0, 1, 2 ... through zero without sticking there.
 //
-// A drag from an existing size continues from it (no jump on press); Alt gives free values (three decimals) at the same rate.
+// A drag from an existing size continues from it (no jump on press); a size off the rungs (typed, or a new round's start size
+// made smaller for a thin wall, round-start.js) stays as it is until the pointer has gone far enough to reach the next rung either
+// way, so the first move never jumps. Alt gives free values (three decimals) at the same rate.
 export const ROUND_MAX_STEP = 1;
 export const ROUND_FIRST_SIZE = 1;
 
@@ -36,7 +38,7 @@ export function ladderValue(position, step) {
   return snapLength(Math.sign(position) * (ROUND_FIRST_SIZE + (rung - 1) * step), step);
 }
 // Where a size sits on that scale (the inverse of ladderValue on the rungs). A size between zero and the first rung (typed, say
-// 0.5 mm) sits proportionally between rungs 0 and 1, so a drag from it reaches 1 mm or zero after one step either way.
+// 0.5 mm) sits proportionally between rungs 0 and 1, so a drag from it reaches 1 mm or zero within one step either way.
 export function ladderPosition(value, step) {
   if (!Number.isFinite(value) || value === 0) return 0;
   const size = Math.abs(value);
@@ -44,12 +46,21 @@ export function ladderPosition(value, step) {
 }
 
 // The signed size a drag from `start` gives after `travel` pixels of pointer travel along the handle (negative: back towards and
-// past zero). No travel gives `start` back untouched, so pressing a handle never moves a typed size.
+// past zero). No travel gives `start` back untouched, so pressing a handle never moves a typed size; a start between two rungs
+// holds until the pointer reaches one of them (rather than snapping to the nearest rung on the first pixel), and each rung after
+// it comes a whole step further on.
 export function roundDragValue(start, travel, { step, rate }, free = false) {
   const from = Number.isFinite(start) ? start : 0;
   if (!travel || !Number.isFinite(travel)) return from;
   if (free) return Math.round((from + travel * rate) * 1000) / 1000 + 0;
-  return ladderValue(ladderPosition(from, step) + travel * rate, step);
+  const origin = ladderPosition(from, step);
+  const position = origin + travel * rate;
+  if (Math.ceil(origin / step - 1e-9) === Math.floor(origin / step + 1e-9)) return ladderValue(position, step);
+  // Off the rungs: each rung is taken when the pointer reaches it, so the start holds until then and the rungs after it come a
+  // whole step apart.
+  const rung = travel > 0 ? Math.floor(position / step + 1e-9) : Math.ceil(position / step - 1e-9);
+  if (travel > 0 ? rung * step <= origin : rung * step >= origin) return from;
+  return ladderValue(rung * step, step);
 }
 
 // A handle dragged through zero turns the round into the other `kind`, as the panel's Type buttons do, keeping what it can.

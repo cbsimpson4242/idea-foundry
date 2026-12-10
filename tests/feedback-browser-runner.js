@@ -18,7 +18,7 @@ try {
     const url = `http://127.0.0.1:${server.httpServer.address().port}`;
     try {
       for (const [name, exercise, viewport, summary] of [
-        ['feedback', exerciseFeedback, { width: 1400, height: 1000 }, 'Fillet and Shell failures in plain words inside their panels (raw text kept), a blocked button\'s click says why (also "can\'t be applied"), an error outlives a redraw and goes with the next action, the working state waits a moment before its spinner, Fillet and Shell open at the last committed values, also after a reload, grid and selection mode remembered'],
+        ['feedback', exerciseFeedback, { width: 1400, height: 1000 }, 'Fillet and Shell failures in plain words inside their panels (raw text kept), a blocked button\'s click says why (also "can\'t be applied"), an error outlives a redraw and goes with the next action, the working state waits a moment before its spinner, Shell opens at the last committed values, also after a reload, while a new Fillet starts at 1 mm, grid and selection mode remembered'],
         ['reach', exercisePanelReach, { width: 1280, height: 720 }, 'OK and Cancel of the tallest Fillet and Hole panels stay on screen at 1280 × 720'],
       ]) {
         // Every exercise starts from a clean profile (its own context): the built-in defaults apply.

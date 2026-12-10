@@ -13,6 +13,10 @@ async function rectangle(page,support,plane,a,b){
 }
 async function open(page,plane,p){
  const q=(await createProjector(page))(planePoint(plane,...p));
+ // As a user does: the pointer comes to the profile, then clicks. Finished sketches are drawn by the GPU over hidden SVG targets
+ // that follow the camera lazily (sketch-ui.js); the pointer's arrival brings them to where the profile is drawn, even right after
+ // Finish Sketch changed the view, so the profile under the pointer owns the click.
+ await page.mouse.move(q.x,q.y);
  assert.ok(await page.evaluate(q=>document.elementFromPoint(q.x,q.y)?.closest('[data-profile]'),q),'actual profile interior owns click');
  await page.mouse.click(q.x,q.y);await page.keyboard.press('e');await page.locator('#extrude-panel').waitFor({state:'visible'});await ready(page);
 }

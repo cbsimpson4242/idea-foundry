@@ -765,7 +765,9 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  //
  // The pointer targets follow the camera lazily: while the view moves the layer is marked `data-view-moving` (the targets take no
  // pointer and show no hover) and they are re-projected once, when a whole frame has passed without the view changing and no
- // button is held, or at once when the buttons are released (the end of an orbit or pan) -- before the next pointer event.
+ // button is held, or at once when the buttons are released (the end of an orbit or pan) or the pointer moves with no button held
+ // -- before the next pointer event, so a click always meets the profiles where they are drawn, even just after the view changed
+ // (Finish Sketch, a view-cube turn). Pointer moves come at most once a frame, so that costs at most one re-projection a frame.
  let shownCache=null,sketchGroups=new Map(),noticeSignature='',patternGlyphCount=0;
  let drawnEntries=[],lastView=null,viewSerial=0,settleRequest=0,buttonsHeld=false,pointerAt=null;
  // The finished profile under the pointer ({sketch, key}): the paths are hidden, so the GPU draws the hover CSS gives the path
@@ -807,7 +809,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   buttonsHeld=event.type==='pointercancel'?false:event.buttons!==0;
   pointerAt=event.type==='pointercancel'?null:{x:event.clientX,y:event.clientY};
   if(!layer.hasAttribute('data-view-moving')||buttonsHeld)return;
-  if(event.type==='pointermove')requestSettle();else settleHits();
+  settleHits();
  };
  for(const type of ['pointerdown','pointermove','pointerup','pointercancel'])window.addEventListener(type,pointerButtons,true);
  const sketchValueKeys=new WeakMap();

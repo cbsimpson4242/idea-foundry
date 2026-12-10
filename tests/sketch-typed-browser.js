@@ -208,6 +208,9 @@ export async function exerciseSketchTyped(page, mode) {
   console.log(`PASS ${mode}: numpad view keys and the radial menu key in a sketch and during Pattern`);
 
   // ---- After Finish, Extrude with nothing selected takes the only profile of the sketch just finished ---------------------
+  // The view still looks along X, where the XY plane is edge-on and cannot be clicked: back to the Home view first.
+  await page.getByRole('button', { name: 'Home view', exact: true }).click();
+  await page.waitForTimeout(500);
   await page.getByRole('button', { name: 'Create Sketch', exact: true }).click();
   await originPlane(page, 'XY').click();
   await page.locator('#sketch-panel[data-phase="draw"]').waitFor();

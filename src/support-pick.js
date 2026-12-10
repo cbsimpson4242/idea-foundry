@@ -15,3 +15,8 @@ export function chooseSupport({ face = null, origin = null, construction = null 
   const nearest = Math.min(origin?.distance ?? Infinity, construction?.distance ?? Infinity);
   return face && face.distance <= nearest + 1e-6 * Math.max(1, nearest) ? flat : plane;
 }
+
+// The options of every other plane pick (a sketch plane, a box or construction plane support...): nearest by default, and with
+// Shift held the patches first. The origin and construction patches are drawn through bodies, so Shift picks a plane a body covers
+// (a part sitting on the origin corner hides all three origin planes) now that the Browser has no origin plane rows.
+export const supportPickOptions = (shiftKey) => (shiftKey ? { planesFirst: true } : {});

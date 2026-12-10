@@ -5,7 +5,9 @@
 //  - the Origin row's eye turns the origin off and on in the viewport (pixels and canvas[data-origin-drawn]);
 //  - the origin keeps the same size on screen (measured from the pixels it draws) zoomed in close and zoomed far out;
 //  - with the origin hidden, Create Sketch shows it for the pick, the XZ plane is picked in the viewport, and it hides again;
-//  - the carets (Bodies, a component, Construction) are large, light on the dark panel, react to hover, and fold and unfold.
+//  - the carets (Bodies, a component, Construction) are large, light on the dark panel, react to hover, and fold and unfold;
+//  - a box on the origin corner covers the XY patch: a plain hover takes its face, Shift takes the plane through it, and a Shift
+//    click puts a sketch on XY.
 // Screenshots land in .cache/evidence/browser-panel/origin-<mode>-<name>.png.
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
@@ -190,21 +192,13 @@ export async function exerciseBrowserOrigin(page, mode, { reload }) {
 
   // ---- Carets fold and unfold ---------------------------------------------------------------------------------------------------
   // A body in the root, a component with a body, and a construction plane.
-  const directory = await mkdtemp(join(tmpdir(), 'foundry-browser-origin-'));
-  const path = join(directory, 'carets.foundry.json');
   const scene = [
     { id: 'f1', type: 'box', operation: 'new', placement: { origin: 'XY' }, u: 10, v: 10, length: 20, width: 20, height: 10 },
     { id: 'f2', type: 'box', operation: 'new', placement: { origin: 'XY' }, u: 40, v: 10, length: 10, width: 10, height: 10 },
     { id: 'f3', type: 'plane', method: 'offset', support: { origin: 'XY' }, distance: 30 },
   ];
   const assembly = { version: 1, components: [{ id: 'root', name: 'Root', parent: null, hidden: false, color: null }, { id: 'component-1', name: 'Lid', parent: 'root', hidden: false, color: null }], owners: [{ body: 'f2', component: 'component-1' }] };
-  await writeFile(path, JSON.stringify({ format: 'idea-foundry-project', version: 9, app: 'test', name: 'carets', savedAt: new Date(0).toISOString(), summary: { steps: scene.length }, document: { features: scene, metadata: { assembly }, timelinePosition: scene.length } }));
-  await armFileChooser(page);
-  const chooser = page.waitForEvent('filechooser');
-  await page.locator('#file-menu-button').click();
-  await page.locator('#file-open').click();
-  await (await chooser).setFiles(path);
-  await page.waitForFunction((n) => JSON.parse(document.querySelector('#status').dataset.features || '[]').length === n && document.querySelector('#status').dataset.state === 'ready', scene.length, { timeout: 60000 });
+  await openScene(page, 'carets', scene, { assembly });
   await page.locator('.cplane-row').first().waitFor();
   await page.mouse.move(4, 4);
   await page.locator('#browser').screenshot({ path: `${EVIDENCE}/origin-${mode}-tree-carets.png` });
@@ -215,4 +209,62 @@ export async function exerciseBrowserOrigin(page, mode, { reload }) {
   await page.mouse.move(4, 4);
   await page.locator('#browser').screenshot({ path: `${EVIDENCE}/origin-${mode}-tree-folded.png` });
   await page.locator('#browser-construction .tree-twist').click();
+
+  // ---- A body covering an origin plane: Shift picks the plane through it ----------------------------------------------------
+  // A 60 x 40 x 12 box on the origin corner covers the XY patch from above: a plain hover there takes its top face, Shift puts
+  // the patches (drawn through bodies) first and takes the XY plane, releasing Shift gives the face back, and a Shift click puts
+  // the sketch on XY.
+  await openScene(page, 'covered', [{ id: 'f1', type: 'box', operation: 'new', placement: { origin: 'XY' }, u: 0, v: 0, length: 60, width: 40, height: 12 }]);
+  await page.getByRole('button', { name: 'Home view', exact: true }).click();
+  await page.waitForTimeout(500);
+  await page.getByRole('button', { name: 'Create Sketch', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('canvas').dataset.planePicking === 'true');
+  const hover = () => canvas(page).evaluate((c) => ({ plane: c.dataset.planeHighlight || '', face: c.dataset.faceHighlight || '' }));
+  const settle = (want) => page.waitForFunction((w) => { const c = document.querySelector('canvas'); return (c.dataset.planeHighlight || '') === w.plane && Boolean(c.dataset.faceHighlight) === w.face; }, want, { timeout: 2000 });
+  // A point of the XY patch (where it is the nearest origin plane along the ray) that the box covers.
+  let over = null;
+  for (const point of await originPlanePoints(page, 'XY')) {
+    await page.mouse.move(point.x, point.y);
+    if (await settle({ plane: '', face: true }).then(() => true, () => false)) { over = point; break; }
+  }
+  assert.ok(over, `the box covers the XY patch: a plain hover there takes its face (${JSON.stringify(await hover())})`);
+  await page.keyboard.down('Shift');
+  await page.mouse.move(over.x + 1, over.y);
+  await settle({ plane: 'XY', face: false }).catch(async () => assert.fail(`Shift takes the XY plane through the box: ${JSON.stringify(await hover())}`));
+  await page.keyboard.up('Shift');
+  await page.mouse.move(over.x, over.y);
+  await settle({ plane: '', face: true }).catch(async () => assert.fail(`without Shift the face again: ${JSON.stringify(await hover())}`));
+  await page.keyboard.down('Shift');
+  await page.mouse.move(over.x + 1, over.y);
+  await settle({ plane: 'XY', face: false });
+  await page.screenshot({ path: `${EVIDENCE}/origin-${mode}-shift-pick.png` });
+  await page.mouse.click(over.x + 1, over.y);
+  await page.keyboard.up('Shift');
+  await page.locator('#sketch-panel[data-phase="draw"]').waitFor();
+  await page.locator('button[data-sketch-tool="line"]').click();
+  for (const [u, v] of [[-20, -10], [-5, -15]]) {
+    const at = (await createProjector(page))(planePoint('XY', u, v));
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.click(at.x, at.y);
+  }
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Finish Sketch', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('#viewport').dataset.sketchPhase);
+  await ready(page);
+  const onXY = (await features(page)).at(-1);
+  assert.equal(onXY?.type, 'sketch');
+  assert.deepEqual(onXY.placement, { origin: 'XY' }, 'the Shift click put the sketch on the XY plane, not on the box');
+}
+
+// Opens a project of `features` (and assembly metadata) from a file, as File > Open does.
+async function openScene(page, name, scene, metadata = {}) {
+  const directory = await mkdtemp(join(tmpdir(), 'foundry-browser-origin-'));
+  const path = join(directory, `${name}.foundry.json`);
+  await writeFile(path, JSON.stringify({ format: 'idea-foundry-project', version: 9, app: 'test', name, savedAt: new Date(0).toISOString(), summary: { steps: scene.length }, document: { features: scene, metadata, timelinePosition: scene.length } }));
+  await armFileChooser(page);
+  const chooser = page.waitForEvent('filechooser');
+  await page.locator('#file-menu-button').click();
+  await page.locator('#file-open').click();
+  await (await chooser).setFiles(path);
+  await page.waitForFunction((n) => JSON.parse(document.querySelector('#status').dataset.features || '[]').length === n && document.querySelector('#status').dataset.state === 'ready', scene.length, { timeout: 60000 });
 }

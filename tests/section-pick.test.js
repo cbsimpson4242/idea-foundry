@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { sectionHover, sectionHoverKey, sectionPickNote, sectionPickOptions, sectionPickPrompt, sectionPickStatus, sectionRef } from '../src/section-pick.js';
-import { chooseSupport } from '../src/support-pick.js';
+import { chooseSupport, supportPickOptions } from '../src/support-pick.js';
 
 const flat = { body: 'f1', index: 4, plane: { axis: 'z', sign: 1, offset: 25 }, center: [10, 10, 25] };
 
@@ -64,4 +64,15 @@ test('support precedence: nearest by default, a plane patch first for Section An
   assert.deepEqual(chooseSupport({ face: behind, origin, construction }, { facesOnly: true }), { kind: 'face', face: flat });
   assert.equal(chooseSupport({ face: curvedFront, origin }, { facesOnly: true }), null);
   assert.equal(chooseSupport({ origin }, { facesOnly: true }), null);
+});
+
+test('other plane picks: nearest by default, and Shift puts the origin and construction patches first', () => {
+  const flat = { id: 'f1:face:1', plane: { origin: [0, 0, 10], normal: [0, 0, 1] } };
+  const front = { face: flat, distance: 5 };
+  const origin = { name: 'XY', distance: 15 };
+  assert.deepEqual(supportPickOptions(false), {});
+  assert.deepEqual(supportPickOptions(true), { planesFirst: true });
+  assert.deepEqual(chooseSupport({ face: front, origin }, supportPickOptions(false)), { kind: 'face', face: flat }, 'a body in front of the origin plane');
+  assert.deepEqual(chooseSupport({ face: front, origin }, supportPickOptions(true)), { kind: 'origin', name: 'XY' }, 'Shift picks the plane it covers');
+  assert.deepEqual(chooseSupport({ face: front }, supportPickOptions(true)), { kind: 'face', face: flat }, 'no patch under the pointer: the face');
 });

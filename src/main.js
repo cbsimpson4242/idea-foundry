@@ -1377,7 +1377,7 @@ function selectionText(faces, state) {
   return `1 face selected · ${what}${owner} · ${bodyName(state, face.body)} · Esc clears`;
 }
 // Faces are selectable whenever no command or edit session is running.
-const pickingAllowed = (state) => !sketchUI?.active && current().state.phase === 'idle' && !state.draft && !state.pending && !moveSession && !faceSession && !extrudeSession && !extrudeEmpty && !roundSession && !combineSession && !shellSession && !splitUI?.active && !modifyUI?.active && !formUI?.active && !createUI?.active && !planeSession && !inspectUI?.active && !solidAnalysisUI?.active && !assetUI?.active && !libraryUI?.active && !patternUI?.active && !alignUI?.active && !assembleUI?.active && !appearanceUI?.armed && !materialUI?.armed;
+const pickingAllowed = (state) => !sketchUI?.active && current().state.phase === 'idle' && !state.draft && !state.pending && !moveSession && !faceSession && !extrudeSession && !extrudeEmpty && !roundSession && !combineSession && !shellSession && !splitUI?.active && !modifyUI?.active && !formUI?.active && !createUI?.active && !planeSession && !inspectUI?.active && !solidAnalysisUI?.active && !assetUI?.active && !libraryUI?.active && !patternUI?.active && !alignUI?.active && !assembleUI?.active && !appearanceUI?.armed && !materialUI?.armed && !insertUI?.active;
 const selectionAllowed = (state) => pickingAllowed(state) && Boolean(state.mesh);
 const clearExtraSelection = () => { selectedVertexKeys = []; selectedComponentIds = []; selectedSketchKeys = []; preselectOther = null; };
 function setSelection(keys) {
@@ -1443,7 +1443,7 @@ function referenceAt(clientX, clientY) {
   if (kindEnabled(options, 'construction')) { const mark = pickMark(clientX, clientY); if (mark) return mark.id; }
   if (kindEnabled(options, 'canvas')) { const canvas = insertUI?.pickCanvas(clientX, clientY); if (canvas) return canvas; }
   if (!kindEnabled(options, 'construction')) return null;
-  const support = viewport.pickSupport(clientX, clientY);
+  const support = viewport.pickSupport(clientX, clientY, {}); // nearest only: Shift here adds to the selection, it does not pick through bodies
   return support?.kind === 'construction' ? support.id : null;
 }
 function onSelectClick(info) {
@@ -3516,8 +3516,9 @@ function extrudePickSession() {
 function pickExtrudeObject(event) {
   const session = extrudePickSession();
   if (!session || !viewport) return false;
-  // A face of the model under the pointer wins over the (enlarged) origin and construction planes behind or in front of it.
-  const face = viewport.pickFace(event.clientX, event.clientY);
+  // A face of the model under the pointer wins over the (enlarged) origin and construction planes behind or in front of it,
+  // unless Shift is held: then a plane patch under the pointer wins (one a body covers can still be picked).
+  const face = viewport.patchesFirst() && viewport.pickSplitTool(event.clientX, event.clientY) ? null : viewport.pickFace(event.clientX, event.clientY);
   const pick = face ? { kind: 'face', face } : viewport.pickSplitTool(event.clientX, event.clientY);
   if (!pick) return true;
   session.options.pick(pick.kind === 'face' ? { kind: 'face', face: pick.face } : { kind: 'plane', ref: pick.kind === 'origin' ? { origin: pick.name } : { construction: pick.id } });
@@ -7438,7 +7439,11 @@ if (viewport) {
     const { phase } = current().state;
     if (planeSession) {
       const candidate = planeCandidate(event, editor.state);
-      if (candidate) applyPlanePick(candidate.kind, candidate.ref);
+      // The pick focuses the value field (syncPlane), but this press then focuses the canvas: hand the field its focus back, so the
+      // number is ready to type after a canvas pick too.
+      if (candidate && applyPlanePick(candidate.kind, candidate.ref) && planeToolState.state.valueSpec) {
+        setTimeout(() => { if (planeSession && (document.activeElement === container || document.activeElement === document.body)) { planeValue.focus(); planeValue.select(); } }, 0);
+      }
     } else if (phase === 'plane') {
       const support = supportFromPick(viewport.pickSupport(event.clientX, event.clientY));
       if (support) choosePlane(support);

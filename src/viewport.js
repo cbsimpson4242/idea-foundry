@@ -14,7 +14,7 @@ import { PLANE_NAMES, frameOf, planePoint, samePlane, toPlaneCoordinates } from 
 import { HOME_DIRECTION, gridLevel, isFaceDirection, normalizeViewDirection, interpolateDirection } from './view-orientation.js';
 import { frameCounters, tally } from './frame-counters.js';
 import { buildScreenIndex, projectPoints, screenTriangles } from './screen-pick.js';
-import { chooseSupport } from './support-pick.js';
+import { chooseSupport, supportPickOptions } from './support-pick.js';
 import { bodyPickable, pickableMesh } from './hidden-pick.js';
 import { createSketchDrawingView } from './sketch-drawing-view.js';
 
@@ -371,6 +371,11 @@ export function createViewport(container, onViewChange = () => {}) {
   const relayout = () => { canvasBox = null; viewSize = { width: container.clientWidth, height: container.clientHeight }; };
   window.addEventListener('resize', relayout);
   window.addEventListener('scroll', relayout, true);
+  // Whether Shift is held, for pickSupport (support-pick.js supportPickOptions). Captured on the window before any handler that picks.
+  let shiftHeld = false;
+  const trackShift = (event) => { shiftHeld = Boolean(event.shiftKey); };
+  for (const type of ['pointermove', 'pointerdown', 'pointerup', 'click', 'keydown', 'keyup']) window.addEventListener(type, trackShift, true);
+  window.addEventListener('blur', () => { shiftHeld = false; });
   const rayAt = (clientX, clientY) => {
     const rect = canvasRect();
     camera.updateMatrixWorld();
@@ -1206,8 +1211,9 @@ export function createViewport(container, onViewChange = () => {}) {
     // What a click would choose as the support: a flat face of a body, a construction patch or the enlarged
     // origin patch, whichever is nearer the camera. A curved face in front yields null.
     // options (support-pick.js): { planesFirst } a patch under the pointer wins over any face; { facesOnly } patches are ignored.
+    // Without options, holding Shift puts the patches first (supportPickOptions), so a plane a body covers can still be picked.
     // -> { kind: 'face', face } | { kind: 'construction', id, plane } | { kind: 'origin', name } | null
-    pickSupport(clientX, clientY, options) {
+    pickSupport(clientX, clientY, options = supportPickOptions(shiftHeld)) {
       const hit = geometry ? surfaceHitAt(clientX, clientY) : (rayAt(clientX, clientY), null);
       const ray = raycaster.ray;
       const face = hit && !hit.object.userData.cap && recordAtHit(hit);
@@ -1472,8 +1478,11 @@ export function createViewport(container, onViewChange = () => {}) {
       return sourceFace(bodyPickMesh.faces.find((face) => hit.faceIndex >= face.start && hit.faceIndex < face.start + face.count) ?? null);
     },
     // Split Body: what a click would choose as the splitting tool, whichever is nearest the camera: an exact face (flat or
-    // curved) of the frozen model BEFORE the split (the body pick mesh), an origin plane, or a construction plane.
+    // curved) of the frozen model BEFORE the split (the body pick mesh), an origin plane, or a construction plane. With Shift held
+    // a plane patch under the pointer wins over the face (support-pick.js supportPickOptions).
     // -> { kind: 'face', face } | { kind: 'origin', name } | { kind: 'construction', id } | null
+    // Whether Shift is held, so a plane patch under the pointer comes before a face (support-pick.js supportPickOptions).
+    patchesFirst: () => shiftHeld,
     pickSplitTool(clientX, clientY) {
       const hit = bodyPickGeometry ? surfaceHitAt(clientX, clientY, bodyPickModel) : (rayAt(clientX, clientY), null);
       const ray = raycaster.ray;
@@ -1488,7 +1497,8 @@ export function createViewport(container, onViewChange = () => {}) {
         }
       }
       const nearest = Math.min(origin?.distance ?? Infinity, constructed?.distance ?? Infinity);
-      if (face && faceDistance <= nearest + 1e-6 * Math.max(1, nearest)) return { kind: 'face', face };
+      // Shift puts the patches first, as for pickSupport: a plane inside or behind the body can still be the tool.
+      if (face && faceDistance <= nearest + 1e-6 * Math.max(1, nearest) && !(shiftHeld && Number.isFinite(nearest))) return { kind: 'face', face };
       if (constructed && constructed.distance <= (origin?.distance ?? Infinity)) return { kind: 'construction', id: constructed.id };
       return origin ? { kind: 'origin', name: origin.name } : null;
     },

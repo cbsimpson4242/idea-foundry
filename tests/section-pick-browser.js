@@ -88,7 +88,7 @@ async function at(page,point){const p=(await createProjector(page))(point);await
 export async function exerciseSectionPick(page,mode='development'){
  await page.reload();await ready(page);
  await box(page,0,20,1);
- let c=await canvasData(page);assert.equal(c.extent,6,'outside picking the origin is its compact size');
+ let c=await canvasData(page);assert.ok(await compactOrigin(page),'outside picking the origin is its compact size: '+c.extent);
  // 1. A new Section Analysis waits for a plane straight away: no panel control has to be touched first.
  await open(page);await picking(page,true);
  assert.equal((await snapshot(page)).refs.length,0);

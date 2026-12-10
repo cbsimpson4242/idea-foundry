@@ -400,8 +400,11 @@ Decals, Sketches and Construction. (There is no Document Settings node: the app 
   at world zero) in the model view; it has no rows under it. The origin planes are picked in the model view: a command that asks
   for a plane (Box and the other primitives, Create Sketch, construction planes, axes and points, Split, Face edits, Mirror,
   Section Analysis, Insert, ...) enlarges them and highlights the one under the pointer. With the eye off, the origin still
-  appears while a command waits for a plane, and hides again when the plane is picked or the command ends. An XY / XZ / YZ plane
-  seen edge-on cannot be clicked: orbit a little first. Origin visibility is a view setting, not saved in the project.
+  appears while a command waits for a plane, and hides again when the plane is picked or the command ends. A click takes the
+  nearest of a flat face and a plane patch under the pointer; a body sitting on the origin corner covers the patches, so **hold
+  Shift** to put the origin (and construction) plane patches first and pick the plane through the body (Section Analysis already
+  puts the patches first, and there Shift picks faces only). An XY / XZ / YZ plane seen edge-on cannot be clicked: orbit a
+  little first. Origin visibility is a view setting, not saved in the project.
 - **Origin size.** The origin keeps a constant size on screen, like the origin triad in other CAD tools: each plane patch is
   64 px along its edges (the axes 80 px), whatever the zoom and however large or small the model. 64 px is about the ViewCube's
   size: large enough to read the three planes and colours at a glance, small enough not to cover a small part near world zero.

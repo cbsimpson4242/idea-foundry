@@ -1,5 +1,5 @@
 import { extrudeBodies, isExtrude } from './extrude.js';
-import { isEdit, isReferenceFeature, isSketch, resolveFeatures, validateFeature } from './document.js';
+import { isEdit, isReferenceFeature, isSketch, resolveFeatureStep, stepReplacesResolved, validateFeature } from './document.js';
 
 // References are named feature/body sources, never incidental strings such as labels or
 // sketch entity ids. Pattern instance bodies retain the id of their generating feature.
@@ -63,37 +63,96 @@ export function deletionImpact(features, index) {
   return { feature: structuredClone(feature), dependents };
 }
 
+// The error of a step whose named sources were not accepted before it. Whether a source is a forward reference depends on the
+// whole document's order, not only on the steps before it.
+function missingError(feature, index, missing, order) {
+  if (missing.some((id) => order.has(id) && order.get(id) >= index)) return 'A reference points to a later feature in the timeline (circular or forward reference).';
+  const bodies = isExtrude(feature) ? extrudeBodies(feature) : feature.targets ?? feature.bodies ?? (feature.body ? [feature.body] : []);
+  return bodies.some((id) => missing.includes(sourceId(id)))
+    ? `Body ${missing.join(', ')} no longer exists or is unavailable. Repair its source first.`
+    : `Needs repair: source ${missing.join(', ')} no longer exists, is suppressed, or could not be rebuilt.`;
+}
+
+// The steps of the last plan, so that the next one (the editor plans the same document again to build it, and every preview of a
+// command plans a document that differs from the last one only from the edited step on) starts at the first step that differs.
+// A step is taken over only when it is the same frozen feature object (the editor's documents are immutable and deep-frozen,
+// immutable.js), lies before both positions and has the same exact-kernel failure: its outcome then depends only on the steps
+// before it, which are taken over too. Each record keeps the resolved list after its step as an array and a length; a run only
+// appends to its own current array or copies it, so that prefix of the array never changes afterwards.
+let last = null;
+const reusable = (feature) => feature !== null && typeof feature === 'object' && Object.isFrozen(feature);
+
 // Build a resolvable prefix, keeping failed and suppressed recipes in the complete list.
 // The caller supplies exact-kernel failures by feature id, then retries the remaining model.
+// Each step is resolved once, against the resolved steps accepted before it: the same result as resolving the accepted prefix
+// and the step together (resolveFeatures), whose earlier steps resolve exactly as when they were accepted, without the
+// quadratic cost of resolving that prefix again for every step. The ids that resolution sees are the accepted steps and this
+// one, as in that call (they only word a missing-reference error).
 export function timelinePlan(features, position, failures = new Map()) {
   const order = new Map(features.map((feature, index) => [feature.id, index]));
   const active = [];
   const accepted = new Set();
-  const states = features.map((feature, index) => {
-    if (index >= position) return { status: 'future', error: '' };
-    if (feature.timelineSuppressed === true) return { status: 'suppressed', error: '' };
-    let error = failures.get(feature.id) ?? '';
-    // Only named sources must exist. Dependencies on prior body modifications
-    // are advisory for deletion: the exact kernel decides whether a later operation
-    // remains valid when an earlier modification is suppressed, deleted or failed.
-    const missing = [...featureReferences(feature)].filter((id) => !accepted.has(id));
-    if (!error && missing.some((id) => order.has(id) && order.get(id) >= index)) error = 'A reference points to a later feature in the timeline (circular or forward reference).';
-    if (!error && missing.length) {
-      const bodies = isExtrude(feature) ? extrudeBodies(feature) : feature.targets ?? feature.bodies ?? (feature.body ? [feature.body] : []);
-      error = bodies.some((id) => missing.includes(sourceId(id)))
-        ? `Body ${missing.join(', ')} no longer exists or is unavailable. Repair its source first.`
-        : `Needs repair: source ${missing.join(', ')} no longer exists, is suppressed, or could not be rebuilt.`;
+  let resolved = [];
+  const states = [];
+  const steps = [];
+  let index = 0;
+  if (last) {
+    const limit = Math.min(features.length, position, last.steps.length, last.position);
+    for (; index < limit; index++) {
+      const feature = features[index];
+      let step = last.steps[index];
+      if (step.feature !== feature || !reusable(feature) || (failures.get(feature.id) ?? '') !== step.failure) break;
+      if (step.missing) {
+        const error = missingError(feature, index, step.missing, order);
+        if (error !== step.error) step = { ...step, error };
+      }
+      steps.push(step);
+      states.push({ status: step.status, error: step.error });
+      if (step.status === 'active') { accepted.add(feature.id); active.push(feature); }
     }
-    if (!error) {
-      try {
-        validateFeature(feature);
-        resolveFeatures([...active, feature]);
-      } catch (cause) { error = cause instanceof Error ? cause.message : String(cause); }
+    if (index) resolved = steps[index - 1].resolved.slice(0, steps[index - 1].length);
+  }
+  for (; index < features.length; index++) {
+    const feature = features[index];
+    let state, missing = null;
+    const failure = failures.get(feature.id) ?? '';
+    if (index >= position) state = { status: 'future', error: '' };
+    else if (feature.timelineSuppressed === true) state = { status: 'suppressed', error: '' };
+    else {
+      let error = failure;
+      // Only named sources must exist. Dependencies on prior body modifications
+      // are advisory for deletion: the exact kernel decides whether a later operation
+      // remains valid when an earlier modification is suppressed, deleted or failed.
+      if (!error) {
+        const absent = [...featureReferences(feature)].filter((id) => !accepted.has(id));
+        if (absent.length) { missing = absent; error = missingError(feature, index, absent, order); }
+      }
+      if (!error) {
+        // A step that replaces earlier entries works on a copy, so a failure leaves the accepted state as it was.
+        const target = stepReplacesResolved(feature) ? resolved.slice() : resolved;
+        const length = target.length;
+        const known = accepted.has(feature.id);
+        accepted.add(feature.id);
+        try {
+          validateFeature(feature);
+          resolveFeatureStep(feature, target, accepted);
+          resolved = target;
+        } catch (cause) {
+          error = cause instanceof Error ? cause.message : String(cause);
+          if (!known) accepted.delete(feature.id);
+          target.length = length;
+        }
+      }
+      if (error) state = { status: 'error', error };
+      else {
+        accepted.add(feature.id);
+        active.push(feature);
+        state = { status: 'active', error: '' };
+      }
     }
-    if (error) return { status: 'error', error };
-    accepted.add(feature.id);
-    active.push(feature);
-    return { status: 'active', error: '' };
-  });
-  return { active, states, resolved: resolveFeatures(active) };
+    states.push(state);
+    steps.push({ feature, failure, status: state.status, error: state.error, missing, resolved, length: resolved.length });
+  }
+  last = { steps, position };
+  return { active, states, resolved: resolved.slice() };
 }

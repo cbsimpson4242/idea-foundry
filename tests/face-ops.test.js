@@ -2,9 +2,9 @@
 // options (round.js) and the project file version they need.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { describeFaceOp, faceOpEqual, isFaceOp, resolveFaceOp, validateFaceOp } from '../src/face-ops.js';
+import { clampOffsetDistance, describeFaceOp, faceOpEqual, isFaceOp, offsetCollapseReason, offsetLimits, resolveFaceOp, validateFaceOp } from '../src/face-ops.js';
 import { describeFeature, featureEqual, featureName, isEdit, resolveFeatures, validateFeature } from '../src/document.js';
-import { clearField, featureOfSession, invalidReason, newModifySession, pickBody, pickFace, pickPull, planeRefOfFace, seedSession, sessionFromFeature } from '../src/modify-session.js';
+import { clampedDistance, clearField, collapseReason, featureOfSession, invalidReason, newModifySession, pickBody, pickFace, pickPull, planeRefOfFace, seedSession, sessionFromFeature } from '../src/modify-session.js';
 import { chamferTypeOf, describeRound, radiusTypeOf, roundEqual, usesRoundOptions, validateRound } from '../src/round.js';
 import { PROJECT_VERSION, parseProject, serializeProject } from '../src/project.js';
 import { deletionImpact, timelinePlan } from '../src/timeline.js';
@@ -135,4 +135,82 @@ test('project version: 7 only for the new steps and round options; older documen
   const text = serializeProject({ name: 'T', features: [box, draft] });
   assert.deepEqual(parseProject(text).features[1], draft);
   assert.throws(() => parseProject(text.replace('"version":7', `"version":${PROJECT_VERSION + 1}`)), /newer Idea Foundry/);
+});
+
+// ---- Offset Face collapse limits -----------------------------------------------------------------------------
+// Collapse records as the kernel puts them on the face records (face-ops-kernel.js offsetCollapse).
+const bore = { surface: 'cylinder', radius: 5, shrinks: 1, limit: 5, hole: true };
+const boss = { surface: 'cylinder', radius: 4, shrinks: -1, limit: 4 };
+const cone = { surface: 'cone', radius: 3, shrinks: -1, limit: 3 * 2 / Math.sqrt(5) };
+const tip = { surface: 'cone', radius: 0, shrinks: 1, limit: 0, hole: true };
+
+test('Offset Face limits: a bore shrinks with a positive distance, a boss with a negative one; the tightest face wins', () => {
+  assert.deepEqual(offsetLimits([]), { min: -Infinity, max: Infinity, low: null, high: null });
+  assert.deepEqual(offsetLimits([bore, null]), { min: -Infinity, max: 5, low: null, high: bore });
+  assert.deepEqual(offsetLimits([boss]), { min: -4, max: Infinity, low: boss, high: null });
+  const narrow = { ...bore, radius: 2, limit: 2 };
+  const both = offsetLimits([bore, boss, narrow, cone]);
+  assert.equal(both.max, 2, 'the narrower bore sets the positive limit');
+  assert.equal(both.high, narrow);
+  assert.equal(both.min, -cone.limit, 'the cone (3 * cos 26.57°) is tighter than the 4 mm boss');
+});
+
+test('Offset Face refuses a distance that collapses a face, and says how to close a hole', () => {
+  assert.equal(offsetCollapseReason([bore], 4.9), '');
+  assert.equal(offsetCollapseReason([bore], -100), '', 'a bore grows without limit');
+  for (const distance of [5, 6, 115]) {
+    const reason = offsetCollapseReason([bore], distance);
+    assert.match(reason, /collapses the cylindrical hole wall: its radius \(5 mm\) would shrink to zero/);
+    assert.match(reason, /Keep the distance under 5 mm/);
+    assert.match(reason, /To close the hole, select all of its faces and use Modify ▸ Delete/);
+  }
+  const shrunk = offsetCollapseReason([boss], -4);
+  assert.match(shrunk, /collapses the cylindrical face: its radius \(4 mm\).*Keep the distance above -4 mm\.$/);
+  assert.doesNotMatch(shrunk, /Delete/, 'a boss is not a hole');
+  assert.match(offsetCollapseReason([cone], -2.7), /conical face: its apex would pass the face's narrow end \(radius 3 mm\)\. Keep the distance above -2\.683 mm/);
+  assert.match(offsetCollapseReason([tip], 0.1), /already ends at its apex\. It cannot be offset in this direction/);
+  assert.match(offsetCollapseReason([{ surface: 'torus', radius: 2, shrinks: 1, limit: 2 }], 2), /toroidal face: its tube radius \(2 mm\)/);
+  assert.match(offsetCollapseReason([{ surface: 'sphere', radius: 8, shrinks: 1, limit: 8, hole: true }], 9), /spherical hole wall/);
+  assert.equal(offsetCollapseReason([bore], NaN), '', 'an empty field is refused by the recipe, not here');
+});
+
+test('A dragged Offset Face distance stops just short of the collapse limit', () => {
+  assert.equal(clampOffsetDistance(3, [bore], 1), 3, 'inside the limits: untouched');
+  assert.equal(clampOffsetDistance(115, [bore], 1), 4, 'the last step below 5 mm');
+  assert.equal(clampOffsetDistance(5, [bore], 0.1), 4.9);
+  assert.equal(clampOffsetDistance(7, [bore], 2), 4);
+  assert.equal(clampOffsetDistance(7, [bore], 5), 4.999, 'no step inside: the limit less 0.001 mm');
+  assert.equal(clampOffsetDistance(7, [bore], 0), 4.999, 'a free (Alt) drag');
+  assert.equal(clampOffsetDistance(-9, [boss], 1), -3);
+  assert.equal(clampOffsetDistance(-9, [cone], 0.5), -2.5);
+  assert.equal(clampOffsetDistance(-9, [bore], 1), -9, 'a bore grows freely');
+  assert.equal(clampOffsetDistance(1, [tip], 1), 1, 'no room at all: left for the panel to refuse');
+  for (const [value, limits, step] of [[115, [bore], 1], [5, [bore], 0.1], [-9, [cone], 0.2], [8, [{ ...bore, radius: 0.3, limit: 0.3 }], 1]]) {
+    const held = clampOffsetDistance(value, limits, step);
+    assert.equal(offsetCollapseReason(limits, held), '', `${held} is allowed`);
+    assert.ok(Math.sign(held) === Math.sign(value), 'never wraps to the other side');
+  }
+});
+
+test('An Offset Face session refuses a collapsing distance before the kernel is asked', () => {
+  const wall = { body: 'f1', index: 6, center: [20, 15, 10], surface: 'CYLINDRE', collapse: bore };
+  const inputMesh = { bodies: [{ id: 'f1' }], faces: [wall, { body: 'f1', index: 7, center: [20, 15, 25], surface: 'CYLINDRE', collapse: { ...bore, radius: 3, limit: 3 } }] };
+  let session = pickFace(newModifySession('offset-face', { inputMesh }), wall);
+  session.texts.distance = '4';
+  assert.equal(invalidReason(session), '');
+  session.texts.distance = '115';
+  assert.match(invalidReason(session), /collapses the cylindrical hole wall.*Modify ▸ Delete/);
+  assert.equal(collapseReason(session), invalidReason(session));
+  assert.equal(clampedDistance(session, 115, 1), 4);
+  // A second, narrower bore is the tighter limit.
+  session = pickFace(session, inputMesh.faces[1]);
+  session.texts.distance = '4';
+  assert.match(invalidReason(session), /radius \(3 mm\)/);
+  assert.equal(clampedDistance(session, 4, 0.5), 2.5);
+  // Other commands and faces without a record are not limited.
+  assert.equal(collapseReason({ ...newModifySession('delete-face', { inputMesh }), faces: session.faces, body: 'f1' }), '');
+  const flat = pickFace(newModifySession('offset-face', { inputMesh: { bodies: [{ id: 'f1' }], faces: [{ body: 'f1', index: 1, center: [0, 0, 20] }] } }), { body: 'f1', index: 1, center: [0, 0, 20] });
+  flat.texts.distance = '-500';
+  assert.equal(invalidReason(flat), '');
+  assert.equal(clampedDistance(flat, -500, 1), -500);
 });

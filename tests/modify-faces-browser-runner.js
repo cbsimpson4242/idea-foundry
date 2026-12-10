@@ -1,14 +1,14 @@
-// npm run test:browser:modify-faces — Press Pull, Offset Face, Draft, Scale, Split Face, Delete, Remove and the Fillet/Chamfer
+// npm run test:browser:modify-faces — Press Pull, Offset Face (and its limit on a hole wall), Draft, Scale, Split Face, Delete, Remove and the Fillet/Chamfer
 // options with real pointer and keyboard actions, in development and production (MODIFY_FACES_DEV_ONLY=1 skips production;
 // MODIFY_FACES_ONLY=name,... runs some of them).
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { createServer, preview } from 'vite';
-import { exerciseOffsetAndPressPull, exerciseDraftScaleRemove, exerciseSplitFaceDelete, exerciseFilletChamferOptions, exerciseLegacyProject, exerciseMoveFace } from './modify-faces-browser.js';
+import { exerciseOffsetAndPressPull, exerciseOffsetHoleLimit, exerciseDraftScaleRemove, exerciseSplitFaceDelete, exerciseFilletChamferOptions, exerciseLegacyProject, exerciseMoveFace } from './modify-faces-browser.js';
 import { browserModes } from './browser-modes.js';
 
-const suites = { exerciseOffsetAndPressPull, exerciseDraftScaleRemove, exerciseSplitFaceDelete, exerciseFilletChamferOptions, exerciseMoveFace, exerciseLegacyProject };
+const suites = { exerciseOffsetAndPressPull, exerciseOffsetHoleLimit, exerciseDraftScaleRemove, exerciseSplitFaceDelete, exerciseFilletChamferOptions, exerciseMoveFace, exerciseLegacyProject };
 const only = process.env.MODIFY_FACES_ONLY ? process.env.MODIFY_FACES_ONLY.split(',') : Object.keys(suites);
 const modes = process.env.MODIFY_FACES_DEV_ONLY ? ['development'] : browserModes();
 await mkdir('.cache', { recursive: true });

@@ -6,6 +6,7 @@ import { exerciseRoundParity } from './round-parity-browser.js';
 import { exercisePadFillet, padProjects } from './pad-browser.js';
 import { exerciseRoundDrag, flangeProject } from './round-drag-browser.js';
 import { exerciseRoundInside, insideProject } from './round-inside-browser.js';
+import { exerciseRoundTwoRadius, twoRadiusProjects } from './round-two-radius-browser.js';
 import { browserModes } from './browser-modes.js';
 
 // Fillet / chamfer with its handles, against the real kernel in a headless browser: the development server,
@@ -19,6 +20,7 @@ const browser = await chromium.launch({
 const pads = await padProjects();
 const flange = await flangeProject();
 const inside = await insideProject();
+const twoRadius = await twoRadiusProjects();
 try {
   for (const mode of process.env.ROUND_BROWSER_DEV_ONLY ? ['development'] : browserModes()) {
     const { createServer, preview } = await import('vite');
@@ -33,6 +35,7 @@ try {
         ['flange', (page) => exerciseRoundDrag(page, flange), 'zoomed out on a 300 mm flange, the counterbore rim\'s one handle follows the pointer 1:1 in 0.1 mm (Ctrl whole mm, Alt free) and stays under it; back past the edge an Equal Distance chamfer; too large for the 12 mm wall it holds at the largest size that fits with no error (a tenth more, typed, is refused); a second size brings A and B, OK, Undo, timeline re-edit; the inside floor rim draws its instant preview'],
         ['parity', exerciseRoundParity, 'as in Plasticity: an edge click starts Fillet (panel and handle at the point clicked, nothing in the timeline); Measure still takes the edge; Ctrl+click extends it; Esc puts it away keeping the selection, a second Esc clears; D and C make the size follow the pointer with no button until a click (which selects nothing), a digit types it; A turns the chamfer angle; T toggles tangent edges; a typed minus is a chamfer and the field keeps it as typed; a right drag opens the radial menu, a right click accepts (one Undo step); a double-click still takes a tangent chain and the Fillet covers it; Auto Fillet off is as before'],
         ['inside', (page) => exerciseRoundInside(page, inside), 'L block opened from a project file: the one-radius fillet on its inside edge re-edited to Radius A 2 and Radius B 3 previews and commits the exact elliptical fill (not refused); one Undo step'],
+        ['two-radius', (page) => exerciseRoundTwoRadius(page, twoRadius), 'a fresh Fillet (edge click, then F) takes two radii on a straight outside edge, a straight inside edge and a circular inside edge (84 x 45 mm where an equal 84 mm round does not fit): Radius B typed first keeps A, the canvas size box Tabs from A to B on its own handle, the B handle drags B alone; OK saves the two-size fillet; a B too large says so and the largest that fits (20 mm), and stays editable'],
         ['pads', (page) => exercisePadFillet(page, pads), 'body on four filleted foot pads opened from a project file: the two pad edges re-edited from 1.2 to 2.3 mm (blend runs onto the rim, exact volume), committed, Undo/Redo, an impossible size refused and retried'],
       ]) {
         const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
@@ -61,4 +64,5 @@ try {
 } finally {
   await browser.close();
   await inside.cleanup();
+  await twoRadius.cleanup();
 }

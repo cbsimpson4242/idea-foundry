@@ -81,6 +81,8 @@ function stages(timing) {
     ...Object.fromEntries(MESH_PARTS.map((key) => [key, r1(phases[key] ?? 0)])),
     meshJoin: r1(meshJoin), checkpoint: r1(phases.checkpoint ?? 0), unattributed: r1(Math.max(0, timing.totalMs - known)),
     rebuiltBodies: timing.rebuilt?.length ?? 0, triangles: timing.triangles,
+    // The evaluator's records of unchanged faces and edges (edge-table-kernel.js createRecordCache): hits and misses by kind.
+    ...(timing.records ? { records: timing.records } : {}),
   };
 }
 // What leaves the worker: three transferred arrays and the records, structured-copied.
@@ -322,6 +324,8 @@ for (const [label, record] of Object.entries(results.models)) {
     console.log(row(`  ${name} first preview`, session.previews[0]));
     console.log(row(`  ${name} next previews (median)`, mid(session.previews.slice(1))));
     console.log(row(`  ${name} OK`, session.apply));
+    const served = (list) => { let hits = 0, all = 0; for (const preview of list) for (const [kind, count] of Object.entries(preview.records ?? {})) if (count?.hits !== undefined && kind !== 'entries') { hits += count.hits; all += count.hits + count.misses; } return all ? `${Math.round((100 * hits) / all)}% of ${Math.round(all / list.length)}` : 'n/a'; };
+    console.log(`    face and edge records served again: first preview ${served(session.previews.slice(0, 1))}, next previews ${served(session.previews.slice(1))}`);
     const failed = session.previews.filter((preview) => !preview.ok).length;
     if (failed) console.log(`    ${failed} of ${session.previews.length} previews failed (${session.previews.find((preview) => !preview.ok)?.error ?? ''})`);
     if (session.experiments) console.log(`    experiments ${JSON.stringify(session.experiments)}`);

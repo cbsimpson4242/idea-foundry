@@ -18,6 +18,10 @@ const close = (a, b, tolerance = 1e-6) => a.every((value, axis) => Math.abs(valu
 // the edge's own parametrisation, so the client (selection records) and the kernel agree on its sense.
 export function edgeCircle(edge) {
   const [p, q, r] = [0, 1 / 3, 2 / 3].map((at) => tuple(edge.pointAt(at)));
+  return circleThrough(p, q, r);
+}
+// The circle through three points (the edge's points at 0, 1/3 and 2/3 of its parameter range).
+export function circleThrough(p, q, r) {
   const ab = q.map((value, axis) => value - p[axis]);
   const ac = r.map((value, axis) => value - p[axis]);
   const n = cross(ab, ac);

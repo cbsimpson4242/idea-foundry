@@ -7,6 +7,7 @@ import {createProjector} from './projection.js';
 import {pointerTo,expectTool} from './box-tool-browser.js';
 import {rightView,silhouette} from './thread-silhouette.js';
 import { browserModes } from './browser-modes.js';
+import { originPlane } from './origin-pick.js';
 await mkdir('.cache',{recursive:true});
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',headless:true,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 try{for(const mode of process.env.THREAD_PERFORMANCE_DEV_ONLY?['development']:browserModes()){
@@ -53,7 +54,7 @@ try{for(const mode of process.env.THREAD_PERFORMANCE_DEV_ONLY?['development']:br
   await page.waitForFunction(()=>crossOriginIsolated&&window.__kernelExecution.includes('parallel-cpu'),null,{timeout:30000});
   await page.waitForFunction(()=>crossOriginIsolated&&window.__kernelExecution.includes('parallel-cpu'),null,{timeout:30000});
   // Provisional physical preview: withhold the exact worker result, then change the thread.
-  await page.getByRole('button',{name:'Create Cylinder',exact:true}).click();await page.locator('.plane-row[data-plane="XY"]').click();
+  await page.getByRole('button',{name:'Create Cylinder',exact:true}).click();await originPlane(page, 'XY').click();
   let p=await pointerTo(page,'XY',[0,0]);await page.mouse.click(p.x,p.y);await expectTool(page,'size');
   p=await pointerTo(page,'XY',[5,0]);await page.mouse.move(p.x,p.y);await page.mouse.click(p.x,p.y);await expectTool(page,'edit');
   await page.locator('#panel-length').fill('10');await page.locator('#panel-height').fill('8');await page.keyboard.press('Enter');await accepted(1);
@@ -171,7 +172,7 @@ try{for(const mode of process.env.THREAD_PERFORMANCE_DEV_ONLY?['development']:br
   await writeFile('.cache/thread-preview-browser.json',JSON.stringify(previewMeasure,null,2)+'\n');
   console.log('PASS provisional Thread '+mode+': '+JSON.stringify(previewMeasure));
   await page.evaluate(()=>localStorage.clear());await page.reload();await ready();
-  await page.getByRole('button',{name:'Create Cylinder',exact:true}).click();await page.locator('.plane-row[data-plane="XZ"]').click();
+  await page.getByRole('button',{name:'Create Cylinder',exact:true}).click();await originPlane(page, 'XZ').click();
   p=await pointerTo(page,'XZ',[0,0]);await page.mouse.click(p.x,p.y);await expectTool(page,'size');
   p=await pointerTo(page,'XZ',[7.07106781185,0]);await page.mouse.move(p.x,p.y);await page.mouse.click(p.x,p.y);await expectTool(page,'edit');
   await page.locator('#panel-length').fill('14.1421356237');await page.locator('#panel-height').fill('25');await page.keyboard.press('Enter');await accepted(1);

@@ -4,6 +4,7 @@ import { expectTool, pickPlane, pointerTo } from './box-tool-browser.js';
 import { planePoint } from '../src/frames.js';
 import { stepFixtures } from './asset-fixtures.js';
 import { chooseFile } from './asset-mesh-browser.js';
+import { originPlane } from './origin-pick.js';
 
 // Inspect > Measure with the real mouse and keyboard. exerciseInspect() uses a fresh document with a cylinder (curved
 // face, circular rims) and a 30 x 20 x 25 box; exerciseInspectSketches() uses sketch-only documents. Measure is
@@ -11,7 +12,12 @@ import { chooseFile } from './asset-mesh-browser.js';
 // is read from `#viewport[data-measure]`, `#status[data-measuring]` and the panel itself. Row ids are
 // '<section>.<key>': `results.*` for what relates the selections and `s1.*`, `s2.*` for each selection's own properties.
 const PREFS = 'idea-foundry.measure';
-const EMPTY_ANALYSIS = 'No saved analyses. Measure, Interference and Design Advice results are temporary and are not saved.';
+// An empty Analysis folder: no rows, no text and no caret (nothing to expand).
+const analysisEmpty = async (page, message) => {
+  assert.equal(await page.locator('.analysis-row').count(), 0, message);
+  assert.equal(await page.locator('#browser-analysis .tree-twist').isVisible(), false, `${message}: no caret`);
+  assert.doesNotMatch(await page.locator('#browser').innerText(), /No saved analyses/, `${message}: no hint text`);
+};
 const status = (page) => page.locator('#status');
 const panel = (page) => page.locator('#measure-panel');
 const features = async (page) => JSON.parse(await status(page).getAttribute('data-features') || '[]');
@@ -99,7 +105,7 @@ export async function exerciseInspect(page, mode = 'development') {
   await page.keyboard.press('i');
   assert.equal(await isActive(page), false, 'I does nothing without a body');
   assert.equal(await page.locator('#browser-analysis').innerText().then((text) => /Analysis/.test(text)), true);
-  assert.equal(await page.locator('#browser-analysis-empty').innerText(), EMPTY_ANALYSIS, 'the Analysis folder says it holds nothing');
+  await analysisEmpty(page, 'the Analysis folder holds nothing');
   assert.equal(await page.locator('.analysis-row').count(), 0, 'no retained results are invented');
 
   await makeModel(page);
@@ -108,7 +114,7 @@ export async function exerciseInspect(page, mode = 'development') {
   const volume = await status(page).getAttribute('data-volume');
   assert.equal(await measureButton.isEnabled(), true);
   assert.equal(await measureButton.getAttribute('aria-pressed'), 'false');
-  assert.equal(await page.locator('#browser-analysis-empty').innerText(), EMPTY_ANALYSIS, 'a document with bodies still has no retained analyses');
+  await analysisEmpty(page, 'a document with bodies still has no retained analyses');
   const [cylinder, slab] = modelFeatures;
   const radius = cylinder.diameter / 2;
   near(radius, 5, 1e-9, 'the rim click made a 10 mm cylinder');
@@ -599,7 +605,7 @@ export async function exerciseInspect(page, mode = 'development') {
   assert.equal(await page.locator('#undo').isEnabled(), true, 'the history is as it was');
   assert.equal(await page.locator('#redo').isDisabled(), true, 'Measure added no step to the history');
   assert.equal(await page.locator('.analysis-row').count(), 0, 'Measure retained nothing');
-  assert.equal(await page.locator('#browser-analysis-empty').innerText(), EMPTY_ANALYSIS);
+  await analysisEmpty(page, 'Measure keeps nothing in the Analysis folder');
 
   // 16. Extrude and Round still work afterwards, and an open edit disables Measure instead of losing it.
   await page.keyboard.press('e');
@@ -716,7 +722,7 @@ async function sketchClick(page, plane, point) {
 }
 async function startSketch(page, plane = 'XY') {
   await page.getByRole('button', { name: 'Create Sketch', exact: true }).click();
-  await page.locator(`.plane-row[data-plane="${plane}"]`).click();
+  await originPlane(page, plane).click();
   await page.locator('#sketch-panel[data-phase="draw"]').waitFor();
 }
 async function finishSketch(page) {
@@ -864,7 +870,7 @@ export async function exerciseInspectSketches(page, mode = 'development') {
   near(Number.parseFloat((await rows(page))['s1.area']), Math.PI * 144, 5e-3, 'the uncovered circle profile remains measurable beside the solid');
   await page.keyboard.press('Escape');
   await waitActive(page, false);
-  assert.equal(await page.locator('#browser-analysis-empty').innerText(), EMPTY_ANALYSIS);
+  await analysisEmpty(page, 'Measure keeps nothing in the Analysis folder');
   await page.screenshot({ path: `.cache/${mode}-measure-sketch.png` });
 }
 

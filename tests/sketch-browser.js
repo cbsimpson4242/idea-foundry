@@ -3,6 +3,7 @@ import {dragDistance,settled} from './profile-extrude-handle-browser.js';
 import { exerciseSketchControls, exerciseTiltedHandles } from './sketch-controls-browser.js';
 import { createProjector } from './projection.js';
 import { planePoint, frameOf, toPlaneCoordinates } from '../src/frames.js';
+import { originPlane } from './origin-pick.js';
 
 const features=page=>page.locator('#status').getAttribute('data-features').then(v=>JSON.parse(v||'[]'));
 const draft=page=>page.locator('#viewport').getAttribute('data-sketch-draft').then(JSON.parse);
@@ -30,7 +31,7 @@ async function fresh(page){await page.reload();await ready(page);}
 async function create(page,name='XY'){
  await page.getByRole('button',{name:'Create Sketch',exact:true}).click();
  assert.equal(await page.getByRole('button',{name:'Create Box',exact:true,includeHidden:true}).isDisabled(),true);
- await page.locator(`.plane-row[data-plane="${name}"]`).click();await page.locator('#sketch-panel[data-phase="draw"]').waitFor();
+ await originPlane(page, name).click();await page.locator('#sketch-panel[data-phase="draw"]').waitFor();
 }
 export async function exerciseSketch(page,mode='sketch'){
  await exerciseSketchControls(page,mode);
@@ -153,7 +154,7 @@ export async function exerciseSketch(page,mode='sketch'){
  await page.getByRole('button',{name:'Coincident',exact:true}).click();assert.ok((await draft(page)).constraints.some(c=>c.type==='coincident'));
  await page.locator('#sketch-cancel').click();await page.locator('#sketch-discard-ok').click();
  // Tilted planar-face support: use the existing primitive/Move UI, never injected document state.
- await page.getByRole('button',{name:'Create Box',exact:true}).click();await page.locator('.plane-row[data-plane="XY"]').click();
+ await page.getByRole('button',{name:'Create Box',exact:true}).click();await originPlane(page, 'XY').click();
  await click(page,'XY',[0,0]);await click(page,'XY',[40,40]);await page.keyboard.press('Enter');await ready(page);
  await page.locator('.body-row').click();await page.keyboard.press('m');await page.getByLabel('X Angle',{exact:true}).fill('30');await ready(page);await page.keyboard.press('Enter');await ready(page);
  // Locate a visible tilted top face using projected world coordinates.
@@ -179,7 +180,7 @@ export async function exerciseSketch(page,mode='sketch'){
  await page.keyboard.press('e');assert.equal(await page.locator('#extrude-panel').isVisible(),true,'face selection supersedes an earlier profile selection');assert.equal(await page.locator('#extrude-panel').getAttribute('data-pick'),'faces');await page.keyboard.press('Escape');
  // Finished sketch fills/strokes must yield to another command's footprint picking.
  await fresh(page);await create(page);await drawRect(page,'XY',[0,0],[20,10]);await finish(page);
- await page.getByRole('button',{name:'Create Box',exact:true}).click();await page.locator('.plane-row[data-plane="XY"]').click();
+ await page.getByRole('button',{name:'Create Box',exact:true}).click();await originPlane(page, 'XY').click();
  await click(page,'XY',[5,5]);assert.equal(await page.locator('#status').getAttribute('data-tool'),'size','finished sketch overlays yield to primitive pointer ownership');
  await click(page,'XY',[15,15]);await page.keyboard.press('Enter');await ready(page);await volume(page,2500);
 

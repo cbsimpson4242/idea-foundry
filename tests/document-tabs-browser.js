@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { startToEdit } from './box-tool-browser.js';
+import { originPlane } from './origin-pick.js';
 
 // Document tabs (Fusion's) through the real page: + and File ▸ New open new tabs, two documents keep different bodies and their own
 // Undo history, switching back and forth rebuilds nothing (the kernel request counter of `?timing` stays put) and a document that is
@@ -223,7 +224,7 @@ export async function exerciseDocumentTabs(page, { mode, dialogs }) {
   await showing(page, alpha.id);
   await idle(page, 1);
   await page.getByRole('button', { name: 'Create Sketch', exact: true }).click();
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await page.locator('#sketch-panel[data-phase="draw"]').waitFor();
   await page.getByRole('button', { name: 'Circle', exact: true }).click();
   await page.getByLabel('Sketch local X', { exact: true }).fill('40');

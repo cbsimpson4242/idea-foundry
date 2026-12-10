@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { expectTool, pointerTo } from './box-tool-browser.js';
+import { originPlane } from './origin-pick.js';
 
 // Real-input cross-feature regression: an upstream plane can make a later Combine Cut empty.
 export async function exerciseConstructionCombine(page, mode = 'development') {
@@ -34,12 +35,12 @@ export async function exerciseConstructionCombine(page, mode = 'development') {
     await accepted(count);
     await page.mouse.move(8, 8);
   };
-  await create(page.locator('.plane-row[data-plane="XY"]'), 10, 1);
+  await create(originPlane(page, 'XY'), 10, 1);
   await page.locator('#tool-plane').click();
   // With one body Combine is unavailable for its own reason, not because the plane command is open (command flow).
   assert.equal(await page.locator('#tool-combine').isDisabled(), true, 'one body: nothing to combine');
   assert.equal(await page.locator('#tool-combine').getAttribute('data-reason'), 'Needs two bodies');
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await page.locator('#plane-value').fill('5');
   await ready();
   await page.keyboard.press('Enter');

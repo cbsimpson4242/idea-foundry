@@ -6,8 +6,11 @@ import { gridLevel } from './view-orientation.js';
 // never part of the OCCT model, its mesh, or its history.
 
 export const DEFAULT_EXTENT = 30;
-// Compact Fusion-style origin: patch edge length in world units, independent of the model.
-export const ORIGIN_EXTENT = 6;
+// Compact Fusion-style origin of a constant size on screen: each plane patch is this many CSS pixels along its edges (the axes
+// reach 1.25 times as far, 80 px), whatever the zoom and the model's size. 64 px is about the ViewCube's size: big enough to read
+// the three colours and patches at a glance, small enough not to cover a small model near world zero. viewport.js turns it into
+// world units at the origin's depth every frame (originExtent).
+export const ORIGIN_PIXELS = 64;
 const ORIGIN_PLANE_COLOR = 0xe8a23a;
 const HIGHLIGHT_COLOR = 0x4da3ff;
 const ORIGIN_POINT_COLOR = 0xf4f7fa;
@@ -85,7 +88,7 @@ export function createReferences() {
 
   // Origin: a compact world-zero reference like Fusion's. Unit-sized amber patches cover
   // the positive quadrant of each coordinate plane, with coloured axes and a small light
-  // point at the corner. Scaled together by setExtent(); never by model size. Drawn
+  // point at the corner. Scaled together by setExtent() to a constant size on screen; never by model size. Drawn
   // without depth testing so it stays readable through a body that overlaps world zero,
   // and made unpickable so it never intercepts picking or dimension handles.
   const origin = new THREE.Group();
@@ -136,7 +139,6 @@ export function createReferences() {
   point.raycast = noPick;
   origin.add(point);
   group.add(origin);
-  origin.scale.setScalar(ORIGIN_EXTENT);
 
   return {
     group,
@@ -157,7 +159,7 @@ export function createReferences() {
         outlineMaterials[plane].opacity = on ? 1 : 0.75;
       }
     },
-    // Edge length of each origin patch from world zero (fixed, not tied to the model).
+    // Edge length of each origin patch from world zero, in world units (viewport.js keeps it a constant size on screen).
     setExtent(size) {
       origin.scale.setScalar(Math.max(size, 1e-3));
     },

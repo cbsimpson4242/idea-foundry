@@ -193,13 +193,12 @@ export function createAnalysisStore({ commands = ANALYSIS_COMMANDS } = {}) {
   };
 }
 
-// The Browser > Analysis folder as plain data, so the DOM code only draws it. With no retained items the folder
-// says so; it never invents a result or lists a tool that does not exist.
-export const ANALYSIS_EMPTY_TEXT = 'No saved analyses. Measure, Interference and Design Advice results are temporary and are not saved.';
+// The Browser > Analysis folder as plain data, so the DOM code only draws it. With no retained items the folder is
+// empty (no caret, no rows, no text); it never invents a result or lists a tool that does not exist.
 export function analysisFolderModel(items) {
-  if (!items.length) return { empty: true, message: ANALYSIS_EMPTY_TEXT, rows: [] };
+  if (!items.length) return { empty: true, rows: [] };
   return {
-    empty: false, message: '',
+    empty: false,
     rows: items.map((item) => ({
       id: item.id, name: item.name, visible: item.visible, status: item.status, statusText: STATUS_TEXT[item.status] ?? '',
       editable: true,

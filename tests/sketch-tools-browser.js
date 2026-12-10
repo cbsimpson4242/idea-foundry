@@ -6,6 +6,7 @@ import { createProjector } from './projection.js';
 import { planePoint } from '../src/frames.js';
 
 import { armFileChooser } from './file-chooser.js';
+import { originPlane } from './origin-pick.js';
 const features = (page) => page.locator('#status').getAttribute('data-features').then((v) => JSON.parse(v || '[]'));
 const draft = (page) => page.locator('#viewport').getAttribute('data-sketch-draft').then(JSON.parse);
 const dataset = (page, key) => page.locator('#viewport').evaluate((node, k) => node.dataset[k], key);
@@ -27,7 +28,7 @@ async function menu(page, group, item) {
 }
 async function typedPoint(page, u, v) { await page.getByLabel('Sketch local X', { exact: true }).fill(String(u)); await page.getByLabel('Sketch local Y', { exact: true }).fill(String(v)); await page.getByLabel('Sketch local Y', { exact: true }).press('Enter'); }
 async function typedSize(page, a, b) { await page.locator('#sketch-size').fill(String(a)); if (b !== undefined) await page.locator('#sketch-second').fill(String(b)); await page.locator('#sketch-size').press('Enter'); }
-async function create(page) { await page.getByRole('button', { name: 'Create Sketch', exact: true }).click(); await page.locator('.plane-row[data-plane="XY"]').click(); await page.locator('#sketch-panel[data-phase="draw"]').waitFor(); }
+async function create(page) { await page.getByRole('button', { name: 'Create Sketch', exact: true }).click(); await originPlane(page, 'XY').click(); await page.locator('#sketch-panel[data-phase="draw"]').waitFor(); }
 async function finish(page) { await page.getByRole('button', { name: 'Finish Sketch', exact: true }).click(); await page.waitForFunction(() => !document.querySelector('#viewport').dataset.sketchPhase); await ready(page); }
 const profiles = async (page) => { const text = await page.locator('#sketch-profiles').innerText(); return Number(/(\d+) closed profiles/.exec(text)?.[1] ?? NaN); };
 async function extrude(page, p, distance) {

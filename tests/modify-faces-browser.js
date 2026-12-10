@@ -6,6 +6,7 @@ import { startToEdit, field, expectTool, pointerTo } from './box-tool-browser.js
 import { createProjector } from './projection.js';
 
 import { armFileChooser } from './file-chooser.js';
+import { originPlane } from './origin-pick.js';
 const PI = Math.PI;
 const status = (page) => page.locator('#status');
 const read = async (page, key) => { const text = await status(page).getAttribute(`data-${key}`); if (text === null) return null; try { return JSON.parse(text); } catch { return text; } };
@@ -43,7 +44,7 @@ async function makeBox(page, a = [-20, -15], b = [20, 15], height = 20) {
     // With a body already in the way, the XY plane is picked in the Browser.
     await page.getByRole('button', { name: 'Create Box', exact: true }).click();
     await expectTool(page, 'plane');
-    await page.locator('.plane-row[data-plane="XY"]').click();
+    await originPlane(page, 'XY').click();
     await expectTool(page, 'corner');
     for (const [corner, phase] of [[a, 'size'], [b, 'edit']]) {
       const p = await pointerTo(page, 'XY', corner);
@@ -225,7 +226,7 @@ export async function exerciseDraftScaleRemove(page) {
   await menu(page, '#modify-menu-draft');
   await modifying(page, 'draft');
   assert.equal(await read(page, 'modify-field'), 'pull');
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await page.waitForFunction(() => document.querySelector('#status').dataset.modifyField === 'faces');
   assert.equal(await page.locator('#modify-pull').textContent(), 'XY plane');
   // A face that faces the pull direction is refused by name.
@@ -300,9 +301,9 @@ export async function exerciseSplitFaceDelete(page) {
   assert.equal(await page.locator('#modify-faces').textContent(), '1 face', 'the selected face fills Faces');
   assert.equal(await read(page, 'modify-field'), 'tool');
   // A plane that misses the face is refused; a plane through it splits it without changing the volume.
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await noted(page, 'does not cross');
-  await page.locator('.plane-row[data-plane="YZ"]').click();
+  await originPlane(page, 'YZ').click();
   await page.waitForFunction(() => document.querySelector('#status').dataset.modifyPreviewShown === 'true', null, { timeout: 30000 });
   await near(page, 'previewVolume', 24000);
   assert.equal(await page.locator('#modify-tool').textContent(), 'YZ plane');
@@ -371,7 +372,7 @@ export async function exerciseSplitFaceDelete(page) {
   await page.waitForFunction(() => JSON.parse(document.querySelector('#status').dataset.modifyDraft).faces.length === 2, null, { timeout: 15000 });
   await page.locator('#modify-tool').click();
   // A plane the walls never reach is refused.
-  await page.locator('.plane-row[data-plane="YZ"]').click();
+  await originPlane(page, 'YZ').click();
   await noted(page, 'cannot be extended to meet the target');
   await clickWorld(page, [35, 0, 30]);
   await near(page, 'previewVolume', 40 * 30 * 30 + 10 * 10 * 30, 0.5);
@@ -543,7 +544,7 @@ export async function exerciseMoveFace(page) {
   // A curved face: a hole through the box, its wall picked with the Move/Copy Faces object, moved 4 mm along X.
   await page.getByRole('button', { name: 'Create Cylinder', exact: true }).click();
   await expectTool(page, 'plane');
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await expectTool(page, 'corner');
   for (const [point, phase] of [[[0, 0], 'size'], [[5, 0], 'edit']]) {
     const p = await pointerTo(page, 'XY', point);

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createProjector } from './projection.js';
 import { resolveFeatures } from '../src/document.js';
 import { expectTool, pointerTo } from './box-tool-browser.js';
+import { originPlane } from './origin-pick.js';
 
 // Construction planes, driven only by real mouse and keyboard input. State is read from the data-*
 // hooks on #status (accepted and previewed features) and #viewport (`data-planes`: the amber patches
@@ -70,7 +71,7 @@ const normalOf = ({ plane }) => {
 async function createBox(page, { a = [0, 0], b = [30, 20], height = null } = {}) {
   await page.getByRole('button', { name: 'Create Box', exact: true }).click();
   await expectTool(page, 'plane');
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await expectTool(page, 'corner');
   const first = await pointerTo(page, 'XY', a);
   await page.mouse.move(first.x, first.y);
@@ -107,7 +108,7 @@ async function exercisePlaneOnly(page) {
   // Tool first: pick the XY origin plane in the Browser; the live amber plane and the arrow appear.
   await offsetButton.click();
   await panel(page).waitFor({ state: 'visible' });
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await waitPreview(page, (feature) => feature.plane.offset === 10);
   assert.equal(await chip(page, 0).innerText(), 'XY plane');
   assert.equal(await value(page).inputValue(), '10');
@@ -257,7 +258,7 @@ async function exerciseOffsetEditing(page) {
 // ---- 3. A box on a construction plane follows an edit of that plane ------------------------------------
 async function exerciseSupport(page) {
   await construct(page, 'Offset Plane');
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await value(page).fill('30');
   await press(page, 'Enter');
   await waitAccepted(page, 1);
@@ -426,7 +427,7 @@ async function exerciseMethods(page) {
   assert.equal(await chip(page, 0).innerText(), 'Face · Box 1');
   assert.equal(await panel(page).isVisible(), true);
   assert.deepEqual(await features(page).then((list) => list.length), 2, 'one plane is not enough');
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await waitPlaneDraft(page, 'midplane');
   assert.deepEqual(await previewPlane(page), { axis: 'z', sign: 1, offset: 10 });
   assert.equal(await page.locator('#plane-value-row').isHidden(), true, 'no number, no number field');
@@ -442,8 +443,8 @@ async function exerciseMethods(page) {
   await press(page, 'Escape');
   // Coincident planes are refused with a reason and nothing is committed.
   await construct(page, 'Midplane');
-  await page.locator('.plane-row[data-plane="XY"]').click();
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
+  await originPlane(page, 'XY').click();
   await waitError(page, /coincide/);
   await page.locator('#plane-ok').click();
   assert.equal(await panel(page).isVisible(), true, 'a refused OK keeps the command open');
@@ -543,7 +544,7 @@ async function exerciseMethods(page) {
 async function exerciseCylinder(page) {
   await page.getByRole('button', { name: 'Create Cylinder', exact: true }).click();
   await expectTool(page, 'plane');
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await expectTool(page, 'corner');
   const center = await pointerTo(page, 'XY', [30, 15]);
   await page.mouse.move(center.x, center.y);
@@ -595,7 +596,7 @@ async function exerciseCylinder(page) {
 
 async function exerciseChainedPreview(page, mode) {
   await construct(page, 'Offset Plane');
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await press(page, 'Enter');
   await waitAccepted(page, 1);
   await construct(page, 'Offset Plane');
@@ -647,20 +648,20 @@ async function exerciseChainedPreview(page, mode) {
 
 async function exerciseReferenceReset(page) {
   await construct(page, 'Offset Plane');
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await waitPreview(page, (feature) => feature.distance === 10);
   await page.getByRole('button', { name: 'Clear Plane', exact: true }).click();
   assert.equal(await panel(page).isVisible(), true, 'clearing a required reference keeps the command alive');
   assert.equal(await chip(page, 0).innerText(), 'Select');
   assert.equal(await page.locator('#plane-ok').isDisabled(), true);
   assert.deepEqual(await patches(page), []);
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await waitPreview(page, (feature) => feature.distance === 10);
   await page.locator('#plane-method').selectOption('midplane');
   assert.equal(await panel(page).isVisible(), true, 'changing method keeps the command alive');
   assert.equal(await page.locator('#plane-title').innerText(), 'MIDPLANE');
-  await page.locator('.plane-row[data-plane="XY"]').click();
-  await page.locator('.plane-row[data-plane="YZ"]').click();
+  await originPlane(page, 'XY').click();
+  await originPlane(page, 'YZ').click();
   await waitPlaneDraft(page, 'midplane');
   await press(page, 'Enter');
   await waitAccepted(page, 1);
@@ -673,7 +674,7 @@ async function exerciseOrthographicConstruction(page, mode) {
   await createBox(page, { a: [0, 0], b: [40, 30], height: 20 });
   await waitAccepted(page, 1);
   await construct(page, 'Offset Plane');
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await value(page).fill('20.01');
   await waitPlaneDraft(page, 'offset');
   await press(page, 'Enter');

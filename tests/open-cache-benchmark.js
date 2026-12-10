@@ -17,6 +17,7 @@ import { chromium } from 'playwright';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { armFileChooser } from './file-chooser.js';
+import { originPlane } from './origin-pick.js';
 
 const file = process.argv[2];
 if (!file) { console.error('usage: node tests/open-cache-benchmark.js <project.foundry.json>'); process.exit(2); }
@@ -231,7 +232,7 @@ try {
       });
       await page.getByRole('button', { name: 'Create Box', exact: true }).click();
       await expectTool(page, 'plane');
-      await page.locator('.plane-row[data-plane="XY"]').click();
+      await originPlane(page, 'XY').click();
       await expectTool(page, 'corner');
       const first = await pointerTo(page, 'XY', box.a), second = await pointerTo(page, 'XY', box.b);
       await page.mouse.move(first.x, first.y); await page.mouse.click(first.x, first.y);

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { originPlane } from './origin-pick.js';
 
 // The command palette by real keys and clicks: it lists what the ribbon menus offer, runs a command by name,
 // keeps modeling shortcuts out while it is open, and works with the ribbon hidden. Leaves an empty workspace with the ribbon shown.
@@ -139,7 +140,7 @@ export async function exercisePaletteWithoutRibbon(page) {
   let state = await palette(page);
   assert.equal(state.rows[0].label, 'Create Sketch');
   await page.keyboard.press('Enter');
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await page.locator('#sketch-panel[data-phase="draw"]').waitFor();
 
   // Inside a sketch S is the Select tool, and the palette lists the sketch commands instead of the solid ones.

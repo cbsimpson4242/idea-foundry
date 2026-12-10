@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  ANALYSIS_COMMANDS, ANALYSIS_EMPTY_TEXT, RETENTION, STATUS, analysisCommand, analysisFolderModel, analysisMenuCommands, commandForShiftShortcut, commandForShortcut, createAnalysisStore, isRetained,
+  ANALYSIS_COMMANDS, RETENTION, STATUS, analysisCommand, analysisFolderModel, analysisMenuCommands, commandForShiftShortcut, commandForShortcut, createAnalysisStore, isRetained,
 } from '../src/analysis.js';
 
 // A retained command exists only in tests: this build implements Measure, which is transient.
@@ -178,9 +178,8 @@ test('latest-only results: a newer request, an edit, a document change or a dele
   assert.equal(analyses.isCurrent({ id: 'analysis-404', serial: 1, revision: 1 }), false);
 });
 
-test('the Browser folder says honestly when it holds nothing and lists retained items with their state', () => {
-  assert.deepEqual(analysisFolderModel([]), { empty: true, message: ANALYSIS_EMPTY_TEXT, rows: [] });
-  assert.match(ANALYSIS_EMPTY_TEXT, /Measure, Interference and Design Advice results are temporary and are not saved/);
+test('the Browser folder is empty (no text) when it holds nothing and lists retained items with their state', () => {
+  assert.deepEqual(analysisFolderModel([]), { empty: true, rows: [] }, 'an empty folder carries no text');
   assert.equal(analysisFolderModel(createAnalysisStore().list()).empty, true, 'Measure leaves the folder empty');
 
   const analyses = store();
@@ -191,7 +190,6 @@ test('the Browser folder says honestly when it holds nothing and lists retained 
   analyses.reconcile('doc', document.resolve);
   const folder = analysisFolderModel(analyses.list());
   assert.equal(folder.empty, false);
-  assert.equal(folder.message, '');
   assert.deepEqual(folder.rows.map((row) => [row.id, row.name, row.visible, row.status, row.editable]), [
     ['analysis-1', 'One', false, 'current', true], ['analysis-2', 'Two', true, 'stale', true],
   ]);

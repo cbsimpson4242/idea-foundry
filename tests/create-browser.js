@@ -15,6 +15,7 @@ import { decodePng } from './screenshot-assertions.js';
 
 import { armFileChooser } from './file-chooser.js';
 import { handleBox } from './handle-box.js';
+import { originPlane } from './origin-pick.js';
 const PI = Math.PI;
 const status = (page) => page.locator('#status');
 const read = async (page, key) => JSON.parse((await status(page).getAttribute(`data-${key}`)) ?? 'null');
@@ -88,7 +89,7 @@ async function dragBy(page, locator, [dx, dy]) {
 // Pick an origin plane from the Browser, click the centre and a rim point on it: the primitive enters its edit session.
 async function placeOnPlane(page, plane, centre, rim) {
   await waitTool(page, 'plane');
-  await page.locator(`.plane-row[data-plane="${plane}"]`).click();
+  await originPlane(page, plane).click();
   await waitTool(page, 'corner');
   await clickWorld(page, centre);
   await waitTool(page, 'size');
@@ -676,7 +677,7 @@ export async function exerciseMirror(page) {
   await clickWorld(page, [10, 5, 10]);
   assert.match(await page.locator('#create-objects').textContent(), /^1 body/);
   await page.locator('#create-plane').click();
-  await page.locator('.plane-row[data-plane="YZ"]').click();
+  await originPlane(page, 'YZ').click();
   assert.equal(await page.locator('#create-plane').textContent(), 'YZ plane');
   await createPreview(page, 2000, 0.01);
   // Refusal: Join needs the mirror image to touch the original.
@@ -720,7 +721,7 @@ export async function exerciseMirror(page) {
   await tiles(page).nth(1).click();
   assert.match(await page.locator('#create-objects').textContent(), /^1 feature/);
   await page.locator('#create-plane').click();
-  await page.locator('.plane-row[data-plane="XZ"]').click();
+  await originPlane(page, 'XZ').click();
   await createPreview(page, BOX - 2 * PI * 9 * 10, 0.05);
   await page.keyboard.press('Enter');
   await settled(page, 3);
@@ -829,7 +830,7 @@ export async function exerciseBoundaryFill(page) {
   await page.waitForFunction(() => document.querySelector('#create-tools').textContent.startsWith('1 tool'), null, { timeout: 10000 });
   // The body alone is one cell (its inside); with YZ (x = 0) it is two, 20 x 30 x 20 each.
   await page.waitForFunction(() => document.querySelectorAll('#create-cells .boundary-cell').length === 1, null, { timeout: 60000 });
-  await page.locator('.plane-row[data-plane="YZ"]').click();
+  await originPlane(page, 'YZ').click();
   await page.waitForFunction(() => document.querySelectorAll('#create-cells .boundary-cell').length === 2, null, { timeout: 60000 });
   assert.match(await page.locator('#create-cells').innerText(), /12[, ]?000/);
   assert.equal(await page.locator('#create-ok').isDisabled(), true, 'nothing to commit before a cell is chosen');

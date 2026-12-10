@@ -225,7 +225,6 @@ const bodiesRow = $('#browser-bodies');
 const bodiesEye = $('#bodies-visibility');
 const viewControls = $('#view-controls');
 const prompt = $('#prompt');
-const planeRows = [...document.querySelectorAll('.plane-row')];
 const selectButton = $('#select-tool');
 const selectMenuButton = $('#select-menu-button');
 const selectMenu = $('#select-bar');
@@ -344,8 +343,31 @@ const insertItems = { library: $('#insert-menu-library'), stl: $('#insert-menu-s
 // Analysis: the Inspect menu lists exactly the commands in the analysis registry (src/analysis.js), and the Browser's
 // Analysis folder shows the retained items of the analysis store (none yet: Measure results are transient).
 const analysisStore = createAnalysisStore();
-const analysisEmpty = $('#browser-analysis-empty');
+const analysisFolder = $('#browser-analysis');
 let analysisSignature = '';
+// Browser folders that open and close with their caret (Analysis, Joints, Canvases, Decals, Construction): a folded folder hides
+// the depth-2 rows that follow it, up to the next folder-level row. Folded rows carry the `folded` class (display: none), apart
+// from `hidden`, which the code that draws each folder's rows uses. Rows are redrawn by several modules, so a change to the tree's
+// rows applies the folds again.
+const foldedFolders = new Set();
+function applyFolds() {
+  for (const twist of document.querySelectorAll('#browser .tree-twist[data-fold]')) {
+    const folded = foldedFolders.has(twist.dataset.fold);
+    if (twist.getAttribute('aria-expanded') !== String(!folded)) twist.setAttribute('aria-expanded', String(!folded));
+    let row = twist.closest('li').nextElementSibling;
+    while (row && row.classList.contains('depth-2')) {
+      if (row.classList.contains('folded') !== folded) row.classList.toggle('folded', folded);
+      row = row.nextElementSibling;
+    }
+  }
+}
+for (const twist of document.querySelectorAll('#browser .tree-twist[data-fold]')) {
+  twist.addEventListener('click', () => {
+    if (foldedFolders.has(twist.dataset.fold)) foldedFolders.delete(twist.dataset.fold); else foldedFolders.add(twist.dataset.fold);
+    applyFolds();
+  });
+}
+new MutationObserver(applyFolds).observe(document.querySelector('#browser .tree'), { childList: true });
 const analysisContext=document.createElement('div');
 analysisContext.id='analysis-context';analysisContext.hidden=true;analysisContext.setAttribute('role','menu');document.body.append(analysisContext);
 document.addEventListener('pointerdown',event=>{if(!analysisContext.contains(event.target))analysisContext.hidden=true;});
@@ -2207,8 +2229,6 @@ for (const [button, key] of [[$('#toggle-grid'), 'grid'], [$('#toggle-origin'), 
     button.setAttribute('aria-pressed', String(on));
     viewport?.setReferencesVisible({ [key]: on });
     if (key === 'grid') viewPreferences.set('grid', on);
-    // What a Section Analysis waiting for its plane can pick (and so its prompt) depends on whether the origin is shown.
-    if (key === 'origin' && solidAnalysisUI?.planePicking()) render(editor.state);
   });
 }
 // Auto Fillet (round-auto.js): on by default, as Plasticity's Auto-invoke commands; remembered in this browser (remembered.js).
@@ -3076,8 +3096,6 @@ function render(state, { drag: dragging = false } = {}) {
     constructMenuButton.disabled = false;
     constructItems.forEach((item) => { item.disabled = cannotPlane; });
     fitButton.disabled = (!mesh && !planeItems.length) || !viewport || Boolean(drag);
-    const planeWantsPlane = planing && planeToolState.wantsAny().includes('plane');
-    planeRows.forEach((row) => { row.disabled = !(phase === 'plane' || sketchUI?.planePicking || planeWantsPlane || splitting || (modifying && modifyUI.planePicking()) || (panelUI && panelUI.planePicking()) || insertUI?.planePicking()); row.dataset.hover = String(hover?.placement?.origin === row.dataset.plane || fx?.hoverOrigin === row.dataset.plane); });
   }
 
   // Primitive panel: visible for the whole command and for timeline edits.
@@ -5483,7 +5501,6 @@ if (viewport) solidAnalysisUI=createSolidAnalysisUI({
   // One density per body (materials.js): a physical material first; the plastic rule only when none applies.
   physicalDensity:(body)=>{const found=bodyMaterial(materialsOf(editor.state.metadata),body,ownerChainOf(assemblyOf(editor.state.metadata)));return found?{density:found.material.density,material:found.material}:null;},
 });
-$('#plastic-rules-button').addEventListener('click',()=>solidAnalysisUI?.openRules());
 if (viewport) assetUI = createAssetUI({
   editor, container, kernel, viewport, resolveDocument: activeDocument,
   getSelection: () => selection, canStart: () => canStartCommand(), notify: (text) => { notice = text; render(editor.state); }, changed: () => render(editor.state),
@@ -5819,16 +5836,15 @@ function wireMenuKeys(button, menu) {
   });
 }
 
-// Browser > Analysis: retained analyses from the store, each with an eye and a delete. With none it says so (see analysisFolderModel).
+// Browser > Analysis: retained analyses from the store, each with an eye and a delete. With none the folder has no caret.
 function renderAnalysis() {
   const folder = analysisFolderModel(analysisStore.list());
   const signature = JSON.stringify([analysisStore.revision, folder]);
   if (signature === analysisSignature) return;
   analysisSignature = signature;
-  analysisEmpty.hidden = !folder.empty;
-  analysisEmpty.textContent = folder.message;
+  analysisFolder.querySelector('.tree-twist').disabled = folder.empty;
   document.querySelectorAll('.analysis-row').forEach((row) => row.remove());
-  let after = analysisEmpty;
+  let after = analysisFolder;
   for (const item of folder.rows) {
     const row = document.createElement('li');
     row.className = 'tree-row depth-2 analysis-row';
@@ -6937,15 +6953,7 @@ constructMenuButton.addEventListener('click', () => {
 });
 constructItems.forEach((item) => item.addEventListener('click', () => startPlane(item.dataset.method)));
 planeButton.addEventListener('click', () => startPlane('offset'));
-planeRows.forEach((row) => row.addEventListener('click', () => {
-  if (insertUI?.active) { if (insertUI.pickPlaneRow({ origin: row.dataset.plane })) render(editor.state); return; }
-  if (splitUI?.active) { splitUI.pickPlaneRow({ origin: row.dataset.plane }); return; }
-  if (modifyUI?.active) { modifyUI.pickPlaneRow({ origin: row.dataset.plane }); return; }
-  if (formUI?.active) { formUI.pickPlaneRow({ origin: row.dataset.plane }); return; }
-  if (createUI?.active) { createUI.pickPlaneRow({ origin: row.dataset.plane }); return; }
-  if (planeSession) applyPlanePick('plane', { origin: row.dataset.plane });
-  else choosePlane(row.dataset.plane);
-}));
+
 planeOk.addEventListener('click', () => { void confirm(); });
 planeCancel.addEventListener('click', cancelAll);
 planeMethod.addEventListener('change', () => {

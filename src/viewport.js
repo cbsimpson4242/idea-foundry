@@ -7,7 +7,7 @@ import { createProjectionCamera } from './projection-camera.js';
 import { roundOutlineSegments } from './round-outline.js';
 import { creaseSegments } from './crease-edges.js';
 import { createInstantOverlay, createInstantUniforms, patchInstantClip } from './instant-clip.js';
-import { createReferences, ORIGIN_EXTENT } from './reference-geometry.js';
+import { createReferences, ORIGIN_PIXELS } from './reference-geometry.js';
 import { createReferenceLayers } from './reference-layers.js';
 import { faceKey } from './face-selection.js';
 import { PLANE_NAMES, frameOf, planePoint, samePlane, toPlaneCoordinates } from './frames.js';
@@ -146,15 +146,19 @@ export function raycastTriangles(raycaster, object, triangles) {
   return out.sort((a, b) => a.distance - b.distance);
 }
 
-// The origin is a compact world-zero reference; its size never follows the model.
-export function originExtent() {
-  return ORIGIN_EXTENT;
+// The origin is a compact world-zero reference of a constant size on screen (ORIGIN_PIXELS), like the origin triad of other CAD
+// tools: its patch edge in world units is that many pixels at the origin's depth (`unitsPerPixel` there), so it looks the same
+// zoomed in or out and on any model; it never follows the model's size.
+export function originExtent(unitsPerPixel) {
+  return ORIGIN_PIXELS * (Number.isFinite(unitsPerPixel) && unitsPerPixel > 0 ? unitsPerPixel : 0);
 }
-// While a command waits for a plane (setPlanePicking), the origin patches follow the zoom: a fixed share of the camera distance,
-// never smaller than the compact origin, so they stay easy to see and click however far out the view is.
+// While a command waits for a plane (setPlanePicking), the origin patches are larger and follow the zoom: a fixed share of the
+// camera distance (about a fifth of the view's height), never smaller than PLANE_PICK_MIN mm, so they stay easy to see and click
+// however far out the view is. Never smaller than the compact origin either (`compact`, its extent at that moment).
 const PLANE_PICK_SCALE = 0.15;
-export function planePickExtent(cameraDistance) {
-  return Math.max(ORIGIN_EXTENT, cameraDistance * PLANE_PICK_SCALE);
+const PLANE_PICK_MIN = 6;
+export function planePickExtent(cameraDistance, compact = 0) {
+  return Math.max(PLANE_PICK_MIN, cameraDistance * PLANE_PICK_SCALE, compact);
 }
 
 // `onViewChange({ moved })` runs after every frame drawn; `moved` says whether the camera or the canvas size changed since the
@@ -293,6 +297,7 @@ export function createViewport(container, onViewChange = () => {}) {
   const references = createReferences();
   const shown = { grid: true, origin: true };
   references.setVisible(shown);
+  renderer.domElement.dataset.originDrawn = 'true';
   scene.add(references.group);
   // Construction planes: translucent amber patches (reference geometry, never model triangles),
   // drawn in their own pass without depth testing like the origin planes.
@@ -511,10 +516,11 @@ export function createViewport(container, onViewChange = () => {}) {
     return true;
   };
   const tintChanged = (...layers) => layers.some((layer) => layer.userData.changed);
-  // A hidden origin cannot be picked: only what is drawn can be chosen.
+  // A hidden origin cannot be picked: only what is drawn can be chosen. While a command waits for a plane the origin is drawn even
+  // when its Browser eye is off (originDrawn), as Fusion shows it for a sketch plane, and hides again when the pick is done.
   const originHit = (ray) => {
-    if (!shown.origin) return null;
-    const extent = planePickExtent(camera.position.distanceTo(target));
+    if (!originDrawn()) return null;
+    const extent = planePickExtent(camera.position.distanceTo(target), compactOrigin());
     let best = null;
     for (const name of PLANE_NAMES) {
       const point = ray.intersectPlane(supportPlane(name), new THREE.Vector3());
@@ -767,12 +773,31 @@ export function createViewport(container, onViewChange = () => {}) {
   };
   const edgeAt = (records, clientX, clientY, radius) => edgesAt(records, clientX, clientY, radius);
   let planePicking = false;
-  let originSize = ORIGIN_EXTENT;
   let rectShown = false;
   let outlineKey = '';
   let highlightedPlane = null;
+  const originDrawn = () => shown.origin || planePicking;
+  // canvas[data-origin-drawn]: whether the origin is drawn now (its eye, or a plane pick showing a hidden origin), for tests.
+  const showReferences = () => {
+    references.setVisible({ ...shown, origin: originDrawn() });
+    renderer.domElement.dataset.originDrawn = String(originDrawn());
+  };
+  // The compact origin's extent now: ORIGIN_PIXELS at the world origin's depth (a dot product; cheap enough for every frame).
+  const originForward = new THREE.Vector3();
+  const compactOrigin = () => {
+    camera.updateMatrixWorld();
+    camera.getWorldDirection(originForward);
+    const depth = Math.max(-camera.position.dot(originForward), 1e-6);
+    return originExtent(camera.unitsPerPixel(depth, viewSize.height));
+  };
+  const currentOriginExtent = () => {
+    const compact = compactOrigin();
+    return planePicking ? planePickExtent(camera.position.distanceTo(target), compact) : compact;
+  };
+  // Run before every frame (and when plane picking starts or ends), so the origin follows zoom, orbit and resize as it is drawn.
+  // canvas[data-origin-extent]: the patch edge length in world units now (rounded to 0.001), for tests.
   const applyOriginSize = () => {
-    const extent = planePicking ? planePickExtent(camera.position.distanceTo(target)) : originSize;
+    const extent = currentOriginExtent();
     references.setExtent(extent);
     const text = String(Math.round(extent * 1000) / 1000);
     if (renderer.domElement.dataset.originExtent !== text) renderer.domElement.dataset.originExtent = text;
@@ -898,7 +923,7 @@ export function createViewport(container, onViewChange = () => {}) {
     renderer.render(scene,camera);
     analyses.layer.visible=false;
     model.visible=Boolean(geometry);
-    if (shown.grid || shown.origin) {
+    if (shown.grid || originDrawn()) {
       references.group.visible = true;
       model.visible = false;
       renderer.render(scene, camera);
@@ -1160,7 +1185,7 @@ export function createViewport(container, onViewChange = () => {}) {
     setReferencesVisible(next) {
       if (Object.entries(next).every(([key, value]) => shown[key] === value)) return;
       Object.assign(shown, next);
-      references.setVisible(shown);
+      showReferences();
       render();
     },
     // World -> view rotation (3 x 3, row-major) driving the ViewCube.
@@ -1200,7 +1225,7 @@ export function createViewport(container, onViewChange = () => {}) {
       const rect = canvasRect();
       const px = clientX - rect.left;
       const py = clientY - rect.top;
-      const length = (planePicking ? planePickExtent(camera.position.distanceTo(target)) : originSize) * 1.25;
+      const length = currentOriginExtent() * 1.25;
       let best = null;
       [['x', [1, 0, 0]], ['y', [0, 1, 0]], ['z', [0, 0, 1]]].forEach(([axis, direction]) => {
         const from = project([0, 0, 0]);
@@ -1351,12 +1376,14 @@ export function createViewport(container, onViewChange = () => {}) {
       if (planePicking === on) return;
       planePicking = on;
       renderer.domElement.dataset.planePicking = String(on);
+      showReferences();
       // The origin's picking size (and its data-origin-extent) follows at once, not only at the next drawn frame.
       applyOriginSize();
       render();
     },
-    // Whether the origin is drawn (its Browser eye): a hidden origin cannot be picked.
-    originShown: () => shown.origin,
+    // Whether the origin is drawn: its Browser eye is on, or a command is waiting for a plane (then it shows for the pick even
+    // when the eye is off). A hidden origin cannot be picked.
+    originShown: () => originDrawn(),
     highlightPlane(name) {
       if (name === highlightedPlane) return;
       highlightedPlane = name;
@@ -1691,8 +1718,6 @@ export function createViewport(container, onViewChange = () => {}) {
       edges.geometry = edgeGeometryNext || emptyGeometry;
       edgeGeometry?.dispose();
       edgeGeometry = edgeGeometryNext || null;
-      originSize = originExtent(next?.boundingBox);
-      applyOriginSize();
       stamps.push(performance.now());
       if (next && !instantWarm) {
         instantWarm = true;

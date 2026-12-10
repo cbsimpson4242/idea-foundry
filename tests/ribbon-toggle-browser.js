@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { originPlane } from './origin-pick.js';
 
 // The optional ribbon and the near-black theme, by real clicks and keys. Leaves the ribbon shown.
 const frames = (page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
@@ -68,7 +69,7 @@ export async function exerciseRibbonToggle(page, { reload }) {
 export async function exerciseSketchWithoutRibbon(page) {
   // Finish and Cancel live in the ribbon; with it hidden the sketch palette offers its own.
   await page.locator('#create-sketch').click();
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await page.locator('#sketch-panel[data-phase="draw"]').waitFor();
   assert.equal(await page.locator('#sketch-panel-finish').isVisible(), false, 'no duplicate Finish while the ribbon shows');
   await page.keyboard.press('Control+F1');

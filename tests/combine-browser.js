@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createProjector } from './projection.js';
 import { expectTool, field, pickPlane, pointerTo } from './box-tool-browser.js';
+import { originPlane } from './origin-pick.js';
 
 // Modify > Combine, driven only by real mouse and keyboard input. State is read from the data-*
 // hooks on #status and #viewport. Three boxes on the XY plane (25 tall):
@@ -80,7 +81,7 @@ export async function exerciseCombine(page, screenshots = null, mode = 'developm
   await createBox(page).click();
   // Fit can place the origin patch behind the existing bodies. Pick the named plane
   // in the Browser rather than mistaking a face for the origin while seeding the fixture.
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await sketchOn(page, 'XY', [0, 0], [20, 20]);
   await field(page, 'Position X').fill('80');
   await press(page, 'Enter');

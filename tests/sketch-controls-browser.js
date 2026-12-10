@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createProjector } from './projection.js';
 import { planePoint } from '../src/frames.js';
+import { originPlane } from './origin-pick.js';
 const read=page=>page.locator('#viewport').getAttribute('data-sketch-draft').then(JSON.parse);
 const near=(a,b,t=.025)=>assert.ok(Math.abs(a-b)<t,`${a} != ${b}`);
 const ready=page=>page.waitForSelector('#status[data-state="ready"]',{timeout:60000});
@@ -26,7 +27,7 @@ async function assertRibbon(page,on){
 }
 export async function exerciseSketchControls(page,mode){
  await page.getByRole('button',{name:'Create Sketch',exact:true}).click();await assertRibbon(page,true);
- await page.locator('.plane-row[data-plane="XY"]').click();
+ await originPlane(page, 'XY').click();
  await page.getByRole('button',{name:'Circle',exact:true}).click();await clickPoint(page,'XY',[0,0]);
  const rim=(await createProjector(page))(planePoint('XY',12,0));await page.mouse.move(rim.x,rim.y);
  assert.equal(await page.getByLabel('Drawing diameter',{exact:true}).isVisible(),true,'live drawing size');
@@ -54,7 +55,7 @@ export async function exerciseSketchControls(page,mode){
  await page.getByRole('button',{name:'Edit Sketch 1',exact:true}).click();near(circle(await read(page)).r,20);await page.locator('#sketch-cancel').click();
  await page.reload();await ready(page);
  // Rectangles retain rectangular intent with corner, edge and exact width/height controls.
- await page.getByRole('button',{name:'Create Sketch',exact:true}).click();await page.locator('.plane-row[data-plane="XY"]').click();await page.getByRole('button',{name:'Rectangle',exact:true}).click();
+ await page.getByRole('button',{name:'Create Sketch',exact:true}).click();await originPlane(page, 'XY').click();await page.getByRole('button',{name:'Rectangle',exact:true}).click();
  await clickPoint(page,'XY',[-15,-10]);await clickPoint(page,'XY',[15,10]);
  const corners=page.getByRole('button',{name:'Resize rectangle corner',exact:true});assert.equal(await corners.count(),4);
  const b=await corners.nth(2).boundingBox();await page.keyboard.down('Alt');await page.mouse.move(b.x+b.width/2,b.y+b.height/2);await page.mouse.down();await page.mouse.move(b.x+b.width/2+24,b.y+b.height/2-16,{steps:5});await page.mouse.up();await page.keyboard.up('Alt');
@@ -76,7 +77,7 @@ export async function exerciseSketchControls(page,mode){
  await page.locator('#sketch-cancel').click();await page.locator('#sketch-discard-ok').click();await assertRibbon(page,false);await page.setViewportSize({width:1400,height:1000});await page.reload();await ready(page);
 
  // Line endpoints and exact length remain live without implicitly finishing the sketch.
- await page.getByRole('button',{name:'Create Sketch',exact:true}).click();await page.locator('.plane-row[data-plane="YZ"]').click();
+ await page.getByRole('button',{name:'Create Sketch',exact:true}).click();await originPlane(page, 'YZ').click();
  await page.getByRole('button',{name:'Line',exact:true}).click();await clickPoint(page,'YZ',[-10,0]);await clickPoint(page,'YZ',[10,0]);
  await page.getByRole('button',{name:'Select',exact:true}).click();
  await moveHandle(page,'Move line end',[20,-15]);s=await read(page);assert.equal(s.entities.length,1);near(s.points[0].u,-10);near(s.points[0].v,0);
@@ -84,7 +85,7 @@ export async function exerciseSketchControls(page,mode){
  const length=page.getByLabel('Sketch length',{exact:true});await length.fill('30');await length.press('Enter');
  s=await read(page);near(Math.hypot(s.points[1].u-s.points[0].u,s.points[1].v-s.points[0].v),30);
  await page.locator('#sketch-cancel').click();await page.locator('#sketch-discard-ok').click();
- await page.getByRole('button',{name:'Create Sketch',exact:true}).click();await page.locator('.plane-row[data-plane="XY"]').click();await page.getByRole('button',{name:'3-point arc',exact:true}).click();
+ await page.getByRole('button',{name:'Create Sketch',exact:true}).click();await originPlane(page, 'XY').click();await page.getByRole('button',{name:'3-point arc',exact:true}).click();
  await clickPoint(page,'XY',[-12,0]);await clickPoint(page,'XY',[0,12]);await clickPoint(page,'XY',[12,0]);
  await moveHandle(page,'Move arc end',[8,-15]);s=await read(page);assert.equal(s.entities.length,1);
  const arc=s.entities[0],get=(s,id)=>s.points.find(p=>p.id===id),savedCenter=get(s,arc.c);

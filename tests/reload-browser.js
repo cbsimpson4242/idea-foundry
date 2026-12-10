@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { startToEdit } from './box-tool-browser.js';
+import { originPlane } from './origin-pick.js';
 
 // Ctrl+R and F5 through real key presses: the page reloads at once with no browser question and the unsaved work comes back by
 // itself (no offer bar); F5, a press while a text field in a dialog has focus, a second press straight after the first and an open
@@ -153,7 +154,7 @@ export async function exerciseReload(context, page, { mode, dialogs }) {
 
   // ---- 6. An open sketch comes back as Recover gives it: a finished sketch step --------------------------------------------------
   await page.getByRole('button', { name: 'Create Sketch', exact: true }).click();
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await page.locator('#sketch-panel[data-phase="draw"]').waitFor();
   await page.getByRole('button', { name: 'Circle', exact: true }).click();
   await page.getByLabel('Sketch local X', { exact: true }).fill('10');

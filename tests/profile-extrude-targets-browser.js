@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {createProjector} from './projection.js';
 import {planePoint} from '../src/frames.js';
 import {dragDistance,settled} from './profile-extrude-handle-browser.js';
+import { originPlane } from './origin-pick.js';
 const ready=page=>page.waitForFunction(()=>document.querySelector('#status').dataset.state==='ready');
 const features=async page=>JSON.parse(await page.locator('#status').getAttribute('data-features')||'[]');
 const close=(a,b)=>assert.ok(Math.abs(a-b)<.1,`${a} vs ${b}`);
@@ -23,7 +24,7 @@ async function open(page,plane,p){
 async function accept(page){await page.keyboard.press('Enter');await page.locator('#extrude-panel').waitFor({state:'hidden'});await ready(page);}
 export async function exerciseProfileExtrudeTargets(page,mode){
  await page.setViewportSize({width:1400,height:1000});await page.reload();await ready(page);
- const xy=page.locator('.plane-row[data-plane="XY"]');
+ const xy=originPlane(page, 'XY');
  await rectangle(page,xy,'XY',[0,0],[20,20]);await open(page,'XY',[10,10]);await settled(page,10,'new');await accept(page);
  const base=await features(page),triangles=await page.locator('canvas').getAttribute('data-triangles');
  await open(page,'XY',[10,10]);await settled(page,10,'cut');

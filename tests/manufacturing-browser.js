@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {createProjector} from './projection.js';
 import {expectTool} from './box-tool-browser.js';
+import { originPlane } from './origin-pick.js';
 const ready=p=>p.waitForSelector('#status[data-state=ready]',{timeout:60000});
 const data=p=>p.locator('#viewport').evaluate(e=>JSON.parse(e.dataset.solidAnalysis||'null'));
 const done=p=>p.waitForFunction(()=>{const s=JSON.parse(document.querySelector('#viewport').dataset.solidAnalysis||'null');return s&&!s.busy&&!s.error&&!document.querySelector('#solid-analysis-ok').disabled;},null,{timeout:120000});
@@ -8,7 +9,7 @@ const open=async(p,id)=>{await p.locator('#inspect-menu-button').click();await p
 const set=async(p,id,v)=>{await p.locator('#manufacturing-'+id).fill(String(v));await p.locator('#manufacturing-'+id).blur();await done(p);};
 const featureCount=(p,n)=>p.waitForFunction(n=>{const s=document.querySelector('#status');return s.dataset.state==='ready'&&s.dataset.editing==='false'&&JSON.parse(s.dataset.features||'[]').length===n;},n,{timeout:60000});
 async function box(p,{x=0,y=0,z=0,l=20,w=20,h=10,op='new',count}){
- await p.getByRole('button',{name:'Create Box',exact:true}).click();await expectTool(p,'plane');await p.locator('.plane-row[data-plane=XY]').click();await expectTool(p,'corner');
+ await p.getByRole('button',{name:'Create Box',exact:true}).click();await expectTool(p,'plane');await originPlane(p, 'XY').click();await expectTool(p,'corner');
  const rect=await p.locator('canvas').boundingBox();let seed=null;
  for(const fx of [.48,.55,.62,.4])for(const fy of [.7,.6,.5,.8]){
   const a={x:rect.x+rect.width*fx,y:rect.y+rect.height*fy},b={x:a.x+55,y:a.y-35};
@@ -20,7 +21,7 @@ async function box(p,{x=0,y=0,z=0,l=20,w=20,h=10,op='new',count}){
  await p.locator('#panel-operation').selectOption(op);await ready(p);await p.locator('#box-ok').click();await featureCount(p,count);await p.mouse.move(8,8);
 }
 async function hole(p,count){
- await p.getByRole('button',{name:'Create Cylinder',exact:true}).click();await expectTool(p,'plane');await p.locator('.plane-row[data-plane=XY]').click();await expectTool(p,'corner');
+ await p.getByRole('button',{name:'Create Cylinder',exact:true}).click();await expectTool(p,'plane');await originPlane(p, 'XY').click();await expectTool(p,'corner');
  const project=await createProjector(p),a=project([-15,0,0]),b=project([-10,0,0]);await p.mouse.click(a.x,a.y);await expectTool(p,'size');await p.mouse.move(b.x,b.y,{steps:3});await p.mouse.click(b.x,b.y);await expectTool(p,'edit');
  for(const[id,v]of[['panel-x',5],['panel-y',5],['panel-z',0],['panel-length',4],['panel-height',15]]){await p.locator('#'+id).fill(String(v));await p.locator('#'+id).blur();await ready(p);}
  await p.locator('#panel-operation').selectOption('cut');await ready(p);await p.locator('#box-ok').click();await featureCount(p,count);await p.mouse.move(8,8);

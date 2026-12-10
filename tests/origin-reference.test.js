@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import { createReferences, ORIGIN_EXTENT } from '../src/reference-geometry.js';
+import { createReferences, ORIGIN_PIXELS } from '../src/reference-geometry.js';
 
 const find = (references, name) => references.origin.children.find((child) => child.name === name);
 
@@ -39,11 +39,15 @@ test('origin builds amber positive-quadrant patches, RGB axes and a light point 
   }
 });
 
-test('origin is compact, fixed-size, readable through bodies and never pickable', () => {
+test('origin is compact, sized by setExtent, readable through bodies and never pickable', () => {
   const references = createReferences();
   try {
-    assert.equal(references.origin.scale.x, ORIGIN_EXTENT);
-    assert.equal(ORIGIN_EXTENT, 6);
+    assert.equal(ORIGIN_PIXELS, 64, 'a constant 64 px on screen (viewport.js converts it to world units each frame)');
+    references.setExtent(12.5);
+    assert.equal(references.origin.scale.x, 12.5);
+    references.setExtent(0);
+    assert.ok(references.origin.scale.x > 0, 'never a zero scale');
+    references.setExtent(1);
     assert.equal(find(references, 'origin-point').material.size, 4, 'small origin point');
     for (const child of references.origin.children) {
       assert.equal(child.material.depthTest, false, `${child.name} drawn through bodies`);

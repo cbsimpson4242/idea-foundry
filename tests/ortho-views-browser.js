@@ -122,7 +122,7 @@ export async function exerciseOrthographicViews(page, { artifacts = '.cache', mo
   await page.waitForFunction(() => document.querySelector('#viewport').dataset.hover === 'face +z', null, { timeout: 5000 });
   const [floorAt] = await pixels(page, [1, 1, 0]);
   await page.mouse.move(floorAt.x, floorAt.y);
-  await page.waitForFunction(() => document.querySelector('.plane-row[data-hover="true"]')?.dataset.plane === 'XY', null, { timeout: 5000 });
+  await page.waitForFunction(() => document.querySelector('canvas').dataset.planeHighlight === 'XY', null, { timeout: 5000 });
   await page.mouse.move(topAt.x, topAt.y);
   await page.waitForFunction(() => document.querySelector('#viewport').dataset.hover === 'face +z', null, { timeout: 5000 });
   await page.mouse.click(topAt.x, topAt.y);

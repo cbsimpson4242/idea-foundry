@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { expectTool, field, pointerTo, previewVolume } from './box-tool-browser.js';
 import { createProjector } from './projection.js';
+import { originPlane } from './origin-pick.js';
 
 // Face-centre placement by real pointer input. A small cylinder or box is placed on the flat
 // top cap of a larger cylinder whose centre is deliberately OFF the grid (33.3, 21.7), so only
@@ -279,7 +280,7 @@ async function markerNear(page, screen, state = null) {
 async function typedSolid(page, type, values, operation, count) {
   await (type === 'box' ? createBox(page) : createCylinder(page)).click();
   await expectTool(page, 'plane');
-  await page.locator('.plane-row[data-plane=XY]').click();
+  await originPlane(page, 'XY').click();
   await expectTool(page, 'corner');
   const a = await pointerTo(page, 'XY', [-30, -30]);
   const b = await pointerTo(page, 'XY', [-24, -26]);

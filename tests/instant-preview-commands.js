@@ -14,6 +14,7 @@ import { armFileChooser } from './file-chooser.js';
 import { createProjector } from './projection.js';
 import { ventedModel } from './instant-preview-models.js';
 import { padModel } from './pad-model.js';
+import { originPlane } from './origin-pick.js';
 
 const sketchOn = (id, top, [u, v], r) => ({ id, type: 'sketch', placement: { frame: { axis: 'z', sign: 1, offset: top } }, points: [{ id: 'p1', u, v }],
   entities: [{ id: 'c1', kind: 'circle', c: 'p1', r, construction: false }], constraints: [], next: 3 });
@@ -122,7 +123,7 @@ export async function startShell(page, part) {
 // A new Box on XY through the real tool (plane row, two clicks), sized in the panel, with `operation`; stays in the edit session.
 export async function startBox(page, { at = [60, 0], length = 15, width = 15, height = 20, operation = 'new' } = {}) {
   await page.getByRole('button', { name: 'Create Box', exact: true }).click();
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await page.waitForFunction(() => document.querySelector('#status').dataset.tool === 'corner', null, { timeout: 10000 });
   const project = await createProjector(page);
   const a = project([at[0], at[1], 0]), b = project([at[0] + 10, at[1] + 10, 0]);

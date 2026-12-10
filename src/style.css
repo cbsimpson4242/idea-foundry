@@ -170,9 +170,20 @@ body[data-resizing-browser="true"], body[data-resizing-browser="true"] * { curso
 #browser .tree-row > :is(.body-name, strong) { flex-grow: 0; }
 #browser .tree-row svg { flex-shrink: 0; }
 #browser .row-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tree-row.depth-1 { padding-left: 20px; }
+.tree-row.depth-1 { padding-left: 16px; }
 .tree-row.depth-2 { padding-left: 38px; }
-.tree-twist { width: 10px; color: var(--muted); font-size: 10px; }
+/* Disclosure carets: a CSS chevron (down when open, right when folded by aria-expanded="false"), light on the dark panel, with a
+   16 x 20 px target and a hover state. The glyph a module writes inside (▾ / ▸) is not drawn. A caret that cannot fold anything
+   keeps its place (tree-twist-none, or a disabled caret) so the rows' eyes and names stay aligned. */
+#browser .tree-twist { flex: none; display: inline-grid; place-items: center; box-sizing: border-box; width: 16px; height: 20px; margin: 0 -2px 0 0; padding: 0; border: 0; border-radius: 3px; background: transparent; color: #c3ccd7; font-size: 0; line-height: 0; }
+#browser .tree-twist::before { content: ""; width: 5px; height: 5px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: translateY(-1.5px) rotate(45deg); transition: transform 0.12s ease; }
+#browser .tree-twist[aria-expanded="false"]::before { transform: translateX(-1.5px) rotate(-45deg); }
+#browser button.tree-twist { cursor: pointer; }
+#browser button.tree-twist:hover { color: #fff; background: #2c3036; }
+#browser button.tree-twist:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+#browser .tree-twist.tree-twist-none::before { content: none; }
+#browser button.tree-twist:disabled { visibility: hidden; }
+#browser .tree-row.folded { display: none; }
 .tree-gear { color: var(--muted); }
 .eye-static { color: #b8c2cf; }
 .eye-button { display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; background: transparent; color: #b8c2cf; }
@@ -749,7 +760,6 @@ body.ribbon-hidden #sketch-panel footer.sk-panel-finish { display:flex; }
 #measure-layer .measure-leader { fill: none; stroke: #ffd24d; stroke-width: 1px; }
 #measure-label { position: absolute; z-index: 1; display: flex; align-items: center; justify-content: center; width: 112px; height: 26px; padding: 0 4px; border: 1px solid #ffd24d; border-radius: 3px; background: #0c0d0ef2; color: #ffe9a8; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; pointer-events: none; font-variant-numeric: tabular-nums; }
 /* Browser > Analysis: a folder that says what it holds (nothing yet) and lists retained analyses when a tool keeps them. */
-#browser-analysis-empty { white-space: normal; font-size: 11px; line-height: 1.3; padding-top: 2px; padding-bottom: 4px; }
 .analysis-row .analysis-name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; }
 .analysis-row[data-status="stale"] .analysis-name, .analysis-row[data-status="ambiguous"] .analysis-name { color: #f1d4a6; }
 /* Below the ViewCube; in a short window beside it, so the header and Close always fit; in a narrow one docked under it. */
@@ -846,8 +856,6 @@ body.ribbon-hidden #sketch-panel footer.sk-panel-finish { display:flex; }
 .component-row[data-drop="false"] { cursor: not-allowed; }
 .body-row[data-dragging="true"], .component-row[data-dragging="true"] { opacity: 0.5; }
 /* Tree carets: a real button wherever a node opens and closes (components and Bodies folders). */
-.tree-row button.tree-twist { flex: none; width: 12px; height: 18px; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 10px; line-height: 1; cursor: pointer; }
-.tree-row button.tree-twist:hover { color: var(--text); }
 .component-row .component-icon { flex: none; width: 14px; height: 14px; color: #8cc4ff; }
 .component-root-name { font-weight: 700; }
 .bodies-folder { gap: 6px; }
@@ -995,9 +1003,7 @@ body.ribbon-hidden #sketch-panel footer.sk-panel-finish { display:flex; }
 #browser-sketches .sketch-select { margin-left: auto; padding: 0 6px; font-size: 11px; height: 18px; }
 #browser-sketches .sketch-name { text-align: left; }
 #browser-sketches input[type="checkbox"] { flex: none; margin: 0; }
-#browser-sketches .sketches-folder { padding-left: 20px; }
-#browser-sketches button.tree-twist { padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--muted); }
-#browser-sketches button.tree-twist:hover { color: var(--text); }
+#browser-sketches .sketches-folder { padding-left: 16px; }
 #browser-sketches .sketches-folder .tree-name { color: var(--text); }
 #viewport[data-selecting="box"] canvas { cursor: crosshair; }
 

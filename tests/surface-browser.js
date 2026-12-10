@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {expectTool,pointerTo,startToEdit} from './box-tool-browser.js';
 import {createProjector} from './projection.js';
+import { originPlane } from './origin-pick.js';
 const ready=p=>p.waitForSelector('#status[data-state=ready]',{timeout:60000});
 const data=p=>p.locator('#viewport').evaluate(e=>JSON.parse(e.dataset.solidAnalysis||'null'));
 const display=p=>p.locator('canvas').evaluate(e=>JSON.parse(e.dataset.analysis||'{}'));
@@ -12,7 +13,7 @@ const image=async p=>createHash('sha256').update(await p.screenshot({clip:{x:350
 const selectAll=async p=>{await p.locator('#analysis-select-all').click();await done(p);};
 async function cylinder(page){
  await page.getByRole('button',{name:'Create Cylinder',exact:true}).click();
- await expectTool(page,'plane');await page.locator('.plane-row[data-plane=XY]').click();await expectTool(page,'corner');
+ await expectTool(page,'plane');await originPlane(page, 'XY').click();await expectTool(page,'corner');
  const a=await pointerTo(page,'XY',[10,10]),b=await pointerTo(page,'XY',[20,10]);
  await page.mouse.click(a.x,a.y);await expectTool(page,'size');
  await page.mouse.move(b.x,b.y,{steps:4});await page.mouse.click(b.x,b.y);await expectTool(page,'edit');

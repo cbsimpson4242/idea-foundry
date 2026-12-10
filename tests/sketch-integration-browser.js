@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createProjector } from './projection.js';
 import { planePoint } from '../src/frames.js';
+import { originPlane } from './origin-pick.js';
 const ready=page=>page.waitForFunction(()=>document.querySelector('#status').dataset.state==='ready');
 const fresh=async page=>{await page.reload();await ready(page);};
 const features=page=>page.locator('#status').getAttribute('data-features').then(v=>JSON.parse(v||'[]'));
@@ -24,7 +25,7 @@ export async function exerciseSketchIntegration(page,mode){
   await page.locator('.viewcube-face[data-face="Top"] [data-key="0,0,1"]').click();
   await page.waitForFunction(()=>document.querySelector('canvas').dataset.projection==='orthographic');await page.waitForTimeout(450);
   const pose=await page.locator('canvas').getAttribute('data-camera');
-  await page.locator('#create-sketch').click();await page.locator('.plane-row[data-plane="XY"]').click();
+  await page.locator('#create-sketch').click();await originPlane(page, 'XY').click();
   await page.locator('[data-sketch-tool="rectangle"]').click();await pointer(page,'XY',[0,0]);await pointer(page,'XY',[20,20]);
   await page.mouse.move(600,500);await page.keyboard.down('Shift');await page.mouse.down({button:'middle'});await page.mouse.move(655,530,{steps:6});await page.mouse.up({button:'middle'});await page.keyboard.up('Shift');
   assert.equal(await projection(page),'perspective','orbit deliberately leaves orthographic');
@@ -37,8 +38,8 @@ export async function exerciseSketchIntegration(page,mode){
  await fresh(page);
  // Two profile solids feed Combine, with sketches still visible. Overlay input must
  // yield to other commands, and the support picker must lock them before a draft exists.
- await rectangle(page,page.locator('.plane-row[data-plane="XY"]'),'XY',[0,0],[20,20]);await extrude(page,'XY',[10,10],10);
- await rectangle(page,page.locator('.plane-row[data-plane="XY"]'),'XY',[10,0],[30,20]);await extrude(page,'XY',[25,10],10);
+ await rectangle(page,originPlane(page, 'XY'),'XY',[0,0],[20,20]);await extrude(page,'XY',[10,10],10);
+ await rectangle(page,originPlane(page, 'XY'),'XY',[10,0],[30,20]);await extrude(page,'XY',[25,10],10);
  assert.equal(await page.locator('#status').getAttribute('data-bodies'),'2');
  await page.locator('#create-sketch').click();
  for(const selector of ['#tool-combine','#tool-plane','#create-box','#tool-move']){
@@ -56,7 +57,7 @@ export async function exerciseSketchIntegration(page,mode){
  await page.locator('#redo').click();await ready(page);assert.equal(await page.locator('#status').getAttribute('data-bodies'),'1');
  await page.locator('#tool-plane').click();
  assert.equal(await page.locator('#create-sketch').isEnabled(),true,'Create Sketch can follow the construction picker (command flow)');
- await page.locator('.plane-row[data-plane="XY"]').click();await page.locator('#plane-value').fill('30');await ready(page);
+ await originPlane(page, 'XY').click();await page.locator('#plane-value').fill('30');await ready(page);
  assert.ok(Math.abs(Number(await page.locator('#status').getAttribute('data-preview-volume'))-6000)<.01,'terminal reference plane retains accepted profile/Combine solid');
  await page.keyboard.press('Escape');await ready(page);
  await page.screenshot({path:`.cache/${mode}-sketch-combine-integration.png`});
@@ -64,8 +65,8 @@ export async function exerciseSketchIntegration(page,mode){
  await fresh(page);
  // Upstream construction plane -> sketch -> profile solid -> Combine. Reference-only
  // features must never become solids or hide a successful null downstream mesh.
- await rectangle(page,page.locator('.plane-row[data-plane="XY"]'),'XY',[0,0],[20,20]);await extrude(page,'XY',[10,10],10);
- await page.locator('#tool-plane').click();await page.locator('.plane-row[data-plane="XY"]').click();await page.locator('#plane-value').fill('5');await ready(page);await page.keyboard.press('Enter');await ready(page);
+ await rectangle(page,originPlane(page, 'XY'),'XY',[0,0],[20,20]);await extrude(page,'XY',[10,10],10);
+ await page.locator('#tool-plane').click();await originPlane(page, 'XY').click();await page.locator('#plane-value').fill('5');await ready(page);await page.keyboard.press('Enter');await ready(page);
  const plane={axis:'z',sign:1,offset:5};
  await rectangle(page,page.locator('.cplane-row .plane-row'),plane,[0,0],[20,20]);
  const doc=await features(page);assert.deepEqual(doc.at(-1).placement,{construction:doc[2].id});

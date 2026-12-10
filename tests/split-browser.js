@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { startToEdit, field, pointerTo, pickPlane, expectTool } from './box-tool-browser.js';
 import { createProjector } from './projection.js';
+import { originPlane } from './origin-pick.js';
 
 // Real pointer and keyboard actions against the real CAD worker, as in the Shell suite.
 const read = async (page, key) => JSON.parse(await page.locator('#status').getAttribute(`data-${key}`) ?? 'null');
@@ -37,7 +38,7 @@ const zoomOut = async (page) => {
 const draft = (page) => read(page, 'split-draft');
 const field_ = (page) => page.locator('#status').getAttribute('data-split-field');
 const openSplit = async (page) => { await page.locator('#tool-split').click(); await page.locator('#split-panel').waitFor({ state: 'visible' }); };
-const planeRow = (page, name) => page.locator(`.plane-row[data-plane="${name}"]`).click();
+const planeRow = (page, name) => originPlane(page, name).click();
 const modifyMenu = async (page) => { await page.getByRole('button', { name: /^MODIFY/ }).click(); await page.locator('#modify-menu-split').click(); };
 const makeBox = async (page, a, b, height) => {
   await startToEdit(page, { a, b });

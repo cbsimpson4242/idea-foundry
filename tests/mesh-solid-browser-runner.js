@@ -11,6 +11,7 @@ import { assembly, featureCount, features, ready, waitVolume } from './component
 
 import { armFileChooser } from './file-chooser.js';
 import { browserModes } from './browser-modes.js';
+import { originPlane } from './origin-pick.js';
 // The converted preview is ready. A dense mesh is a long exact job (every triangle sewn into one exact solid), so the wait is
 // for the condition, with room for a shared machine under load; the time it took is reported.
 const assetReady = async page => {
@@ -104,7 +105,7 @@ try {
             await page.locator('#split-panel').waitFor({state:'visible'});
             await page.locator('.body-row[data-body=f1]').click();
             await page.locator('#split-tool').click();
-            await page.locator('.plane-row[data-plane=XY]').click();
+            await originPlane(page, 'XY').click();
             await page.waitForFunction(()=>document.querySelector('#status').dataset.splitPreviewShown==='true',null,{timeout:60000});
             await page.locator('#split-ok').click(); await featureCount(page,3);
             assert.equal(await page.locator('.body-row').count(),2); await waitVolume(page,1000);

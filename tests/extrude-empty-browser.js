@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { createProjector } from './projection.js';
 import { planePoint } from '../src/frames.js';
 import { expectTool, pickPlane, pointerTo } from './box-tool-browser.js';
+import { originPlane } from './origin-pick.js';
 
 const status = (page) => page.locator('#status');
 const panel = (page) => page.locator('#extrude-panel');
@@ -56,7 +57,7 @@ export async function exerciseExtrudeEmpty(page, mode) {
 
   // ---- 1. E in a sketch with two closed profiles finishes it and lands in the open, empty Extrude ----------------------------
   await page.getByRole('button', { name: 'Create Sketch', exact: true }).click();
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await page.locator('#sketch-panel[data-phase="draw"]').waitFor();
   await rectangle(page, [0, 0], [20, 10]);
   await rectangle(page, [30, 0], [50, 10]);

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { box, ready } from './component-inspect-helpers.js';
 import { createProjector } from './projection.js';
+import { originPlane } from './origin-pick.js';
 
 // The face gizmo (face-gizmo.js, face-gizmo-layout.js) with real pointer and keyboard input, drawn like the Move gizmo: each handle
 // in the colour of the world axis it is drawn in (a top face: a blue push arrow, a red and a green tilt arc; a side face its own
@@ -485,7 +486,7 @@ export async function exerciseConstructionHandle(page, { shots = null } = {}) {
   const before = (await features(page)).length;
   await page.getByRole('button', { name: 'Offset Plane', exact: true }).click();
   await page.locator('#plane-panel').waitFor({ state: 'visible' });
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await page.waitForFunction(() => { const s = document.querySelector('#status'); return s.dataset.state === 'ready' && JSON.parse(s.dataset.previewFeature || 'null')?.method === 'offset'; }, null, { timeout: 15000 });
   await page.locator('#plane-gizmo [data-handle="push"]').waitFor({ state: 'visible' });
   assert.equal(await page.locator('#plane-gizmo [data-handle="push"]').getAttribute('data-axis'), '2');

@@ -72,7 +72,7 @@ export async function exerciseMultiplePrimitives(page) {
   assert.equal(await createBox(page).isEnabled(), true, 'Create Box stays available after the first body');
   assert.equal(await createCylinder(page).isEnabled(), true);
   await createBox(page).click();
-  assert.equal(await page.locator('.plane-row:enabled').count(), 3, 'origin planes remain pickable');
+  assert.equal(await page.locator('canvas').getAttribute('data-plane-picking'), 'true', 'origin planes remain pickable in the viewport');
   const topFace = { axis: 'z', sign: 1, offset: 25 };
   await chooseFace(page, [15, 10, 25], 'face +z', 'top face · Box 1');
   assert.equal(await page.locator('#placement-clear').isVisible(), true);
@@ -302,12 +302,15 @@ export async function exerciseCylinder(page) {
   await acceptedVolume(page, Math.PI * 100 * 30, 1);
 
   // Its flat top is a creation plane; its curved wall is not.
-  await page.getByRole('button', { name: 'Origin', exact: true }).click(); // hidden planes cannot be picked
+  // The origin shows for a plane pick even with its Browser eye off, and an origin patch may lie in front of the wall here: the
+  // wall itself is never offered, whatever else is.
+  await page.getByRole('button', { name: 'Origin', exact: true }).click();
   await createCylinder(page).click();
   const wall = await worldTo(page, [20, 10, 15]);
   await page.mouse.move(wall.x - 2, wall.y);
   await page.mouse.move(wall.x, wall.y);
-  await hovering(page, '');
+  await page.waitForTimeout(150);
+  assert.doesNotMatch(await page.locator('#viewport').getAttribute('data-hover') ?? '', /^face/, 'the curved wall is not a creation plane');
   await press(page, 'Escape');
   await expectIdle(page);
   await createCylinder(page).click();

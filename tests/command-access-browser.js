@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { originPlane } from './origin-pick.js';
 
 // Custom keys, the available-now view, the radial menu and the selection modes, by real keys and the real mouse.
 // Leaves an empty workspace with default keys, pins, filters and the ribbon shown.
@@ -249,7 +250,7 @@ export async function exerciseRadialMenu(page) {
 export async function exerciseRadialInSketch(page) {
   // Inside a sketch the ring carries the pinned sketch commands.
   await page.locator('#create-sketch').click();
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await page.locator('#sketch-panel[data-phase="draw"]').waitFor();
   await page.mouse.click(CANVAS.x, CANVAS.y, { button: 'right' });
   let menu = await radial(page);

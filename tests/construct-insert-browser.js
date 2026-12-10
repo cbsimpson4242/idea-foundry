@@ -6,6 +6,7 @@ import { deflateSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { createProjector } from './projection.js';
 import { rectParts, sketchOf } from './sketch-fixtures.js';
+import { originPlane } from './origin-pick.js';
 
 // Construct ▸ axes and points, and Insert ▸ Canvas, SVG, DXF and Decal, through the real UI with real pointer and keyboard input
 // against the real OCCT worker. State is read from the #status data hooks (features, preview), the canvas's `data-marks` (the
@@ -57,7 +58,7 @@ async function insertMenu(page, id) {
   await page.locator('#insert-menu-button').click();
   await page.locator(id).click();
 }
-const browserPlane = (page, name) => page.locator(`.plane-row[data-plane="${name}"]`).click();
+const browserPlane = (page, name) => originPlane(page, name).click();
 
 // A small PNG (RGBA, no dependencies): a coloured gradient so the texture is visible in screenshots.
 function png(width, height) {

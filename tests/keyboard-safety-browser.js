@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createProjector } from './projection.js';
 import { planePoint } from '../src/frames.js';
 import { startToEdit } from './box-tool-browser.js';
+import { originPlane } from './origin-pick.js';
 
 // Stray Esc and Enter presses must not discard or commit work: Esc never leaves a sketch, Cancel Sketch asks before it
 // discards changes, an open dialog owns its keys, Enter on a Tab-reached panel button presses that button, focus goes to the
@@ -21,7 +22,7 @@ async function click(page, plane, p) {
 }
 async function create(page, plane = 'XY') {
   await page.getByRole('button', { name: 'Create Sketch', exact: true }).click();
-  await page.locator(`.plane-row[data-plane="${plane}"]`).click();
+  await originPlane(page, plane).click();
   await page.locator('#sketch-panel[data-phase="draw"]').waitFor();
 }
 async function rectangle(page, a, b) {

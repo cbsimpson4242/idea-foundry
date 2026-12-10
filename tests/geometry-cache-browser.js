@@ -16,6 +16,7 @@ import { writeFile } from 'node:fs/promises';
 import { serializeProject } from '../src/project.js';
 import { armFileChooser } from './file-chooser.js';
 import { expectTool, pointerTo, startToEdit } from './box-tool-browser.js';
+import { originPlane } from './origin-pick.js';
 
 const BLOCKS = 12, HOLES = 8, SIZE = 20, PITCH = 30;
 const BODIES = BLOCKS + 1;
@@ -255,7 +256,7 @@ export async function exerciseGeometryCache(context, { origin, mode, files, shot
   // A box on the XY plane (chosen in the Browser: the view is fitted to the model), drawn in front of the blocks.
   await page.getByRole('button', { name: 'Create Box', exact: true }).click();
   await expectTool(page, 'plane');
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await expectTool(page, 'corner');
   const first = await pointerTo(page, 'XY', [0, -80]), second = await pointerTo(page, 'XY', [60, -40]);
   await page.mouse.move(first.x, first.y);

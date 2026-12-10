@@ -14,7 +14,7 @@ written there were no sketches, so anything that needed a sketch curve or a mult
   **CONSTRUCTION GEOMETRY** panel with a *Type* selector, one chip per reference, a number field where the
   method has one, and OK / Cancel.
 - **Picking.** Tool-first: choose a type, then pick each reference in the viewport (hover pre-selects
-  it) or in the Browser (origin planes, other construction planes). References may arrive in any order;
+  it) or in the Browser (other construction planes; origin planes are picked in the viewport). References may arrive in any order;
   click a chip to replace one, `×` clears an optional one. Select-first: a selected flat face, edge or
   construction plane fills the first matching slot when the command starts.
 - **Live preview.** Once the required references are in, the plane is drawn live (amber, translucent,

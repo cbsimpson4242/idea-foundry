@@ -5,7 +5,9 @@ export const BODIES_MIME = 'application/x-idea-foundry-bodies';
 // A dragged component row: dropping it on another component nests it there (Move Into).
 export const COMPONENT_MIME = 'application/x-idea-foundry-component';
 // Fusion's Browser indent: 18px a level (the static folders use depth-1 = 20px, depth-2 = 38px).
-export const treeIndent = (depth) => (depth <= 0 ? 8 : 2 + 18 * depth) + 'px';
+// One level is a caret (16 px) and the row gap (6 px) deeper, so a child's eye sits under its parent's eye; level 1 matches
+// .tree-row.depth-1 and level 2 .tree-row.depth-2 (style.css).
+export const treeIndent = (depth) => (depth <= 0 ? 8 : 16 + 22 * (depth - 1)) + 'px';
 
 const esc = (value) => String(value).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 // Browser > Components: the real component tree of the document (state.metadata.assembly). Every change is one editor.setMetadata
@@ -233,7 +235,7 @@ export function createComponentUI({ editor, host, container, getBodyIds, getSele
           // Inside a collapsed parent the row stays in the DOM (so drops and tests can still find it) but is not shown.
           item.hidden = pathOf(known, row.id).some((id) => id !== ROOT && collapsed.has(id));
         }
-        item.innerHTML = (isRoot ? '<span class="tree-twist" aria-hidden="true">▾</span>' : twist(row.id, row.name))
+        item.innerHTML = (isRoot ? '<span class="tree-twist tree-twist-none" aria-hidden="true"></span>' : twist(row.id, row.name))
           + `<button type="button" class="eye-button" data-act="visibility" aria-pressed="${!row.hidden}" aria-label="${esc(row.name)} visibility" title="Show or hide ${esc(label)}"${disabled ? ' disabled' : ''}><svg class="icon" aria-hidden="true"><use href="#i-eye" /></svg></button>`
           + (isRoot ? '' : '<svg class="icon component-icon" aria-hidden="true"><use href="#i-new-component" /></svg>')
           + (isRoot ? '' : `<button type="button" class="component-swatch" data-act="color" style="background:${row.swatch}" aria-label="Cycle ${esc(row.name)} color" title="Cycle color (${row.swatch})"${disabled ? ' disabled' : ''}></button>`)

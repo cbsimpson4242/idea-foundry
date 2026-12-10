@@ -7,6 +7,7 @@ import {createProjector} from './projection.js';
 import {pickPlane,pointerTo,expectTool} from './box-tool-browser.js';
 import {rightView,silhouette} from './thread-silhouette.js';
 import { browserModes } from './browser-modes.js';
+import { originPlane } from './origin-pick.js';
 await mkdir('.cache',{recursive:true});
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',headless:true,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 // Development, then production (`npm run build` first); THREAD_BROWSER_DEV_ONLY=1 skips production.
@@ -130,7 +131,7 @@ try{for(const mode of modes){
   await page.reload();await ready();
   await page.evaluate(()=>localStorage.setItem('idea-foundry.thread-settings.v1',JSON.stringify({remember:true,settings:{threadType:'ISO Metric profile',size:'3 mm',designation:'M3 × 0.35',class:'6g',direction:'right',modeled:false}})));
   await page.getByRole('button',{name:'Create Cylinder',exact:true}).click();
-  await page.locator('.plane-row[data-plane="XZ"]').click();
+  await originPlane(page, 'XZ').click();
   const largeCentre=await pointerTo(page,'XZ',[0,0]);await page.mouse.click(largeCentre.x,largeCentre.y);await expectTool(page,'size');
   const largeRim=await pointerTo(page,'XZ',[22.360679775,0]);await page.mouse.move(largeRim.x,largeRim.y);await page.mouse.click(largeRim.x,largeRim.y);await expectTool(page,'edit');
   await page.locator('#panel-length').fill('44.72135955');await page.locator('#panel-height').fill('25');
@@ -175,7 +176,7 @@ try{for(const mode of modes){
 
   // ---- The user's confirmed case with real pointer events: a drawn Ø10 × 25 mm XZ shaft, M10 × 1.5, both modes.
   await page.evaluate(()=>localStorage.clear());await page.reload();await ready();
-  await page.getByRole('button',{name:'Create Cylinder',exact:true}).click();await page.locator('.plane-row[data-plane="XZ"]').click();
+  await page.getByRole('button',{name:'Create Cylinder',exact:true}).click();await originPlane(page, 'XZ').click();
   const m0=await pointerTo(page,'XZ',[0,0]);await page.mouse.click(m0.x,m0.y);await expectTool(page,'size');
   const m1=await pointerTo(page,'XZ',[5,0]);await page.mouse.move(m1.x,m1.y);await page.mouse.click(m1.x,m1.y);await expectTool(page,'edit');
   await page.locator('#panel-length').fill('10');await page.locator('#panel-height').fill('25');await page.keyboard.press('Enter');await accepted(1);

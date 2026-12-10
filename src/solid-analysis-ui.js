@@ -117,8 +117,9 @@ export function createSolidAnalysisUI({viewport,container,kernel,store,getState,
   const editing=()=>Boolean(state().pending||state().draft);
   // A Section Analysis with no plane yet waits for one in the viewport (enlarged, zoom-following origin; viewport.setPlanePicking); a
   // click on an origin plane, construction plane or flat face chooses it and ends picking. Pick re-arms it; the select still works.
+  // The origin is drawn (and pickable) while picking even with its Browser eye off, so the prompt always offers the origin planes.
   const planePicking=()=>Boolean(session?.command==='section'&&(session.picking||!session.refs.length));
-  const pickContext=()=>({originShown:viewport.originShown?.()!==false,construction:resolveDocument().some(f=>f.type==='plane')}),pickPrompt=()=>sectionPickPrompt(pickContext());
+  const pickContext=()=>({originShown:true,construction:resolveDocument().some(f=>f.type==='plane')}),pickPrompt=()=>sectionPickPrompt(pickContext());
   // Section picking: a plane patch under the pointer wins over a face; Shift ignores the patches (section-pick.js).
   const sectionPickAt=(x,y,shift)=>sectionHover(viewport.pickSupport(x,y,sectionPickOptions(shift)));
   const setHover=next=>{if(sectionHoverKey(next)===sectionHoverKey(session.hover))return false;session.hover=next;return true;};

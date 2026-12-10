@@ -24,7 +24,7 @@ Sources (Autodesk Fusion help, read when this was written):
     geometry back makes the item `current` again without re-picking** (unit-tested).
   - **Latest-only results**: `begin(id)` -> token, `complete(token, result)` applies only if no newer `begin`, `edit`, `reconcile`,
     `cancelRequests` / `cancelAll` or `remove` has happened since.
-- **Browser > Analysis folder** is always shown. With no retained items it says: *"No saved analyses. Measure, Interference and Design Advice results are temporary and are not saved."* It lists retained items (eye, name, delete, stale/ambiguous state) via `analysisFolderModel`; **Section, Center of Mass, the five surface tools and the three manufacturing maps retain session items; Measure, Interference and Design Advice are transient.**
+- **Browser > Analysis folder** is always shown. With no retained items it is empty: no rows, no text and no caret. It lists retained items (eye, name, delete, stale/ambiguous state) via `analysisFolderModel`; **Section, Center of Mass, the five surface tools and the three manufacturing maps retain session items; Measure, Interference and Design Advice are transient.**
 - **Command-start guard**: `runningCommands()` / `canStartCommand({ skip, bodies })` in `main.js` tracks commands that own the canvas, including Measure and the shared Inspect coordinator. Measure, Plane, Combine, Pattern and Move starts use it with their existing exclusions. An active shared Inspect dialog or Plastic Rules modal blocks conflicting starts. Passive Design Advice review releases that ownership, so modeling can continue; Reanalyze is available when a command can safely start.
 
 ## Using Measure

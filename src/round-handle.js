@@ -56,10 +56,12 @@ export function roundHandleReach(line, along, { min, clear, max }) {
 // Does a session (its kind, chamferType, radiusType and the active set's size texts { a, b }) show the two handles A and B? Only
 // a Constant fillet with two different sizes and a Two Distances chamfer do; every other round has the one bisector handle.
 // `same(a, b)` says whether two size texts are the same size (the caller's parser; defaults to comparing the trimmed text).
-export function roundShowsPair({ kind, chamferType, radiusType }, texts, same = (a, b) => String(a ?? '').trim() === String(b ?? '').trim()) {
+// `split`: a Constant fillet whose B is being given its own size (B set on its own, or its typed field opened with Tab) shows A
+// and B even while the two sizes are still the same, so B can be reached and set without A changing with it.
+export function roundShowsPair({ kind, chamferType, radiusType }, texts, same = (a, b) => String(a ?? '').trim() === String(b ?? '').trim(), split = false) {
   if (kind === 'chamfer') return chamferType === 'two';
   if (radiusType !== 'constant') return false;
-  return !same(texts?.a, texts?.b);
+  return split || !same(texts?.a, texts?.b);
 }
 
 // Where on an edge a click landed, from its display samples (`points`: a flat world-space list x, y, z, x, y, z, ...) and a

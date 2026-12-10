@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { createRemembered } from '../src/remembered.js';
 import { ROUND_DRAG_STEP, roundDragValue } from '../src/round-drag.js';
 import { MIN_ROUND_SIZE } from '../src/round.js';
-import { ROUND_START_SIZE, edgeRoom, faceReach, roundStartSize, roundTexts, smallerRoundStart, startedRoundTexts } from '../src/round-start.js';
+import { ROUND_START_SIZE, changedRoundTexts, edgeRoom, faceReach, roundStartSize, roundTexts, roundTouched, smallerRoundStart, startedRoundTexts } from '../src/round-start.js';
 
 // The size a new Fillet / Chamfer opens with (src/round-start.js): 1 mm, smaller where a face beside the edge is narrow, never an
 // earlier round's size; a re-edit keeps its own sizes.
@@ -63,6 +63,41 @@ test('the start leaves B and the end radius alone once they were set on their ow
   const texts = { a: '1', b: '4', end: '3', angle: '30' };
   assert.deepEqual(startedRoundTexts(texts, { b: true, end: true }, 0.6), { a: '0.6', b: '4', end: '3', angle: '30' });
   assert.deepEqual(startedRoundTexts(texts, { b: false, end: true }, 0.6), { a: '0.6', b: '0.6', end: '3', angle: '30' });
+});
+
+// A fresh Fillet (F: at the 1 mm start, nothing set by hand) must take two sizes the way one that went Fillet -> Chamfer -> Fillet
+// does: B typed (or dragged) on its own keeps A, and A typed afterwards keeps B.
+test('setting B on its own gives two sizes: A never follows B', () => {
+  const fresh = { texts: startedRoundTexts(roundTexts({}, false), { a: false, b: false, end: false }, 1), touched: { a: false, b: false, end: false } };
+  const b = changedRoundTexts(fresh.texts, fresh.touched, 'b', '45');
+  assert.deepEqual([b.texts.a, b.texts.b], ['1', '45'], 'A keeps the start size');
+  assert.equal(b.touched.b, true);
+  const a = changedRoundTexts(b.texts, b.touched, 'a', '84');
+  assert.deepEqual([a.texts.a, a.texts.b], ['84', '45'], 'A typed afterwards leaves B');
+  // While B follows (not set on its own), A typed or dragged sets both, as the one bisector handle does.
+  const both = changedRoundTexts(fresh.texts, fresh.touched, 'a', '84');
+  assert.deepEqual([both.texts.a, both.texts.b, both.texts.end], ['84', '84', '84']);
+  assert.equal(both.touched.b, false, 'B still follows A');
+  // `both` (the bisector handle, or a type with no B): B takes A even once it was set on its own.
+  assert.equal(changedRoundTexts(a.texts, a.touched, 'a', '6', { both: true }).texts.b, '6');
+  // An armed Fillet has no size: B typed first gives A that size too, so the round can preview; A stays its own afterwards.
+  const armed = changedRoundTexts(roundTexts({}, false), { a: false, b: false, end: false }, 'b', '3');
+  assert.deepEqual([armed.texts.a, armed.texts.b], ['3', '3']);
+  assert.deepEqual([changedRoundTexts(armed.texts, armed.touched, 'a', '6').texts.a, changedRoundTexts(armed.texts, armed.touched, 'a', '6').texts.b], ['6', '3']);
+  // An empty or partial B (typing in progress) never changes A.
+  assert.equal(changedRoundTexts(fresh.texts, fresh.touched, 'b', '').texts.a, '1');
+  assert.equal(changedRoundTexts(fresh.texts, fresh.touched, 'b', '-').texts.a, '1');
+});
+
+test('a reopened plain round lets B follow A; a reopened two-size round keeps B', () => {
+  assert.deepEqual(roundTouched({ size: 2 }, true), { a: true, b: false, end: true });
+  assert.deepEqual(roundTouched({ size: 2, size2: 3 }, true), { a: true, b: true, end: true });
+  assert.deepEqual(roundTouched({}, false), { a: false, b: false, end: false });
+  // Typing A of a reopened plain 2 mm round keeps it one size.
+  const plain = changedRoundTexts(roundTexts({ size: 2 }, true), roundTouched({ size: 2 }, true), 'a', '3');
+  assert.deepEqual([plain.texts.a, plain.texts.b], ['3', '3']);
+  const two = changedRoundTexts(roundTexts({ size: 2, size2: 3 }, true), roundTouched({ size: 2, size2: 3 }, true), 'a', '4');
+  assert.deepEqual([two.texts.a, two.texts.b], ['4', '3']);
 });
 
 test('beside a thin wall the start is smaller: 40% of the narrowest face, in tenths of a millimetre', () => {

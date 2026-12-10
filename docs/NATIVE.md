@@ -109,6 +109,8 @@ Both were tried on the development container:
   tag, commit verified; modules FoundationClasses, ModelingData, ModelingAlgorithms, DataExchange and
   ApplicationFramework, no visualisation, Draw, Tcl, FreeType or X11): 21 minutes for one version on 4 CPUs (10 cores should
   need roughly 8 to 10), a 570 MB build folder plus a 120 MB install, and it depends on the system compiler (g++ 13 there).
+  With the source checkout and CMake the cache for one source-built version is about 1.3 GB (micromamba is still downloaded
+  but no conda environment is created).
 
 Built from source with the system g++, OCCT 8.0.1 gave the same results as the conda-forge build on every case (volumes
 equal to about 1e-15 relative, identical topology and meshes) at the same speed (within run-to-run noise). The prebuilt route

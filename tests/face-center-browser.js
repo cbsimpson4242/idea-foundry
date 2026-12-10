@@ -260,3 +260,150 @@ export async function exerciseFaceCenterPlacement(page) {
   assert.equal(await marker(page).isVisible(), true, 'select-then-command keeps the face-center reference');
   await press(page, 'Escape');
 }
+
+// Circle centre snap of a primitive's first click (centre-snap.js, centre-markers.js). A 60 × 40 × 10 box has a Ø8 hole through it
+// at the off-grid (17.3, 12.9), and a separate Ø6 boss 4 tall stands beside it at (75.4, 20.6): only a true centre snap can give
+// those numbers. A Cylinder on the box top shows a marker at the hole (a circle bounding its support face) at once; hovering the
+// boss rim (another body, on a parallel plane) brings up its marker; a click on a marker puts the centre exactly on that axis.
+// Read-only hooks: `#primitive-centres [data-centre]` (data-state, data-x, data-y) and the viewport's `data-anchor-snap`.
+const centreMarkers = (page) => page.evaluate(() => [...document.querySelectorAll('#primitive-centres [data-centre]')].map((node) => ({ key: node.dataset.centre, state: node.dataset.state, x: Number(node.dataset.x), y: Number(node.dataset.y) })));
+const anchorSnapState = async (page) => JSON.parse((await page.locator('#viewport').getAttribute('data-anchor-snap')) || 'null');
+async function markerNear(page, screen, state = null) {
+  const rect = await page.locator('#viewport').boundingBox();
+  let found = null;
+  await page.waitForFunction(({ x, y, want }) => [...document.querySelectorAll('#primitive-centres [data-centre]')].some((node) => Math.hypot(Number(node.dataset.x) - x, Number(node.dataset.y) - y) < 1.5 && (!want || node.dataset.state === want)),
+    { x: screen.x - rect.x, y: screen.y - rect.y, want: state }, { timeout: 5000 }).catch(async () => { throw new Error(`no ${state ?? ''} marker at ${screen.x - rect.x}, ${screen.y - rect.y}: ${JSON.stringify(await centreMarkers(page))}`); });
+  found = (await centreMarkers(page)).find((marker) => Math.hypot(marker.x - (screen.x - rect.x), marker.y - (screen.y - rect.y)) < 1.5);
+  return { ...found, pageX: found.x + rect.x, pageY: found.y + rect.y };
+}
+async function typedSolid(page, type, values, operation, count) {
+  await (type === 'box' ? createBox(page) : createCylinder(page)).click();
+  await expectTool(page, 'plane');
+  await page.locator('.plane-row[data-plane=XY]').click();
+  await expectTool(page, 'corner');
+  const a = await pointerTo(page, 'XY', [-30, -30]);
+  const b = await pointerTo(page, 'XY', [-24, -26]);
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.click(a.x, a.y);
+  await expectTool(page, 'size');
+  await page.mouse.move(b.x, b.y, { steps: 3 });
+  await page.mouse.click(b.x, b.y);
+  await expectTool(page, 'edit');
+  await page.mouse.move(8, 8);
+  for (const [id, value] of values) { await page.locator(`#${id}`).fill(String(value)); await page.locator(`#${id}`).blur(); await settled(page); }
+  await page.locator('#panel-operation').selectOption(operation);
+  await settled(page);
+  await press(page, 'Enter');
+  await accepted(page, count);
+}
+
+export async function exerciseCylinderCentreSnap(page) {
+  await page.reload();
+  await page.waitForSelector('#status[data-state="ready"]', { timeout: 60000 });
+  await typedSolid(page, 'box', [['panel-x', 0], ['panel-y', 0], ['panel-z', 0], ['panel-length', 60], ['panel-width', 40], ['panel-height', 10]], 'new', 1);
+  await typedSolid(page, 'cylinder', [['panel-x', 17.3], ['panel-y', 12.9], ['panel-z', 0], ['panel-length', 8], ['panel-height', 10]], 'cut', 2);
+  await typedSolid(page, 'cylinder', [['panel-x', 75.4], ['panel-y', 20.6], ['panel-z', 0], ['panel-length', 6], ['panel-height', 4]], 'new', 3);
+  const made = await features(page);
+  assert.deepEqual(made.map((feature) => [feature.type, feature.u, feature.v]), [['box', 0, 0], ['cylinder', 17.3, 12.9], ['cylinder', 75.4, 20.6]]);
+  await page.getByRole('button', { name: 'Fit view', exact: true }).click();
+  await page.waitForTimeout(300);
+
+  // 1. On the box top, the hole's centre is on offer at once (its rim bounds the support face); the boss's is not yet.
+  await createCylinder(page).click();
+  await chooseCap(page, [45, 30, 10]);
+  let project = await createProjector(page);
+  const hole = project([17.3, 12.9, 10]);
+  const holeMarker = await markerNear(page, hole);
+  assert.equal(holeMarker.state, 'normal');
+  assert.equal((await centreMarkers(page)).length, 1, 'only the hole on the support face shows a marker before anything is hovered');
+
+  // 2. Near the marker it is highlighted and the anchor snaps to it; Alt places freely.
+  await page.mouse.move(hole.x + 12, hole.y + 9);
+  await page.mouse.move(hole.x + 3, hole.y - 2, { steps: 3 });
+  await markerNear(page, hole, 'hover');
+  let snap = await anchorSnapState(page);
+  assert.equal(snap.kind, 'circle');
+  assert.deepEqual(snap.uv, [17.3, 12.9]);
+  await page.keyboard.down('Alt');
+  await page.mouse.move(hole.x + 2, hole.y - 2, { steps: 2 });
+  await page.waitForFunction(() => !document.querySelector('#viewport').dataset.anchorSnap);
+  await page.keyboard.up('Alt');
+  await page.mouse.move(hole.x + 3, hole.y - 2, { steps: 2 });
+  await markerNear(page, hole, 'hover');
+
+  // 3. The click puts the cylinder's centre exactly on the hole's axis.
+  await page.mouse.click(hole.x + 3, hole.y - 2);
+  await expectTool(page, 'size');
+  assert.deepEqual(await centreMarkers(page), [], 'the markers go once the centre is down');
+  const rim = project([17.3 + 6, 12.9, 10]);
+  await page.mouse.move((hole.x + rim.x) / 2, (hole.y + rim.y) / 2);
+  await page.mouse.move(rim.x, rim.y, { steps: 3 });
+  await page.mouse.click(rim.x, rim.y);
+  await expectTool(page, 'edit');
+  await page.mouse.move(8, 8);
+  await settled(page);
+  let preview = await previewOf(page);
+  assert.deepEqual([preview.u, preview.v], [17.3, 12.9], 'concentric with the hole, not a grid point');
+
+  // 3b. Moved 2 mm off, a drag of the X arrow back to within a few pixels of the hole snaps the centre onto its axis again (the
+  //     hole's marker shows it snapped while the button is down).
+  await field(page, 'Position X').fill('19.3');
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#status').dataset.previewFeature || 'null')?.u === 19.3);
+  await settled(page);
+  const arrow = await handleGeometry(page, 'axis-0');
+  project = await createProjector(page);
+  // Aim at the axis point under the grip moved by the wanted distance (perspective: see step 5 of the face-centre placement).
+  const footprint = project([19.3, 12.9, 10]);
+  const pxPerMm = Math.hypot(project([20.3, 12.9, 10]).x - footprint.x, project([20.3, 12.9, 10]).y - footprint.y);
+  let gripX = 19.3;
+  for (let reach = 1; reach < 2000; reach *= 1.05) {
+    const best = Math.abs(project([gripX, 12.9, 10]).x - arrow.x) + Math.abs(project([gripX, 12.9, 10]).y - arrow.y);
+    const ahead = project([19.3 + reach, 12.9, 10]);
+    if (Math.abs(ahead.x - arrow.x) + Math.abs(ahead.y - arrow.y) < best) gripX = 19.3 + reach;
+  }
+  const gripTo = project([gripX - 2 + 3 / pxPerMm, 12.9, 10]);
+  await dragBy(page, arrow, { x: gripTo.x - arrow.x, y: gripTo.y - arrow.y });
+  await page.waitForFunction(() => document.querySelector('#primitive-centres [data-centre][data-state="snapped"]'), null, { timeout: 5000 });
+  await page.mouse.up();
+  await settled(page);
+  preview = await previewOf(page);
+  assert.deepEqual([preview.u, preview.v], [17.3, 12.9], 'the drag snapped back onto the hole axis');
+  assert.deepEqual(await centreMarkers(page), [], 'the snapped marker goes with the drag');
+  await press(page, 'Escape');
+  await expectTool(page, 'idle');
+
+  // 4. A circle on another body and a parallel plane: hovering the boss's top rim brings up its marker, which stays while the
+  //    pointer travels to it; the click puts the centre on the boss's axis, on the box top.
+  await createCylinder(page).click();
+  await chooseCap(page, [45, 30, 10]);
+  project = await createProjector(page);
+  const bossRim = project([75.4 + 3, 20.6, 4]);
+  const boss = project([75.4, 20.6, 4]);
+  await page.mouse.move(bossRim.x + 6, bossRim.y + 6);
+  await page.mouse.move(bossRim.x, bossRim.y, { steps: 3 });
+  await markerNear(page, boss);
+  await page.mouse.move(boss.x + 2, boss.y + 2, { steps: 4 });
+  await markerNear(page, boss, 'hover');
+  snap = await anchorSnapState(page);
+  assert.equal(snap.kind, 'circle');
+  assert.deepEqual(snap.uv, [75.4, 20.6]);
+  await page.mouse.click(boss.x + 2, boss.y + 2);
+  await expectTool(page, 'size');
+  const bossEdge = project([75.4, 20.6 + 5, 10]);
+  await page.mouse.move(bossEdge.x, bossEdge.y, { steps: 3 });
+  await page.mouse.click(bossEdge.x, bossEdge.y);
+  await expectTool(page, 'edit');
+  await page.mouse.move(8, 8);
+  await settled(page);
+  preview = await previewOf(page);
+  assert.deepEqual([preview.u, preview.v], [75.4, 20.6], 'concentric with the boss');
+  assert.deepEqual(await positionOf(page), [75.4, 20.6, 10], 'on the box top, not the boss top');
+
+  // 5. Enter commits one feature on the box face with the exact centre.
+  await press(page, 'Enter');
+  await accepted(page, 4);
+  const placed = (await features(page))[3];
+  assert.deepEqual([placed.type, placed.u, placed.v], ['cylinder', 75.4, 20.6]);
+  assert.deepEqual(placed.placement, { face: { feature: made[0].id, normal: '+z' } });
+  assert.deepEqual(await centreMarkers(page), []);
+}

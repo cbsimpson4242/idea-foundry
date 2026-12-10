@@ -1,12 +1,16 @@
-// Create > Hole, Single Hole: Fusion's centre snap. While Face / Point is armed (or the centre handle is dragged), a circular or arc
-// body edge near the pointer, a flat face bounded by circular edges, or a cylindrical / conical face shows a marker at each circle's
-// centre; a click or a drag within a few pixels of a marker puts the hole centre exactly there, projected onto the hole's face.
-// Pure: the edge and face records of the model before the step (the kernel's selection records, with `circle`, `index` and `n`
-// from move-kernel.js edgeReferenceData) and a `project(world) -> { x, y, visible }` in container pixels. No DOM, no kernel; the
+// Fusion's centre snap: a circular or arc body edge near the pointer, a flat face bounded by circular edges, or a cylindrical /
+// conical face shows a marker at each circle's centre; a click or a drag within a few pixels of a marker takes that centre exactly,
+// projected onto the plane being worked on. Used by Create > Hole (Single Hole: Face / Point armed or its centre handle dragged,
+// create-ui.js) and by the primitives' first click and in-plane move drag (Box corner, Cylinder / Sphere / Torus / Coil centre,
+// main.js).
+// Pure: the edge and face records of the model (the kernel's selection records, with `circle`, `index` and `n` from
+// move-kernel.js edgeReferenceData) and a `project(world) -> { x, y, visible }` in container pixels. No DOM, no kernel; the hole's
 // stored reference is the Move `center` reference (move-refs.js), which the kernel resolves exactly (create-kernel.js holeAxes).
 import { centerRef } from './move-pick.js';
-import { frameOf } from './frames.js';
 import { projectToPlane } from './hole.js';
+import { CENTER_SNAP_PX, alignFeatureToCenter, footprintCentre } from './face-center.js';
+import { liftOf } from './position.js';
+import { frameOf, planePoint, toPlaneCoordinates } from './frames.js';
 
 // Pixels within which a click or a drag takes a centre.
 export const CENTRE_SNAP_RADIUS = 8;
@@ -63,6 +67,10 @@ export function edgeBoundsFace(edge, face) {
 // cylinder's rims). Faces with no circular edge offer none.
 export const centresOfFace = (mesh, face) => (face ? uniqueCentres(circleEdges(mesh).filter((edge) => edgeBoundsFace(edge, face)).map(centreOf)) : []);
 
+// What the geometry under the pointer offers: a circular edge within CENTRE_EDGE_RADIUS (`edge`, picked by the caller) offers its
+// own centre; otherwise the face under the pointer (`face`) offers those of the circles bounding it.
+export const offeredCentres = (mesh, edge, face) => (isCircleEdge(edge) ? uniqueCentres([centreOf(edge)]) : centresOfFace(mesh, face));
+
 // What the markers show after the pointer moved: what the edge and face under it offer, else what was shown (a centre floats over
 // empty space or the far wall of a bore, so the marker must stay while the pointer travels to it). Markers already shown that the
 // pointer is still close to are kept with the new ones, so the one about to be clicked never vanishes.
@@ -99,3 +107,55 @@ export function faceForCentre(mesh, centre, preferred = null) {
 
 // The hole centre a snapped centre gives on a face frame { origin, normal }: the circle centre projected onto the face plane.
 export const snappedCentre = (centre, frame) => projectToPlane(centre.point, frame.origin, frame.normal);
+
+// ---- Primitives: the anchor click and the in-plane move drag ----------------------------------------------------------------
+const clean = (value) => { const rounded = Math.round(value * 1e6) / 1e6; return rounded === 0 ? 0 : rounded; };
+// A circle centre in plane coordinates (u, v) of a support plane: the centre projected onto the plane along its normal (a hole on
+// another body or a parallel face gives the point on its axis), rounded like face-center.js so typed values read back exactly.
+export const centreOnPlane = (centre, plane) => toPlaneCoordinates(plane, centre.point).map(clean);
+
+// The first click of a primitive (a Cylinder's centre, a Box's corner) on its support plane: the nearer, on screen, of the shown
+// circle centre whose marker is within CENTRE_SNAP_RADIUS of the pointer and the support face's centre (face-center.js
+// supportCenter, `{ world, uv }`) within CENTER_SNAP_PX of it. `pointer` is in the same container pixels as `project`.
+// -> { kind: 'circle', uv, centre, distance } | { kind: 'face', uv, distance } | null (nothing near, or `free`: Alt).
+export function anchorSnap({ pointer, plane, centres = [], faceCentre = null, project, free = false }) {
+  if (free || !pointer || !plane) return null;
+  const near = nearestCentre(centres, pointer, project);
+  const circle = near ? { kind: 'circle', uv: centreOnPlane(near.centre, plane), centre: near.centre, distance: near.distance } : null;
+  let face = null;
+  if (faceCentre) {
+    const at = project(faceCentre.world);
+    const distance = at && at.visible !== false ? Math.hypot(at.x - pointer.x, at.y - pointer.y) : Infinity;
+    if (distance <= CENTER_SNAP_PX) face = { kind: 'face', uv: [...faceCentre.uv], distance };
+  }
+  if (circle && face) return circle.distance <= face.distance ? circle : face;
+  return circle ?? face;
+}
+
+// The circle centres a placed primitive's move drag snaps to: one per circular edge of the model whose axis is the support
+// plane's normal (a hole, a boss or a round outline the primitive can be made concentric with), wherever it lies along it.
+export function concentricCentres(mesh, plane) {
+  const { normal } = frameOf(plane);
+  return uniqueCentres(circleEdges(mesh).filter((edge) => parallel(edge.circle.axis, normal)).map(centreOf));
+}
+
+// Move drag of a placed primitive: its footprint centre (face-center.js footprintCentre) snaps exactly onto the nearest target
+// within that target's pixels on screen, both judged at the feature's lift. Targets are `{ uv, pixels?, ...extra }` in plane
+// coordinates (the support face centre, circle centres from centreOnPlane). `start` is the feature when the drag began, `next`
+// where the raw drag put it; a pure lift drag (u and v unchanged) never jumps sideways, and `free` (Alt) never snaps.
+// -> { feature, snapped: false } | { feature, snapped: true, target }
+export function snapDraggedToTargets(next, start, plane, targets, project, { free = false } = {}) {
+  if (free || !targets?.length || (next.u === start.u && next.v === start.v)) return { feature: next, snapped: false };
+  const lift = liftOf(next);
+  const [u, v] = footprintCentre(next);
+  const at = project(planePoint(plane, u, v, lift));
+  if (!at || !Number.isFinite(at.x + at.y)) return { feature: next, snapped: false };
+  let best = null;
+  for (const target of targets) {
+    const q = project(planePoint(plane, target.uv[0], target.uv[1], lift));
+    if (!q || q.visible === false || !Number.isFinite(q.x + q.y)) continue;
+    const distance = Math.hypot(q.x - at.x, q.y - at.y);
+    if (distance <= (target.pixels ?? CENTRE_SNAP_RADIUS) && (!best || distance < best.distance)) best = { target, distance };
+  }
+  return best ? { feature: alignFeatureToCenter(next, best.target), snapped: true, target: best.target } : { feature: next, snapped: false };
+}

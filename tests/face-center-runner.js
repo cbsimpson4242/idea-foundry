@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { createServer, preview } from 'vite';
-import { exerciseFaceCenterPlacement } from './face-center-browser.js';
+import { exerciseCylinderCentreSnap, exerciseFaceCenterPlacement } from './face-center-browser.js';
 import { browserModes } from './browser-modes.js';
 
 await mkdir('.cache', { recursive: true });
@@ -21,9 +21,16 @@ try {
     try {
       await page.goto(installedOrigin || `http://127.0.0.1:${server.httpServer.address().port}`);
       await page.waitForSelector('#status[data-state="ready"]', { timeout: 60000 });
-      await exerciseFaceCenterPlacement(page);
-      assert.deepEqual(errors, []);
-      console.log(`PASS ${mode}: face-center real-pointer placement and drag alignment`);
+      if (!process.env.FACE_CENTER_ONLY || process.env.FACE_CENTER_ONLY === 'placement') {
+        await exerciseFaceCenterPlacement(page);
+        assert.deepEqual(errors, []);
+        console.log(`PASS ${mode}: face-center real-pointer placement and drag alignment`);
+      }
+      if (!process.env.FACE_CENTER_ONLY || process.env.FACE_CENTER_ONLY === 'circle') {
+        await exerciseCylinderCentreSnap(page);
+        assert.deepEqual(errors, []);
+        console.log(`PASS ${mode}: primitive anchor snaps to circle centres`);
+      }
     } catch (error) {
       console.error('FAILURE STATE', await page.locator('#status').evaluate((node) => ({ ...node.dataset, text: node.textContent })), await page.locator('#viewport').evaluate((node) => ({ ...node.dataset })), errors);
       await page.screenshot({ path: `.cache/face-center-${mode}-failure.png` });

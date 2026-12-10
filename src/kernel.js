@@ -15,7 +15,7 @@ import { frameOf, isAxisPlane, planeFromNormal, planePoint, toPlaneCoordinates }
 import { applyMove, validateMove } from './move-math.js';
 import { edgeReferenceData, effectiveMove } from './move-kernel.js';
 import { copyBodyId } from './move-refs.js';
-import { describeFace, movedDisplay } from './moved-display.js';
+import { describeFace, movedDisplay, patternMaps, transformedDisplay } from './moved-display.js';
 import { chamferTypeOf, edgeKey, edgeMatches, orderedEnds, radiusTypeOf, roundSets } from './round.js';
 import { buildEllipticTool, ellipticEnds, ellipticSupport } from './round-elliptic.js';
 import { filletOpenEnds, sizeLimitMessage } from './round-ends.js';
@@ -1326,6 +1326,27 @@ function transformedPatternShape(shape, transform) {
     return next;
   } catch (error) { next.delete(); throw error; }
 }
+// A Bodies-pattern copy is drawn with its source's display record (tessellation, volume, face and edge records) carried through the
+// copy's rigid transform (moved-display.js transformedDisplay) instead of tessellating and reading every face and edge of each copy
+// from OCCT again: that was most of a many-instance preview after the coincidence test. Every evaluation (preview, Apply, open, a
+// cached or cold replay) draws a copy this way, so they all agree. The source's own record is made by the pattern step, once (the
+// record the source is drawn with too); a copy's record is filled when the copy is drawn (displayBody), so a copy a later step
+// consumes costs nothing more. A source drawn only provisionally (a Move preview's carried record) gives its copies carried records,
+// which any exact evaluation rebuilds by tessellation, as it does the source's. Exact solids only; null when there is no record.
+function sourceDisplay(body) {
+  if (body.kind || !body.shape) return null;
+  try { const display = displayBody(body); return display?.mesh ? display : null; } catch { return null; }
+}
+// Fill a copy's record from its source's; false (and the copy is tessellated) when that record is a provisional one here.
+function instanceDisplay(display, id) {
+  const { source, transform } = display.instance;
+  delete display.instance;
+  if (!source?.mesh || (source.carried && !carryDisplays)) return false;
+  const made = timed('pattern:instances', () => transformedDisplay(source, patternMaps(transform), id));
+  Object.assign(display, made);
+  if (timing) timing.instanced = (timing.instanced ?? 0) + 1;
+  return true;
+}
 // Boundary Fill: the cells the tools enclose (boundary-kernel.js), reported for the panel; the chosen ones are filled with the
 // step's operation (New Body: one body per separate piece). With no cell chosen yet nothing changes.
 function boundaryBodies(feature, bodies) {
@@ -1566,13 +1587,13 @@ function replayedOperationRecords(pattern, history) {
 }
 // One repeated exact tool (Solid Pattern, Mirror Features) applied to the current bodies with its feature's own operation. `tool` is
 // owned here; `newId()` names a New Body copy; `point` and `thread` carry the record's marks and cosmetic threads to the copy.
-function applyRepeatedTool(feature, record, item, tool, current, newId, point, thread) {
+function applyRepeatedTool(feature, record, item, tool, current, newId, point, thread, coincident = coincidentPatternBody) {
   const operation = item.operation ?? record.operation;
   if (operation === 'new') {
     let id;
     try { id = newId(); } catch (error) { tool.delete(); throw error; }
     try {
-      if (current.some(b => coincidentPatternBody(b.shape, tool))) throw failure(feature, 'Geometrically coincident body instances.');
+      if (timed('pattern:coincidence', () => current.some(b => coincident(b.shape, tool)))) throw failure(feature, 'Geometrically coincident body instances.');
     } catch (error) { tool.delete(); throw error; }
     return [...current, { id, shape: tool, moved: true }];
   }
@@ -1628,17 +1649,26 @@ function intersectPatternBodies(feature, tool, bodies, allIds) {
     return next;
   } catch (error) { free(pending); free(next.map(b => b.shape)); throw error; }
 }
-function coincidentPatternBody(a, b) {
-  const aa = a.boundingBox, bb = b.boundingBox;
-  let sameBounds;
-  try { sameBounds = aa.bounds.every((p, i) => p.every((v, j) => Math.abs(v - bb.bounds[i][j]) < 1e-6)); }
-  finally { aa.delete(); bb.delete(); }
-  if (!sameBounds) return false;
-  const av = measureVolume(a), bv = measureVolume(b);
+const exactBounds = (shape) => { const box = shape.boundingBox; try { return box.bounds; } finally { box.delete(); } };
+// `bounds` and `volume` measure a shape; coincidenceCheck passes ones that measure each shape once.
+function coincidentPatternBody(a, b, bounds = exactBounds, volume = measureVolume) {
+  const aa = bounds(a), bb = bounds(b);
+  if (!aa.every((p, i) => p.every((v, j) => Math.abs(v - bb[i][j]) < 1e-6))) return false;
+  const av = volume(a), bv = volume(b);
   if (Math.abs(av - bv) > 1e-7 * Math.max(1, av)) return false;
   const common = a.intersect(b);
   try { return Math.abs(measureVolume(common) - av) < 1e-7 * Math.max(1, av); }
   finally { common.delete(); }
+}
+// The coincidence test of one pattern step: every new instance is compared with every body there is, so each shape's exact bounding
+// box (BRepBndLib::AddOptimal on its exact geometry, tens of milliseconds on a filleted body) and volume are measured once, not once
+// per comparison. The same numbers as measuring every time (both are read from the exact shape alone), so the same answer. Keyed by
+// the shape object: a step's bodies keep theirs while it runs.
+function coincidenceCheck() {
+  const boxes = new Map(), volumes = new Map();
+  const once = (cache, measure) => (shape) => { if (!cache.has(shape)) cache.set(shape, measure(shape)); return cache.get(shape); };
+  const bounds = once(boxes, exactBounds), volume = once(volumes, measureVolume);
+  return (a, b) => coincidentPatternBody(a, b, bounds, volume);
 }
 // ---- Combined Booleans of a Features pattern (`booleans: 'combined'`, pattern.js) ------------------------------------------------
 // By default every instance of a Features pattern is applied with its own Boolean, in order (applyRepeatedTool): a body with many
@@ -1783,7 +1813,7 @@ function combinedPatternBodies(feature, records, copies, bodies) {
 function patternBodies(feature, bodies, history) {
   const resolver = createPatternReferenceResolver(history, bodies);
   let layout;
-  try { layout = patternTransforms(feature, resolver); } finally { resolver.dispose(); }
+  try { layout = timed('pattern:layout', () => patternTransforms(feature, resolver)); } finally { resolver.dispose(); }
   const copies = layout.filter(t => !t.seed && !t.suppressed);
   const records = feature.objectType === 'features' ? patternOperationRecords(feature, history) : [];
   let current = null;
@@ -1803,22 +1833,25 @@ function patternBodies(feature, bodies, history) {
       used.add(id); return id;
     };
     const combined = wantsCombined(feature) ? combinedPatternBodies(feature, records, copies, current) : null;
+    const coincident = coincidenceCheck();
+    // Each source's display record, which its copies are drawn with (sourceDisplay); made on the working copy that later steps get.
+    const displays = new Map(feature.objectType === 'bodies' && !combined ? sources.map(body => [body.id, sourceDisplay(current.find(b => b.id === body.id))]) : []);
     if (combined) current = combined;
     else for (const transform of copies) {
       if (feature.objectType === 'bodies') {
         for (const body of sources) {
           const id = claim(transform.key, body.id);
-          const shape = transformedPatternShape(body.shape, transform);
+          const shape = timed('pattern:copy', () => transformedPatternShape(body.shape, transform));
           try {
-            if (current.some(b => coincidentPatternBody(b.shape, shape))) throw failure(feature, 'Geometrically coincident body instances.');
+            if (timed('pattern:coincidence', () => current.some(b => coincident(b.shape, shape)))) throw failure(feature, 'Geometrically coincident body instances.');
           } catch (error) { shape.delete(); throw error; }
-          current.push({ ...body, display:undefined, id, shape, moved: true, threads:body.threads?.map(t=>transformThread(t,p=>transformPatternPoint(transform,p))), fastener:transformFastener(body.fastener,p=>transformPatternPoint(transform,p)), link:transformLibraryLink(body.link,p=>transformPatternPoint(transform,p)), marks: (body.marks ?? []).map(mark => ({ ...mark, center: transformPatternPoint(transform, mark.center) })) });
+          current.push({ ...body, display: displays.get(body.id) ? { instance: { source: displays.get(body.id), transform } } : undefined, id, shape, moved: true, threads:body.threads?.map(t=>transformThread(t,p=>transformPatternPoint(transform,p))), fastener:transformFastener(body.fastener,p=>transformPatternPoint(transform,p)), link:transformLibraryLink(body.link,p=>transformPatternPoint(transform,p)), marks: (body.marks ?? []).map(mark => ({ ...mark, center: transformPatternPoint(transform, mark.center) })) });
         }
       } else {
         for (const record of records) {
           for (const item of record.shapes) {
             const point = (p) => transformPatternPoint(transform, p);
-            current = applyRepeatedTool(feature, record, item, transformedPatternShape(item.shape, transform), current, () => claim(transform.key, item.seed), point, (thread) => transformThread(thread, point));
+            current = applyRepeatedTool(feature, record, item, transformedPatternShape(item.shape, transform), current, () => claim(transform.key, item.seed), point, (thread) => transformThread(thread, point), coincident);
           }
         }
       }
@@ -1921,6 +1954,7 @@ function displayBody(body) {
   if (body.display?.carried && !carryDisplays) body.display = {};
   const display = body.display ??= {};
   if (display.mesh) return display;
+  if (display.instance && instanceDisplay(display, body.id)) return display;
   const mesh = timed('tessellate', () => body.shape.mesh(displayMeshOptions(body)));
   const volume = body.kind==='surface'?null:timed('volume', () => measureVolume(body.shape));
   if ((body.kind!=='surface'&&(!Number.isFinite(volume) || volume <= 0)) || !mesh.triangles.length ||
@@ -1961,25 +1995,33 @@ function displayBody(body) {
 // Tessellates every body into one mesh for the viewport, with a record per face (its
 // triangle range, flat-plane description and the feature face it belongs to) for picking.
 function meshBodies(bodies, features) {
-  const vertices = [];
-  const normals = [];
-  const triangles = [];
+  // Every body's display record first (in body order), then the merged arrays filled in place: the whole model is merged again for
+  // every preview, so this is a copy per array rather than a push per number.
+  const displays = bodies.map((body) => displayBody(body));
+  const total = (key) => displays.reduce((sum, display) => sum + display.mesh[key].length, 0);
+  const vertices = new Float32Array(total('vertices'));
+  const normals = new Float32Array(total('normals'));
+  const triangles = new Uint32Array(total('triangles'));
+  let vertexLength = 0, normalLength = 0, triangleLength = 0;
   const faces = [];
   const edges = [];
   const selectionEdges = [];
   const summary = [];
   const roundFrames = {};
   let volume = 0;
-  for (const body of bodies) {
-    const display = displayBody(body);
+  for (const [at, body] of bodies.entries()) {
+    const display = displays[at];
     // Where each rounded edge's two faces ran, so the editor can put the two handles back on the model.
     for (const mark of body.marks ?? []) if (mark.type === 'edge-frame') (roundFrames[mark.round] ??= [])[mark.edge] = mark.frame;
     const { mesh, volume: bodyVolume } = display;
-    const vertexOffset = vertices.length / 3;
-    const triangleOffset = triangles.length / 3;
-    for (const value of mesh.vertices) vertices.push(value);
-    for (const value of mesh.normals) normals.push(value);
-    for (const index of mesh.triangles) triangles.push(index + vertexOffset);
+    const vertexOffset = vertexLength / 3;
+    const triangleOffset = triangleLength / 3;
+    vertices.set(mesh.vertices, vertexLength);
+    normals.set(mesh.normals, normalLength);
+    for (let i = 0; i < mesh.triangles.length; i++) triangles[triangleLength + i] = mesh.triangles[i] + vertexOffset;
+    vertexLength += mesh.vertices.length;
+    normalLength += mesh.normals.length;
+    triangleLength += mesh.triangles.length;
     for (const face of structuredClone(display.faces)) {
       faces.push({
         body: body.id, start: triangleOffset + face.start, count: face.count, index: face.index,
@@ -1995,7 +2037,7 @@ function meshBodies(bodies, features) {
     volume += bodyVolume??0;
   }
   return {
-    vertices: new Float32Array(vertices), normals: new Float32Array(normals), triangles: new Uint32Array(triangles),
+    vertices, normals, triangles,
     faces, edges, selectionEdges, bodies: summary, volume,
     cosmeticThreads: bodies.flatMap(b=>(b.threads??[]).filter(t=>!t.modeled).map(t=>({body:b.id,id:t.id,segments:cosmeticThreadSegments(t)}))),
     ...(Object.keys(roundFrames).length ? { roundFrames } : {}),

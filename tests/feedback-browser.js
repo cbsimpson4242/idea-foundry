@@ -6,7 +6,8 @@ import { expectTool, pickPlane, pointerTo } from './box-tool-browser.js';
 // real kernel: a Fillet radius too large and a Shell thickness too large say so in plain words inside their panels (never "OCCT"),
 // the raw text kept in data-raw-error; a slow operation shows the working state (spinner after a moment) and says what runs; an
 // error outlives a redraw and goes with the next action; clicking a blocked ribbon button says why; a committed Shell thickness is
-// the next default, also after a reload; and OK stays reachable in tall panels at 1280 × 720. `shot` takes a screenshot by name.
+// the next default, also after a reload, while a new Fillet always starts at 1 mm; and OK stays reachable in tall panels at
+// 1280 × 720. `shot` takes a screenshot by name.
 // The page runs engineInitScript (engine-recovery-browser.js) so a kernel reply can be held.
 const status = (page) => page.locator('#status');
 const features = async (page) => JSON.parse(await status(page).getAttribute('data-features') || '[]');
@@ -89,7 +90,7 @@ export async function exerciseFeedback(page, { shot = async () => {}, reload = a
   await clickAt(page, [30, 10, 25], { edge: true });
   await page.locator('#tool-round').click();
   await page.locator('#round-panel').waitFor({ state: 'visible' });
-  assert.equal(await page.locator('#round-size').inputValue(), '', 'nothing remembered yet: the built-in default (an empty size)');
+  assert.equal(await page.locator('#round-size').inputValue(), '1', 'a new fillet starts at 1 mm');
   await typeInto(page, '#round-size', '40');
   await shownError(page, '#round-error', /radius is too large/);
   const roundError = await page.locator('#round-error').innerText();
@@ -143,11 +144,11 @@ export async function exerciseFeedback(page, { shot = async () => {}, reload = a
   await page.keyboard.press('Control+y');
   await accepted(page, 2);
 
-  // 7. Fillet opens with the size last committed.
+  // 7. Fillet opens at 1 mm again, not at the 2 mm committed last (a size that suits one edge can be far too large on the next).
   await clickAt(page, [0, 10, 25], { edge: true });
   await page.locator('#tool-round').click();
   await page.locator('#round-panel').waitFor({ state: 'visible' });
-  assert.equal(await page.locator('#round-size').inputValue(), '2', 'the last committed radius');
+  assert.equal(await page.locator('#round-size').inputValue(), '1', 'a new fillet starts at 1 mm, not the last committed radius');
   await page.locator('#round-cancel').click();
   await idle(page);
 
@@ -191,7 +192,7 @@ export async function exerciseFeedback(page, { shot = async () => {}, reload = a
   await page.locator('#shell-cancel').click();
   await idle(page);
 
-  // 10. After a reload: Shell still opens at 3 mm, Fillet at 2 mm.
+  // 10. After a reload: Shell still opens at 3 mm; no fillet size is kept.
   await reload();
   await ready(page);
   await makeBox(page);
@@ -204,7 +205,7 @@ export async function exerciseFeedback(page, { shot = async () => {}, reload = a
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('idea-foundry.last-values')));
   assert.equal(stored.version, 1);
   assert.equal(stored.values['shell.inside'], '3');
-  assert.equal(stored.values['fillet.size'], '2');
+  assert.equal(stored.values['fillet.size'], undefined, 'a fillet size is not remembered');
   assert.ok(Object.values(stored.values).every((value) => typeof value !== 'object'), 'only typed values, no document content');
 
   // 11. Grid visibility survives a reload too. The selection mode does not: a reload starts with everything selectable, so a

@@ -51,6 +51,7 @@ import { buildHoleProxy } from './hole-preview.js';
 import { createEdgeLayer } from './edge-layer.js';
 import { createRoundGizmo } from './round-gizmo.js';
 import { roundKindSwitch } from './round-drag.js';
+import { roundStartSize, roundTexts, smallerRoundStart, startedRoundTexts } from './round-start.js';
 import { circleReference, cylinderReference, edgeReference, planeAnchor, planeHandle, referenceGeometry, referenceLabel, vertexReference } from './construction.js';
 import { createConstructionTool, methodResult, methodValueSpec } from './construction-tool.js';
 import { isConstruction } from './construction.js';
@@ -146,7 +147,8 @@ const planeError = $('#plane-error');
 
 // ---- Remembered values (remembered.js) --------------------------------------------
 // The last committed value of a command's field is its default the next time the command opens (per browser profile, not per
-// project); view choices survive a reload. With nothing stored the built-in defaults apply.
+// project); view choices survive a reload. With nothing stored the built-in defaults apply. Fillet and Chamfer are the exception:
+// a new round starts small for its own edges (round-start.js), never at an earlier round's size.
 const lastValues = createRemembered();
 const viewPreferences = createRemembered({ key: VIEW_PREFERENCES_KEY });
 // A remembered field text, kept only while it still reads as a usable value here: an expression may name a parameter this
@@ -162,7 +164,6 @@ function rememberCommitted(feature) {
   if (!feature || typeof feature !== 'object') return;
   const keep = (pairs) => { for (const [name, text] of Object.entries(committedTexts(feature, pairs, formatMm))) lastValues.set(name, text); };
   switch (feature.type) {
-    case 'round': keep([[`${feature.kind === 'chamfer' ? 'chamfer' : 'fillet'}.size`, 'size']]); break;
     case 'shell':
       keep([['shell.inside', 'insideThickness'], ['shell.outside', 'outsideThickness']].filter(([, path]) => feature[path] > 0));
       if (['inside', 'outside', 'both'].includes(feature.direction)) lastValues.set('shell.direction', feature.direction);
@@ -970,7 +971,8 @@ let recoveryUI;
 let storeUI;
 // Fillet / chamfer. Edges are selected like faces (by key, so they survive re-tessellation);
 // the two handles beside the first one start a round session whose draft is the `round` feature.
-// roundSession: { body, edges, kind, frames, texts: { a, b }, touched: { a, b }, points, drag: null | 'a' | 'b' }.
+// roundSession: { body, edges, kind, frames, texts: { a, b, end, angle }, touched: { a, b, end }, auto, points, drag: null | 'a' | 'b' }
+// (`auto`: the size is still the start size, round-start.js; further edge sets in `extra` have the same fields).
 let selectedEdgeKeys = [];
 let preselectEdgeKey = null;
 let roundSession = null;
@@ -2033,7 +2035,8 @@ try {
       if (!roundSession) {
         const picked = selectedEdgeRecords(editor.state.mesh);
         if (!picked.length || picked.some(edge => edge.roundable === false) || !selectionAllowed(editor.state) || new Set(picked.map((edge) => edge.body)).size > 1) return false;
-        beginRound(null, roundFromEdges(picked), picked.map((edge) => edge.points), picked.map(frameOfRecord));
+        // The drag sets the size from the handle under the pointer: no start size to jump to on the press.
+        beginRound(null, roundFromEdges(picked), picked.map((edge) => edge.points), picked.map(frameOfRecord), null, { start: false });
       }
       if (!roundSession || !editor.state.draft || editor.state.pending) return false;
       letGoGizmoField();
@@ -4069,37 +4072,63 @@ function renderRound(state, { unavailable, rounding, shownEdges }) {
   roundGizmo?.update(roundGizmoState);
   renderGizmoField();
 }
-// `expressions` are the round's expressions of this set's inputs, by input name (size, size2, endSize, angle).
-const roundTexts = (set, made, expressions = {}) => {
-  const size = expressions.size ?? formatMm(set.size);
-  return {
-    a: made ? size : '', b: made ? expressions.size2 ?? (set.size2 === undefined ? size : formatMm(set.size2)) : '',
-    end: made && Number.isFinite(set.endSize) ? expressions.endSize ?? formatMm(set.endSize) : made ? size : '',
-    angle: Number.isFinite(set.angle) ? expressions.angle ?? formatMm(set.angle) : '45',
-  };
-};
 const setExpressions = (feature, prefix) => Object.fromEntries(Object.entries(feature.expressions ?? {}).filter(([path]) => path.startsWith(prefix) && !path.slice(prefix.length).includes('.')).map(([path, text]) => [path.slice(prefix.length), text]));
+// The edge records (with the faces beside each edge) of a set's edges, on the model before the round.
+function roundSetRecords(session, set) {
+  const byKey = new Map((session.inputMesh?.edges ?? []).map((edge) => [edge.key, edge]));
+  return set.edges.map((edge) => byKey.get(edgeKey(session.body, edge.a, edge.m, edge.b))).filter(Boolean);
+}
+// A set whose size has not been set by hand (`auto`) shows the start size for its edges (round-start.js): A, and B and the end
+// radius while they follow A.
+function applyRoundStart(session, set, size = roundStartSize(roundSetRecords(session, set), session.inputMesh, session.kind)) {
+  set.texts = startedRoundTexts(set.texts, set.touched, size);
+}
+// The preview of a start size. Should the kernel refuse it, the next smaller start is tried (round-start.js), only while the
+// active set's size is still the start the session gave it.
+function previewRoundStart(session) {
+  if (!isRoundValid(session)) { refreshRound(); return; }
+  const set = activeRoundSet(session);
+  const tried = set.texts.a;
+  void editor.preview(candidateRound()).then((built) => {
+    if (built || roundSession !== session || !set.auto || set.texts.a !== tried || !editor.state.error || editor.state.pending) return;
+    const next = smallerRoundStart(toNumber(tried));
+    if (next === null) return;
+    applyRoundStart(session, set, next);
+    previewRoundStart(session);
+    render(editor.state);
+  });
+}
+// After a change to the edges or the type: a set still at its start size takes the start for its edges again.
+function refreshRoundStart() {
+  for (const set of roundSetsOf(roundSession)) if (set.auto && set.edges.length) applyRoundStart(roundSession, set);
+  if (activeRoundSet(roundSession).auto) previewRoundStart(roundSession);
+  else refreshRound();
+}
 // `points` (flat world-space lists) outline the edges being rounded; a re-edit has only the
 // stored straight-line ends to draw, since the edges themselves are gone from the model.
-function beginRound(index, initial, points, frames = null, inputMesh = null) {
+// A new round opens at the start size (`start`); a drag that begins on the handles of an edge selection opens it with no size,
+// so the size starts from the handle under the pointer and the drag sets it.
+function beginRound(index, initial, points, frames = null, inputMesh = null, { start = true } = {}) {
   const made = Boolean(initial.size);
+  const fresh = index === null && !made;
   const lines = (edges) => edges.filter((edge) => edge.a.some((value, axis) => value !== edge.b[axis])).map((edge) => [...edge.a, ...edge.b]);
   roundSession = {
     body: initial.body, edges: initial.edges.map((edge) => ({ ...edge })), kind: initial.kind, frames,
     texts: roundTexts(initial, made, setExpressions(initial, '')),
-    // A new round keeps B equal to A until B is set on its own; an existing round has both set already.
-    touched: { a: made, b: made }, points, drag: null,
+    // A new round keeps B (and a variable fillet's end radius) equal to A until set on its own; an existing round has them set.
+    touched: { a: made, b: made, end: made }, points, drag: null,
+    // A new round's size is the start size until it is typed or dragged (`auto`).
+    auto: fresh,
     // A chamfer opened as one (Chamfer command, or an existing equal chamfer) starts as Equal Distance; a fillet switched to a chamfer
     // keeps both sizes (Two Distances), as it always did.
     chamferType: initial.chamferType === 'angle' ? 'angle' : initial.kind === 'chamfer' && chamferTypeOf(initial) === 'equal' ? 'equal' : 'two',
     radiusType: initial.kind === 'fillet' ? radiusTypeOf(initial) : 'constant',
     chain: initial.chain === false ? false : true,
-    extra: (initial.sets ?? []).map((set, i) => ({ edges: set.edges.map((edge) => ({ ...edge })), frames: set.edges.map(() => null), points: lines(set.edges), texts: roundTexts(set, true, setExpressions(initial, `sets.${i}.`)), touched: { a: true, b: true } })),
+    extra: (initial.sets ?? []).map((set, i) => ({ edges: set.edges.map((edge) => ({ ...edge })), frames: set.edges.map(() => null), points: lines(set.edges), texts: roundTexts(set, true, setExpressions(initial, `sets.${i}.`)), touched: { a: true, b: true, end: true }, auto: false })),
     active: 0, inputMesh: inputMesh ?? (index === null ? editor.state.mesh : null),
   };
-  // A new round opens with the size last committed for its type (remembered.js); B follows A as always.
-  const remembered = index === null && !made ? rememberedText(`${initial.kind === 'chamfer' ? 'chamfer' : 'fillet'}.size`, '', { test: positive }) : '';
-  if (remembered) { Object.assign(roundSession.texts, { a: remembered, b: remembered, end: remembered }); roundSession.touched.a = true; }
+  // A new round opens at the start size for its edges (round-start.js), never at the size of an earlier round.
+  if (fresh && start) applyRoundStart(roundSession, roundSession);
   preselectKey = null;
   preselectEdgeKey = null;
   selection = [];
@@ -4107,7 +4136,7 @@ function beginRound(index, initial, points, frames = null, inputMesh = null) {
   pressPullArmed = false;
   const started = roundSession;
   if (!editor.begin(index === null ? initial : null, index)) roundSession = null;
-  else if (remembered && isRoundValid(started)) refreshRound();
+  else if (fresh && start && isRoundValid(started)) previewRoundStart(started);
   else if (!started.inputMesh) void editor.inputMesh().then((mesh) => { if (roundSession === started && mesh) { started.inputMesh = mesh; render(editor.state); } });
   highlighted = undefined;
   render(editor.state);
@@ -4163,7 +4192,9 @@ function setRoundSize(id, text, { live = false } = {}) {
   const other = id === 'a' ? 'b' : 'a';
   set.texts[id] = text;
   set.touched[id] = true;
+  if (id !== 'angle') set.auto = false;
   if (!set.touched[other] && Number.isFinite(toNumber(text)) && (id === 'a' || id === 'b')) set.texts[other] = text;
+  if (id === 'a' && set.touched.end === false && Number.isFinite(toNumber(text))) set.texts.end = text;
   if (!roundShowsB(roundSession) && id === 'a') set.texts.b = text;
   if (live && !isRoundValid(roundSession)) { roundPacer.cancel(); editor.discardPreview(); return; }
   // A handle drag draws its instant preview at the next frame and asks for the exact build when the pointer rests or lets go; a
@@ -4209,7 +4240,7 @@ function roundToggleEdges(records) {
     }
   }
   notice = '';
-  refreshRound();
+  refreshRoundStart();
 }
 function roundPickAt(event) {
   if (!roundSession || !editor.state.draft || editor.state.pending || !roundSession.inputMesh) return;
@@ -4237,8 +4268,10 @@ roundChamferType.addEventListener('change', () => { if (roundLive()) { roundSess
 roundChain.addEventListener('change', () => { if (roundLive()) { roundSession.chain = roundChain.checked; refreshRound(); } });
 roundAddSet.addEventListener('click', () => {
   if (!roundLive()) return;
-  const from = activeRoundSet(roundSession);
-  roundSession.extra.push({ edges: [], frames: [], points: [], texts: { ...from.texts }, touched: { a: true, b: true } });
+  // A new edge set starts new: at the start size for the edges picked into it, B and the end radius following A, a 45° angle.
+  const set = { edges: [], frames: [], points: [], texts: roundTexts({}, false), touched: { a: false, b: false, end: false }, auto: true };
+  applyRoundStart(roundSession, set);
+  roundSession.extra.push(set);
   roundSession.active = roundSession.extra.length;
   notice = 'Fillet / Chamfer · click edges or faces for the new edge set';
   refreshRound();
@@ -4252,7 +4285,7 @@ roundSetsHost.addEventListener('click', (event) => {
 roundKindButtons.forEach((button) => button.addEventListener('click', () => {
   if (!roundSession || !editor.state.draft || editor.state.pending) return;
   roundSession.kind = button.dataset.roundKind;
-  refreshRound();
+  refreshRoundStart();
 }));
 
 // ---- Shell (Modify > Shell) ---------------------------------------------------------------

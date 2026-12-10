@@ -1,5 +1,5 @@
 // Values the user keeps retyping, remembered in the browser's own storage (per browser profile, never in a project): the last
-// committed value of a command's field becomes its default the next time the command opens ("fillet.size", "shell.inside"), and
+// committed value of a command's field becomes its default the next time the command opens ("shell.inside", "extrude.distance"), and
 // view choices (the grid, the selection mode, Select Through) survive a reload. Pure apart from the storage it is given.
 //
 // Stored as one JSON object per key, { version: 1, values: { name: value } }, where a value is a short string (a field's text as

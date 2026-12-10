@@ -4308,6 +4308,8 @@ function roundRightClick() {
 // A size typed in the panel or the handle's field: a minus makes it a chamfer, as in Plasticity, without rewriting what is being
 // typed (the field keeps "-2"; the size is 2). Taking the minus away again, while still typing, gives back the kind it had.
 function typedRoundSize(id, input) {
+  // Typing into a field of an armed Fillet's panel (one that kept the focus) opens the session first.
+  if (!roundSession && armedEdges) startAutoRound();
   if (!roundSession) { setRoundSize(id, input.value); return; }
   const { negative, text } = splitTypedSign(input.value, (value) => toNumber(value), formatMm);
   const flip = roundSession.typedFlip;

@@ -101,7 +101,7 @@ export async function exerciseSelection(page, mode = 'development') {
   assert.equal(await bar.isVisible(), false);
   await trigger.focus();
   await page.keyboard.press('ArrowUp');
-  assert.equal(await page.locator('#select-through').evaluate(el => el === document.activeElement), true, 'ArrowUp opens at the last enabled control');
+  assert.equal(await page.locator('#select-auto-fillet').evaluate(el => el === document.activeElement), true, 'ArrowUp opens at the last enabled control (Auto Fillet, after Through)');
   await page.keyboard.press('Tab');
   assert.equal(await bar.isVisible(), false, 'Tab out closes without trapping focus');
   await trigger.focus();

@@ -222,6 +222,8 @@ export function createRoundGizmo(host, viewport, { onStart = () => true, onChang
     event.preventDefault();
     event.stopImmediatePropagation();
     if (drag?.follow) release({ type: 'fix', pointerId: drag.pointerId });
+    // The click that follows this release is swallowed; one that never comes must not take the next one.
+    setTimeout(() => { swallowClick = false; }, 0);
   };
   const followClick = (event) => {
     if (!swallowClick) return;

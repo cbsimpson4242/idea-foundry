@@ -119,6 +119,22 @@ export async function exerciseRoundParity(page) {
   await page.keyboard.press('Escape');
   await until(page, () => JSON.parse(document.querySelector('#viewport').dataset.edges || '[]').length === 0);
 
+  // 4b. A box (Edges mode, a right-to-left crossing box over the middle of the edge) arms Fillet too, with its handle at the
+  //     edge's midpoint (no click point).
+  await page.locator('#select-modes [data-select-mode="edge"]').click();
+  const boxAt = project([30, 13.3, 25]);
+  await page.mouse.move(boxAt.x + 6, boxAt.y + 6);
+  await page.mouse.down();
+  await page.mouse.move(boxAt.x - 6, boxAt.y - 6, { steps: 6 });
+  await page.mouse.up();
+  await until(page, () => document.querySelector('#status').dataset.roundArmed === '1');
+  handle = await grip(page);
+  assert.ok(near(handle.anchor, project([30, 10, 25]), 3), `a box puts the handle at the midpoint (${JSON.stringify(handle.anchor)})`);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await until(page, () => JSON.parse(document.querySelector('#viewport').dataset.edges || '[]').length === 0);
+  await page.locator('#select-modes [data-select-mode="all"]').click();
+
   // 5. D: the size follows the pointer with no button held, outwards a fillet; a click fixes it and selects nothing.
   await clickAt(page, clickA);
   await until(page, () => document.querySelector('#status').dataset.roundArmed === '1');

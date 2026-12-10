@@ -95,3 +95,31 @@ test('switching to a fillet: Two Distances keeps both sizes, Equal Distance and 
   assert.equal(roundKindSwitch({ ...two, radiusType: 'variable' }, { ...two, radiusType: 'variable', equal: false }, 'fillet', 'b').radiusType, 'constant');
   assert.equal(roundKindSwitch({ ...two, radiusType: 'variable' }, { ...two, radiusType: 'variable', equal: false }, 'fillet', 'a').radiusType, 'variable');
 });
+
+test('follow mode: D grows a fillet outwards, C a chamfer back through the edge, never past zero', async () => {
+  const { roundFollowValue } = await import('../src/round-drag.js');
+  // 0.05 mm per pixel: 40 px out is 2 mm.
+  assert.equal(roundFollowValue(0, 40, 0.05, 'fillet'), 2);
+  assert.equal(roundFollowValue(0, -40, 0.05, 'fillet'), 0, 'D back past the edge stops at zero');
+  assert.equal(roundFollowValue(0, -40, 0.05, 'chamfer'), -2, 'C grows inwards');
+  assert.equal(roundFollowValue(0, 40, 0.05, 'chamfer'), 0, 'C outwards stops at zero');
+  // From an existing size, either sign: its magnitude carries over to the key's kind.
+  assert.equal(roundFollowValue(3, 0, 0.05, 'chamfer'), -3, 'C on a 3 mm fillet: a 3 mm chamfer before the pointer moves');
+  assert.equal(roundFollowValue(-3, 20, 0.05, 'fillet'), 4);
+  assert.equal(roundFollowValue(2.37, 0, 0.05, 'fillet'), 2.37, 'no travel keeps a typed size exactly');
+  assert.equal(roundFollowValue(0, 43, 0.05, 'fillet', { whole: true }), 2, 'Ctrl: whole millimetres');
+  assert.equal(roundFollowValue(0, 43.3, 0.05, 'fillet', { free: true }), 2.165, 'Alt: free');
+});
+
+test('follow mode: A turns the chamfer angle with the pointer about the anchor', async () => {
+  const { roundFollowAngle } = await import('../src/round-drag.js');
+  assert.equal(roundFollowAngle(45, 0), 45);
+  assert.equal(roundFollowAngle(45, Math.PI / 12), 60);
+  assert.equal(roundFollowAngle(45, -Math.PI / 12), 30);
+  assert.equal(roundFollowAngle(45, Math.PI), 89, 'kept below 90°');
+  assert.equal(roundFollowAngle(45, -Math.PI), 1, 'kept above 0°');
+  assert.equal(roundFollowAngle(45, 0.1), 51, 'whole degrees');
+  assert.equal(roundFollowAngle(45, 0.1, { whole: true }), 50, 'Ctrl: 5°');
+  assert.equal(roundFollowAngle(45, 0.1, { free: true }), 50.7, 'Alt: 0.1°');
+  assert.equal(roundFollowAngle(undefined, 0), 45, 'no angle yet starts at 45°');
+});

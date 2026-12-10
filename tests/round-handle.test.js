@@ -95,3 +95,44 @@ test('the handle rides far enough out along its line to keep off its own edge on
   assert.equal(roundHandleReach({ x: 0, y: -1 }, null, options), 26);
   assert.equal(roundHandleReach({ x: 0, y: -1 }, { x: 0, y: 0 }, options), 26);
 });
+
+test('the handle comes up where the edge was clicked, its frame turned with the edge', async () => {
+  const { nearestOnEdge, turnWithTangent, frameAt } = await import('../src/round-handle.js');
+  // Seen from above (x right, y down the screen), 10 px per mm.
+  const project = ([x, y]) => ({ x: x * 10, y: -y * 10 });
+  const straight = [0, 0, 5, 20, 0, 5];
+  const hit = nearestOnEdge(straight, project, { x: 63, y: 4 });
+  assert.ok(near(hit.point, [6.3, 0, 5]), JSON.stringify(hit));
+  assert.ok(near(hit.tangent, [1, 0, 0]));
+  assert.ok(near(nearestOnEdge(straight, project, { x: -50, y: 0 }).point, [0, 0, 5]), 'clamped to the ends');
+  assert.equal(nearestOnEdge([0, 0, 0], project, { x: 0, y: 0 }), null);
+  assert.equal(nearestOnEdge(straight, project, { x: NaN, y: 0 }), null);
+  // A quarter circle sampled in three segments: the click picks the nearest one.
+  const r = 10;
+  const arc = [0, 1, 2, 3].flatMap((i) => [r * Math.cos(i * Math.PI / 6), r * Math.sin(i * Math.PI / 6), 0]);
+  const onArc = nearestOnEdge(arc, project, project([0.5, 9.9]));
+  assert.ok(Math.abs(onArc.point[1] - 9.5) < 0.6 && onArc.point[0] < 3, JSON.stringify(onArc));
+  // Turning by the tangent: a circle's top rim frame at (r, 0) moved to (0, r) turns 90° about z.
+  const turned = turnWithTangent([-1, 0, 0], [0, 1, 0], [-1, 0, 0]);
+  assert.ok(near(turned, [0, -1, 0]), String(turned));
+  assert.ok(near(turnWithTangent([0, 0, -1], [0, 1, 0], [-1, 0, 0]), [0, 0, -1]), 'the axis direction stays');
+  assert.ok(near(turnWithTangent([1, 2, 3], [1, 0, 0], [-1, 0, 0]), [1, 2, 3]), 'a tangent of the other sign is the same line');
+  const frame = { u: [[-1, 0, 0], [0, 0, -1]], convex: true, k: 1 };
+  const moved = frameAt(frame, [-S, 0, -S], [1, 0, 0]);
+  assert.ok(near(moved.frame.u[0], [0, 1, 0]) || near(moved.frame.u[0], [0, -1, 0]), JSON.stringify(moved.frame.u));
+  assert.equal(moved.frame.convex, true);
+});
+
+test('handle specs sit at the clicked point when one is given', async () => {
+  const frame = { u: [[0, 1, 0], [0, 0, -1]], convex: true, k: 1 };
+  const edges = [{ a: [0, 0, 0], m: [10, 0, 0], b: [20, 0, 0] }, { a: [20, 0, 0], m: [20, 5, 0], b: [20, 10, 0] }];
+  const plain = roundHandleSpecs({ edges, frames: [frame, frame], kind: 'fillet', sizes: { a: 1 }, pair: false });
+  assert.deepEqual(plain[0].anchor, [10, 0, 0], 'no click: the midpoint of the first edge');
+  const placed = roundHandleSpecs({ edges, frames: [frame, frame], kind: 'fillet', sizes: { a: 1 }, pair: false, place: { index: 0, point: [3.7, 0, 0], tangent: [1, 0, 0] } });
+  assert.deepEqual(placed[0].anchor, [3.7, 0, 0]);
+  assert.ok(near(placed[0].dir, plain[0].dir), 'a straight edge keeps its bisector');
+  const second = roundHandleSpecs({ edges, frames: [frame, { u: [[-1, 0, 0], [0, 0, -1]], convex: true, k: 1 }], kind: 'fillet', sizes: { a: 1 }, pair: false, place: { index: 1, point: [20, 7, 0], tangent: [0, 1, 0] } });
+  assert.deepEqual(second[0].anchor, [20, 7, 0], 'the clicked edge, not the first');
+  const missing = roundHandleSpecs({ edges, frames: [frame, null], kind: 'fillet', sizes: { a: 1 }, pair: false, place: { index: 1, point: [20, 7, 0], tangent: [0, 1, 0] } });
+  assert.deepEqual(missing[0].anchor, [10, 0, 0], 'an edge without a frame: back to the first edge');
+});

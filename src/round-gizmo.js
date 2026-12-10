@@ -1,5 +1,5 @@
 import { handlePerPixel, handleSnapStep, snapFrom } from './drag-snap.js';
-import { roundDragRounding, roundDragValue } from './round-drag.js';
+import { roundDragRounding, roundDragValue, roundFollowAngle, roundFollowValue } from './round-drag.js';
 import { roundHandleReach } from './round-handle.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -29,10 +29,16 @@ const MIN_APART_PX = 22;
 //       `held`: the value is held at the largest size that fits (data-held on the handle)
 //   onStart(id) -> boolean   whether a drag may begin (the caller starts its session there)
 //   onChange(id, value)      the signed value: > 0 fillet, < 0 chamfer, 0 neither (the caller switches the kind)
-//   onEnd(id, { cancelled })  cancelled: the drag did not end with the button released
+//   onEnd(id, { cancelled, follow })  cancelled: the drag did not end with the button released (or a follow did not end with a
+//                            click or endFollow); follow: it was a follow (key) rather than a drag
 //   update({ fieldAt: id }) hides that handle's label while the typed field (gizmo-field.js) shows its value; spot(id) and
 //   obstacles() say where the handle is drawn and what the field keeps clear of
-export function createRoundGizmo(host, viewport, { onStart = () => true, onChange = () => {}, onEnd = () => {}, snapping = 'pointer' } = {}) {
+// Follow mode (Plasticity's D, C and A keys): follow(id, { x, y, mode, angle }) starts a drag with no button held, from the pointer
+// at (x, y) (client pixels), through the same onStart / onChange / onEnd; 'fillet' and 'chamfer' set the size (round-drag.js
+// roundFollowValue), 'angle' the chamfer angle, turning about the handle's anchor from `angle` degrees (onAngle(id, degrees)).
+// A left click anywhere fixes the value (the click selects nothing); endFollow() does the same from a key. The host carries
+// data-follow while it lasts.
+export function createRoundGizmo(host, viewport, { onStart = () => true, onChange = () => {}, onAngle = () => {}, onEnd = () => {}, snapping = 'pointer' } = {}) {
   const make = (name, attributes = {}, parent = host) => {
     const element = document.createElementNS(SVG, name);
     for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
@@ -62,7 +68,7 @@ export function createRoundGizmo(host, viewport, { onStart = () => true, onChang
     const text = make('text', { class: `rg-label rg-${id}` });
     const entry = { id, guide, anchorDot, handle, hit, disc, arrows, letter, text };
     handle.addEventListener('pointerdown', (event) => press(entry, event));
-    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointermove', (event) => { if (!drag?.follow) move(event); });
     for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) handle.addEventListener(name, release);
     parts.set(id, entry);
     return entry;
@@ -114,6 +120,9 @@ export function createRoundGizmo(host, viewport, { onStart = () => true, onChang
       if (!spot) continue;
       const { origin, unit, at } = spot;
       entry.handle.dataset.size = String(handle.value ?? 0);
+      // Read-only hooks: the handle's anchor on its edge and its line (world), so a test can measure the pointer-true scale there.
+      entry.handle.dataset.anchor = JSON.stringify(handle.anchor);
+      entry.handle.dataset.dir = JSON.stringify(handle.dir);
       entry.handle.toggleAttribute('data-single', Boolean(handle.single));
       entry.handle.toggleAttribute('data-held', Boolean(handle.held));
       entry.letter.textContent = handle.single ? '' : id.toUpperCase();
@@ -164,10 +173,22 @@ export function createRoundGizmo(host, viewport, { onStart = () => true, onChang
     host.dataset.snapStep = String(step);
   }
   function move(event) {
-    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (!drag || (drag.follow ? event.pointerType && event.pointerType !== 'mouse' && event.pointerType !== 'pen' : drag.pointerId !== event.pointerId)) return;
     const { unit, x, y, start, id, perPixel, step } = drag;
     // Pixels of pointer travel along the handle's line, measured from the press.
     const travel = (event.clientX - x) * unit.x + (event.clientY - y) * unit.y;
+    if (drag.follow) {
+      const keys = { whole: event.ctrlKey || event.metaKey, free: event.altKey };
+      if (drag.follow === 'angle') {
+        // Counter-clockwise on screen (y grows downwards) turns the angle up.
+        const turn = -(Math.atan2(event.clientY - drag.centre.y, event.clientX - drag.centre.x) - drag.from);
+        onAngle(id, roundFollowAngle(drag.angle, Math.atan2(Math.sin(turn), Math.cos(turn)), keys));
+        return;
+      }
+      host.dataset.snapStep = String(roundDragRounding(keys).step);
+      onChange(id, roundFollowValue(start, travel, perPixel, drag.follow, keys));
+      return;
+    }
     if (snapping === 'adaptive') { onChange(id, snapFrom(start, travel * perPixel, step, event.altKey)); return; }
     const keys = { whole: event.ctrlKey || event.metaKey, free: event.altKey };
     host.dataset.snapStep = String(roundDragRounding(keys).step);
@@ -175,12 +196,72 @@ export function createRoundGizmo(host, viewport, { onStart = () => true, onChang
   }
   function release(event) {
     if (!drag || (event && drag.pointerId !== event.pointerId)) return;
-    const { pointerId, id, entry } = drag;
+    const { pointerId, id, entry, follow } = drag;
     drag = null;
-    if (entry.handle.hasPointerCapture(pointerId)) entry.handle.releasePointerCapture(pointerId);
+    if (follow) stopFollowing();
+    else if (entry.handle.hasPointerCapture(pointerId)) entry.handle.releasePointerCapture(pointerId);
     delete entry.handle.dataset.dragging;
     delete host.dataset.dragging;
-    onEnd(id, { cancelled: event?.type !== 'pointerup' });
+    onEnd(id, { cancelled: follow ? event?.type !== 'fix' : event?.type !== 'pointerup', follow: Boolean(follow) });
+  }
+  // Follow mode's own listeners, on the window and ahead of everything (capture): pointer moves anywhere move the value, and the
+  // left click that fixes it is swallowed whole (press, release and click), so it neither selects nor orbits.
+  let swallowClick = false;
+  const followMove = (event) => { if (drag?.follow) move(event); };
+  const followDown = (event) => {
+    if (!drag?.follow || event.button !== 0) return;
+    // A press on a control (the panel's OK, a field) fixes the value and then does what it does.
+    if (event.target?.closest?.('button, input, select, textarea, label, a, [role="menuitem"]')) { release({ type: 'fix', pointerId: null }); return; }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    move(event);
+    swallowClick = true;
+  };
+  const followUp = (event) => {
+    if (event.button !== 0 || !swallowClick) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (drag?.follow) release({ type: 'fix', pointerId: drag.pointerId });
+    // The click that follows this release is swallowed; one that never comes must not take the next one.
+    setTimeout(() => { swallowClick = false; }, 0);
+  };
+  const followClick = (event) => {
+    if (!swallowClick) return;
+    swallowClick = false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  window.addEventListener('pointerdown', followDown, true);
+  window.addEventListener('pointerup', followUp, true);
+  window.addEventListener('click', followClick, true);
+  function stopFollowing() {
+    window.removeEventListener('pointermove', followMove, true);
+    delete host.dataset.follow;
+  }
+  function follow(id, { x, y, mode, angle = 45 } = {}) {
+    const handle = live(id);
+    if (drag || state.disabled || !usable(handle) || !['fillet', 'chamfer', 'angle'].includes(mode)) return false;
+    if (!onStart(id)) return false;
+    const current = live(id) ?? handle;
+    const entry = part(id);
+    const vector = scaleOf(current);
+    const length = Math.hypot(vector.x, vector.y) || 1;
+    const box = host.getBoundingClientRect();
+    const origin = viewport.project(current.anchor);
+    const centre = { x: box.left + origin.x, y: box.top + origin.y };
+    drag = {
+      id, pointerId: null, follow: mode, x, y, start: Number.isFinite(current.value) ? current.value : 0, unit: { x: vector.x / length, y: vector.y / length },
+      perPixel: handlePerPixel(viewport, current.anchor, current.dir), step: roundDragRounding().step, entry,
+      centre, from: Math.atan2(y - centre.y, x - centre.x), angle,
+    };
+    entry.handle.dataset.dragging = 'true';
+    host.dataset.dragging = 'true';
+    host.dataset.follow = mode;
+    host.dataset.snapStep = String(drag.step);
+    window.addEventListener('pointermove', followMove, true);
+    // The key alone already gives the key's kind at the size it had (C on a fillet: a chamfer of the same size).
+    if (mode !== 'angle') onChange(id, roundFollowValue(drag.start, 0, drag.perPixel, mode));
+    return true;
   }
   // Both handles exist from the start, so a caller can find them before the first drag.
   part('a');
@@ -188,9 +269,19 @@ export function createRoundGizmo(host, viewport, { onStart = () => true, onChang
   return {
     update,
     get dragging() { return Boolean(drag); },
+    get following() { return drag?.follow ?? null; },
+    follow,
+    endFollow() { if (drag?.follow) release({ type: 'fix', pointerId: null }); },
     spot: (id) => spots[id] ?? null,
     obstacles: () => boxes,
     cancelDrag() { release(); },
-    dispose() { host.replaceChildren(); parts.clear(); },
+    dispose() {
+      stopFollowing();
+      window.removeEventListener('pointerdown', followDown, true);
+      window.removeEventListener('pointerup', followUp, true);
+      window.removeEventListener('click', followClick, true);
+      host.replaceChildren();
+      parts.clear();
+    },
   };
 }

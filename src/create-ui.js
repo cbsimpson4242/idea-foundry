@@ -28,7 +28,7 @@ import { curveSamples } from './sketch-geometry.js';
 import { NAMED_PLANES, frameOf, planePoint } from './frames.js';
 import { holeGhost, holePreviewDepth, meshBounds } from './hole-preview.js';
 import { handleSnapStep, snapFrom } from './drag-snap.js';
-import { CENTRE_EDGE_RADIUS, centreOf, centresOfFace, circleEdges, faceForCentre, nearestCentre, nextShownCentres, snappedCentre, uniqueCentres } from './hole-centre-snap.js';
+import { CENTRE_EDGE_RADIUS, centreOf, circleEdges, faceForCentre, nearestCentre, nextShownCentres, offeredCentres as centresOffered, snappedCentre, uniqueCentres } from './centre-snap.js';
 import { resolveFeatures } from './document.js';
 import { displayName, featuresBefore, geometryFeatures, timelinePositionOf } from './timeline-view.js';
 
@@ -354,7 +354,7 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
     s.at = null;
     s.center = null;
   }
-  // Single Hole at a circle centre (hole-centre-snap.js): the face already chosen, else the flat face the circle bounds (or the
+  // Single Hole at a circle centre (centre-snap.js): the face already chosen, else the flat face the circle bounds (or the
   // flat face under the pointer) carries the hole; its centre is the circle centre projected onto that face, exactly.
   function setHoleCentre(s, centre, under) {
     if (!s.face) {
@@ -624,7 +624,7 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
   }
   function pointerLeave() { if (!session?.hover) return false; session.hover = null; return true; }
 
-  // ---- Hole centre snap (hole-centre-snap.js) ---------------------------------------------------------
+  // ---- Hole centre snap (centre-snap.js) ---------------------------------------------------------
   // Markers show while a Single Hole's Face / Point field is armed or its centre handle is dragged.
   const centreSnapping = () => session?.kind === 'hole' && session.texts.placement === 'point' && (session.field === 'face' || drag?.key === 'centre');
   const local = (clientX, clientY) => { const rect = container.getBoundingClientRect(); return { x: clientX - rect.left, y: clientY - rect.top }; };
@@ -637,8 +637,8 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
     const edges = circleEdges(mesh);
     if (!edges.length) return [];
     const edge = viewport.pickInspectEdge(edges, clientX, clientY, CENTRE_EDGE_RADIUS);
-    if (edge) return uniqueCentres([centreOf(edge)]);
-    return centresOfFace(mesh, face === undefined ? viewport.pickInputFace(clientX, clientY) : face);
+    if (edge) return centresOffered(mesh, edge, null);
+    return centresOffered(mesh, null, face === undefined ? viewport.pickInputFace(clientX, clientY) : face);
   }
   function showCentresAt(clientX, clientY) {
     session.centres = nextShownCentres(session.centres, offeredCentres(clientX, clientY), local(clientX, clientY), project);

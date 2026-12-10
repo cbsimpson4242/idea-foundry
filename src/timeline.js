@@ -49,18 +49,21 @@ export function dependencyGraph(features) {
   return graph;
 }
 
+// What deleting step `index` (or the steps `index` lists, deleted together as one change) takes with it: every later step that
+// depends on one of them, directly or through another dependent. Deleted steps are never their own dependents.
 export function deletionImpact(features, index) {
-  const feature = features[index];
-  if (!feature) return { feature: null, dependents: [] };
-  const removed = new Set([feature.id]);
+  const indices = [...new Set(Array.isArray(index) ? index : [index])].filter((i) => features[i]).sort((a, b) => a - b);
+  if (!indices.length) return { feature: null, features: [], dependents: [] };
+  const chosen = new Set(indices);
+  const removed = new Set(indices.map((i) => features[i].id));
   const graph = dependencyGraph(features);
   const dependents = [];
   features.forEach((item, i) => {
-    if (i <= index || ![...graph.get(item.id)].some((id) => removed.has(id))) return;
+    if (i <= indices[0] || chosen.has(i) || ![...graph.get(item.id)].some((id) => removed.has(id))) return;
     removed.add(item.id);
     dependents.push({ index: i, feature: structuredClone(item) });
   });
-  return { feature: structuredClone(feature), dependents };
+  return { feature: structuredClone(features[indices[0]]), features: indices.map((i) => ({ index: i, feature: structuredClone(features[i]) })), dependents };
 }
 
 // Build a resolvable prefix, keeping failed and suppressed recipes in the complete list.

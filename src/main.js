@@ -3063,8 +3063,12 @@ function render(state) {
   prompt.hidden = !(promptText && pointer);
   prompt.textContent = promptText;
 
+  // An open re-edit the timeline can end keeps the strip usable: its step is marked, and acting on another step ends it first.
+  const reEdit = timelineReEdit(state);
   timelineUI?.render(state, {
-    locked: unavailable || state.pending || toolOn || moving || extrudeWaiting || Boolean(state.draft),
+    locked: unavailable || state.pending || (reEdit === null && (toolOn || moving || extrudeWaiting || Boolean(state.draft))),
+    editing: reEdit,
+    endEdit: endEditFromTimeline,
     // Pattern > Features turns the tiles into pick targets instead of selectable steps.
     picker: patternUI?.active ? { canPick: (index) => patternUI.canPickFeature(index), picked: (index) => patternUI.featurePicked(index), pick: (index) => { patternUI.pickFeature(index); render(editor.state); } } : createUI?.featurePicker() ?? null,
     // One swatch per owning component, from the accepted bodies (view only, never part of history).
@@ -5698,6 +5702,20 @@ function focusAfterEnd(before = null) {
 }
 // A command (or a sketch) is still open: an OK that was refused keeps it, and its focus with it.
 const commandOpen = () => Boolean(editor.state.draft || moveSession || combineSession || planeSession || alignUI?.active || current().state.phase !== 'idle' || sketchUI?.active || patternUI?.active || insertUI?.active || threadUI?.active || assetUI?.active || assembleUI?.active);
+// The step an open re-edit session edits, when the timeline may end that session as Esc (cancelAll) or OK (confirm) would: an
+// existing step opened for editing. Not a new feature (its tool keeps the timeline locked), not a sketch (Finish Sketch and Cancel
+// Sketch end it), and not while a read-only tool (Measure, an analysis, the Library, Appearance, Material) is open on top. Else null.
+function timelineReEdit(state) {
+  if (!state.draft || !Number.isInteger(state.draftIndex) || sketchUI?.active || inspectUI?.active || solidAnalysisUI?.active || libraryUI?.active || appearanceUI?.active || materialUI?.active) return null;
+  return state.draftIndex;
+}
+// The timeline ends the open re-edit before acting on another step (timeline-ui.js): 'cancel' as Esc does, 'apply' as OK does
+// (an Apply that is refused keeps the session open). The timeline puts the keyboard focus back on the step it acts on.
+async function endEditFromTimeline(how) {
+  if (how === 'apply') await confirm(); else cancelAll();
+  render(editor.state);
+  return !commandOpen();
+}
 async function confirmAndRefocus() {
   const before = document.activeElement;
   await confirm();

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { expectTool, pointerTo } from './box-tool-browser.js';
+import { box as boxAt } from './component-inspect-helpers.js';
+import { createProjector } from './projection.js';
 
 // The modeling timeline: select / edit tiles, roll the marker back and forward (buttons, keyboard,
 // drag), insert while rolled back, suppress, rename, delete with dependents, and the locks while a
@@ -184,14 +186,16 @@ export async function exerciseTimeline(page, mode) {
   await page.waitForFunction(() => !JSON.parse(document.querySelector('#status').dataset.features)[1].name);
   assert.equal(await tiles(page).nth(1).getAttribute('title'), 'Box · 15 × 10 × 25 mm');
 
-  // 8. Edit Feature (menu, double-click) opens the usual editor, and the timeline locks while it runs.
+  // 8. Edit Feature (menu, double-click) opens the usual editor. Its step is marked as being edited; the marker and the
+  // transport wait for the edit, while the steps stay usable (exerciseTimelineReEdit).
   await openMenu(page, tiles(page).nth(1));
   await item(page, 'Edit Feature').click();
   await page.locator('#box-panel').waitFor({ state: 'visible' });
   assert.equal(await buttons.back.isDisabled(), true, 'navigation waits for the edit');
   assert.equal(await buttons.end.isDisabled(), true);
   assert.equal(await marker(page).getAttribute('aria-disabled'), 'true');
-  assert.equal(await tiles(page).first().isDisabled(), true);
+  assert.equal(await tiles(page).nth(1).getAttribute('aria-current'), 'step', 'the step being edited is marked');
+  assert.equal(await tiles(page).first().isDisabled(), false, 'the other steps stay usable during a re-edit');
   await page.keyboard.press('Home');
   assert.equal(await timeline(page).getAttribute('data-position'), '4', 'the marker cannot move during an edit');
   await page.keyboard.press('Escape');
@@ -353,4 +357,196 @@ export async function exerciseTimelineDelete(page, mode) {
   await page.locator('#undo').click();
   await waitFeatures(page, 3);
   close(await volume(page), both, 'one Undo brings back the step and its dependent');
+}
+
+// A re-edit keeps the timeline usable (Fusion-style): the step being edited is marked and scrolled into view; deleting it from the
+// timeline cancels the edit and is one Undo step; clicking another step ends the edit as Esc does (asking first when the edit has
+// unapplied changes). Then the multi-selection: Shift ranges, Ctrl toggles, steps after the marker, and one Undo step per command.
+const editingNow = (page) => timeline(page).getAttribute('data-editing');
+const selectedNow = async (page) => (await timeline(page).getAttribute('data-selected')) || '';
+const roundPanel = (page) => page.locator('#round-panel');
+const discard = (page) => page.locator('#timeline-discard');
+const tileIn = (page, index) => tiles(page).nth(index);
+const sessionClosed = async (page) => { await roundPanel(page).waitFor({ state: 'hidden' }); await idle(page); };
+const roundSize = async (page) => (await features(page))[1].size;
+async function typeSize(page, value) {
+  await page.locator('#round-size').fill(String(value));
+  await page.locator('#round-size').blur();
+  await page.waitForFunction((want) => { const s = document.querySelector('#status'); return s.dataset.state === 'ready' && JSON.parse(s.dataset.previewFeature || 'null')?.size === want; }, value, { timeout: 30000 });
+}
+async function openChamfer(page) {
+  await tileIn(page, 1).dblclick();
+  await roundPanel(page).waitFor({ state: 'visible' });
+  await page.waitForFunction(() => document.querySelector('#timeline').dataset.editing === 'f2');
+}
+
+export async function exerciseTimelineReEdit(page) {
+  // 0. A 20 × 20 × 10 box, a 2 mm chamfer on its top edge at x = 20, then three more boxes: five steps.
+  await boxAt(page, { x: 0, count: 1 });
+  const edge = (await createProjector(page))([20, 10, 10]);
+  await page.mouse.move(edge.x + 4, edge.y);
+  await page.mouse.move(edge.x, edge.y);
+  await page.mouse.click(edge.x, edge.y);
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#viewport').dataset.edges).length === 1, null, { timeout: 15000 });
+  await page.keyboard.press('f');
+  await roundPanel(page).waitFor({ state: 'visible' });
+  await page.locator('#round-panel [data-round-kind="chamfer"]').click();
+  await typeSize(page, 2);
+  await page.locator('#round-ok').click();
+  await waitFeatures(page, 2);
+  await page.mouse.move(8, 8);
+  assert.equal((await features(page))[1].type, 'round');
+  const chamfered = await volume(page);
+  for (const [x, count] of [[30, 3], [60, 4], [90, 5]]) await boxAt(page, { x, count });
+  await waitFeatures(page, 5);
+  const all = await volume(page);
+  close(all, chamfered + 12000, 'three more boxes');
+
+  // 1. Re-edit the chamfer by clicking its face on the model, with the strip scrolled away from it: its step is marked as being
+  // edited (aria-current), scrolled into view, and the marker and transport wait while every step stays usable.
+  const narrow = await page.addStyleTag({ content: '#timeline-features { flex: 0 0 auto !important; width: 90px !important; }' });
+  await page.locator('#timeline-features').evaluate((node) => { node.scrollLeft = node.scrollWidth; });
+  const stripBox = async () => page.locator('#timeline-features').boundingBox();
+  const inView = async (index) => { const lane = await stripBox(); const tile = await tileIn(page, index).boundingBox(); return tile.x >= lane.x - 0.5 && tile.x + tile.width <= lane.x + lane.width + 0.5; };
+  assert.equal(await inView(1), false, 'the chamfer step starts out of view');
+  const face = (await createProjector(page))([19.4, 10, 9.4]);
+  await page.mouse.move(face.x + 3, face.y + 2);
+  await page.mouse.move(face.x, face.y);
+  await page.mouse.click(face.x, face.y);
+  await roundPanel(page).waitFor({ state: 'visible' });
+  await page.waitForFunction(() => document.querySelector('#timeline').dataset.editing === 'f2');
+  assert.equal(await page.locator('#round-title').textContent(), 'CHAMFER');
+  assert.equal(await tileIn(page, 1).getAttribute('aria-current'), 'step');
+  assert.equal(await tileIn(page, 1).getAttribute('data-editing'), 'true');
+  assert.equal(await tileIn(page, 0).getAttribute('aria-current'), null);
+  assert.equal(await inView(1), true, 'the step being edited is scrolled into view');
+  assert.equal(await tileIn(page, 3).isDisabled(), false, 'the steps stay usable during a re-edit');
+  assert.equal(await transport(page).back.isDisabled(), true, 'the transport waits for the edit');
+  assert.equal(await marker(page).getAttribute('aria-disabled'), 'true');
+  await narrow.evaluate((node) => node.remove());
+
+  // 2. Right-click ▸ Delete on the step being edited (with an unapplied change): the dialog says the edit is cancelled; Delete removes
+  // the step, the session is closed, and one Undo brings back the accepted chamfer (not the unapplied size).
+  await typeSize(page, 3);
+  await openMenu(page, tileIn(page, 1));
+  assert.equal(await item(page, 'Edit Feature').isDisabled(), true, 'the step is already open');
+  await item(page, 'Delete…').click();
+  const dialog = page.locator('#timeline-delete');
+  await dialog.waitFor({ state: 'visible' });
+  assert.match(await page.locator('#timeline-delete-edit').innerText(), /open for editing: the edit is cancelled/);
+  await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+  await waitFeatures(page, 4);
+  await sessionClosed(page);
+  assert.equal(await editingNow(page), '');
+  assert.deepEqual((await features(page)).map((feature) => feature.type), ['box', 'box', 'box', 'box']);
+  close(await volume(page), 16000, 'the chamfer is gone');
+  await page.locator('#undo').click();
+  await waitFeatures(page, 5);
+  await waitVolume(page, all);
+  assert.equal(await roundSize(page), 2, 'one Undo restores the accepted chamfer');
+  // The Delete key on the focused step does the same (Backspace too); Cancel in the dialog keeps the edit open.
+  await openChamfer(page);
+  await tileIn(page, 1).focus();
+  await page.keyboard.press('Backspace');
+  await dialog.waitFor({ state: 'visible' });
+  await page.locator('#timeline-delete-cancel').click();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(await roundPanel(page).isVisible(), true, 'cancelling the dialog keeps editing');
+  assert.equal(await editingNow(page), 'f2');
+
+  // 3. A click on another step ends a clean edit as Esc does and selects that step.
+  await tileIn(page, 3).click();
+  await sessionClosed(page);
+  assert.equal(await selectedNow(page), 'f4');
+  assert.equal(await tileIn(page, 3).getAttribute('aria-selected'), 'true');
+  assert.equal((await features(page)).length, 5);
+  // With an unapplied change the user is asked first: Keep Editing keeps it, Discard drops it, Apply commits it (one Undo step).
+  await openChamfer(page);
+  await typeSize(page, 3);
+  await tileIn(page, 0).click();
+  await discard(page).waitFor({ state: 'visible' });
+  await page.locator('#timeline-discard-keep').click();
+  await discard(page).waitFor({ state: 'hidden' });
+  assert.equal(await roundPanel(page).isVisible(), true);
+  assert.equal(await selectedNow(page), 'f2', 'nothing else changed (the double-click that opened it selected it)');
+  await tileIn(page, 0).click();
+  await discard(page).waitFor({ state: 'visible' });
+  await page.locator('#timeline-discard-ok').click();
+  await sessionClosed(page);
+  assert.equal(await selectedNow(page), 'f1');
+  assert.equal(await roundSize(page), 2, 'Discard drops the unapplied size');
+  await waitVolume(page, all);
+  await openChamfer(page);
+  await typeSize(page, 3);
+  await tileIn(page, 4).dblclick();
+  await discard(page).waitFor({ state: 'visible' });
+  await page.locator('#timeline-discard-apply').click();
+  await sessionClosed(page);
+  assert.equal(await roundSize(page), 3, 'Apply commits the change as OK does');
+  assert.equal(await selectedNow(page), 'f5');
+  await page.locator('#undo').click();
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#status').dataset.features)[1].size === 2);
+  await idle(page);
+  // A double-click on another step during a clean edit opens that step instead.
+  await openChamfer(page);
+  await tileIn(page, 2).dblclick();
+  await roundPanel(page).waitFor({ state: 'hidden' });
+  await page.locator('#box-panel').waitFor({ state: 'visible' });
+  assert.equal(await editingNow(page), 'f3');
+  await page.keyboard.press('Escape');
+  await page.locator('#box-panel').waitFor({ state: 'hidden' });
+  await idle(page);
+
+  // 4. Shift+click selects a range (either direction); Delete removes the whole range as one Undo step and the focus stays in the
+  // timeline on the step that takes the first one's place.
+  await tileIn(page, 4).click();
+  await tileIn(page, 2).click({ modifiers: ['Shift'] });
+  assert.equal(await selectedNow(page), 'f3,f4,f5');
+  assert.deepEqual(await tiles(page).evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-selected'))), ['false', 'false', 'true', 'true', 'true']);
+  await tileIn(page, 2).focus();
+  await page.keyboard.press('Delete');
+  await dialog.waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#timeline-delete-title').innerText(), 'Delete 3 steps?');
+  await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+  await waitFeatures(page, 2);
+  await waitVolume(page, chamfered);
+  await page.waitForFunction(() => document.activeElement?.classList.contains('timeline-feature') && document.activeElement.dataset.id === 'f2');
+  await page.locator('#undo').click();
+  await waitFeatures(page, 5);
+  await waitVolume(page, all);
+  assert.deepEqual((await features(page)).map((feature) => feature.id), ['f1', 'f2', 'f3', 'f4', 'f5'], 'one Undo brings back all three');
+  // Shift+Arrow extends from the anchor.
+  await tileIn(page, 1).click();
+  await page.keyboard.press('Shift+ArrowRight');
+  await page.keyboard.press('Shift+ArrowRight');
+  assert.equal(await selectedNow(page), 'f2,f3,f4');
+
+  // 5. Ctrl+click toggles steps in and out; Suppress from the menu suppresses them all as one Undo step.
+  await tileIn(page, 0).click();
+  await tileIn(page, 2).click({ modifiers: ['Control'] });
+  await tileIn(page, 3).click({ modifiers: ['Control'] });
+  await tileIn(page, 0).click({ modifiers: ['Control'] });
+  assert.equal(await selectedNow(page), 'f3,f4');
+  await openMenu(page, tileIn(page, 3));
+  assert.equal(await item(page, 'Edit Feature').isDisabled(), true, 'one step at a time');
+  assert.equal(await item(page, 'Rename…').isDisabled(), true);
+  await item(page, 'Suppress 2 Steps').click();
+  await page.waitForFunction(() => ['f3', 'f4'].every((id) => document.querySelector(`.timeline-feature[data-id="${id}"]`)?.dataset.status === 'suppressed'));
+  await waitVolume(page, all - 8000);
+  await page.locator('#undo').click();
+  await waitVolume(page, all);
+  assert.deepEqual(await tiles(page).evaluateAll((nodes) => nodes.map((node) => node.dataset.status)), ['active', 'active', 'active', 'active', 'active'], 'one Undo unsuppresses both');
+
+  // 6. Steps after the marker are selectable too, and selecting never moves the marker.
+  await transport(page).back.click();
+  await waitPosition(page, 4);
+  await transport(page).back.click();
+  await waitPosition(page, 3);
+  await tileIn(page, 1).click();
+  await tileIn(page, 4).click({ modifiers: ['Shift'] });
+  assert.equal(await selectedNow(page), 'f2,f3,f4,f5');
+  assert.equal(await tileIn(page, 4).getAttribute('data-status'), 'future');
+  assert.equal(await timeline(page).getAttribute('data-position'), '3', 'selection does not move the marker');
+  await transport(page).end.click();
+  await waitPosition(page, 5);
 }

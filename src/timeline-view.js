@@ -126,37 +126,68 @@ export function positionText(model) {
   return `After step ${model.position} of ${model.count}: ${step.name || step.defaultName}`;
 }
 
-// Which commands a step offers. `locked` is true while a tool or edit session runs, a rebuild is
-// pending or an earlier command is still being answered: every mutation and navigation waits.
-export function stepActions(model, index, { locked = false } = {}) {
-  const step = model.steps[index];
-  if (!step) return {};
+// Which commands a selection of steps offers (`indices`: one or more steps, the targets of the step menu or keys). `locked` is
+// true while a new-feature tool runs, a rebuild is pending or an earlier command is still being answered: every mutation and
+// navigation waits. `editing` is the index of the step an open re-edit session edits (null when none): the commands stay
+// available and end that edit first (timeline-ui.js), except Edit Feature on the step that is already open.
+// Edit Feature and Rename act on one step: with several selected they are off. Suppress suppresses them all (Unsuppress when
+// all of them are suppressed); Roll Here rolls to after the last of them; Delete deletes them together.
+export function selectionActions(model, indices, { locked = false, editing = null } = {}) {
+  const steps = [...new Set(indices)].map((index) => model.steps[index]).filter(Boolean).sort((a, b) => a.index - b.index);
+  if (!steps.length) return {};
   const reasons = {};
   const disabled = (key, reason) => { reasons[key] = reason; return false; };
+  const busy = 'Finish the running command first.';
+  const many = steps.length > 1;
+  const [first] = steps;
+  const last = steps.at(-1);
+  const allSuppressed = steps.every((step) => step.suppressed);
   return {
-    edit: locked ? disabled('edit', 'Finish the running command first.') : step.suppressed ? disabled('edit', 'Unsuppress this step to edit it.') : true,
-    rename: locked ? disabled('rename', 'Finish the running command first.') : true,
-    suppress: locked ? disabled('suppress', 'Finish the running command first.') : true,
-    suppressLabel: step.suppressed ? 'Unsuppress' : 'Suppress',
-    delete: locked ? disabled('delete', 'Finish the running command first.') : true,
-    roll: locked ? disabled('roll', 'Finish the running command first.') : model.position === index + 1 ? disabled('roll', 'The marker is already here.') : true,
+    edit: locked ? disabled('edit', busy) : many ? disabled('edit', 'Select one step to edit it.') : first.suppressed ? disabled('edit', 'Unsuppress this step to edit it.')
+      : editing === first.index ? disabled('edit', 'This step is open for editing.') : true,
+    rename: locked ? disabled('rename', busy) : many ? disabled('rename', 'Select one step to rename it.') : true,
+    suppress: locked ? disabled('suppress', busy) : true,
+    suppressLabel: `${allSuppressed ? 'Unsuppress' : 'Suppress'}${many ? ` ${steps.length} Steps` : ''}`,
+    delete: locked ? disabled('delete', busy) : true,
+    deleteLabel: many ? `Delete ${steps.length} Steps…` : 'Delete…',
+    roll: locked ? disabled('roll', busy) : model.position === last.index + 1 ? disabled('roll', 'The marker is already here.') : true,
+    // What Suppress does to all of them, and where Roll Here puts the marker.
+    suppressed: !allSuppressed,
+    rollTo: last.index + 1,
+    count: steps.length,
     reasons,
   };
 }
+export const stepActions = (model, index, options) => selectionActions(model, [index], options);
 
-// Content of the delete confirmation. Dependents are never removed silently: the user chooses.
-export function deleteDialog(step, impact, features) {
-  const name = step.name || step.defaultName;
+const nameOf = (step) => step.name || step.defaultName;
+const listNames = (names) => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+
+// Content of the delete confirmation for one step or several deleted together. Dependents are never removed silently: the user
+// chooses, once for all of them. `editing` ({ step, dirty }) is a re-edit session that is open while the user deletes: the
+// dialog says it is cancelled first (and that its unsaved changes go), so nothing is lost without being told.
+export function deleteDialog(selected, impact, features, { editing = null } = {}) {
+  const steps = Array.isArray(selected) ? selected : [selected];
+  const many = steps.length > 1;
+  const name = many ? `${steps.length} steps` : nameOf(steps[0]);
   const dependents = (impact?.dependents ?? []).map((item) => {
     const feature = item.feature ?? features[item.index];
     return { index: item.index, name: feature ? displayName(features, feature.id) : `Step ${item.index + 1}`, description: feature ? describeFeature(feature) : '' };
   });
   const count = dependents.length;
+  const subject = many ? 'them' : name;
+  let editNote = '';
+  if (editing?.step) {
+    const editName = nameOf(editing.step);
+    editNote = steps.some((step) => step.id === editing.step.id)
+      ? `${editName} is open for editing: the edit is cancelled, then the ${many ? 'steps are' : 'step is'} deleted.`
+      : `The open edit of ${editName} is cancelled first${editing.dirty ? ' and its unapplied changes are discarded' : ''}.`;
+  }
   return {
     title: `Delete ${name}?`,
     message: count
-      ? `${count === 1 ? '1 later step depends' : `${count} later steps depend`} on ${name}. Choose what happens to ${count === 1 ? 'it' : 'them'}.`
-      : `${name} will be removed from the timeline. Undo brings it back.`,
+      ? `${count === 1 ? '1 later step depends' : `${count} later steps depend`} on ${subject}. Choose what happens to ${count === 1 ? 'it' : 'them'}.`
+      : many ? `${listNames(steps.map(nameOf))} will be removed from the timeline. One Undo brings them back.` : `${name} will be removed from the timeline. Undo brings it back.`,
     dependents,
     choices: count
       ? [
@@ -165,5 +196,16 @@ export function deleteDialog(step, impact, features) {
       ]
       : [{ dependents: 'keep', label: 'Delete' }],
     keepNote: count ? 'Kept dependents stay in the timeline. Any that fail to rebuild are marked as errors for repair.' : '',
+    editNote,
+  };
+}
+
+// The question asked before a timeline action ends a re-edit whose changes are not applied yet (timeline-ui.js): the edit is
+// never thrown away without asking. Apply is what Fusion does to a command another command pre-empts; Discard is Esc.
+export function discardDialog(step) {
+  const name = nameOf(step);
+  return {
+    title: `Unapplied changes to ${name}`,
+    message: `${name} is open for editing and its changes are not applied yet. Apply them or discard them before going on, or keep editing.`,
   };
 }

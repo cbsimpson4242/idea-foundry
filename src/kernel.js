@@ -2,7 +2,7 @@ import { initializeMeshSimplifier } from './mesh-simplify.js';
 import { shellBodies } from './shell-kernel.js';
 import { threadCylinder, threadBodies, cosmeticThreadSegments, transformThread } from './thread-kernel.js';
 import { splitBodies } from './split-kernel.js';
-import { deleteFaceBodies, draftBodies, isValidShape, moveFaceBodies, offsetFaceBodies, removeBodies, replaceFaceBodies, splitFaceBodies } from './face-ops-kernel.js';
+import { deleteFaceBodies, draftBodies, facePoints, isValidShape, moveFaceBodies, offsetFaceBodies, pointDistance, removeBodies, replaceFaceBodies, splitFaceBodies, splitLines, unify } from './face-ops-kernel.js';
 import { scaleBodies } from './scale-kernel.js';
 import {isAssetFeature} from './asset-features.js';
 import {applyAssetFeature,isSolidBody,meshAssetDisplay,moveMeshBody,transformFastener,transformLibraryLink} from './asset-kernel.js';
@@ -17,7 +17,7 @@ import { edgeReferenceData, effectiveMove } from './move-kernel.js';
 import { copyBodyId } from './move-refs.js';
 import { describeFace, movedDisplay } from './moved-display.js';
 import { chamferTypeOf, edgeKey, edgeMatches, orderedEnds, radiusTypeOf, roundSets } from './round.js';
-import { buildEllipticTool, ellipticSupport } from './round-elliptic.js';
+import { buildEllipticTool, ellipticEnds, ellipticSupport } from './round-elliptic.js';
 import { filletOpenEnds, sizeLimitMessage } from './round-ends.js';
 import { cross as cross3, orderFaces, setbackFactor, unit as unit3 } from './round-section.js';
 import { faceEditNormal } from './face-edit.js';
@@ -1068,23 +1068,29 @@ const frameMark = (feature, index, item) => ({
 
 const roundWord = (feature) => (feature.kind === 'chamfer' ? 'distance' : 'radius');
 
-// A fillet whose two sizes differ: cut the exact elliptical tools (round-elliptic.js) out of the body.
+// A fillet whose two sizes differ: cut the exact elliptical tools (round-elliptic.js) out of the body on outside edges,
+// fuse the exact elliptical fills to it on inside edges, edge by edge.
 function ellipticRound(feature, target, picked) {
   const oc = getOC();
   const tools = [];
   let current = target.shape;
   let intermediate = false;
-  // The blend faces made so far, followed through every later cut (a later edge can trim an earlier blend).
+  // The blend faces made so far, followed through every later cut or fuse (a later edge can trim an earlier blend).
   let blends = [];
+  let bodyFaces = null;
   try {
     for (const item of picked) {
       const unsupported = ellipticSupport(item.frame);
       if (unsupported) throw new Error(unsupported);
-      if (!item.frame.convex) throw new Error('Different sizes work on an outside (convex) edge. Use one radius for an inside edge.');
-      tools.push(buildEllipticTool(item.frame, feature.size * item.frame.k, feature.size2 * item.frame.k));
+      let ends = [];
+      if (!item.frame.convex) {
+        bodyFaces ??= target.shape.faces;
+        ends = ellipticEnds(item.frame, bodyFaces);
+      }
+      tools.push(buildEllipticTool(item.frame, feature.size * item.frame.k, feature.size2 * item.frame.k, ends));
     }
-    for (const { tool, blend } of tools) {
-      const cutter = new oc.BRepAlgoAPI_Cut(current.wrapped, tool.wrapped);
+    for (const { tool, blend, fill } of tools) {
+      const cutter = fill ? new oc.BRepAlgoAPI_Fuse(current.wrapped, tool.wrapped) : new oc.BRepAlgoAPI_Cut(current.wrapped, tool.wrapped);
       let solid;
       try {
         cutter.Build();
@@ -1101,6 +1107,7 @@ function ellipticRound(feature, target, picked) {
           list.delete();
         }
         const made = cutter.Modified(blend.wrapped);
+        if (made.Size() === 0 && !cutter.IsDeleted(blend.wrapped)) followed.push(blend);
         while (made.Size() > 0) { const face = cast(made.First()); if (face instanceof Face) followed.push(face); made.RemoveFirst(); }
         made.delete();
         blends = followed;
@@ -1114,11 +1121,27 @@ function ellipticRound(feature, target, picked) {
       current = solid;
       intermediate = true;
     }
+    // A fill ends flush on the face that closes each end of its edge, and its flat sides lie on the edge's faces: merge those
+    // pieces with the faces they continue (keeping the body's own split lines), as OpenCascade's own fillet would end.
+    if (intermediate && tools.some(({ fill }) => fill)) {
+      const points = blends.map((face) => ({ type: face.geomType, at: facePoints(face, 1)[0]?.p })).filter((blend) => blend.at);
+      const merged = unify(current, splitLines(target.shape));
+      const solids = solidsOf(merged);
+      merged.delete();
+      if (solids.length !== 1 || !(measureVolume(solids[0]) > EMPTY_VOLUME)) { free(solids); throw new Error('The sizes are too large for this edge.'); }
+      current.delete();
+      current = solids[0];
+      const faces = current.faces;
+      // The blend faces of the merged body: those that hold a point of a blend face made above.
+      blends = faces.filter((face) => points.some(({ type, at }) => face.geomType === type && pointDistance(face, at).value < 1e-6));
+      free(faces.filter((face) => !blends.includes(face)));
+    }
   } catch (error) {
     if (intermediate) current.delete();
     throw failure(feature, error instanceof Error ? error.message : 'These sizes cannot be built for this edge; use smaller ones.');
   } finally {
     tools.forEach(({ tool }) => tool.delete());
+    if (bodyFaces) free(bodyFaces);
   }
   const marks = blends.map((face) => ({ round: feature.id, type: face.geomType, center: face.center.toTuple() }));
   if (!marks.length) {

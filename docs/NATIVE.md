@@ -54,7 +54,7 @@ case's; each process's output is kept in `logs/`.
 On the development container used to write this (4 logical CPUs) `bootstrap.sh` took 17 to 23 s from an empty cache (most
 of it compiling the facade and the bench twice); the cache is about 430 MB (two OCCT environments) and `native/target` about
 55 MB. `compare.sh --quick` takes a little over a
-minute; `--full` takes in the order of half an hour there.
+minute; `--full` took about 19 minutes there (all six sides, every case at three sizes).
 
 ## Layout
 

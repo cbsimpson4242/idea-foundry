@@ -98,9 +98,12 @@ a `test:browser:*` script, or `tests/browser-gate.test.js` fails. Its position i
 - OCCT is the geometric authority. Selections, measurements and results use exact BREP geometry, never the
   display mesh. When an operation cannot be done exactly, refuse it with a clear, retryable message; never fake
   geometry or substitute an approximation silently.
-- A command is an edit session: previews are computed asynchronously in the worker and stale replies are dropped;
-  OK / Enter commits exactly one Undo step; Esc / Cancel discards the whole session and restores the previous
-  accepted state. Camera navigation never commits or cancels a command.
+- A command is an edit session: previews are computed asynchronously in the worker, one build at a time with the
+  newest request waiting (`editor.js` preview). A finished preview is shown when it is newer than the one on screen,
+  even while a newer request waits; results of a cancelled command, a discarded preview or an ended session are
+  dropped. OK / Enter evaluates and commits exactly the current candidate, never a shown intermediate, as one Undo
+  step; Esc / Cancel discards the whole session and restores the previous accepted state. Camera navigation never
+  commits or cancels a command.
 - Keep each command's recipe and validation, kernel code, session state and UI in their separate modules, and keep
   pure logic testable in Node without a DOM.
 - Project files are written with the lowest format version that can describe them (see the header comment of

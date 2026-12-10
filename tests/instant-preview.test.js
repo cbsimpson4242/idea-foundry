@@ -159,7 +159,8 @@ test('the browser tests judge each build of a drag against the rests the page sa
 });
 
 // With the real editor and a kernel that answers when told: the proxy stays until the exact preview of the current sizes is the
-// one on screen, a late answer for earlier sizes never replaces it, and a refused build leaves no proxy.
+// one on screen, a late answer for earlier sizes (shown as the editor's preview) never replaces it, and a refused build leaves no
+// proxy.
 test('editor: stale answers keep the proxy; the current answer replaces it; a refusal removes it', async () => {
   const pending = [];
   const kernel = { evaluate: (resolved) => new Promise((resolve, reject) => pending.push({ resolved, resolve, reject })), cancel() {}, endSession() {} };
@@ -179,14 +180,16 @@ test('editor: stale answers keep the proxy; the current answer replaces it; a re
   assert.equal(await resting, true);
   assert.equal(editor.state.previewFeature.size, 2, 'the 2 mm preview is published (it was the latest request)');
   assert.equal(view(3)?.kind, 'round', 'but it is not the 3 mm the handles show: the proxy stays');
-  // Released at 3 mm: asked for at once; a further request supersedes it before it answers (revision fencing).
+  // Released at 3 mm: asked for at once; a further request supersedes it before it answers. Its result is still shown as the
+  // editor's preview (it is newer than the 2 mm one on screen), but it is not the 3.5 mm candidate: the proxy stays over it.
   const released = editor.preview(round(3));
   const typed = editor.preview(round(3.5));
   assert.equal(view(3.5)?.kind, 'round');
   pending.shift().resolve(mesh(14980));
-  assert.equal(await released, false, 'superseded: never published');
-  assert.equal(editor.state.previewFeature.size, 2);
-  assert.equal(view(3.5)?.kind, 'round');
+  assert.equal(await released, false, 'superseded: its caller hears so');
+  assert.equal(editor.state.previewFeature.size, 3, 'the finished 3 mm build is the editor preview now');
+  assert.equal(editor.state.previewPending, true);
+  assert.equal(view(3.5)?.kind, 'round', 'not the candidate: the proxy stays');
   pending.shift().resolve(mesh(14970));
   assert.equal(await typed, true);
   assert.equal(view(3.5), null, 'the exact preview of 3.5 mm replaces the proxy');

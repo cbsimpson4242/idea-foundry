@@ -911,9 +911,33 @@ function moveDragTarget(state) {
   if (state.draftIndex !== null || live.copy || !state.mesh) return null;
   return { base: state.mesh, ids: [...live.bodies], from: identityMove(), to: live };
 }
+// Drag frames. While a handle drag is live (handleDragging), what it changes is drawn once per animation frame through
+// render(state, { drag: true }): the model with the instant or exact preview, the handles and their value field, the dragged
+// command's panel, the status line and the data-* hooks. The rest of the interface (other panels, the Browser, the timeline, the
+// ribbon) cannot change during a handle drag and is left to the full render, which runs when the drag ends (each gizmo's end
+// handler renders; the sketch profile Extrude's end asks for a frame, which is full once the drag is over) and at once for an
+// editor change that is not just a new preview of the same command (another draft, a pending operation, an error, another
+// document). render() stays the one description of the interface: a drag frame is a part of it, and the full render after it
+// leaves the page as if no drag frame had been drawn. (A refresh when the pointer rests would not do: on a loaded machine the
+// gaps between pointer events are long enough to look like rests, and every full render then costs a frame.)
+// The shape (renderedShape) of the state the last full render drew.
+let fullRendered = null;
+// The sketch profile Extrude's arrows (sketch-ui.js) are being dragged: from their gizmo's start to its end.
+let profileDragging = false;
+const handleDragging = () => Boolean(drag || positionDrag || moveSession?.drag || faceSession?.drag || extrudeSession?.drag || roundSession?.drag || shellSession?.drag || planeSession?.drag
+  || (profileDragging && editor.state.draft?.type === 'profile-extrude'));
+const renderedShape = (state) => ({ draft: state.draft?.id ?? null, type: state.draft?.type ?? null, pending: state.pending, error: state.error, document: state.documentId, kernel: kernelState });
+const sameShape = (a, b) => Boolean(a && b) && Object.keys(a).every((key) => a[key] === b[key]);
+const dragFrameFits = (state) => handleDragging() && sameShape(renderedShape(state), fullRendered);
+function drawDragFrame() {
+  const state = editor.state;
+  render(state, { drag: dragFrameFits(state) });
+}
+// What the dragged command changed about itself (the Fillet / Chamfer size search) is drawn as a drag frame while the drag lasts.
+const renderInDrag = (state = editor.state) => render(state, { drag: dragFrameFits(state) });
 const scheduleDragRender = () => {
   if (dragFrame) return;
-  dragFrame = requestAnimationFrame(() => { dragFrame = 0; render(editor.state); });
+  dragFrame = requestAnimationFrame(() => { dragFrame = 0; drawDragFrame(); });
 };
 const stopDragPreviewTimer = () => { clearTimeout(dragPreviewTimer); dragPreviewTimer = 0; };
 let gizmo;
@@ -985,7 +1009,7 @@ const roundPacer = createExactPacer({
     if (roundSession.held && !limitSettled(roundSession.limit, roundSession.held.wanted)) return;
     const candidate = candidateRound();
     // Already the exact picture of these sizes, and nothing else is being built: nothing to ask for.
-    if (!state.previewPending && !state.error && state.previewFeature && roundEqual(state.previewFeature, candidate)) { render(state); return; }
+    if (!state.previewPending && !state.error && state.previewFeature && roundEqual(state.previewFeature, candidate)) { renderInDrag(state); return; }
     // A drag asks quietly: a size the kernel refuses holds the drag at the largest size that fits (roundLimitResult).
     roundExact({ quiet: true });
   },
@@ -1022,7 +1046,7 @@ function instantCommand({ instant, candidate, ready, preview = (feature) => edit
       const feature = candidate();
       if (!feature) return;
       // Already the exact picture of this candidate, and nothing else is being built: nothing to ask for.
-      if (!state.previewPending && !state.error && state.previewFeature && equal(state.previewFeature, feature)) { render(state); return; }
+      if (!state.previewPending && !state.error && state.previewFeature && equal(state.previewFeature, feature)) { renderInDrag(state); return; }
       void preview(feature);
     },
   });
@@ -1781,7 +1805,9 @@ function renderOptionRows(type, { editing, locked, values }) {
   }
 }
 
-function positionOverlay() {
+// `field`: place the typed value field too. After a viewport frame that did not move the camera it stays where render() (or the
+// handler that changed its value) placed it: placing it measures the page (a forced layout), which every drag frame would pay twice.
+function positionOverlay({ field = true } = {}) {
   if (viewCube && viewport) viewCube.update(viewport.viewRotation());
   gizmo?.update({ center: historicalEdit ? null : gizmoCentre });
   centerMarker?.update(centerMarkerState);
@@ -1791,7 +1817,8 @@ function positionOverlay() {
   edgeLayer?.update(edgeLayerState);
   roundGizmo?.update(roundGizmoState);
   shellGizmo?.update(shellGizmoState);
-  renderGizmoField();
+  gizmoFieldLater = false;
+  if (field) renderGizmoField();
   planeGizmo?.update(planeGizmoState);
   if (viewport) placePlaneLabels();
   insertUI?.draw();
@@ -1814,7 +1841,7 @@ function positionOverlay() {
 try {
   // After every viewport frame. The sketch layer is rebuilt only when the view moved: render() already redraws it for any sketch change
   // (sketchUI.render), and rebuilding it under a resting pointer would drop the hover highlight of the profile beneath it.
-  viewport = createViewport(container, ({ moved = true } = {}) => { positionOverlay(); moveMarkers?.draw(); assembleUI?.redraw(); if (moved) sketchUI?.draw(); patternUI?.draw(); formUI?.draw(); createUI?.draw(); if (createUI?.kind === 'hole') renderGizmoField(); inspectUI?.draw(); solidAnalysisUI?.draw(); });
+  viewport = createViewport(container, ({ moved = true } = {}) => { positionOverlay({ field: moved }); moveMarkers?.draw(); assembleUI?.redraw(); if (moved) sketchUI?.draw(); patternUI?.draw(); formUI?.draw(); createUI?.draw(); if (createUI?.kind === 'hole') renderGizmoField(); inspectUI?.draw(); solidAnalysisUI?.draw(); });
   container.dataset.viewport = 'ready';
   viewCube = createViewCube($('#view-cube'), {
     onSelect: (direction) => viewport.orient(direction),
@@ -2222,7 +2249,8 @@ function createDocument() {
 function documentChanged(doc, state) {
   if (doc.closed) return;
   if (!state.pending) { doc.progress = null; doc.progressSince = 0; }
-  if (doc === activeDoc) { render(state); return; }
+  // During a handle drag a new preview of the same command is drawn at the next frame, with the drag (drawDragFrame).
+  if (doc === activeDoc) { if (dragFrameFits(state)) scheduleDragRender(); else render(state); return; }
   projectUI?.documentChanged(doc);
   recoveryUI?.observe(doc, state);
   storeUI?.observe(doc, state);
@@ -2595,13 +2623,21 @@ function renderSelectedRows(subCounts = new Map()) {
 // Read-only hook text for a feature: imported meshes and library geometry carry big arrays, so they are summarised.
 const featureForHook = (feature) => (isDisplayFeature(feature) ? { ...feature, image: { ...feature.image, data: feature.image.data.length } } : isAssetFeature(feature) ? { id: feature.id, type: feature.type, name: feature.name, ...(feature.timelineSuppressed ? { timelineSuppressed: true } : {}), ...(feature.type === 'mesh' ? { triangles: feature.triangles.length / 3 } : {}), ...(feature.spec ? { spec: feature.spec } : {}), ...(feature.link ? { link: feature.link } : {}), ...(feature.body ? { body: feature.body } : {}), ...(feature.angle !== undefined ? { angle: feature.angle } : {}), ...(feature.level ? { level: feature.level, tolerance: feature.tolerance } : {}), ...(feature.source ? { source: feature.source } : {}), ...(feature.targets ? { targets: feature.targets } : {}), ...(feature.transform ? { transform: feature.transform } : {}), ...(feature.transforms ? { transforms: feature.transforms } : {}), ...(feature.geometry ? { geometry: feature.geometry.length } : {}) } : feature);
 
-function render(state) {
-  tally('renders');
+// `drag`: a frame of a live handle drag (drawDragFrame). It draws everything the drag changes (the model, the instant preview or
+// exact preview, the handles and the value field, the dragged command's panel, the status line and the read-only data-* hooks)
+// and leaves out what a handle drag cannot change (the other panels, the Browser, the timeline, the ribbon's states), which the
+// full render at the drag's end (or when the pointer rests) brings up to date.
+function render(state, { drag: dragging = false } = {}) {
+  tally(dragging ? 'dragFrames' : 'renders');
+  gizmoFieldLater = true;
+  if (!dragging) fullRendered = renderedShape(state);
   // A blocked start's notice ends with the command it was about, or when the engine changes state.
   if (flowNotice && ((flowNotice.open && openCommand(state)?.id !== flowNotice.open) || flowNotice.engine !== kernelState)) flowNotice = null;
   // Fields evaluate expressions against the committed document's parameters; their fx indications follow what render wrote.
-  updateParameterContext(state);
-  queueMicrotask(refreshExpressionFields);
+  if (!dragging) {
+    updateParameterContext(state);
+    queueMicrotask(refreshExpressionFields);
+  }
   // Press Pull waits for a selection, then routes it (after this render, so the selection is complete).
   if (pressPullArmed && !state.draft && !state.pending && (selectedKeys.length || selectedEdgeKeys.length || sketchUI?.selectedProfile)) queueMicrotask(() => { if (pressPullArmed) startPressPull(); });
   // Measure ends itself when the kernel is lost or the document changes under it; it never edits the document.
@@ -2613,19 +2649,21 @@ function render(state) {
   const acceptedView = filterMeshBodies(state.mesh, acceptedHidden);
   const viewOfState = state.mesh && acceptedView !== state.mesh ? { ...state, mesh: acceptedView } : state;
   selectView = { mesh: acceptedView, assembly };
-  solidAnalysisUI?.sync(kernelState !== 'ready' || Boolean(viewportError));
-  assetUI?.sync(state, { unavailable: kernelState !== 'ready' || Boolean(viewportError) });
-  libraryUI?.sync(state, { unavailable: kernelState !== 'ready' || Boolean(viewportError) });
-  partsUI?.sync();
-  if (state.documentId !== lastDocumentId) { lastDocumentId = state.documentId; projectError = ''; projectNote = ''; unexpectedError = ''; lastError = null; }
-  projectUI?.sync(state, { unavailable: kernelState !== 'ready' || Boolean(viewportError) });
-  recoveryUI?.observe(activeDoc, state);
-  storeUI?.observe(activeDoc, state);
-  // A page opened from the library ("Open in New Tab") builds its document from the stored record once the kernel is ready.
-  if (libraryOpenPending && libraryUI && kernelState === 'ready' && !state.pending && !state.draft) { libraryOpenPending = false; void libraryUI.openFromUrl(new URLSearchParams(window.location.search)); }
-  // Linked components need the library to say whether their source still exists.
-  if (!libraryEnsured && libraryUI && kernelState === 'ready' && state.mesh?.bodies.some((body) => body.link && !body.link.kind)) { libraryEnsured = true; void libraryUI.ensure().catch(() => {}); }
-  inspectUI?.sync(viewOfState, { unavailable: kernelState !== 'ready' || Boolean(viewportError) });
+  if (!dragging) {
+    solidAnalysisUI?.sync(kernelState !== 'ready' || Boolean(viewportError));
+    assetUI?.sync(state, { unavailable: kernelState !== 'ready' || Boolean(viewportError) });
+    libraryUI?.sync(state, { unavailable: kernelState !== 'ready' || Boolean(viewportError) });
+    partsUI?.sync();
+    if (state.documentId !== lastDocumentId) { lastDocumentId = state.documentId; projectError = ''; projectNote = ''; unexpectedError = ''; lastError = null; }
+    projectUI?.sync(state, { unavailable: kernelState !== 'ready' || Boolean(viewportError) });
+    recoveryUI?.observe(activeDoc, state);
+    storeUI?.observe(activeDoc, state);
+    // A page opened from the library ("Open in New Tab") builds its document from the stored record once the kernel is ready.
+    if (libraryOpenPending && libraryUI && kernelState === 'ready' && !state.pending && !state.draft) { libraryOpenPending = false; void libraryUI.openFromUrl(new URLSearchParams(window.location.search)); }
+    // Linked components need the library to say whether their source still exists.
+    if (!libraryEnsured && libraryUI && kernelState === 'ready' && state.mesh?.bodies.some((body) => body.link && !body.link.kind)) { libraryEnsured = true; void libraryUI.ensure().catch(() => {}); }
+    inspectUI?.sync(viewOfState, { unavailable: kernelState !== 'ready' || Boolean(viewportError) });
+  }
   const measuring = Boolean(inspectUI?.active);
   const active = current();
   // A finished or discarded edit session always returns the command to idle.
@@ -2876,122 +2914,124 @@ function render(state) {
   container.dataset.hover = hover ? (hover.face ? `face ${hover.face.normal}` : hover.placement.origin) : '';
 
   const unavailable = kernelState !== 'ready' || Boolean(viewportError);
-  // An open Solid command that starting another accepts first (see "Command flow"): while it is open the tool buttons stay
-  // available. `held` is what used to disable them: a command (or a sketch) that a new start may not end.
-  const held = (toolOn || Boolean(state.draft) || moving || extrudeWaiting) && !flowSwitchable(state);
-  const cannotStart = unavailable || state.pending || held;
-  for (const kind of PRIMITIVE_TYPES) {
-    if (createButtons[kind]) {
-      createButtons[kind].disabled = cannotStart;
-      createButtons[kind].setAttribute('aria-pressed', String(toolOn && activeType === kind));
+  if (!dragging) {
+    // An open Solid command that starting another accepts first (see "Command flow"): while it is open the tool buttons stay
+    // available. `held` is what used to disable them: a command (or a sketch) that a new start may not end.
+    const held = (toolOn || Boolean(state.draft) || moving || extrudeWaiting) && !flowSwitchable(state);
+    const cannotStart = unavailable || state.pending || held;
+    for (const kind of PRIMITIVE_TYPES) {
+      if (createButtons[kind]) {
+        createButtons[kind].disabled = cannotStart;
+        createButtons[kind].setAttribute('aria-pressed', String(toolOn && activeType === kind));
+      }
+      createMenuItems[kind].disabled = cannotStart;
     }
-    createMenuItems[kind].disabled = cannotStart;
-  }
-  // The Appearance and Physical Material dialogs only edit metadata: Undo and Redo stay available while they are open.
-  const historyBlocked = (moving || extrudeWaiting) && !((appearanceUI?.active || materialUI?.active) && !runningCommands(['appearance', 'material']).length);
-  undoButton.disabled = unavailable || toolOn || historyBlocked || !state.canUndo;
-  redoButton.disabled = unavailable || toolOn || historyBlocked || !state.canRedo;
-  moveButton.disabled = unavailable || !bodyIds.length || state.pending || held;
-  moveButton.setAttribute('aria-pressed', String(Boolean(moveSession) || Boolean(faceSession)));
-  const cannotExtrude = unavailable || (!bodyIds.length && !geometryFeatures(state).some(feature => feature.type === 'sketch')) || state.pending || held;
-  extrudeButton.disabled = cannotExtrude;
-  extrudeMenuItem.disabled = cannotExtrude;
-  extrudeButton.setAttribute('aria-pressed', String(Boolean(extrudeSession || extrudeEmpty || sketchUI?.extrudeOptions)));
-  const cannotCombine = unavailable || bodyIds.length < 2 || state.pending || held;
-  // Pattern tool: needs at least one body and no other session
-  const cannotPattern = unavailable || !bodyIds.length || state.pending || held;
-  if (patternButton) { patternButton.disabled = cannotPattern; patternButton.setAttribute('aria-pressed', String(pattering)); }
-  Object.values(patternMenuItems).forEach(item => { if (item) item.disabled = cannotPattern; });
-  combineButton.disabled = cannotCombine;
-  combineMenuItem.disabled = cannotCombine;
-  combineButton.setAttribute('aria-pressed', String(combining));
-  roundButton.disabled = unavailable || !edgeRecords.length || state.pending || held;
-  modifyRoundItem.disabled = roundButton.disabled;
-  chamferButton.disabled = roundButton.disabled;
-  modifyChamferItem.disabled = roundButton.disabled;
-  // Shell needs an exact solid; mesh and surface bodies cannot be hollowed.
-  shellButton.disabled = unavailable || !(state.mesh?.bodies ?? []).some((body) => isShellBody(state.mesh, body.id)) || state.pending || held;
-  modifyShellItem.disabled = shellButton.disabled;
-  // Split Body needs an exact solid to divide; mesh and open surface bodies cannot be split.
-  splitButton.disabled = unavailable || !(state.mesh?.bodies ?? []).some((body) => body.kind !== 'mesh' && body.kind !== 'surface') || state.pending || held;
-  modifySplitItem.disabled = splitButton.disabled;
-  // Face-level Modify commands need an exact solid (Remove takes any body); Press Pull also works on a sketch profile.
-  const solidBodies = (state.mesh?.bodies ?? []).some((body) => body.kind !== 'mesh' && body.kind !== 'surface');
-  const modifyBlocked = unavailable || state.pending || held;
-  for (const item of modifyCommandItems) item.disabled = modifyBlocked || !(item.dataset.modify === 'remove' ? bodyIds.length : solidBodies);
-  pressPullButton.disabled = modifyBlocked || !(solidBodies || geometryFeatures(state).some((feature) => feature.type === 'sketch'));
-  pressPullButton.setAttribute('aria-pressed', String(pressPullArmed));
-  modifyPressPullItem.disabled = pressPullButton.disabled;
-  splitButton.setAttribute('aria-pressed', String(splitting));
-  // Revolve and Sweep need a profile (a finished sketch or a body face); Loft needs at least two.
-  const cannotForm = unavailable || (!bodyIds.length && !geometryFeatures(state).some((feature) => feature.type === 'sketch')) || state.pending || held;
-  for (const kind of ['revolve', 'sweep', 'loft']) {
-    if (formButtons[kind]) { formButtons[kind].disabled = cannotForm; formButtons[kind].setAttribute('aria-pressed', String(forming && formUI.kind === kind)); }
-    formMenuItems[kind].disabled = cannotForm;
-  }
-  // Pipe needs a path (a sketch curve or a body edge); Hole needs a body to cut; Mirror needs something to mirror.
-  const createBusy = unavailable || state.pending || held;
-  // Rib and Web need a sketch to grow from and a body to grow to.
-  const ribReady = !createBusy && bodyIds.length > 0 && geometryFeatures(state).some((feature) => feature.type === 'sketch');
-  const cannotCreate = { pipe: createBusy || (!bodyIds.length && !geometryFeatures(state).some((feature) => feature.type === 'sketch')), hole: createBusy || !bodyIds.length, mirror: createBusy || !bodyIds.length, rib: !ribReady, web: !ribReady, 'boundary-fill': createBusy || !bodyIds.length };
-  for (const kind of ['pipe', 'hole', 'mirror', 'rib', 'web', 'boundary-fill']) {
-    $(`#create-menu-${kind}`).disabled = cannotCreate[kind];
-    const button = $(`#tool-${kind}`);
-    if (button) { button.disabled = cannotCreate[kind]; button.setAttribute('aria-pressed', String(creating && createUI.kind === kind)); }
-  }
-  shellButton.setAttribute('aria-pressed', String(shelling));
-  modifyMoveItem.disabled = moveButton.disabled;
-  modifyAlignItem.disabled = moveButton.disabled;
-  const assembleBlocked = unavailable || state.pending || (held && !assembling) || Boolean(assembleUI?.dragging);
-  for (const item of assembleItems) item.disabled = assembleBlocked || (assembling && held) || (item.dataset.assemble !== 'component' && !bodyIds.length);
-  for (const [kind, button] of Object.entries(assembleTools)) { button.disabled = assembleBlocked || (assembling && held && assembleUI.command !== kind) || (kind !== 'component' && !bodyIds.length); button.setAttribute('aria-pressed', String(assembleUI?.command === kind)); }
-  const lookBusy = unavailable || !bodyIds.length || state.pending || (held && !((appearanceUI?.active || materialUI?.active) && !toolOn && !state.draft));
-  modifyAppearanceItem.disabled = lookBusy;
-  modifyMaterialItem.disabled = lookBusy;
-  modifyManageMaterialsItem.disabled = unavailable || state.pending || (held && !(materialUI?.active && !toolOn && !state.draft));
-  // The Parameters dialog opens at any time; it refuses edits while a command is open.
-  modifyParametersItem.disabled = unavailable;
-  // Measure is read-only, so it never touches a pending edit: while one is open the command is simply unavailable.
-  // Fusion runs Measure inside another command; here it cannot, so it never ends one: unavailable while another command is open.
-  const cannotMeasure = unavailable || !(bodyIds.length || visibleSketchContent(state) || measuring) || state.pending || toolOn || Boolean(state.draft) || ((moving || extrudeWaiting) && !measuring);
-  measureButton.disabled = cannotMeasure;
-  inspectMenuMeasure.disabled = cannotMeasure;
-  for(const item of inspectMenu.querySelectorAll('[data-analysis]')) {
-    if(item.dataset.analysis==='measure')continue;
-    if(isViewCommand(item.dataset.analysis)){
-      // Display toggles are view settings, available whenever the workspace is, even during another command.
-      item.disabled=unavailable;
-      item.setAttribute('aria-checked',String(item.dataset.analysis==='componentColors'?Boolean(componentUI?.colors):meshGroupsOn));
-      continue;
+    // The Appearance and Physical Material dialogs only edit metadata: Undo and Redo stay available while they are open.
+    const historyBlocked = (moving || extrudeWaiting) && !((appearanceUI?.active || materialUI?.active) && !runningCommands(['appearance', 'material']).length);
+    undoButton.disabled = unavailable || toolOn || historyBlocked || !state.canUndo;
+    redoButton.disabled = unavailable || toolOn || historyBlocked || !state.canRedo;
+    moveButton.disabled = unavailable || !bodyIds.length || state.pending || held;
+    moveButton.setAttribute('aria-pressed', String(Boolean(moveSession) || Boolean(faceSession)));
+    const cannotExtrude = unavailable || (!bodyIds.length && !geometryFeatures(state).some(feature => feature.type === 'sketch')) || state.pending || held;
+    extrudeButton.disabled = cannotExtrude;
+    extrudeMenuItem.disabled = cannotExtrude;
+    extrudeButton.setAttribute('aria-pressed', String(Boolean(extrudeSession || extrudeEmpty || sketchUI?.extrudeOptions)));
+    const cannotCombine = unavailable || bodyIds.length < 2 || state.pending || held;
+    // Pattern tool: needs at least one body and no other session
+    const cannotPattern = unavailable || !bodyIds.length || state.pending || held;
+    if (patternButton) { patternButton.disabled = cannotPattern; patternButton.setAttribute('aria-pressed', String(pattering)); }
+    Object.values(patternMenuItems).forEach(item => { if (item) item.disabled = cannotPattern; });
+    combineButton.disabled = cannotCombine;
+    combineMenuItem.disabled = cannotCombine;
+    combineButton.setAttribute('aria-pressed', String(combining));
+    roundButton.disabled = unavailable || !edgeRecords.length || state.pending || held;
+    modifyRoundItem.disabled = roundButton.disabled;
+    chamferButton.disabled = roundButton.disabled;
+    modifyChamferItem.disabled = roundButton.disabled;
+    // Shell needs an exact solid; mesh and surface bodies cannot be hollowed.
+    shellButton.disabled = unavailable || !(state.mesh?.bodies ?? []).some((body) => isShellBody(state.mesh, body.id)) || state.pending || held;
+    modifyShellItem.disabled = shellButton.disabled;
+    // Split Body needs an exact solid to divide; mesh and open surface bodies cannot be split.
+    splitButton.disabled = unavailable || !(state.mesh?.bodies ?? []).some((body) => body.kind !== 'mesh' && body.kind !== 'surface') || state.pending || held;
+    modifySplitItem.disabled = splitButton.disabled;
+    // Face-level Modify commands need an exact solid (Remove takes any body); Press Pull also works on a sketch profile.
+    const solidBodies = (state.mesh?.bodies ?? []).some((body) => body.kind !== 'mesh' && body.kind !== 'surface');
+    const modifyBlocked = unavailable || state.pending || held;
+    for (const item of modifyCommandItems) item.disabled = modifyBlocked || !(item.dataset.modify === 'remove' ? bodyIds.length : solidBodies);
+    pressPullButton.disabled = modifyBlocked || !(solidBodies || geometryFeatures(state).some((feature) => feature.type === 'sketch'));
+    pressPullButton.setAttribute('aria-pressed', String(pressPullArmed));
+    modifyPressPullItem.disabled = pressPullButton.disabled;
+    splitButton.setAttribute('aria-pressed', String(splitting));
+    // Revolve and Sweep need a profile (a finished sketch or a body face); Loft needs at least two.
+    const cannotForm = unavailable || (!bodyIds.length && !geometryFeatures(state).some((feature) => feature.type === 'sketch')) || state.pending || held;
+    for (const kind of ['revolve', 'sweep', 'loft']) {
+      if (formButtons[kind]) { formButtons[kind].disabled = cannotForm; formButtons[kind].setAttribute('aria-pressed', String(forming && formUI.kind === kind)); }
+      formMenuItems[kind].disabled = cannotForm;
     }
-    item.disabled=unavailable||state.pending||held||bodyIds.length<(item.dataset.analysis==='interference'?2:1);
+    // Pipe needs a path (a sketch curve or a body edge); Hole needs a body to cut; Mirror needs something to mirror.
+    const createBusy = unavailable || state.pending || held;
+    // Rib and Web need a sketch to grow from and a body to grow to.
+    const ribReady = !createBusy && bodyIds.length > 0 && geometryFeatures(state).some((feature) => feature.type === 'sketch');
+    const cannotCreate = { pipe: createBusy || (!bodyIds.length && !geometryFeatures(state).some((feature) => feature.type === 'sketch')), hole: createBusy || !bodyIds.length, mirror: createBusy || !bodyIds.length, rib: !ribReady, web: !ribReady, 'boundary-fill': createBusy || !bodyIds.length };
+    for (const kind of ['pipe', 'hole', 'mirror', 'rib', 'web', 'boundary-fill']) {
+      $(`#create-menu-${kind}`).disabled = cannotCreate[kind];
+      const button = $(`#tool-${kind}`);
+      if (button) { button.disabled = cannotCreate[kind]; button.setAttribute('aria-pressed', String(creating && createUI.kind === kind)); }
+    }
+    shellButton.setAttribute('aria-pressed', String(shelling));
+    modifyMoveItem.disabled = moveButton.disabled;
+    modifyAlignItem.disabled = moveButton.disabled;
+    const assembleBlocked = unavailable || state.pending || (held && !assembling) || Boolean(assembleUI?.dragging);
+    for (const item of assembleItems) item.disabled = assembleBlocked || (assembling && held) || (item.dataset.assemble !== 'component' && !bodyIds.length);
+    for (const [kind, button] of Object.entries(assembleTools)) { button.disabled = assembleBlocked || (assembling && held && assembleUI.command !== kind) || (kind !== 'component' && !bodyIds.length); button.setAttribute('aria-pressed', String(assembleUI?.command === kind)); }
+    const lookBusy = unavailable || !bodyIds.length || state.pending || (held && !((appearanceUI?.active || materialUI?.active) && !toolOn && !state.draft));
+    modifyAppearanceItem.disabled = lookBusy;
+    modifyMaterialItem.disabled = lookBusy;
+    modifyManageMaterialsItem.disabled = unavailable || state.pending || (held && !(materialUI?.active && !toolOn && !state.draft));
+    // The Parameters dialog opens at any time; it refuses edits while a command is open.
+    modifyParametersItem.disabled = unavailable;
+    // Measure is read-only, so it never touches a pending edit: while one is open the command is simply unavailable.
+    // Fusion runs Measure inside another command; here it cannot, so it never ends one: unavailable while another command is open.
+    const cannotMeasure = unavailable || !(bodyIds.length || visibleSketchContent(state) || measuring) || state.pending || toolOn || Boolean(state.draft) || ((moving || extrudeWaiting) && !measuring);
+    measureButton.disabled = cannotMeasure;
+    inspectMenuMeasure.disabled = cannotMeasure;
+    for(const item of inspectMenu.querySelectorAll('[data-analysis]')) {
+      if(item.dataset.analysis==='measure')continue;
+      if(isViewCommand(item.dataset.analysis)){
+        // Display toggles are view settings, available whenever the workspace is, even during another command.
+        item.disabled=unavailable;
+        item.setAttribute('aria-checked',String(item.dataset.analysis==='componentColors'?Boolean(componentUI?.colors):meshGroupsOn));
+        continue;
+      }
+      item.disabled=unavailable||state.pending||held||bodyIds.length<(item.dataset.analysis==='interference'?2:1);
+    }
+    // Insert menu: assets are new draft commands, so they need an idle, ready workspace; Face Groups needs one imported mesh selected.
+    const idleForAssets = !unavailable && !state.pending && !state.draft && !toolOn && !moving && !extrudeWaiting;
+    for (const key of ['stl', 'step', 'bolt', 'nut', 'washer', 'library']) insertItems[key].disabled = !idleForAssets;
+    // Linked parts: Insert Part and Save Component as Part need a project store; Linked Parts also shows for a document with links.
+    const storeOn = Boolean(storeUI?.available);
+    const hasLinks = Boolean(partsUI?.hasLinks());
+    partItems.part.hidden = !storeOn; partItems.save.hidden = !storeOn; partItems.linked.hidden = !storeOn && !hasLinks; partItems.rule.hidden = !storeOn && !hasLinks;
+    partItems.part.disabled = !idleForAssets || Boolean(partsUI?.active);
+    partItems.save.disabled = !idleForAssets || Boolean(partsUI?.active) || !partTargetComponent();
+    partItems.linked.disabled = unavailable || partItems.linked.hidden;
+    if (partItems.part.hidden) partItems.part.disabled = true;
+    if (partItems.save.hidden) partItems.save.disabled = true;
+    const pickedBody = selection.length === 1 ? state.mesh?.bodies.find((body) => body.id === selection[0]) : null;
+    insertItems.faces.disabled = !idleForAssets || pickedBody?.kind !== 'mesh';
+    insertItems.convert.disabled = !idleForAssets || pickedBody?.kind !== 'mesh';
+    validateItem.disabled = !idleForAssets || !assetUI?.isValidateCandidate().ok;
+    validateItem.title = validateItem.disabled && idleForAssets ? assetUI?.isValidateCandidate().reason ?? '' : 'Check the selected imported solid or surface with exact BRepCheck, optionally repair it, and compare before and after';
+    measureButton.setAttribute('aria-pressed', String(measuring));
+    roundButton.setAttribute('aria-pressed', String(rounding));
+    const cannotPlane = unavailable || state.pending || held;
+    planeButton.disabled = cannotPlane;
+    constructMenuButton.disabled = false;
+    constructItems.forEach((item) => { item.disabled = cannotPlane; });
+    fitButton.disabled = (!mesh && !planeItems.length) || !viewport || Boolean(drag);
+    const planeWantsPlane = planing && planeToolState.wantsAny().includes('plane');
+    planeRows.forEach((row) => { row.disabled = !(phase === 'plane' || sketchUI?.planePicking || planeWantsPlane || splitting || (modifying && modifyUI.planePicking()) || (panelUI && panelUI.planePicking()) || insertUI?.planePicking()); row.dataset.hover = String(hover?.placement?.origin === row.dataset.plane || fx?.hoverOrigin === row.dataset.plane); });
   }
-  // Insert menu: assets are new draft commands, so they need an idle, ready workspace; Face Groups needs one imported mesh selected.
-  const idleForAssets = !unavailable && !state.pending && !state.draft && !toolOn && !moving && !extrudeWaiting;
-  for (const key of ['stl', 'step', 'bolt', 'nut', 'washer', 'library']) insertItems[key].disabled = !idleForAssets;
-  // Linked parts: Insert Part and Save Component as Part need a project store; Linked Parts also shows for a document with links.
-  const storeOn = Boolean(storeUI?.available);
-  const hasLinks = Boolean(partsUI?.hasLinks());
-  partItems.part.hidden = !storeOn; partItems.save.hidden = !storeOn; partItems.linked.hidden = !storeOn && !hasLinks; partItems.rule.hidden = !storeOn && !hasLinks;
-  partItems.part.disabled = !idleForAssets || Boolean(partsUI?.active);
-  partItems.save.disabled = !idleForAssets || Boolean(partsUI?.active) || !partTargetComponent();
-  partItems.linked.disabled = unavailable || partItems.linked.hidden;
-  if (partItems.part.hidden) partItems.part.disabled = true;
-  if (partItems.save.hidden) partItems.save.disabled = true;
-  const pickedBody = selection.length === 1 ? state.mesh?.bodies.find((body) => body.id === selection[0]) : null;
-  insertItems.faces.disabled = !idleForAssets || pickedBody?.kind !== 'mesh';
-  insertItems.convert.disabled = !idleForAssets || pickedBody?.kind !== 'mesh';
-  validateItem.disabled = !idleForAssets || !assetUI?.isValidateCandidate().ok;
-  validateItem.title = validateItem.disabled && idleForAssets ? assetUI?.isValidateCandidate().reason ?? '' : 'Check the selected imported solid or surface with exact BRepCheck, optionally repair it, and compare before and after';
-  measureButton.setAttribute('aria-pressed', String(measuring));
-  roundButton.setAttribute('aria-pressed', String(rounding));
-  const cannotPlane = unavailable || state.pending || held;
-  planeButton.disabled = cannotPlane;
-  constructMenuButton.disabled = false;
-  constructItems.forEach((item) => { item.disabled = cannotPlane; });
-  fitButton.disabled = (!mesh && !planeItems.length) || !viewport || Boolean(drag);
-  const planeWantsPlane = planing && planeToolState.wantsAny().includes('plane');
-  planeRows.forEach((row) => { row.disabled = !(phase === 'plane' || sketchUI?.planePicking || planeWantsPlane || splitting || (modifying && modifyUI.planePicking()) || (panelUI && panelUI.planePicking()) || insertUI?.planePicking()); row.dataset.hover = String(hover?.placement?.origin === row.dataset.plane || fx?.hoverOrigin === row.dataset.plane); });
 
   // Primitive panel: visible for the whole command and for timeline edits.
   panel.hidden = !(toolOn || editing);
@@ -3063,44 +3103,50 @@ function render(state) {
   prompt.hidden = !(promptText && pointer);
   prompt.textContent = promptText;
 
-  timelineUI?.render(state, {
-    locked: unavailable || state.pending || toolOn || moving || extrudeWaiting || Boolean(state.draft),
-    // Pattern > Features turns the tiles into pick targets instead of selectable steps.
-    picker: patternUI?.active ? { canPick: (index) => patternUI.canPickFeature(index), picked: (index) => patternUI.featurePicked(index), pick: (index) => { patternUI.pickFeature(index); render(editor.state); } } : createUI?.featurePicker() ?? null,
-    // One swatch per owning component, from the accepted bodies (view only, never part of history).
-    owners: state.features.map((feature) => featureOwners(feature, assembly, acceptedIds)),
-  });
-  renderBodies(state, modifying ? (modifyUI.pickMesh() ?? state.mesh)?.bodies : splitting ? (splitUI.pickMesh() ?? state.mesh)?.bodies : panelUI ? (panelUI.pickMesh() ?? state.mesh)?.bodies : shelling ? (shellSession.inputMesh ?? state.mesh)?.bodies : combining ? (combineSession.inputMesh ?? state.mesh)?.bodies : pattering ? patternUI.session.inputMesh?.bodies??[] : null);
-  renderSelectedRows(subCounts);
-  renderCombine(state, { unavailable, combining });
+  if (!dragging) {
+    timelineUI?.render(state, {
+      locked: unavailable || state.pending || toolOn || moving || extrudeWaiting || Boolean(state.draft),
+      // Pattern > Features turns the tiles into pick targets instead of selectable steps.
+      picker: patternUI?.active ? { canPick: (index) => patternUI.canPickFeature(index), picked: (index) => patternUI.featurePicked(index), pick: (index) => { patternUI.pickFeature(index); render(editor.state); } } : createUI?.featurePicker() ?? null,
+      // One swatch per owning component, from the accepted bodies (view only, never part of history).
+      owners: state.features.map((feature) => featureOwners(feature, assembly, acceptedIds)),
+    });
+    renderBodies(state, modifying ? (modifyUI.pickMesh() ?? state.mesh)?.bodies : splitting ? (splitUI.pickMesh() ?? state.mesh)?.bodies : panelUI ? (panelUI.pickMesh() ?? state.mesh)?.bodies : shelling ? (shellSession.inputMesh ?? state.mesh)?.bodies : combining ? (combineSession.inputMesh ?? state.mesh)?.bodies : pattering ? patternUI.session.inputMesh?.bodies??[] : null);
+    renderSelectedRows(subCounts);
+    renderCombine(state, { unavailable, combining });
+  }
   renderShell(state, { unavailable, shelling, historical: shellHistorical, candidate: shellCandidate });
-  splitUI?.render(state, { unavailable });
-  modifyUI?.render(state, { unavailable });
-  formUI?.render(state, { unavailable });
-  createUI?.render(state, { unavailable });
+  if (!dragging) {
+    splitUI?.render(state, { unavailable });
+    modifyUI?.render(state, { unavailable });
+    formUI?.render(state, { unavailable });
+    createUI?.render(state, { unavailable });
+  }
   renderMove(state, { unavailable, movingEdit, facingEdit, historical });
   renderCenterMarker();
   renderExtrude(state, { unavailable, extrudingEdit, historical });
   renderRound(state, { unavailable, rounding, shownEdges });
-  renderConstruction(state);
-  renderPlane(state, { unavailable, fx, items: planeItems });
-  insertUI?.render(state);
-  insertUI?.sync(state, viewMesh);
-  for (const item of insertMenuItems) item.disabled = !idleForInsert(state) || (item.dataset.insert === 'decal' && !state.mesh?.bodies.length);
-  canvasButton.disabled = !idleForInsert(state);
-  patternUI?.render(state, { unavailable });
-  threadUI?.render(state, { unavailable: unavailable || toolOn || ((moving || extrudeWaiting) && !threading) });
-  inspectUI?.render(viewOfState);
-  renderAnalysis();
-  componentUI?.render({ unavailable });
-  placeBodyRows();
-  alignUI?.render(state, { unavailable });
-  assembleUI?.render(state, { unavailable });
-  assembleBrowser?.render();
-  appearanceUI?.render(state, { unavailable });
-  materialUI?.render(state, { unavailable });
-  parametersUI?.render(state, { unavailable });
-  renderProperties(state);
+  if (!dragging) renderConstruction(state);
+  if (!dragging || planing) renderPlane(state, { unavailable, fx, items: planeItems });
+  if (!dragging) {
+    insertUI?.render(state);
+    insertUI?.sync(state, viewMesh);
+    for (const item of insertMenuItems) item.disabled = !idleForInsert(state) || (item.dataset.insert === 'decal' && !state.mesh?.bodies.length);
+    canvasButton.disabled = !idleForInsert(state);
+    patternUI?.render(state, { unavailable });
+    threadUI?.render(state, { unavailable: unavailable || toolOn || ((moving || extrudeWaiting) && !threading) });
+    inspectUI?.render(viewOfState);
+    renderAnalysis();
+    componentUI?.render({ unavailable });
+    placeBodyRows();
+    alignUI?.render(state, { unavailable });
+    assembleUI?.render(state, { unavailable });
+    assembleBrowser?.render();
+    appearanceUI?.render(state, { unavailable });
+    materialUI?.render(state, { unavailable });
+    parametersUI?.render(state, { unavailable });
+    renderProperties(state);
+  }
 
   // Kernel and editor failures in plain words (kernel-failure.js); the raw text stays in data-raw-error and the tooltip.
   // After an update the advice depends on whether Ctrl+R would bring the unsaved work back (reload.js).
@@ -3274,7 +3320,8 @@ function render(state) {
   setData('axialFaces', mesh ? axialFacesJson(mesh) : null);
   // The Move drag view (move-drag-view.js): the bodies it carries and where it draws them.
   setData('moveDragView', dragTarget && viewMesh !== mesh ? JSON.stringify({ ids: dragTarget.ids, bounds: bodyBounds(viewMesh, dragTarget.ids) }) : null);
-  sketchUI?.render(state);
+  // The sketch layer changes in a drag only when the drag is a sketch profile Extrude (sketch-ui.js draws its handle).
+  if (!dragging || sketchDraft) sketchUI?.render(state);
   // Sketch curves: only shown sketches count; the sketch layer draws what is selected and pre-selected (and the Browser rows).
   if (picking) {
     const curveKeys = new Set((sketchUI?.idleGeometry() ?? []).map((curve) => curve.key));
@@ -3290,6 +3337,8 @@ function render(state) {
   };
   renderHover();
   positionOverlay();
+  // A handle drag changes no selection: the select bar, the quick commands and the command-flow state wait for the full render.
+  if (dragging) return;
   const nowSelected = currentSelection();
   const selectedCount = selectionSize(nowSelected) + (selectedPlaneId ? 1 : 0);
   selectUI?.sync({ visible: picking, size: selectedCount, summary: describeSelection(nowSelected) || '1 construction plane' });
@@ -3814,8 +3863,11 @@ function gizmoFieldView() {
   }
   return null;
 }
+// While render() runs, the command renderers' calls wait for its positionOverlay(), which places the field once: each placement
+// measures the page (a forced layout), and only the last one counts.
+let gizmoFieldLater = false;
 function renderGizmoField() {
-  if (!gizmoField) return;
+  if (!gizmoField || gizmoFieldLater) return;
   const view = gizmoFieldView();
   if (view?.session) openGizmoField(view);
   const spot = view?.key ? view.gizmo?.spot(view.key) : null;
@@ -4163,7 +4215,13 @@ function roundExact({ quiet = false, size = null } = {}) {
   const asked = size ?? Math.abs(toNumber(activeRoundSet(session).texts[handle]));
   if (!quiet) { void editor.preview(feature); return; }
   void editor.preview(feature, { quiet: true }).then((result) => {
-    if (roundSession !== session || session.exactSerial !== serial || result?.stale) return;
+    if (roundSession !== session) return;
+    if (session.exactSerial !== serial || result?.stale) {
+      // Superseded, but built: whether its size fitted still holds for the same round, so a drag that outruns the kernel still
+      // stops at the largest size that fits (the next pointer event holds it; the newest request's answer drives the search).
+      if ((result?.ok || result?.error) && roundLimitKey(session, handle) === key) session.limit = recordLimit(limitFor(session.limit, key), asked, result.ok, { probe: size !== null });
+      return;
+    }
     roundLimitResult(session, key, asked, result, size !== null);
   });
 }
@@ -4192,7 +4250,7 @@ function roundLimitResult(session, key, asked, result, probe) {
   // What the drag wants now (the pointer may have moved on since this was asked), or what was asked.
   const wanted = session.wanted ?? asked;
   const { size, held } = heldSize(session.limit, wanted);
-  if (!held) { if (session.held) { session.held = null; render(editor.state); } return; }
+  if (!held) { if (session.held) { session.held = null; renderInDrag(); } return; }
   session.held = { wanted, size };
   if (size !== null) {
     const set = activeRoundSet(session);
@@ -4204,12 +4262,12 @@ function roundLimitResult(session, key, asked, result, probe) {
     }
   }
   const next = nextLimitProbe(session.limit, wanted);
-  if (next !== null) { roundExact({ quiet: true, size: next }); render(editor.state); return; }
-  if (size === null) { session.held = null; roundExact(); render(editor.state); return; }
+  if (next !== null) { roundExact({ quiet: true, size: next }); renderInDrag(); return; }
+  if (size === null) { session.held = null; roundExact(); renderInDrag(); return; }
   // Settled: show the exact result of the largest size that fits, unless it is on screen already.
   const state = editor.state;
   if (!(state.previewFeature && roundEqual(state.previewFeature, candidateRound()) && !state.previewPending)) roundExact({ quiet: true });
-  render(state);
+  renderInDrag(state);
 }
 // The status bar's note while a drag is held at the largest size that fits.
 const roundHeldNote = (session) => (session?.held && session.held.size !== null ? ` · largest that fits${limitSettled(session.limit, session.held.wanted) ? '' : ' (searching…)'}` : '');
@@ -4324,7 +4382,8 @@ function afterShellChange() {
   shellCommand.pacer.cancel();
   if (isShellValid()) void editor.preview(candidateShell());
   else editor.discardPreview();
-  render(editor.state);
+  // A drag that has no instant preview draws its next frame with the drag (drawDragFrame).
+  if (handleDragging()) scheduleDragRender(); else render(editor.state);
 }
 function shellPickAt(event) {
   if (shellBusy()) return;
@@ -5196,7 +5255,8 @@ if (viewport && solidAnalysisUI) componentUI = createComponentUI({
   notify: (text) => { notice = text; render(editor.state); },
 });
 if (viewport) sketchUI = createSketchUI({
-  instant: { begin: () => profileCommand.pacer.begin(), live: () => profileCommand.live(), end: () => profileCommand.pacer.end(), cancel: () => profileCommand.pacer.cancel(), shown: () => Boolean(profileShown) },
+  instant: { begin: () => { profileDragging = true; profileCommand.pacer.begin(); }, live: () => profileCommand.live(),
+    end: () => { profileDragging = false; profileCommand.pacer.end(); scheduleDragRender(); }, cancel: () => profileCommand.pacer.cancel(), shown: () => Boolean(profileShown) },
   commitMetadata: (feature) => newComponentMetadata(feature),
   // A project note (a Save that leaves the open sketch out, recovery copies off) outranks the sketch's own prompt.
   statusNote: () => projectNote,

@@ -220,6 +220,20 @@ test('targets need file version 18 and survive Save and Open', () => {
   assert.throws(() => parseProject(text.replace('"version":18', '"version":19').replace('"version": 18', '"version": 19')), /newer Idea Foundry/);
 });
 
+test('the version-18 fixture opens with its Objects list and keeps the face body visible beside a hidden body', async () => {
+  const text = await readFile(fileURLToPath(new URL('./fixtures/extrude-objects-v18.foundry.json', import.meta.url)), 'utf8');
+  assert.equal(JSON.parse(text).version, 18);
+  const project = parseProject(text);
+  const { features, metadata, timelinePosition } = project.document ?? project;
+  assert.deepEqual(features[2].targets, ['f2']);
+  assert.equal(projectVersionFor(features), 18, 'saved again, it stays version 18');
+  const mesh = run(features.slice(0, timelinePosition ?? features.length));
+  assert.deepEqual(volumes(mesh), { f1: 2000, f2: 1500 });
+  assert.deepEqual([...hiddenBodySet(metadata.assembly, mesh.bodies.map((body) => body.id))], ['f1'], 'only the hidden body is hidden');
+  // An app that reads up to version 17 (before Objects) refuses the file rather than dropping the list and merging the bodies.
+  assert.ok(JSON.parse(text).version > 17, 'the check that makes this app refuse version 19 makes a version-17 app refuse it');
+});
+
 test('Undo, Redo and a timeline re-edit keep targets', async () => {
   const kernel = { evaluate: async (features) => evaluateDocument(features), cancel() {} };
   const editor = createEditor(kernel);

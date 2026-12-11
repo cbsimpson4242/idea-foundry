@@ -55,6 +55,7 @@ import { runSolidAnalysis } from './solid-analysis.js';
 import { readExactBodies, writeExactBodies } from './brep-transfer.js';
 import { extrudeNames, historyNames, namedBoolean, namedRecord, namesOf, primitiveNames, sameFaceNames } from './topology-names-kernel.js';
 import { edgeNames, resolveEdge } from './topology-names.js';
+import { checkPatternSpeedup } from './pattern-speedup-kernel.js';
 
 // Both the browser worker and Node tests load the same exact CAD kernel.
 export async function initializeKernel(options = {}, initializer = initOpenCascade) {
@@ -2938,6 +2939,24 @@ export function createDocumentEvaluator(limits = {}) {
         provenance = { keys, state: createProvenance(features) };
       }
       return request?.op === 'prepare' ? { prepared: true } : provenance.state.query(request);
+    },
+    // Speed Up Pattern (pattern-speedup-kernel.js): `baseline` (the document) and `candidate` (the same with `request.patterns`
+    // combined) built exactly and compared. The candidate is replayed from a checkpoint before its first converted pattern, so the
+    // pattern is built and reports what it did; a candidate that passes is retained as a result checkpoint, so committing it does
+    // not build it again. Nothing else changes.
+    patternSpeedup(baseline, candidate, request = {}) {
+      baseline.forEach(validateFeature);
+      candidate.forEach(validateFeature);
+      const build = (features, { from = null } = {}) => {
+        const keys = keysOf(features);
+        const hit = from === null ? exact(keys) : null;
+        if (hit) return { keys, bodies: cloneBodies(hit.bodies), projected: hit.projected, boundary: hit.boundary, joints: hit.joints, combined: {} };
+        patternBooleanReport();
+        const bodies = replayBodies(features, resumable(keys, from ?? keys.length, features));
+        return { keys, bodies, projected: new Map(projectedSketches), boundary: new Map(boundaryReports), joints: new Map(jointReports), combined: patternBooleanReport() };
+      };
+      const keep = (built) => this.seedCheckpoint({ keys: built.keys, bodies: built.bodies, projected: built.projected, boundary: built.boundary, joints: built.joints, facts: new Map() });
+      return checkPatternSpeedup({ baseline, candidate, request, build, keep });
     },
     dispose() {
       if (provenance) provenance.state.dispose();

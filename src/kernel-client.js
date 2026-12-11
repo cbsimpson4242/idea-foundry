@@ -209,6 +209,11 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
     faceFeature(features, query) {
       return send({ kind: 'face-feature', features, request: query }, { inspect: true });
     },
+    // Speed Up Pattern: `baseline` and `candidate` (resolved documents) built and compared exactly (kernel.js patternSpeedup).
+    // `request`: { patterns, appearances }. -> { ok, problems, combined, failed, ms }
+    patternSpeedup(baseline, candidate, request = {}) {
+      return send({ kind: 'pattern-speedup', features: candidate, request: { ...request, baseline } }, { inspect: true });
+    },
     // Analysis cancellation never replaces the modeling worker or loses its preview cache. The analysis worker takes this
     // engine's exact bodies of `features` when it holds them (exactBodies: a read-only reply, never a replay), so it does not
     // rebuild a document that is already built; it rebuilds only when they are not here.

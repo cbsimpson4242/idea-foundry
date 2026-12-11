@@ -16,7 +16,7 @@
 // per pointer event.
 import { creaseSegments } from './crease-edges.js';
 import { roundOutlineSegments } from './round-outline.js';
-import { faceEditNormal } from './face-edit.js';
+import { faceEditFaces, faceEditNormal } from './face-edit.js';
 import { frameOf, samePlane } from './frames.js';
 
 const CREASE_ANGLE = 30; // the viewport's crease angle (viewport.js setMesh)
@@ -113,19 +113,25 @@ function prepareFace(mesh, feature) {
 }
 
 // The base with each face of `moves` pushed onto its new plane: [{ face: { body, plane, faceRef?, pivot }, normal, point }] moves the
-// face's column to the plane through `point` with unit normal `normal` (the face's own normal for a plain push). The faces must not
-// share a vertex position. A display mesh, or { reason } when the push cannot be drawn so.
+// face's column to the plane through `point` with unit normal `normal` (the face's own normal for a plain push). Faces of one body
+// must not share a vertex position; faces of different bodies may (touching coplanar faces) when they move onto the same plane, and
+// a line end they share then moves once. A display mesh, or { reason } when the push cannot be drawn so.
+const samePlaneMove = (a, b) => dot(a.normal, b.normal) >= 1 - 1e-9 && Math.abs(dot(a.normal, a.point) - dot(a.normal, b.point)) <= 1e-9 * Math.max(1, Math.abs(dot(a.normal, a.point)));
 export function pushFaces(mesh, moves) {
   const preps = [];
   for (const move of moves) {
     const prep = prepare(mesh, move.face);
     if (prep.reason) return prep;
-    for (const other of preps) for (const key of prep.keys) if (other.keys.has(key)) return { reason: 'the faces share an edge or a corner' };
+    for (const [index, other] of preps.entries()) {
+      if (moves[index].face.body !== move.face.body && samePlaneMove(moves[index], move)) continue;
+      for (const key of prep.keys) if (other.keys.has(key)) return { reason: 'the faces share an edge or a corner' };
+    }
     preps.push(prep);
   }
   const vertices = Float32Array.from(mesh.vertices);
   const normals = Float32Array.from(mesh.normals);
   const lines = { creases: preps[0]?.creases ? Float32Array.from(preps[0].creases.segments) : null, outline: preps[0]?.outline ? Float32Array.from(preps[0].outline.segments) : null };
+  const shifted = { creases: new Set(), outline: new Set() };
   for (const [index, prep] of preps.entries()) {
     const { n, indices, low, high, faceVertices } = prep;
     const { normal: tilted, point } = moves[index];
@@ -145,6 +151,8 @@ export function pushFaces(mesh, moves) {
       const source = prep[name === 'creases' ? 'creases' : 'outline'];
       if (!out || !source) continue;
       for (const at of source.ends) {
+        if (shifted[name].has(at)) continue;
+        shifted[name].add(at);
         const s = shift(source.segments, at);
         out[at] += s * n[0]; out[at + 1] += s * n[1]; out[at + 2] += s * n[2];
       }
@@ -165,8 +173,17 @@ export function pushFaces(mesh, moves) {
 }
 
 // The pushed and tilted base for a face edit: { kind: 'face', count: 0, mesh }, or { reason } when this edit cannot be drawn so.
+// Several faces (face-edit.js `extraFaces`) are each pushed along the shared normal onto their own plane moved by the distance.
 export function buildFaceProxy(mesh, feature) {
   const { normal } = frameOf(feature.plane);
+  if (feature.extraFaces?.length) {
+    const moves = faceEditFaces(feature).map((face) => {
+      const { origin } = frameOf(face.plane);
+      return { face: { ...face, pivot: origin }, normal, point: origin.map((value, axis) => value + normal[axis] * feature.distance) };
+    });
+    const pushed = pushFaces(mesh, moves);
+    return pushed.reason ? pushed : { kind: 'face', count: 0, mesh: pushed };
+  }
   const point = feature.pivot.map((value, axis) => value + normal[axis] * feature.distance);
   const pushed = pushFaces(mesh, [{ face: feature, normal: faceEditNormal(feature.plane, feature.tilt), point }]);
   return pushed.reason ? pushed : { kind: 'face', count: 0, mesh: pushed };

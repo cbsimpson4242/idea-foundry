@@ -225,8 +225,10 @@ export function createSolidAnalysisUI({viewport,container,kernel,store,getState,
       // The request key excludes store result data; completion never triggers another geometry computation.
       for(const token of tokens)if(display[token.id])store.complete(token,isStack(store.get(token.id)?.command)?stackSummary(display[token.id]):isSurface(store.get(token.id)?.command)?surfaceResultSummary(display[token.id]):isManufacturing(store.get(token.id)?.command)?manufacturingSummary(display[token.id]):display[token.id]);
       publish();render();
-      // A section's own answer changes nothing else the app shows (see change): it is not drawn again for it.
-      if(tokens.length||session?.command!=='section')notify();
+      // A section's own answer changes nothing else the app shows (see change): it is not drawn again for it, unless which bodies
+      // could not be capped exactly changed (the status bar names them).
+      const inexactKey=inexactBodies(display.section).map(i=>i.body).join('\n');
+      if(tokens.length||session?.command!=='section'||inexactKey!==shownInexact){shownInexact=inexactKey;notify();}
       // OK was pressed while the exact cut was still being computed: it is here now, so keep it.
       if(session?.finishing){session.finishing=false;render();if(!problem)accept();return;}
       if(session?.command==='designAdvice'&&session.computed&&display?.preview){
@@ -311,14 +313,22 @@ export function createSolidAnalysisUI({viewport,container,kernel,store,getState,
       if(note)note.textContent=planePicking()?sectionPickNote(pickContext()):'Pick chooses a different plane or face in the viewport.';
       // The area is only ever the exact one for the planes shown; while they are being computed it says so instead.
       const cap=exactShown()?.section?.caps;
-      results.innerHTML=cap?`<p data-section-area="exact">Section area (all visible planes): ${number(cap.faces.reduce((sum,f)=>sum+f.area,0))} mm²</p>`:sectionPending()&&session.refs.length?'<p data-section-area="updating">Section area (all visible planes): updating…</p>':'';
+      results.innerHTML=cap?`<p data-section-area="exact">Section area (all visible planes): ${number(cap.faces.reduce((sum,f)=>sum+f.area,0))} mm²</p>${inexactHtml(exactShown().section)}`:sectionPending()&&session.refs.length?'<p data-section-area="updating">Section area (all visible planes): updating…</p>':'';
     } else if(session.command==='interference'&&result) {
       const pairs=[...result.pairs].sort((a,b)=>session.sort==='volume'?b.volume-a.volume:(bodyName(state(),a.a)+bodyName(state(),a.b)).localeCompare(bodyName(state(),b.a)+bodyName(state(),b.b)));
       results.innerHTML=`<p>${result.checkedPairs} pairs checked · ${pairs.length} results</p><label>Sort results<select id="interference-sort"><option value="volume">Volume</option><option value="bodies">Bodies</option></select></label><div class="interference-pairs">${pairs.map(p=>`<div class="interference-pair">${p.kind==='coincident'||!(p.volume>0)?'<span class="interference-pick" aria-hidden="true"></span>':`<input type="checkbox" class="interference-pick" data-overlap="${escape(pairId(p))}" ${session.overlapPicks?.has(pairId(p))?'checked':''} aria-label="Select ${escape(bodyName(state(),p.a))} and ${escape(bodyName(state(),p.b))} overlap for Create Components">`}<button type="button" data-pair="${escape(pairId(p))}" aria-pressed="${session.row===pairId(p)}">${escape(bodyName(state(),p.a))} / ${escape(bodyName(state(),p.b))}<br>${p.kind==='coincident'?'Coincident faces · 0 mm³ · '+number(p.area)+' mm²':number(p.volume)+' mm³ overlap'}</button></div>`).join('')}</div><button type="button" id="interference-create" ${session.overlapPicks?.size?'':'disabled'} title="Create a new component for each selected overlap solid; the original bodies are unchanged">Create Components (${session.overlapPicks?.size??0})</button>`;
       $('#interference-sort').value=session.sort;
     }else results.replaceChildren();
     draw();
-    container.dataset.solidAnalysis=JSON.stringify({command:session.command,busy,error:problem,refs:session.refs,result:isSurface(session.command)&&result?surfaceResultSummary(result):isManufacturing(session.command)&&result?manufacturingSummary(result):result,params:session.params,section:exactShown()?.section?.caps.faces??null,...(session.command==='section'?{picking:planePicking(),hover:sectionHoverKey(session.hover)||null,pending:sectionPending(),finishing:Boolean(session.finishing)}:{})});
+    container.dataset.solidAnalysis=JSON.stringify({command:session.command,busy,error:problem,refs:session.refs,result:isSurface(session.command)&&result?surfaceResultSummary(result):isManufacturing(session.command)&&result?manufacturingSummary(result):result,params:session.params,section:exactShown()?.section?.caps.faces??null,...(session.command==='section'?{inexact:exactShown()?.section?.inexact??[],picking:planePicking(),hover:sectionHoverKey(session.hover)||null,pending:sectionPending(),finishing:Boolean(session.finishing)}:{})});
+  }
+  // Bodies whose exact cap could not be made (solid-analysis.js `inexact`): named, with why, and drawn filled from the display mesh.
+  let shownInexact='';
+  const inexactBodies=section=>{const seen=new Map();for(const i of section?.inexact??[])if(!seen.has(i.body))seen.set(i.body,i);return [...seen.values()];};
+  const inexactText=i=>bodyName(state(),i.body)+' ('+(i.sound===false?'not a sound solid: ':'')+i.reason+')';
+  function inexactHtml(section){
+    const list=inexactBodies(section);if(!list.length)return '';
+    return `<p class="analysis-note section-inexact" data-section-inexact="${escape(list.map(i=>i.body).join(','))}">Not capped exactly: ${escape(list.map(inexactText).join('; '))}. ${list.length===1?'Its cut is':'Their cuts are'} filled from the displayed mesh and left out of the area.</p>`;
   }
   function draw() {
     handles.hidden=session?.command!=='section'||!session.refs.length;
@@ -566,7 +576,7 @@ export function createSolidAnalysisUI({viewport,container,kernel,store,getState,
     pickHighlight:()=>planePicking()?(session.hover?.face?{face:session.hover.face}:{origin:session.hover?.origin??null}):null,
     constructionStatus:()=>({hover:planePicking()?session.hover?.construction??null:null,chosen:null}),
     prompt:()=>planePicking()?pickPrompt():'',
-    statusText:()=>planePicking()?sectionPickStatus(pickContext()):'Inspect analysis · Esc: Close',
+    statusText:()=>{if(planePicking())return sectionPickStatus(pickContext());const list=session?.command==='section'?inexactBodies(exactShown()?.section):[];return list.length?'Section Analysis: '+list.map(i=>bodyName(state(),i.body)).join(', ')+' could not be capped exactly; filled from the displayed mesh · Esc: Close':'Inspect analysis · Esc: Close';},
     pointerUp(event){if(press&&event.pointerId===press.id&&Math.hypot(event.clientX-press.x,event.clientY-press.y)<=5)pick(event);press=null;},
     key(event){if(!session)return false;if(event.key==='Escape'){close();event.preventDefault();return true;}if(event.key==='Enter'&&!event.target.closest('button,select')){
       // Commit native input change before deciding whether the matching preview is ready.

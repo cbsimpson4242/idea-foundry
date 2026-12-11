@@ -9,6 +9,10 @@
 // and its midpoint `m` (so a circle, whose ends meet, is still told apart), all in world
 // coordinates. `d` is the unit direction from the edge into the material, halfway between the
 // two faces; it only places the drag handle and plays no part in matching. Pure maths.
+// An edge may also carry `name` (topology-names.js): the persistent names of its two faces when it was picked. The kernel finds the
+// edge by that name first, so it is still found after an earlier step moved it, and by its coordinates when the name does not
+// tell (a round saved before names existed has none and is found by coordinates exactly as before). An app that does not know names
+// ignores the field and finds the edge by its coordinates, which still describe the same edge when the file is saved.
 //
 // Fusion's deeper options are optional fields; a round without them is exactly the round it always was:
 //   chamferType  'equal' | 'two' | 'angle'   chamfer only. Absent: equal, or two distances when size2 differs.
@@ -20,6 +24,8 @@
 //                continues tangentially is refused instead of being silently extended.
 //   sets         [{ edges, size, size2?, endSize?, angle? }] more edge sets of the same body in this one feature,
 //                each with its own sizes (the feature's own edges and sizes are set 1).
+import { validEdgeName } from './topology-names.js';
+
 export const ROUND_KINDS = ['fillet', 'chamfer'];
 export const CHAMFER_TYPES = ['equal', 'two', 'angle'];
 export const RADIUS_TYPES = ['constant', 'variable', 'chord'];
@@ -31,6 +37,7 @@ export const EDGE_MATCH = 1e-4;
 export const isRound = (feature) => feature?.type === 'round';
 
 const isVector = (value) => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
+const isEdgeRef = (edge) => Boolean(edge) && isVector(edge.a) && isVector(edge.m) && isVector(edge.b) && (edge.d === undefined || isVector(edge.d)) && (edge.name === undefined || validEdgeName(edge.name));
 const same = (a, b) => a.every((value, index) => value === b[index]);
 const key = (point) => point.map((value) => Math.round(value * 1e4) / 1e4 + 0).join(',');
 
@@ -59,9 +66,7 @@ export function validateRound(round) {
   if (!Array.isArray(round.edges) || !round.edges.length) throw new Error('Select at least one edge to round.');
   if (round.edges.length > MAX_ROUND_EDGES) throw new Error(`At most ${MAX_ROUND_EDGES} edges can be rounded at once.`);
   for (const edge of round.edges) {
-    if (!edge || !isVector(edge.a) || !isVector(edge.m) || !isVector(edge.b) || (edge.d !== undefined && !isVector(edge.d))) {
-      throw new Error('A rounded edge is not valid.');
-    }
+    if (!isEdgeRef(edge)) throw new Error('A rounded edge is not valid.');
   }
   if (!ROUND_KINDS.includes(round.kind)) throw new Error('Choose fillet or chamfer.');
   const word = round.kind === 'chamfer' ? 'distance' : 'radius';
@@ -81,7 +86,7 @@ export function validateRound(round) {
     const where = index ? ` (set ${index + 1})` : '';
     if (index) {
       if (!set || !Array.isArray(set.edges) || !set.edges.length) throw new Error(`Select at least one edge for each set${where}.`);
-      for (const edge of set.edges) if (!edge || !isVector(edge.a) || !isVector(edge.m) || !isVector(edge.b) || (edge.d !== undefined && !isVector(edge.d))) throw new Error('A rounded edge is not valid.');
+      for (const edge of set.edges) if (!isEdgeRef(edge)) throw new Error('A rounded edge is not valid.');
       if (!Number.isFinite(set.size) || set.size < MIN_ROUND_SIZE) throw new Error(`The ${word} must be at least ${MIN_ROUND_SIZE} mm${where}.`);
       if (set.size2 !== undefined && (!Number.isFinite(set.size2) || set.size2 < MIN_ROUND_SIZE)) throw new Error(`The second ${word} must be at least ${MIN_ROUND_SIZE} mm${where}.`);
     }
@@ -108,7 +113,7 @@ export const usesRoundOptions = (round) => isRound(round) && ['chamferType', 'an
 export const roundSizes = (round) => [round.size, round.size2 ?? round.size];
 export const hasTwoSizes = (round) => round.size2 !== undefined && round.size2 !== round.size;
 
-const sameEdges = (x, y) => x.length === y.length && x.every((edge, index) => same(edge.a, y[index].a) && same(edge.m, y[index].m) && same(edge.b, y[index].b));
+const sameEdges = (x, y) => x.length === y.length && x.every((edge, index) => same(edge.a, y[index].a) && same(edge.m, y[index].m) && same(edge.b, y[index].b) && JSON.stringify(edge.name ?? null) === JSON.stringify(y[index].name ?? null));
 const optionsOf = (round) => JSON.stringify([round.chamferType, round.angle, round.radiusType, round.endSize, round.chain, (round.sets ?? []).map((set) => [set.size, set.size2, set.endSize, set.angle, set.edges.length])]);
 export const roundEqual = (a, b) => Boolean(a && b) && a.body === b.body && a.kind === b.kind && a.size === b.size && a.size2 === b.size2 &&
   sameEdges(a.edges, b.edges) && optionsOf(a) === optionsOf(b) && (a.sets ?? []).every((set, index) => sameEdges(set.edges, b.sets[index].edges));

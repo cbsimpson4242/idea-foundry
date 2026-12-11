@@ -26,7 +26,8 @@ import { createFaceGizmo } from './face-gizmo.js';
 import { handleAxes } from './face-gizmo-layout.js';
 import { MAX_TILT, faceEditFaces, isIdentityFaceEdit, sameNormal } from './face-edit.js';
 import { faceGroupLines } from './modify-session.js';
-import { distanceFor, extrudeFaceList, isExtrude, sameExtrudeFace } from './extrude.js';
+import { distanceFor, extrudeBodies, extrudeFaceList, isExtrude, sameExtrudeFace } from './extrude.js';
+import { TARGET_OPERATIONS, targetsText, toggleTarget, withTargets } from './extrude-targets.js';
 import { distanceForDirection, extrusionArrows, heightOnPlane, withOptions } from './extrude-options.js';
 import { createExtrudeOptions } from './extrude-panel.js';
 import { createProfileExtrudeGizmo, taperFromDrag } from './profile-extrude-gizmo.js';
@@ -292,6 +293,8 @@ const extrudeCancel = $('#extrude-cancel');
 const extrudeError = $('#extrude-error');
 const extrudeProfileClear = $('#extrude-profile-clear');
 const extrudePrompt = $('#extrude-prompt');
+const extrudeObjectsRow = $('#extrude-objects-row');
+const extrudeObjects = $('#extrude-objects');
 // Fusion's Extrude options (Start, Direction, Extent, Taper, Side 2, Thin) in the one Extrude panel, which the face Extrude (here)
 // and the sketch-profile Extrude (sketch-ui.js) share: a change goes to whichever of them is open.
 const extrudeOptions = createExtrudeOptions({ prefix: 'extrude', panel: extrudePanel, distanceRow: extrudeDistance.closest('.panel-row'), format: formatMm,
@@ -1000,6 +1003,28 @@ let faceGizmoCentre = null;
 // The draft in the editor is the extrude feature; it reuses the face gizmo's push arrow. Its drag snaps the distance to the
 // zoom-adaptive step (drag-snap.js), which spans a few screen pixels at the face, so a 10 mm face cannot jump straight to 60 mm.
 let extrudeSession = null;
+// The Extrude's Objects field (participating bodies, extrude-targets.js) takes canvas and Browser body clicks while it is active.
+let extrudeObjectsPicking = false;
+// The open Extrude's participating bodies, face or sketch-profile alike: { targets (null: every body, a step made before the list
+// existed), operation, auto (still the default) }, or null when no Extrude is open.
+const extrudeTargetsOf = () => sketchUI?.extrudeTargets ?? (extrudeSession ? { targets: extrudeSession.targets, operation: extrudeSession.operation, auto: extrudeSession.autoTargets } : null);
+// The model before the open Extrude, whose bodies Objects can name.
+const extrudeObjectsMesh = () => (sketchUI?.extrudeTargets ? sketchUI.extrudeInputMesh : extrudeSession?.inputMesh) ?? null;
+// A body clicked for Objects: added, or removed when it is listed (the list is then the user's own). A body the model before the
+// step does not have is refused with a note.
+function toggleExtrudeObject(id) {
+  const open = extrudeTargetsOf();
+  if (!id || !open || editor.state.pending || !TARGET_OPERATIONS.includes(open.operation)) return false;
+  const input = extrudeObjectsMesh();
+  if (input && !input.bodies.some((body) => body.id === id)) { notice = 'That body is not in the model before this Extrude.'; render(editor.state); return false; }
+  if (sketchUI?.extrudeTargets) { sketchUI.toggleExtrudeTarget(id); render(editor.state); return true; }
+  extrudeSession.targets = toggleTarget(extrudeSession.targets ?? [], id);
+  extrudeSession.autoTargets = false;
+  extrudeSession.notice = '';
+  void editor.preview(candidateExtrude());
+  render(editor.state);
+  return true;
+}
 // Extrude opened with nothing suitable selected (Fusion's way): { notice } while it waits for a closed sketch profile or a flat face
 // to be picked. It has no draft yet; the pick continues as a profile Extrude (sketch-ui.js) or a face Extrude (extrudeSession).
 let extrudeEmpty = null;
@@ -1169,7 +1194,12 @@ function primitiveInstant(state) {
 }
 // Sketch profile Extrude (sketch-ui.js instantExtrusion, extrude-proxy.js): the profiles' prism over the model. While the operation
 // is the kernel's inferred default, the exact preview of the same distance is the exact picture whichever operation it inferred.
-const profileEqual = (a, b) => featureEqual(a, sketchUI?.instantExtrusion()?.explicit === false ? { ...b, operation: a.operation } : b);
+// While the kernel still infers the operation or the participating bodies (Objects), the exact preview carries what it chose.
+const profileEqual = (a, b) => {
+  const extrusion = sketchUI?.instantExtrusion();
+  const operated = extrusion?.explicit === false ? { ...b, operation: a.operation } : b;
+  return featureEqual(a, extrusion?.autoTargets ? withTargets(operated, a.targets ?? null) : operated);
+};
 const profileCommand = instantCommand({
   instant: (state) => profileInstant(state),
   candidate: () => { const extrusion = sketchUI?.instantExtrusion(); return extrusion && isValid(extrusion.feature) ? extrusion.feature : null; },
@@ -1312,11 +1342,11 @@ const faceTexts = (edit) => ({ distance: fieldText(edit, 'distance', formatMm), 
 const isFaceValid = (edit) => { try { validateFeature(edit); return true; } catch { return false; } };
 const candidateExtrude = () => {
   const r = expressionRecorder();
-  return r.attach(withOptions({
+  return r.attach(withOptions(withTargets({
     id: editor.state.draft.id, type: 'extrude', ...(extrudeSession.faceRef ? {faceRef:structuredClone(extrudeSession.faceRef)} : {}), body: extrudeSession.body, plane: extrudeSession.plane, pivot: [...extrudeSession.pivot],
     ...(extrudeSession.extraFaces.length ? { extraFaces: structuredClone(extrudeSession.extraFaces) } : {}),
     operation: extrudeSession.operation, distance: r.num('distance', extrudeSession.texts.distance),
-  }, extrudeOptions.fields(r.num)));
+  }, extrudeSession.targets), extrudeOptions.fields(r.num)));
 };
 // The plain one-sided Distance extrude keeps its old rule: Join pushes out, Cut pushes in.
 const plainFaceExtrude = () => !Object.keys(extrudeOptions.fields((_path, text, unit) => toNumber(text, unit))).length;
@@ -1337,7 +1367,7 @@ const selectionCentre = (mesh, ids) => {
 };
 // What the empty Extrude asks for (the pointer's prompt, the panel and the status line).
 const EXTRUDE_EMPTY_PROMPT = 'Select a closed sketch profile or a flat face to extrude';
-const currentPrompt = () => (solidAnalysisUI?.planePicking() ? solidAnalysisUI.prompt() : insertUI?.active ? insertUI.prompt() : patternUI?.active && (patternUI.session?.hover || patternUI.session?.featureHover) ? patternUI.prompt() : planeSession ? planeToolState.state.prompt : modifyUI?.active ? modifyUI.prompt() : splitUI?.active ? splitUI.prompt() : formUI?.active ? formUI.prompt() : createUI?.active ? createUI.prompt() : combineSession ? (combineSession.field === 'target' ? 'Select the target body' : 'Select the tool bodies') : shellSession ? (shellSession.field === 'body' ? 'Select the body to hollow' : 'Select faces to remove (click again to deselect)') : moveSession ? movePrompt(moveSession) || current().state.prompt : extrudeEmpty ? EXTRUDE_EMPTY_PROMPT : extrudeSession && !extrudeOptions.picking ? 'Click flat faces to add them to the extrude (click again to remove)' : current().state.prompt);
+const currentPrompt = () => (solidAnalysisUI?.planePicking() ? solidAnalysisUI.prompt() : insertUI?.active ? insertUI.prompt() : patternUI?.active && (patternUI.session?.hover || patternUI.session?.featureHover) ? patternUI.prompt() : planeSession ? planeToolState.state.prompt : modifyUI?.active ? modifyUI.prompt() : splitUI?.active ? splitUI.prompt() : formUI?.active ? formUI.prompt() : createUI?.active ? createUI.prompt() : combineSession ? (combineSession.field === 'target' ? 'Select the target body' : 'Select the tool bodies') : shellSession ? (shellSession.field === 'body' ? 'Select the body to hollow' : 'Select faces to remove (click again to deselect)') : moveSession ? movePrompt(moveSession) || current().state.prompt : extrudeEmpty ? EXTRUDE_EMPTY_PROMPT : extrudeObjectsPicking && extrudeTargetsOf() ? 'Click bodies to add them to Objects (click again to remove)' : extrudeSession && !extrudeOptions.picking ? 'Click flat faces to add them to the extrude (click again to remove)' : current().state.prompt);
 const baseOf = (feature) => ({ id: feature.id, type: feature.type, operation: feature.operation, placement: feature.placement, u: feature.u, v: feature.v, ...(liftOf(feature) ? { lift: feature.lift } : {}) });
 function loadPosition(feature) {
   positionWorld = anchorWorld(feature, supportPlane);
@@ -2687,7 +2717,8 @@ function renderSelectedRows(subCounts = new Map()) {
     row.dataset.vertices = String(counts.vertices);
     const badge = row.querySelector('.body-sel');
     if (badge) badge.textContent = [counts.faces && `${counts.faces}F`, counts.edges && `${counts.edges}E`, counts.vertices && `${counts.vertices}V`].filter(Boolean).join(' ');
-    const role = combineSession ? (combineSession.target === id ? 'target' : combineSession.tools.includes(id) ? 'tool' : '') : splitUI?.active ? splitUI.roleOf(id) : modifyUI?.active ? modifyUI.roleOf(id) : '';
+    const extrudeTargets = extrudeTargetsOf();
+    const role = combineSession ? (combineSession.target === id ? 'target' : combineSession.tools.includes(id) ? 'tool' : '') : extrudeTargets?.targets && TARGET_OPERATIONS.includes(extrudeTargets.operation) ? (extrudeTargets.targets.includes(id) ? 'target' : '') : splitUI?.active ? splitUI.roleOf(id) : modifyUI?.active ? modifyUI.roleOf(id) : '';
     row.setAttribute('aria-selected', String(patternUI?.active ? patternUI.session.objects.includes(id) : combineSession || splitUI?.active || modifyUI?.active ? Boolean(role) : shellSession ? shellSession.body === id : solidAnalysisUI?.active ? solidAnalysisUI.selectedBodies().includes(id) : selection.includes(id)));
     if (role) row.dataset.role = role; else delete row.dataset.role;
   });
@@ -2850,13 +2881,15 @@ function render(state, { drag: dragging = false } = {}) {
   let viewMesh = mesh === state.mesh ? acceptedView : filterMeshBodies(mesh, hiddenBodySet(assembly, shownIds));
   // The model a command picks its input on (before the command), or null. Hidden bodies are never pickable, in it as on the
   // displayed model: the viewport strips them from both and from every record list a pick is handed (hidden-pick.js).
-  const bodyPickSource = extrudePick ? extrudePick.mesh : extrudingEdit ? extrudeSession.inputMesh : facingEdit ? faceSession.inputMesh : rounding ? roundSession.inputMesh : modifying ? modifyUI.pickMesh() : splitting ? splitUI.pickMesh() : panelUI ? panelUI.pickMesh() : shelling ? shellSession.inputMesh : threading ? threadUI.inputMesh : combining ? inputMesh : pattering ? patternUI.session.inputMesh : null;
+  const bodyPickSource = extrudePick ? extrudePick.mesh : extrudeObjectsPicking && sketchUI?.extrudeTargets ? sketchUI.extrudeInputMesh : extrudingEdit ? extrudeSession.inputMesh : facingEdit ? faceSession.inputMesh : rounding ? roundSession.inputMesh : modifying ? modifyUI.pickMesh() : splitting ? splitUI.pickMesh() : panelUI ? panelUI.pickMesh() : shelling ? shellSession.inputMesh : threading ? threadUI.inputMesh : combining ? inputMesh : pattering ? patternUI.session.inputMesh : null;
   viewport?.setHiddenBodies(hiddenPickBodies(assembly, state.mesh, mesh, bodyPickSource));
   const dragTarget = moveDragTarget(state);
   if (dragTarget && dragTarget.base === mesh) viewMesh = draggedMesh(viewMesh, dragTarget.ids, dragTarget.from, dragTarget.to);
   if (viewport && viewMesh !== displayedMesh) {
     viewport.setMesh(viewMesh);
     displayedMesh = viewMesh;
+    // Read-only hook: the ids of the bodies drawn (hidden ones are not), in model order.
+    container.dataset.shownBodies = (viewMesh?.bodies ?? []).map(({ id }) => id).join(',');
     highlighted = undefined; // face triangles move with the mesh
     selectionSignature = undefined;
   }
@@ -3459,6 +3492,7 @@ function renderExtrude(state, { unavailable, extrudingEdit, historical = false }
   extrudePrompt.hidden = pick !== 'none';
   extrudePrompt.textContent = pick === 'none' ? `${EXTRUDE_EMPTY_PROMPT}.` : '';
   if (extrudeEmpty) notice = extrudeEmptyStatus();
+  renderExtrudeObjects(state);
   // The sketch-profile Extrude owns Distance, Operation, the note and OK while it runs (sketch-ui.js refresh).
   if (profilePick) { extrudeGizmo2State = null; extrudeGizmo2?.update(null); return; }
   const locked = !extrudingEdit || state.pending || unavailable;
@@ -3513,6 +3547,26 @@ function faceExtrudeOptionChanged(name) {
   followSign();
   previewFaceExtrude();
 }
+// The Objects row: shown for Join, Cut and Intersect, with the number of participating bodies ('All' for a step made before the
+// list existed) and their names in its tooltip; the read-only hooks data-extrude-targets (JSON list or null) and
+// data-extrude-objects ('picking' while it takes clicks) on the app container.
+function renderExtrudeObjects(state) {
+  const open = extrudeTargetsOf();
+  const shown = Boolean(open) && TARGET_OPERATIONS.includes(open.operation);
+  // To Object / From Object picking takes the canvas from Objects.
+  if (!shown || extrudePickSession()) extrudeObjectsPicking = false;
+  extrudeObjectsRow.hidden = !shown;
+  const text = shown ? targetsText(open.targets) : '';
+  if (extrudeObjects.textContent !== text) extrudeObjects.textContent = text;
+  extrudeObjects.dataset.active = String(extrudeObjectsPicking);
+  extrudeObjects.setAttribute('aria-pressed', String(extrudeObjectsPicking));
+  extrudeObjects.disabled = !shown || Boolean(state.pending);
+  const names = shown && open.targets ? open.targets.map((id) => bodyName(state, id)).join(', ') : '';
+  extrudeObjects.title = shown ? `${open.targets ? (names || 'No body') : 'Every body the extrusion reaches'}. Click, then click bodies on the canvas or in the Browser to add or remove them.` : '';
+  const hook = open ? JSON.stringify(open.targets ?? null) : '';
+  if (container.dataset.extrudeTargets !== hook) { if (open) container.dataset.extrudeTargets = hook; else delete container.dataset.extrudeTargets; }
+  if (extrudeObjectsPicking) container.dataset.extrudeObjects = 'picking'; else delete container.dataset.extrudeObjects;
+}
 // The Extrude whose object field is waiting for a canvas pick (sketch profile or face), with the model before it.
 function extrudePickSession() {
   const profile = sketchUI?.extrudeOptions;
@@ -3560,6 +3614,9 @@ function extrudePickFace(event) {
     faceGizmoCentre = null;
   }
   session.extraFaces = structuredClone(rest);
+  // Objects follow the faces while they are the default; a list the user picked gains the body of a newly added face.
+  if (session.autoTargets) session.targets = extrudeBodies(session);
+  else if (session.targets && at < 0 && !session.targets.includes(entry.body)) session.targets = [...session.targets, entry.body];
   session.notice = '';
   void editor.preview(candidateExtrude());
   render(editor.state);
@@ -5619,6 +5676,8 @@ if (viewport) sketchUI = createSketchUI({
   extrudeOptions,
   extrudeWaiting: () => Boolean(extrudeEmpty) && kernelState === 'ready' && !editor.state.pending,
   extrudePick: (sketch, key) => extrudeEmptyProfile(sketch, key),
+  // Hidden bodies never take part in a new Extrude's default Objects (extrude-targets.js).
+  hiddenBodies: () => { const ids = [...new Set([...(editor.state.mesh?.bodies ?? []), ...(sketchUI?.extrudeInputMesh?.bodies ?? [])].map(({ id }) => id))]; return [...hiddenBodySet(assemblyOf(editor.state.metadata), ids)]; },
   editor, viewport, container,
   patternPicking:()=>patternUI?.active && ['axis','path','dir1-ref','dir2-ref'].includes(patternUI.session?.field),
   patternPick:(s,e)=>patternUI?.pickSketch(s,e),
@@ -6625,7 +6684,11 @@ function rememberedExtrude(initial) {
 }
 function beginExtrude(index, initial) {
   if (index === null) initial = rememberedExtrude(initial);
-  extrudeSession = { faceRef: initial.faceRef ? structuredClone(initial.faceRef) : undefined, body: initial.body, plane: initial.plane, pivot: [...initial.pivot], extraFaces: structuredClone(initial.extraFaces ?? []), hover: null, notice: '', operation: initial.operation, texts: { distance: fieldText(initial, 'distance', formatMm) }, drag: null, inputMesh: null, shown: null, arrow: null, arrow2: null };
+  // Objects (extrude-targets.js): a new face Extrude acts on the faces' own bodies (`autoTargets`: it follows the faces until the
+  // user picks a body); a re-edited step keeps its list, or has none (every body) when it was made before the list existed.
+  const targets = index === null ? extrudeBodies(initial) : initial.targets ? [...initial.targets] : null;
+  extrudeObjectsPicking = false;
+  extrudeSession = { faceRef: initial.faceRef ? structuredClone(initial.faceRef) : undefined, body: initial.body, plane: initial.plane, pivot: [...initial.pivot], extraFaces: structuredClone(initial.extraFaces ?? []), hover: null, notice: '', operation: initial.operation, targets, autoTargets: index === null, texts: { distance: fieldText(initial, 'distance', formatMm) }, drag: null, inputMesh: null, shown: null, arrow: null, arrow2: null };
   extrudeOptions.load(initial);
   selectedKeys = [];
   preselectKey = null;
@@ -6895,6 +6958,8 @@ function clickBody(id, event) {
   if(solidAnalysisUI?.active){solidAnalysisUI.toggleBody(id);return;}
   // Measure: a body row picks that whole body whatever the selection filter (inspect-ui.js); the editor's selection is untouched.
   if (inspectUI?.active) { inspectUI.pickBody(id); return; }
+  // An Extrude's active Objects field (face or sketch-profile Extrude): a Browser row adds or removes its body, a hidden one too.
+  if (extrudeObjectsPicking && extrudeTargetsOf()) { toggleExtrudeObject(id); return; }
   if (sketchUI?.active || solidAnalysisUI?.active || assetUI?.active || libraryUI?.active) return;
   const state = editor.state;
   if (patternUI?.active) { patternUI.pickBody(id); render(editor.state); return; }
@@ -6936,6 +7001,12 @@ extrudeMenuItem.addEventListener('click', startExtrude);
 extrudeOk.addEventListener('click', () => { void confirm(); });
 extrudeCancel.addEventListener('click', cancelAll);
 extrudeProfileClear.addEventListener('click', clearExtrudePick);
+extrudeObjects.addEventListener('click', () => {
+  if (!extrudeTargetsOf() || editor.state.pending) return;
+  extrudeObjectsPicking = !extrudeObjectsPicking;
+  if (extrudeObjectsPicking) extrudeOptions.stopPicking();
+  render(editor.state);
+});
 extrudeDistance.addEventListener('input', () => {
   if (!extrudeSession || !editor.state.draft || editor.state.pending) return;
   extrudeSession.texts.distance = extrudeDistance.value;
@@ -7536,6 +7607,8 @@ if (viewport) {
   canvas.addEventListener('pointerdown', (event) => {
     // An Extrude's To Object / From Object field takes the click (sketch-profile and face Extrude alike).
     if (event.button === 0 && extrudePickSession()) { event.stopImmediatePropagation(); pickExtrudeObject(event); return; }
+    // An Extrude's active Objects field takes a click on a body (of the model before the step); empty space changes nothing.
+    if (event.button === 0 && extrudeObjectsPicking && extrudeTargetsOf()) { event.stopImmediatePropagation(); toggleExtrudeObject(viewport.pickBody(event.clientX, event.clientY)); return; }
     if (sketchUI?.active) return;
     if (event.button !== 0 || event.pointerType === 'touch' && !event.isPrimary) return;
     if (assetUI?.picking) { assetUI.pointerDown(event); return; }

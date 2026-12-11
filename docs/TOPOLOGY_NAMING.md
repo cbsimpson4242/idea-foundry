@@ -25,6 +25,9 @@ A role is worked out from the exact face (its outward normal, its surface type, 
 from its position in OpenCascade's face list, so it does not change when a dimension does. A side whose source curve cannot be told
 exactly (ellipses, splines, tapered or thin walls) gets no name: the side is unnamed, which is what every face was before. A face
 Extrude's side is named only where it is a straight wall over exactly one edge of the source face, and that edge's other face is named.
+A Join usually merges such a side with the wall below it, which then carries both names (`b:+u` and `x:side:b:+u`); an edge name
+stored before face Extrude sides were named (`[['b:+u'], ['x:end']]`) still finds that edge, because its names meet the edge's
+(resolveEdge's second rule).
 
 **Propagation.** Names follow faces through the operations that change a body, by OpenCascade's own history of that operation
 (`BRepBuilderAPI_MakeShape::Modified`, `Generated`, `IsDeleted`):

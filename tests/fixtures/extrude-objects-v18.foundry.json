@@ -1,0 +1,77 @@
+{
+ "format": "idea-foundry-project",
+ "version": 18,
+ "app": "Idea Foundry 3.0",
+ "name": "Objects",
+ "savedAt": "2026-12-11T10:00:00.000Z",
+ "summary": {
+  "steps": 3
+ },
+ "document": {
+  "features": [
+   {
+    "id": "f1",
+    "type": "box",
+    "operation": "new",
+    "placement": {
+     "origin": "XY"
+    },
+    "u": 0,
+    "v": 0,
+    "length": 10,
+    "width": 10,
+    "height": 20
+   },
+   {
+    "id": "f2",
+    "type": "box",
+    "operation": "new",
+    "placement": {
+     "origin": "XY"
+    },
+    "u": 10,
+    "v": 0,
+    "length": 10,
+    "width": 10,
+    "height": 10
+   },
+   {
+    "id": "f3",
+    "type": "extrude",
+    "body": "f2",
+    "plane": {
+     "axis": "z",
+     "sign": 1,
+     "offset": 10
+    },
+    "pivot": [
+     15,
+     5,
+     10
+    ],
+    "distance": 5,
+    "operation": "join",
+    "targets": [
+     "f2"
+    ]
+   }
+  ],
+  "metadata": {
+   "assembly": {
+    "version": 1,
+    "components": [
+     {
+      "id": "root",
+      "name": "Root",
+      "parent": null
+     }
+    ],
+    "owners": [],
+    "hiddenBodies": [
+     "f1"
+    ]
+   }
+  },
+  "timelinePosition": 3
+ }
+}

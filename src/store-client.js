@@ -343,10 +343,10 @@ export function createStoreClient({ fetch = globalThis.fetch?.bind(globalThis), 
     getDraft: (id, session, { signal, onProgress, expected, asBlob } = {}) => download(draftPath(id, session), { signal, onProgress, expected, asBlob }),
     deleteDraft: (id, session, { signal } = {}) => json('DELETE', draftPath(id, session), { signal }),
     exports: async (id, { signal } = {}) => (await json('GET', `projects/${checkId(id)}/exports`, { signal })).exports ?? [],
-    // `data`: the file's bytes (Uint8Array or Blob). An STL is sent compressed; a 3MF is a zip already.
+    // `data`: the file's bytes (Uint8Array or Blob). An STL or STEP file is sent compressed; a 3MF is a zip already.
     async putExport(id, file, data, { signal } = {}) {
       const blob = data instanceof Blob ? data : new Blob([data]);
-      const packed = /\.stl$/i.test(file) ? await compress(blob, { signal }) : blob;
+      const packed = /\.(stl|step)$/i.test(file) ? await compress(blob, { signal }) : blob;
       const { response, handle, timer } = await send('PUT', `projects/${checkId(id)}/exports/${segment(file)}`, {
         headers: { 'Content-Type': 'application/octet-stream', ...(packed === blob ? {} : { 'Content-Encoding': 'gzip' }) }, body: packed, signal, ms: uploadTimeout(packed.size),
       });

@@ -9,6 +9,10 @@ import { dropGeometryCache } from './geometry-cache.js';
 //   the new worker. While nothing waits, the worker is left to finish (its checkpoints are worth more than an idle restart).
 //   2 s: most previews finish well inside it, and it is about what a fresh engine needs to start (compile and initialize) before
 //   it must also rebuild every step from the start, so waiting never costs much more than replacing would.
+// - A request with a `signal` of its own (Speed Up Pattern's check, pattern-speedup-session.js) is cancelled by that signal only,
+//   in the same way (abandoned, the worker kept unless something waits behind it after GRACE_MS), never by cancel(). It is never
+//   sent again to a replacement worker (it would start over from cold unseen): a replacement while it runs rejects it with `replaced`.
+//   While a request still wanted is ahead of every abandoned one, the worker is busy with it, so the grace period starts again.
 // - stop() replaces the worker at once (the user asked to stop a long operation); requests sent while it starts wait for it.
 // - A crash after start-up (an `error` event, or `fatal`: the instance is unusable, kernel-failure.js) rejects what was waiting
 //   and restarts the worker once by itself. If that fails too, or the restarted worker crashes before it answers anything, the
@@ -26,6 +30,7 @@ const NOT_READY = 'The geometry engine is not ready yet. Please wait a moment.';
 export const CRASHED = 'The geometry engine stopped unexpectedly and is being restarted. The model on screen is unchanged; try again in a moment.';
 // main.js shows reload.js updatedText() in its place, which knows whether Ctrl+R would bring unsaved work back.
 const UPDATED = 'The app was updated. Save your work, then press Ctrl+R to reload.';
+export const REPLACED = 'The geometry engine was replaced while it was busy.';
 
 // `cacheWrites: false`: this engine reads the shapes kept on this computer but never writes or evicts any (geometry-cache.js): the
 // engines of hidden documents (main.js createHiddenDocument) that build linked parts in the background.
@@ -85,8 +90,10 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
     for (const old of abandoned) if (old <= id) abandoned.delete(old);
     if (!abandoned.size) { overdue = false; if (graceTimer !== null) { clearTimeout(graceTimer); graceTimer = null; } }
   };
-  // Replace the worker on purpose. The requests still wanted are sent again to the new one (in order) once it is ready.
+  // Replace the worker on purpose. The requests still wanted are sent again to the new one (in order) once it is ready, except one
+  // with a signal of its own that this worker had already been given.
   const replace = () => {
+    for (const [id, request] of requests) if (request.own && request.on === generation) { requests.delete(id); reject(request, REPLACED, { replaced: true }); }
     const waiting = [...requests.entries()].sort(([a], [b]) => a - b).map(([, request]) => request.message);
     terminate();
     queueing = true;
@@ -150,7 +157,7 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
         const sending = outbox;
         outbox = [];
         queueing = false;
-        for (const message of sending) worker.postMessage(message);
+        for (const message of sending) { worker.postMessage(message); const request = requests.get(message.id); if (request) request.on = current; }
         const restarted = restarting;
         restarting = '';
         onState('ready', '', { execution: data.execution, single: data.execution === 'single-cpu' ? (fellBack ? 'fallback' : 'isolation') : '', restarted });
@@ -176,17 +183,19 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
       }
     };
   };
-  const send = (message, extra = {}) => {
+  const send = (message, { signal = null, ...extra } = {}) => {
     if (disposed) return Promise.reject(new Error('The geometry engine is closed.'));
+    if (signal?.aborted) return Promise.reject(Object.assign(new Error(CANCELLED), { cancelled: true }));
     if (!ready && !queueing) return Promise.reject(new Error(NOT_READY));
+    // The worker is still busy with a request abandoned more than a grace period ago: this one does not wait for it.
+    if (overdue && abandoned.size) replace();
     return new Promise((resolve, rejectRequest) => {
       const id = ++nextId;
       // A queued message is copied now: the caller may change its document before the new worker is ready.
-      const request = { resolve, reject: rejectRequest, message: ready ? { id, ...message } : structuredClone({ id, ...message }), ...extra };
+      const request = { resolve, reject: rejectRequest, message: ready ? { id, ...message } : structuredClone({ id, ...message }), ...extra, own: Boolean(signal), on: ready ? generation : null };
       requests.set(id, request);
       post(request.message);
-      // The worker is still busy with a request abandoned more than a grace period ago: this one does not wait for it.
-      if (overdue && abandoned.size) replace();
+      signal?.addEventListener('abort', () => abandon([id]), { once: true });
     });
   };
   // The worker hears the share configuration before the request that follows (in order: the outbox, or the ready worker).
@@ -198,13 +207,36 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
     shared = text;
     post({ kind: 'geometry-share', config: JSON.parse(text) });
   };
+  // Abandon the replies of requests `ids` (cancel(), or a request's own signal). See the header for what happens to the worker.
+  const abandon = (ids) => {
+    const earliest = abandoned.size ? Math.min(...abandoned) : Infinity;
+    for (const id of ids) {
+      const request = requests.get(id);
+      if (!request) continue;
+      requests.delete(id);
+      if (ready) abandoned.add(id);
+      reject(request, CANCELLED, { cancelled: true });
+    }
+    outbox = outbox.filter((message) => message.id === undefined || requests.has(message.id));
+    // The grace period runs from when the request the worker is busy with was abandoned.
+    if (abandoned.size && Math.min(...abandoned) < earliest) { clearTimeout(graceTimer); graceOver(); }
+  };
+  const graceOver = () => {
+    graceTimer = setTimeout(() => {
+      graceTimer = null;
+      if (!abandoned.size) return;
+      if (!requests.size) { overdue = true; return; }
+      if (Math.min(...requests.keys()) < Math.min(...abandoned)) graceOver();
+      else replace();
+    }, graceMs);
+  };
   // The modeling engine's exact bodies of `features` for the analysis worker, or null (brep-transfer.js; kernel.worker.js).
   const handover = (features) => send({ kind: 'exact-bodies', features }, { inspect: true }).catch(() => null);
   onState('loading', '', {});
   start();
   return {
     // `features` is the resolved document (each feature carries its concrete `plane`). `options` pass through to the worker's
-    // evaluator as they are: `preview`, `session`, `inferProfileOperation`, `export`, and `accepted` (the editor's accepted document,
+    // evaluator as they are: `preview`, `session`, `inferProfileOperation` (with `inferTargets` and `keepOperation`), `export`, and `accepted` (the editor's accepted document,
     // whose result the worker keeps for Inspect and Export until the next accepted one; kernel.js createDocumentEvaluator).
     // `onProgress(update)` (never for a preview) hears how far the evaluation is while it runs (evaluation-progress.js).
     evaluate(features, options, { onProgress = null } = {}) {
@@ -224,6 +256,14 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
     faceFeature(features, query) {
       return send({ kind: 'face-feature', features, request: query }, { inspect: true });
     },
+    // Speed Up Pattern: `baseline` and `candidate` (resolved documents) built and compared exactly (kernel.js patternSpeedup).
+    // `request`: { patterns, appearances }. -> { ok, problems, combined, failed, ms }
+    // `signal` cancels it (and only it; cancel() leaves it running). A replacement of the worker while it runs rejects it with `replaced`.
+    patternSpeedup(baseline, candidate, request = {}, { signal = null } = {}) {
+      return send({ kind: 'pattern-speedup', features: candidate, request: { ...request, baseline } }, { inspect: true, signal });
+    },
+    // Which worker serves the requests now: it changes whenever the worker is replaced or restarted.
+    get engine() { return generation; },
     // Analysis cancellation never replaces the modeling worker or loses its preview cache. The analysis worker takes this
     // engine's exact bodies of `features` when it holds them (exactBodies: a read-only reply, never a replay), so it does not
     // rebuild a document that is already built; it rebuilds only when they are not here.
@@ -245,18 +285,10 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
     releaseAnalysis() { analysis.reset(); },
     // A newer answer is already known (the panel's own cache): the request still waiting is not needed. The worker is kept.
     dropAnalysis(tag) { analysis.drop(tag); },
-    // Abandon every reply being waited for; keep the worker unless an abandoned request is still running after the grace period.
+    // Abandon every reply being waited for (but those with a signal of their own); keep the worker unless an abandoned request is
+    // still running after the grace period.
     cancel() {
-      if (!requests.size) return;
-      for (const [id, request] of requests) {
-        if (ready) abandoned.add(id);
-        reject(request, CANCELLED, { cancelled: true });
-      }
-      requests.clear();
-      outbox = outbox.filter((message) => message.id === undefined);
-      if (abandoned.size && graceTimer === null) {
-        graceTimer = setTimeout(() => { graceTimer = null; if (!abandoned.size) return; if (requests.size) replace(); else overdue = true; }, graceMs);
-      }
+      abandon([...requests].filter(([, request]) => !request.own).map(([id]) => id));
     },
     // Stop now: the running operation is abandoned and the worker replaced at once (its checkpoints go with it).
     stop() {

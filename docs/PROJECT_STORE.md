@@ -69,7 +69,7 @@ folder can find a project without the app:
 ```
 Projects/<Folder>/<Folder>.foundry.json                     the latest save, byte for byte as the app sent it
 Projects/<Folder>/Earlier Saves/<Folder> - save 0007 - 2026-12-02 17.30.foundry.json
-Projects/<Folder>/Exports/<file>.stl | .3mf                 exported meshes
+Projects/<Folder>/Exports/<file>.stl | .3mf | .step         exported meshes and STEP files
 Projects/<Folder>/.store/project.json                       the project record
 Projects/<Folder>/.store/geometry/save-<n>.json             a linked part's built solids at save n (derived; not mirrored)
 Deleted Projects/<Folder> - deleted 2026-12-02 17.30/       a deleted project, moved whole
@@ -201,9 +201,9 @@ copy of that work.
 
 | Request | Answer |
 | --- | --- |
-| `PUT projects/<id>/exports/<file>` | Binary body; `.stl` or `.3mf` only (else 400). The name is made safe like a folder name, and a name equal ignoring case overwrites the existing file: `201` (new) or `200`, `{name, bytes, sha256, savedAt}`. A file at that name that the record does not account for is moved to `.store/displaced/` first. |
+| `PUT projects/<id>/exports/<file>` | Binary body; `.stl`, `.3mf` or `.step` only (else 400). The name is made safe like a folder name, and a name equal ignoring case overwrites the existing file: `201` (new) or `200`, `{name, bytes, sha256, savedAt}`. A file at that name that the record does not account for is moved to `.store/displaced/` first. |
 | `GET projects/<id>/exports` | `{exports: [{name, bytes, sha256, savedAt}]}` |
-| `GET projects/<id>/exports/<file>` | The file (`model/stl` or `model/3mf`) |
+| `GET projects/<id>/exports/<file>` | The file (`model/stl`, `model/3mf` or `model/step`) |
 
 *Linked parts:* a part is any store project inserted into another one (the app's *Linked parts*). The
 store keeps, beside a save, the part's built solids as derived data, and answers what uses a project.
@@ -352,7 +352,7 @@ before the upload and again for every 8 MB it writes, since a gzip body can grow
     compares each save file's and the latest file's size with the record and lists a mismatch as
     `damaged-save`, changing nothing, and a deep reconcile also finds a change that kept the size.
   - It records export files that are missing from the record or newer than it, and drops records
-    of exports that are gone. Only names the export-name rules leave unchanged (`.stl` or `.3mf`)
+    of exports that are gone. Only names the export-name rules leave unchanged (`.stl`, `.3mf` or `.step`)
     are exports; anything else in `Exports/` is left alone and reported once per project.
   - A folder whose name is not valid UTF-8, or whose `project.json` is missing or fails the checks,
     is skipped. It is left untouched, not served, and listed in `problems`; the other projects load

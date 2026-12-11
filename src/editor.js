@@ -5,6 +5,8 @@ import { isIdentityMove } from './move-math.js';
 import { assetNameRequired } from './asset-features.js';
 import { deletionImpact, timelinePlan } from './timeline.js';
 import { deepFreeze, jsonEqual, stateFreezing } from './immutable.js';
+import { nameBodies } from './body-mention.js';
+import { withTargets } from './extrude-targets.js';
 
 // Undo/Redo visits document transactions. The timeline marker is an independent view
 // cursor: moving it never truncates the document or creates an Undo step.
@@ -60,8 +62,27 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
   let previewStates = null;
   let activePreview = null;
   let queuedPreview = null;
-  const message = (cause) => cause instanceof Error ? cause.message : String(cause);
+  const rawMessage = (cause) => cause instanceof Error ? cause.message : String(cause);
   const features = () => history[cursor];
+  // A failure as the views show it: a body the kernel mentions (body-mention.js) gets the name the Browser shows for it now, the
+  // position of that body in the accepted model's mesh, or else the step that made it. Step states keep the kernel's mention and
+  // are named as they are handed out (state()), so that they follow the model on screen.
+  const stepOf = (id) => {
+    const document = features();
+    const maker = document.filter((feature) => id === feature.id || id.startsWith(`${feature.id}.`)).sort((a, b) => b.id.length - a.id.length)[0];
+    return maker ? maker.name || featureName(document, maker.id) : '';
+  };
+  const named = (text) => nameBodies(text, mesh?.bodies, stepOf);
+  const message = (cause) => named(rawMessage(cause));
+  const namedLists = new WeakMap();
+  const namedStates = (states) => {
+    if (!Array.isArray(states) || !states.some((item) => typeof item?.error === 'string' && item.error.includes('{body:'))) return states;
+    const kept = namedLists.get(states);
+    if (kept && kept.mesh === mesh && kept.features === features()) return kept.list;
+    const list = states.map((item) => (typeof item?.error === 'string' && item.error.includes('{body:') ? { ...item, error: named(item.error) } : item));
+    namedLists.set(states, { mesh, features: features(), list });
+    return list;
+  };
   const metadataCopy = value => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Document metadata must be an object.');
     const seen = new Set();
@@ -125,10 +146,10 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
   let shown = null;
   const state = () => {
     const next = {
-      features: features(), metadata: metadataHistory[cursor], documentId: entryIds[cursor], timelinePosition, activeFeatures, featureStates,
+      features: features(), metadata: metadataHistory[cursor], documentId: entryIds[cursor], timelinePosition, activeFeatures, featureStates: namedStates(featureStates),
       mesh, draft: draft?.feature ?? null, draftIndex: draft ? draft.index : null,
       draftResolved: draft?.resolved ?? null, pending, exporting, operation: pending ? operation : '', error,
-      previewMesh, previewFeature, previewPending, previewStates,
+      previewMesh, previewFeature, previewPending, previewStates: namedStates(previewStates),
       canUndo: cursor > 0 && !pending && !draft,
       canRedo: cursor < history.length - 1 && !pending && !draft,
     };
@@ -178,7 +199,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         const id = cause?.featureId;
         if (!id || id === requiredId || failures.has(id) || !plan.active.some((feature) => feature.id === id)) throw cause;
         if (!retry()) return null;
-        failures.set(id, message(cause));
+        failures.set(id, rawMessage(cause));
       }
     }
   }
@@ -202,7 +223,9 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
       if (built && live() && job.revision > shownRevision) {
         previewMesh = built.mesh;
         previewStates = built.states;
-        previewFeature = job.options?.inferProfileOperation ? { ...job.shown, operation: built.result.operation } : job.shown;
+        // An inferred preview shows the operation (and, asked for with `inferTargets`, the participating bodies) the kernel chose.
+        previewFeature = !job.options?.inferProfileOperation ? job.shown
+          : built.result.targets ? withTargets({ ...job.shown, operation: built.result.operation }, built.result.targets) : { ...job.shown, operation: built.result.operation };
         shownRevision = job.revision;
         shownKey = { request: job.request, resolved: job.shown };
         success = true;
@@ -292,7 +315,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
   }
 
   // Failed steps of a built plan, for reports ({ id, error } in document order).
-  const failedSteps = (document, states) => document.flatMap((feature, index) => states[index]?.status === 'error' ? [{ id: feature.id, error: states[index].error }] : []);
+  const failedSteps = (document, states) => document.flatMap((feature, index) => states[index]?.status === 'error' ? [{ id: feature.id, error: named(states[index].error) }] : []);
 
   return {
     get state() { return state(); },
@@ -351,21 +374,27 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
     // visibility and the marker only change what is drawn). Steps that cannot be rebuilt are left out and reported in `failed`;
     // suppressed steps are intentionally absent. With a `quality` ({ tolerance, angularTolerance, bodies? }, export-quality.js) the
     // kernel meshes the exact bodies again at that quality (kernel.js exportBodies) and the display mesh and caches stay as they
-    // were; without one the display mesh is returned. While it runs the editor is pending (no command can start) and `exporting`
-    // says what is happening. Resolves { mesh | null, failed, suppressed }; rejects on transport failure.
-    async exportModel({ quality = null, label = '' } = {}) {
+    // were; without one the display mesh is returned. With `step` (step-export.js stepRequest) the kernel writes the exact bodies
+    // as a STEP file instead and `mesh` is its report ({ step: { bytes, ... }, bodies }). While it runs the editor is pending (no
+    // command can start) and `exporting` says what is happening (`label`). Resolves { mesh | null, failed, suppressed }; rejects on
+    // transport failure.
+    // `list`: only the complete model's bodies (STEP export with the marker rolled back), from the engine's retained evaluation of
+    // the complete document; `mesh` is null when it holds none, and the caller asks again without `list`.
+    async exportModel({ quality = null, step = null, list = false, label = '' } = {}) {
       if (!idle()) throw new Error('Finish the current command before exporting.');
       const document = features();
       const suppressed = document.filter((feature) => feature.timelineSuppressed === true).length;
-      if (!quality && timelinePosition === document.length) return { mesh, failed: failedSteps(document, featureStates), suppressed };
+      if (!quality && !step && timelinePosition === document.length) return { mesh, failed: failedSteps(document, featureStates), suppressed };
       const token = revision;
       // Steps already known to fail (before the marker) fail in the complete document too: the export starts without them.
       const failures = prepared(document).failures;
-      for (const step of failedSteps(document, featureStates)) if (!failures.has(step.id)) failures.set(step.id, step.error);
-      const options = quality ? { export: { tolerance: quality.tolerance, angularTolerance: quality.angularTolerance, ...(Array.isArray(quality.bodies) ? { bodies: [...quality.bodies] } : {}) } } : undefined;
+      document.forEach((feature, index) => { if (featureStates[index]?.status === 'error' && !failures.has(feature.id)) failures.set(feature.id, featureStates[index].error); });
+      const options = list ? { export: { format: 'step-bodies' } }
+        : step ? { export: { ...step, format: 'step' } }
+        : quality ? { export: { tolerance: quality.tolerance, angularTolerance: quality.angularTolerance, ...(Array.isArray(quality.bodies) ? { bodies: [...quality.bodies] } : {}) } } : undefined;
       pending = true;
       operation = 'export'; // Stop (abort) ends an export like any pending operation: the rebuild below then resolves null
-      exporting = quality ? (label || 'Exporting…') : null;
+      exporting = quality || step ? (label || 'Exporting…') : (label || null);
       publish();
       try {
         const built = await rebuild(document, document.length, { current: () => token === revision, failures, options });

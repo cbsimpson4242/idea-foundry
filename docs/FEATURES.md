@@ -4,8 +4,9 @@ A detailed description of what each command does and how it behaves. See the [RE
 
 ## Projects and export (File menu)
 
-The **File** menu saves and reopens projects and exports printable meshes
-(`src/project-ui.js`, `src/project.js`, `src/threemf.js`, `src/stl-transfer.js`, `src/export-quality.js`, `src/export-mesh.js`).
+The **File** menu saves and reopens projects, exports printable meshes and exports exact STEP files
+(`src/project-ui.js`, `src/project.js`, `src/threemf.js`, `src/stl-transfer.js`, `src/export-quality.js`, `src/export-mesh.js`,
+`src/step-export*.js`).
 Where the app is served with a project store (see *Projects in the project store* below), the store is every project's home and
 files become import and export; everything in this list then works as described there. Without a store the File menu works with
 local files exactly as follows:
@@ -109,6 +110,18 @@ local files exactly as follows:
   of the selected bodies or the whole model, in a chosen unit. Both export the complete model
   (every step, whatever the timeline marker shows), reached from the File menu or the command
   palette (the ribbon can be hidden).
+- **Export STEP…** writes the selected bodies or the whole model as a STEP file for other CAD programs and manufacturers: STEP
+  AP242 in millimetres, written by OCCT from the exact solids in the geometry engine (never from a mesh, so there is no quality
+  or unit to choose), on copies so nothing drawn or cached changes. Scope, hidden bodies, failed steps, the rolled-back timeline
+  and the store's Exports work exactly as for Export STL, with the same check before saving; the status line shows the export
+  and **Stop** ends it. **Kept:** one part (product) per body with its Browser name, components as assemblies with their names
+  (nested as in the Browser, empty ones left out) under a top product named after the project, body colours (the Appearance, or
+  the component colour, as 3MF writes them) and face appearances as face colours. Joints and moves are already in the geometry,
+  so every body is where the model has it. Surface bodies are written as the exact open surfaces they are. Names in any script
+  (accents, CJK) are kept, written with STEP's `\X2\` escapes. **Not kept:** the
+  timeline and its parameters, sketches, construction geometry, joints and their motion, physical materials, and mesh bodies:
+  an imported STL that is not converted to a solid has no exact geometry, so it is left out by name (the check before saving
+  lists it; Insert ▸ Convert Mesh to Solid first to include it). See [STEP_EXPORT.md](STEP_EXPORT.md).
 - **Mesh quality.** Exports do not write the screen mesh: the kernel meshes the exact solids
   again for the file (`src/kernel.js` `exportBodies`, on a copy, so what is drawn and cached is
   untouched). Both export dialogs offer **Fine** (the default: 0.01 mm chord, 0.1 rad),
@@ -195,7 +208,7 @@ copies everything to a second folder by itself (the backup copy); the app only t
   Projects panel under **Unsaved work**, to open or discard. A save removes its own draft; closing a tab with **Don't Save** removes it
   too; closing the browser keeps it, on purpose. The recovery copies in this browser are kept exactly as before, and work recovered
   from them after a crash (**Recover** in the bar over the canvas) is linked to its store project again and keeps its draft.
-- **Exports.** For a project in the store, **Export STL…** and **Export 3MF…** save the file into the project's Exports in the store
+- **Exports.** For a project in the store, **Export STL…**, **Export 3MF…** and **Export STEP…** save the file into the project's Exports in the store
   by default (a file of the same name is replaced), or to a file on this computer as before; the result says where it went, and
   the Projects panel lists a project's exports with download links. A document that is not in the store exports to a file, with a
   hint that saving it first keeps its exports with it. **Cancel** on an export into the store cancels it: nothing is written to a file
@@ -730,6 +743,21 @@ checks each handle at 598 and 420 px).
 - **Operation**: New Body, Join, Cut, **Intersect** (keeps only the overlap with the bodies the
   extrusion reaches; no overlap is refused), **New Component** (a new body in a new component of
   its own, created in the same Undo step).
+- **Objects** (Join, Cut and Intersect; Fusion's *Objects To Join / To Cut / To Intersect*): the bodies the operation acts
+  on, shown as a count (*1 body*, *2 bodies*; the tooltip names them). A new face Extrude lists the picked faces' own bodies
+  (a face added in the command adds its body); a new sketch-profile Extrude lists the **shown** bodies its profiles reach
+  (Join: touch or overlap; Cut, Intersect: overlap), worked out exactly with every preview until the list is edited. Hidden
+  bodies never take part unless added. Click the Objects chip, then click bodies on the canvas or rows in the Browser (a
+  hidden body's row too) to add or remove them; a listed body the extrusion does not reach is left alone, and a list none of
+  whose bodies is reached is refused. A Join keeps the identity of the face's own body (face Extrude) or of the first listed
+  body it fuses with (sketch profile), so that body's name, colour, visibility, appearance and Browser place stay; the other
+  fused bodies are absorbed. Stored as `targets: [bodyId, …]` in the step (`src/extrude-targets.js`), so a rebuild never
+  depends on later visibility changes; a body split or merged upstream is followed through its lineage, like Pattern
+  targets. Solid Pattern (Features) repeats such a step onto the same bodies. A step saved without `targets` (made before
+  Objects existed, shown as *All*) rebuilds exactly as before: every body the extrusion reaches takes part and a Join keeps
+  the first touched body's id. Projects with `targets` are file version 18. The read-only hooks are `data-extrude-targets`
+  (the list as JSON, `null` for *All*) and `data-extrude-objects` (`picking` while the chip takes clicks) on `#viewport`,
+  which also carries `data-shown-bodies` (the ids of the bodies drawn).
 
 Objects are picked on the model as it was before the extrude, and are stored as references
 (origin/construction planes by id, faces as guarded exact references like Split's), so they
@@ -740,7 +768,8 @@ new options or Intersect are still written as file version 1 (see `src/project.j
 New Component need file version 10.
 
 Run `npm run test:browser:extrude-options` after `npm run build` for the real-pointer suite in
-development and production; `tests/extrude-options*.test.js` check exact volumes.
+development and production; `tests/extrude-options*.test.js` check exact volumes. Objects: `tests/extrude-targets.test.js`
+and `npm run test:browser:extrude-targets`.
 
 Run `npm run test:browser:sketch` after `npm run build` for the dedicated real-pointer
 sketch suite in development and production. Like the existing browser suite, it uses
@@ -972,6 +1001,23 @@ ambiguous faces ask for a timeline tile instead of substituting the owning body.
   on screen, and Quantity 100 from 6.6 s to 0.47 s. `npm run bench:pattern-speed` gives the kernel's own phases in Node.
   Features patterns repeat a Boolean per instance and re-mesh the bodies they change, so they are not faster (Combined
   Booleans is the faster mode there).
+- Booleans (Features only): **Combined** applies every instance that changes a body in one Boolean, the same solid built much
+  faster (a 100-slot circular cut pattern opens in about 2 s instead of 11 s); **One per instance** applies them one by one. A new
+  Features pattern starts at Combined, which falls back to one by one wherever it cannot prove the same result. Combined is
+  offered only when the selected steps are all Cut or all Join, and a new step stores it only where it applies (a pattern of a
+  Fillet, or of instances the kernel applies one by one, stores no choice), so the file is saved at version 15 only when it uses
+  Combined. An existing step
+  keeps its own choice, and a step saved without one (every file from before) still builds one by one, exactly as before. Combined
+  numbers the body's faces differently, which is why switching an existing step is left to **Speed Up Pattern**: on a Features
+  pattern's timeline menu (one step), or Modify ▸ **Speed Up Patterns** / the command palette (every eligible step). It builds the
+  whole document with the step combined, compares it exactly with the document as it is (the same bodies, volumes, areas, bounding
+  boxes, centres of mass, faces and validity; every later step still building; the same sketch projections, joints and face
+  appearances) and commits the steps that pass as one Undo step; a step that fails the check is left as it is and named, with the
+  reason, in a note at the bottom of the viewport. While it checks, the note's **Cancel** (or Esc with no command open) stops the
+  check and changes nothing; an edit made meanwhile then goes first. If the geometry engine is restarted during a check, the check
+  ends with a note instead of starting over. When opening or rebuilding a document spends 3 s or more in such a pattern, the
+  same note offers the command once per document per session (dismiss it with ×). See
+  [PATTERN_CONTRACT.md](PATTERN_CONTRACT.md#speeding-up-existing-patterns). `npm run bench:pattern-speedup` times it in Node.
 - Features mode also repeats Offset Face, Draft, Delete Face, Replace Face, Move Face and Mirror by
   their exact material change (the step runs once, and each body's before/after Boolean difference is
   added and removed at every instance, like fillets and face edits); Split Face (no material change),
@@ -1430,6 +1476,24 @@ and from every edge or point list the viewport is asked to pick from; the docume
    **Intersect** keeps only the part of each body the shape overlaps (bodies it misses
    stay as they are). Join, Cut and Intersect need an existing body and are refused with
    a message when they would change nothing (Intersect: no overlap with any body).
+   On a picked face a negative Height goes into the face's body, which is how a pocket is cut
+   from a face pointing any way (a Cylinder Ø190, Height −20, Cut on a plate's downward underside).
+   A Cut leaves a body the shape only touches as it is: a rod or a fin hanging from the face the
+   cut starts on, or a part lying against it. It needs sound solids for the bodies it reaches
+   into: a body without positive volume, or one OpenCascade's checker finds faults in (a reversed
+   face, an open shell, typical of a bad import or a broken step), is left as it is when the
+   shape only touches it (a plane of one of the shape's flat faces has the whole shape on one
+   side and the body on the other, or the exact distance between them is positive; a shape that
+   is not convex, such as two profiles cut at once or a counterbore Hole, reaches past the planes
+   of some of its own faces, so a body there is never taken as only touched), and a Cut that
+   reaches into it is refused with a message that names the body by the name the Browser shows
+   for it at that moment, also when an earlier step is re-run, and says why ("Cut cannot remove
+   material from Body7: it is not a sound solid, …"; a body the Browser does not list is named
+   after the step that made it). So is a Cut for which OpenCascade returns pieces that cannot be what is
+   left of a body (no or negative volume, more than it had), naming that body; pieces with no
+   volume to speak of are not kept as bodies. Never a message about sizes when the sizes are
+   fine. The same holds for every Cut that removes a tool from the bodies it reaches: Extrude,
+   Revolve, Sweep, Loft, Pipe, Hole, Boundary Fill and Features patterns.
 7. **Selecting faces.** With no command running (the **Select** tool is active),
    faces pre-highlight under the pointer and a left click selects one (flat or
    curved). Ctrl/Shift/Cmd+click adds or removes faces, a click on empty space or

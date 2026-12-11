@@ -1,8 +1,8 @@
 // Benchmark: a large generated project shared through the project store (geometry-share.js), in the built app (run `npm run build`
 // first). Not part of any gate.
 //
-//   node tests/geometry-share-benchmark.js
-//   BENCH_BLOCKS=27 BENCH_MBIT=none,100,20 node tests/geometry-share-benchmark.js
+//   npm run bench:geometry-share
+//   BENCH_BLOCKS=27 BENCH_MBIT=none,100,20 npm run bench:geometry-share
 //
 // A real deploy/store.py behind deploy/serve.py, on free ports with temp folders. One browser profile opens the project from the store,
 // builds it (every step) and uploads its shapes; then, for each BENCH_MBIT (none: unthrottled; else that bandwidth both ways, with

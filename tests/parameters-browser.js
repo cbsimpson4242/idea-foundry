@@ -301,7 +301,8 @@ export async function exerciseParameters(page) {
   const saved = join(directory, 'Driven.foundry.json');
   await download.saveAs(saved);
   const project = parseProject(await readFile(saved, 'utf8'));
-  assert.equal(JSON.parse(await readFile(saved, 'utf8')).version, 11);
+  // Parameters need version 11; the Features pattern made in this session combines its Booleans, which needs 15.
+  assert.equal(JSON.parse(await readFile(saved, 'utf8')).version, 15);
   assert.deepEqual(project.metadata.parameters.user.map(({ name, expression }) => [name, expression]), [['w', '50'], ['h', '12 mm'], ['n', '2']]);
   // A fresh document, then open the file again.
   await page.locator('#file-menu-button').click();

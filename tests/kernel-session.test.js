@@ -25,9 +25,10 @@ function counting() {
   return { builds, take() { const row = Object.fromEntries(builds); builds.clear(); return row; }, restore() { Object.assign(kernel.BUILDERS, originals); } };
 }
 
+// Checkpoints and sessions alone (stepReuse: false), except the second test, which shows step reuse (step-reuse.js).
 test('without a session every preview of an earlier step rebuilds the whole prefix (the behaviour the session replaces)', () => {
   const count = counting();
-  const evaluator = kernel.createDocumentEvaluator();
+  const evaluator = kernel.createDocumentEvaluator({ stepReuse: false });
   try {
     evaluator.evaluate(resolveFeatures(documentWith(10)));
     count.take();
@@ -38,9 +39,22 @@ test('without a session every preview of an earlier step rebuilds the whole pref
   } finally { count.restore(); evaluator.dispose(); }
 });
 
-test('a session keeps the edited step\'s exact input and replays the step and everything after it', () => {
+test('with step reuse, with or without a session, only the edited step and the cut through it build again', () => {
   const count = counting();
   const evaluator = kernel.createDocumentEvaluator();
+  try {
+    evaluator.evaluate(resolveFeatures(documentWith(10)));
+    count.take();
+    for (const [height, options] of [[11, {}], [12, {}], [13, { session: { id: 'e1', before: 'f2' } }], [14, { session: { id: 'e1', before: 'f2' } }]]) {
+      assert.deepEqual(evaluator.evaluate(resolveFeatures(documentWith(height)), options), fresh(documentWith(height)));
+      assert.deepEqual(count.take(), { f2: 1, f3: 1 }, 'f1 and the later block f4 are reused');
+    }
+  } finally { count.restore(); evaluator.dispose(); }
+});
+
+test('a session keeps the edited step\'s exact input and replays the step and everything after it', () => {
+  const count = counting();
+  const evaluator = kernel.createDocumentEvaluator({ stepReuse: false });
   const session = { id: 'e1', before: 'f2' };
   try {
     evaluator.evaluate(resolveFeatures(documentWith(10)));

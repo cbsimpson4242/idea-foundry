@@ -1,0 +1,305 @@
+// Step reuse (step-reuse.js, kernel.js createDocumentEvaluator): after an edit only the steps whose own inputs changed run again,
+// and every result is exactly what a fresh full rebuild gives: the same bodies in the same order, ids, volumes, faces and face names,
+// edges and display records (the whole mesh, compared deeply). Documents: the project fixtures, generated multi-part assemblies and
+// targeted cases for every step with cross-body effects. Edits: edit, suppress, unsuppress, delete, reorder, Undo and Redo.
+import assert from 'node:assert/strict';
+import { before, test } from 'node:test';
+import { readFile, readdir } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import * as kernel from '../src/kernel.js';
+import { resolveFeatures } from '../src/document.js';
+import { parseProject } from '../src/project.js';
+import { createEditor } from '../src/editor.js';
+import { faceCenterRef, faceRefOf } from '../src/move-pick.js';
+import { carryToken, stepReach, tokenOf } from '../src/step-reuse.js';
+import { assemblyModel } from './assembly-model.js';
+
+before(async () => kernel.initializeKernel({ wasmBinary: await readFile(new URL(import.meta.resolve('replicad-opencascadejs/wasm'))) }));
+
+const xy = { origin: 'XY' };
+const box = (id, u, v, length, width, height, rest = {}) => ({ id, type: 'box', operation: 'new', placement: xy, u, v, length, width, height, ...rest });
+const cylinder = (id, operation, u, v, diameter, height, rest = {}) => ({ id, type: 'cylinder', operation, placement: xy, u, v, diameter, height, ...rest });
+
+// One evaluation: the mesh (without timing) or the error, the ids of the steps that ran, how many were reused or came from a checkpoint.
+function run(evaluator, features, options = {}) {
+  let mesh = null, error = null;
+  try { mesh = evaluator.evaluate(resolveFeatures(features), { ...options, timing: true }); } catch (cause) { error = cause; }
+  const timing = mesh?.timing;
+  if (mesh) delete mesh.timing;
+  return { mesh, error, ran: new Set(Object.keys(timing?.steps ?? {})), reused: timing?.reused ?? 0, cached: timing?.cached ?? 0 };
+}
+function fresh(features) {
+  try { return { mesh: kernel.evaluateDocument(resolveFeatures(features)) }; } catch (error) { return { error }; }
+}
+// The evaluator's result of `features` must be exactly a fresh rebuild's (or fail with the same message).
+function check(evaluator, features, what) {
+  const got = run(evaluator, features);
+  const want = fresh(features);
+  if (want.error) {
+    assert.ok(got.error, `${what}: a fresh rebuild fails (${want.error.message}), the evaluator did not`);
+    assert.equal(got.error.message, want.error.message, what);
+  } else {
+    assert.ifError(got.error);
+    assert.deepEqual(got.mesh, want.mesh, what);
+  }
+  return got;
+}
+const without = (features, id) => features.filter((feature) => feature.id !== id);
+const changed = (features, id, changes) => features.map((feature) => (feature.id === id ? { ...feature, ...changes } : feature));
+
+test('declarations: Booleans read what they reach, named steps what they name, anything else everything', () => {
+  assert.equal(stepReach(cylinder('c', 'cut', 0, 0, 2, 2)).scope, 'box');
+  assert.equal(stepReach(cylinder('c', 'new', 0, 0, 2, 2)).scope, 'ids');
+  assert.equal(stepReach({ id: 'e', type: 'profile-extrude', operation: 'cut', distance: 2 }).scope, 'box');
+  assert.equal(stepReach({ id: 'e', type: 'profile-extrude', operation: 'cut', extent: { type: 'all' } }).scope, 'all', 'All reads every body');
+  assert.equal(stepReach({ id: 'e', type: 'extrude', operation: 'join', side2: { extent: { type: 'all' } } }).scope, 'all');
+  assert.equal(stepReach({ id: 'h', type: 'hole', extent: 'distance', tap: 'simple' }).scope, 'box');
+  assert.equal(stepReach({ id: 'h', type: 'hole', extent: 'all', tap: 'simple' }).scope, 'all', 'Through All measures every body');
+  assert.equal(stepReach({ id: 'h', type: 'hole', extent: 'distance', tap: 'tapped' }).scope, 'all', 'a tapped hole looks in every body');
+  assert.deepEqual(stepReach({ id: 'p', type: 'pattern', objectType: 'features', objects: ['c'] }), { scope: 'box', history: 'ids', moves: true, facts: true, decorate: 'pattern' });
+  for (const type of ['round', 'combine', 'shell', 'thread', 'move']) assert.equal(stepReach({ id: 'x', type }).scope, 'ids', type);
+  for (const type of ['mirror', 'joint', 'rigid-group', 'split', 'import', 'mesh', 'scale', 'rib', 'boundary-fill', 'sketch', 'delete-face', 'unknown']) {
+    assert.deepEqual(stepReach({ id: 'x', type }), { scope: 'all', history: 'all', moves: false, facts: true, decorate: null }, type);
+  }
+  // A body record names one state; a copy that is the same state (a checkpoint's new handles) keeps the name, a new record does not.
+  const body = { id: 'b' };
+  const token = tokenOf(body);
+  assert.equal(tokenOf(carryToken(body, { ...body })), token);
+  assert.notEqual(tokenOf({ ...body }), tokenOf(body));
+});
+
+test('a Cut with no listed target: a body apart from the tool may change freely, one that reaches it replays the Cut', () => {
+  const evaluator = kernel.createDocumentEvaluator();
+  const A = box('a', 0, 0, 10, 10, 10), B = box('b', 50, 0, 10, 10, 10);
+  // The cut reaches only B; a later cut only A.
+  const document = [A, B, cylinder('c', 'cut', 55, 5, 4, 20), cylinder('d', 'cut', 5, 5, 2, 20), cylinder('e', 'cut', 58, 8, 1, 20)];
+  try {
+    check(evaluator, document, 'first');
+    // A grows but stays apart from the tool of c: c and e are reused, d runs again (it cuts A).
+    let result = check(evaluator, changed(document, 'a', { length: 30 }), 'A longer, still apart');
+    assert.ok(!result.ran.has('c') && !result.ran.has('e') && result.ran.has('d'), `ran ${[...result.ran]}`);
+    // A grows into the tool of c: c must cut A too, so it runs again; the result is a fresh rebuild's.
+    result = check(evaluator, changed(document, 'a', { length: 56 }), 'A reaches the cut');
+    assert.ok(result.ran.has('c'), 'the Cut that now reaches A runs again');
+    assert.ok(fresh(changed(document, 'a', { length: 56 })).mesh.bodies.find((body) => body.id === 'a').volume < 56 * 100 - 2 * Math.PI, 'and cuts A');
+    // Back: everything from the recordings, nothing runs.
+    result = check(evaluator, document, 'back');
+    assert.equal(result.ran.size, 0);
+  } finally { evaluator.dispose(); }
+});
+
+test('a body the Cut reached but left whole is read: changing it replays the Cut', () => {
+  const evaluator = kernel.createDocumentEvaluator();
+  // The cutter's reach box overlaps A's but the cutter misses A's material; it cuts the corner of B.
+  const A = box('a', 0, 0, 10, 10, 5), B = box('b', 11, 11, 9, 9, 5);
+  const document = [A, B, cylinder('c', 'cut', 11.5, 11.5, 4, 20), box('z', 100, 0, 5, 5, 5)];
+  try {
+    check(evaluator, document, 'first');
+    const result = check(evaluator, changed(document, 'a', { height: 8 }), 'A taller');
+    assert.ok(result.ran.has('c'), 'A was reached by the Cut (box test), so the Cut runs again');
+    assert.ok(!result.ran.has('z'), 'a step that reads nothing of A is reused');
+  } finally { evaluator.dispose(); }
+});
+
+test('Combine, Move of several bodies, joints and Mirror follow exactly the bodies they read', () => {
+  const evaluator = kernel.createDocumentEvaluator();
+  const A = box('a', 0, 0, 10, 10, 10), B = box('b', 5, 5, 10, 10, 10), C = box('c', 50, 0, 10, 10, 10), D = box('d', 80, 0, 10, 10, 10);
+  const combine = { id: 'k', type: 'combine', target: 'a', tools: ['b'], operation: 'join', keep: false };
+  const move = { id: 'm', type: 'move', bodies: ['a', 'c'], t: [0, 30, 0], r: [0, 0, 15], pivot: [0, 0, 0] };
+  const mirror = { id: 'r', type: 'mirror', objectType: 'bodies', objects: ['d'], plane: { kind: 'plane', ref: { origin: 'YZ' } }, operation: 'new' };
+  const document = [A, B, C, D, combine, move, mirror, cylinder('h', 'cut', 85, 5, 2, 20)];
+  try {
+    check(evaluator, document, 'first');
+    let result = check(evaluator, changed(document, 'b', { width: 12 }), 'B (a Combine tool) changes');
+    assert.ok(result.ran.has('k') && result.ran.has('m'), 'the Combine and the Move of its result run again');
+    assert.ok(result.ran.has('r'), 'Mirror declares no reach: it runs again after any change');
+    result = check(evaluator, changed(document, 'd', { height: 12 }), 'D (mirrored) changes');
+    assert.ok(!result.ran.has('k') && !result.ran.has('m') && result.ran.has('r') && result.ran.has('h'));
+    result = check(evaluator, changed(document, 'c', { height: 14 }), 'C (moved) changes');
+    assert.ok(!result.ran.has('k') && result.ran.has('m'));
+    check(evaluator, without(document, 'k'), 'the Combine suppressed');
+    check(evaluator, [A, B, C, D, move, combine, mirror], 'Combine and Move reordered');
+  } finally { evaluator.dispose(); }
+});
+
+test('Features and Bodies patterns are reused when what they repeat and reach is unchanged, replayed otherwise', () => {
+  const evaluator = kernel.createDocumentEvaluator();
+  const disc = cylinder('d', 'new', 0, 0, 60, 8), source = cylinder('s', 'cut', 25, 0, 3, 10);
+  const features = { id: 'p', type: 'pattern', kind: 'circular', objectType: 'features', objects: ['s'], compute: 'identical', suppressed: [], axis: { vector: [0, 0, 1], point: [0, 0, 0] }, count: 12, angle: 360 };
+  const peg = box('g', 100, 0, 4, 4, 4);
+  const bodies = { id: 'q', type: 'pattern', kind: 'circular', objectType: 'bodies', objects: ['g'], compute: 'identical', suppressed: [], axis: { vector: [0, 0, 1], point: [80, 0, 0] }, count: 4, angle: 360 };
+  const far = box('f', -200, 0, 10, 10, 10);
+  // A Move after the source carries its tools; a later hole cuts the far block.
+  const document = [far, disc, source, peg, features, bodies, cylinder('h', 'cut', -195, 5, 2, 20)];
+  try {
+    check(evaluator, document, 'first');
+    let result = check(evaluator, changed(document, 'f', { width: 12 }), 'the far block changes');
+    assert.ok(!result.ran.has('p') && !result.ran.has('q') && result.ran.has('h'), `ran ${[...result.ran]}`);
+    result = check(evaluator, changed(document, 's', { diameter: 3.5 }), 'the pattern source changes');
+    assert.ok(result.ran.has('p') && !result.ran.has('q'));
+    result = check(evaluator, changed(document, 'g', { height: 6 }), 'the patterned body changes');
+    assert.ok(result.ran.has('q') && !result.ran.has('p'));
+    // The far block moved into the reach of the Features pattern: it runs again (and cuts nothing more, exactly as cold).
+    result = check(evaluator, changed(document, 'f', { u: -40 }), 'the far block inside the pattern reach');
+    check(evaluator, [far, disc, source, { id: 'mv', type: 'move', bodies: ['d'], t: [0, 0, 5], r: [0, 0, 0], pivot: [0, 0, 0] }, peg, features, bodies], 'a Move carries the source tools');
+    check(evaluator, without(document, 's'), 'the source deleted: the pattern fails as cold');
+    check(evaluator, document, 'back');
+    check(evaluator, [disc, source, peg, features, bodies, far, cylinder('h', 'cut', -195, 5, 2, 20)], 'reordered');
+  } finally { evaluator.dispose(); }
+});
+
+test('a step that fails after an early edit fails exactly as cold; the steps after it are reused once it is fixed', () => {
+  const evaluator = kernel.createDocumentEvaluator();
+  const A = box('a', 0, 0, 10, 10, 10), B = box('b', 40, 0, 10, 10, 10);
+  const joinA = cylinder('j', 'join', 12, 5, 6, 4);
+  const document = [A, B, joinA, cylinder('c', 'cut', 45, 5, 2, 20), cylinder('e', 'cut', 3, 3, 1, 20)];
+  try {
+    check(evaluator, document, 'first');
+    // A shorter: the join no longer touches any body; the steps after it never run.
+    const broken = changed(document, 'a', { length: 5 });
+    const failed = check(evaluator, broken, 'the join fails');
+    assert.match(failed.error.message, /Join needs/);
+    // The failed step moved back onto A: it runs, the cut of B after it is reused, the cut of A runs.
+    const fixed = check(evaluator, changed(broken, 'j', { u: 7 }), 'the join fixed');
+    assert.ok(fixed.ran.has('j') && !fixed.ran.has('c') && fixed.ran.has('e'), `ran ${[...fixed.ran]}`);
+    // Without the failed step (A's record no longer carries the Join's lineage, which every later step reads): exact.
+    check(evaluator, without(broken, 'j'), 'the retry without the failed step');
+  } finally { evaluator.dispose(); }
+});
+
+test('joints read every body: they run again after any change, and stay exact', () => {
+  const evaluator = kernel.createDocumentEvaluator();
+  const A = box('f1', 0, 0, 30, 20, 10), B = box('f2', 50, 0, 20, 20, 10), C = box('f9', 200, 0, 5, 5, 5);
+  const base = fresh([A, B]).mesh;
+  const snap = (body, center) => {
+    const face = base.faces.find((item) => item.body === body && item.center && item.center.every((value, axis) => Math.abs(value - center[axis]) < 1e-6));
+    return { kind: 'snap', point: faceCenterRef(base, face), axis: faceRefOf(base, face) };
+  };
+  const joint = { id: 'f3', type: 'joint', motion: 'rigid', components: ['a', 'b'], bodies: ['f1', 'f2'], bodies1: ['f1'], origin1: snap('f1', [15, 10, 0]), origin2: snap('f2', [60, 10, 10]) };
+  const document = [A, B, C, joint, cylinder('h', 'cut', 202, 2, 1, 20)];
+  try {
+    check(evaluator, document, 'first');
+    const result = check(evaluator, changed(document, 'f9', { height: 7 }), 'an unrelated body changes');
+    assert.ok(result.ran.has('f3') && result.ran.has('h'));
+    check(evaluator, changed(document, 'f2', { height: 12 }), 'the body the joint lands on changes');
+  } finally { evaluator.dispose(); }
+});
+
+// Edits of one step: a dimension changed, suppressed (left out), deleted with what follows unchanged, moved one later.
+function edits(features, index) {
+  const feature = features[index];
+  const list = [];
+  for (const key of ['length', 'width', 'height', 'diameter', 'distance', 'depth', 'size']) {
+    if (typeof feature[key] === 'number' && feature[key] !== 0) { list.push([`edit ${feature.id}.${key}`, changed(features, feature.id, { [key]: feature[key] * 1.1 })]); break; }
+  }
+  list.push([`suppress ${feature.id}`, without(features, feature.id)]);
+  list.push([`unsuppress ${feature.id}`, features]);
+  if (index + 1 < features.length) list.push([`move ${feature.id} one later`, [...features.slice(0, index), features[index + 1], feature, ...features.slice(index + 2)]]);
+  list.push([`undo: back to the original`, features]);
+  return list;
+}
+function equivalence(features, label, steps = 3) {
+  const evaluator = kernel.createDocumentEvaluator();
+  let reused = 0;
+  try {
+    check(evaluator, features, `${label}: first`);
+    for (let index = 0; index < Math.min(steps, features.length); index++) {
+      for (const [what, document] of edits(features, index)) {
+        try { resolveFeatures(document); } catch { continue; } // a document the editor would not build
+        reused += check(evaluator, document, `${label}: ${what}`).reused;
+      }
+    }
+  } finally { evaluator.dispose(); }
+  return reused;
+}
+
+test('every project fixture: edits, suppress, unsuppress, reorder and Undo of early steps equal a fresh rebuild', async () => {
+  const directory = fileURLToPath(new URL('./fixtures/', import.meta.url));
+  const names = (await readdir(directory)).filter((name) => name.endsWith('.foundry.json'));
+  assert.ok(names.length >= 8);
+  for (const name of names) {
+    const { features } = parseProject(await readFile(directory + name, 'utf8'));
+    equivalence(features, name);
+  }
+});
+
+test('generated assemblies: early edits replay only the edited part, and equal a fresh rebuild', () => {
+  for (const [parts, count] of [[3, 6], [5, 4]]) {
+    const features = assemblyModel({ parts, count, late: 3, patternAfter: [0, parts - 1] });
+    const reused = equivalence(features, `assembly ${parts}x${count}`, 4);
+    assert.ok(reused > 0, 'the edits reuse steps');
+  }
+  // One early edit in a larger document: the steps of the other parts and the patterns are reused.
+  const evaluator = kernel.createDocumentEvaluator();
+  const features = assemblyModel({ parts: 8, count: 6, late: 4, patternAfter: [2, 6] });
+  try {
+    check(evaluator, features, 'first');
+    const result = check(evaluator, changed(features, 'c0a', { diameter: 7 }), 'early hole edit');
+    assert.ok(!result.ran.has('p0') && !result.ran.has('p1') && !result.ran.has('b5'), `ran ${[...result.ran]}`);
+    assert.ok(result.ran.size <= 10, `only the first part's steps (and late steps on it) ran: ${[...result.ran]}`);
+  } finally { evaluator.dispose(); }
+});
+
+test('the editor: edit, Undo, Redo, suppress, unsuppress, delete and parameters used by many steps stay exact', async () => {
+  const evaluator = kernel.createDocumentEvaluator();
+  let last = null;
+  const editor = createEditor({
+    evaluate(resolved, options) {
+      try { const mesh = evaluator.evaluate(structuredClone(resolved), { ...options, timing: true }); last = mesh?.timing ?? mesh?.mesh?.timing ?? null; return Promise.resolve(mesh); } catch (error) { return Promise.reject(error); }
+    },
+    inspect: (resolved, request) => Promise.resolve(evaluator.inspect(structuredClone(resolved), request)),
+    endSession(id) { evaluator.endSession(id); },
+    cancel() {},
+  });
+  const features = assemblyModel({ parts: 4, count: 6, late: 2, patternAfter: [1] });
+  // A parameter used by a step in every part.
+  for (const feature of features) if (/^c\da$/.test(feature.id)) feature.expressions = { diameter: 'hole' };
+  const exact = (what) => {
+    const shown = { ...editor.state.mesh };
+    delete shown.timing;
+    assert.deepEqual(shown, fresh(editor.state.activeFeatures).mesh, what);
+  };
+  try {
+    assert.ok((await editor.load({ features, metadata: { parameters: { user: [{ name: 'hole', unit: 'mm', expression: '6 mm' }] } } })).ok);
+    exact('open');
+    const index = (id) => editor.state.features.findIndex((feature) => feature.id === id);
+    assert.ok(editor.begin(null, index('b0')));
+    assert.ok(await editor.preview({ ...editor.state.draft, height: 11 }));
+    assert.ok(last.reused > 0, 'the preview of an early edit reuses the other parts');
+    exact('preview of an early edit');
+    assert.ok(await editor.apply({ ...editor.state.draft, height: 11 }));
+    exact('apply an early edit');
+    assert.ok(await editor.undo()); exact('undo');
+    assert.ok(await editor.redo()); exact('redo');
+    assert.ok(await editor.setFeatureSuppressed(index('c0b'), true)); exact('suppress');
+    assert.ok(await editor.setFeatureSuppressed(index('c0b'), false)); exact('unsuppress');
+    assert.ok(await editor.deleteFeature(index('c1c'), { dependents: 'delete' })); exact('delete');
+    assert.ok(await editor.undo()); exact('undo delete');
+    assert.ok(await editor.changeParameters({ metadata: { parameters: { user: [{ name: 'hole', unit: 'mm', expression: '5 mm' }] } } }));
+    exact('a parameter used by every part');
+    assert.ok(editor.state.activeFeatures.filter((feature) => /^c\da$/.test(feature.id)).every((feature) => feature.diameter === 5), 'the parameter reached the steps');
+    assert.ok(await editor.setTimelinePosition(10)); exact('marker back');
+    assert.ok(await editor.setTimelinePosition(editor.state.features.length)); exact('marker to the end');
+  } finally { evaluator.dispose(); }
+});
+
+test('recordings stay within the memory bound and release their shapes; evaluating again afterwards is exact', () => {
+  // A tiny bound: recordings are evicted (stale first), the estimate stays within it whenever something can still be evicted.
+  const evaluator = kernel.createDocumentEvaluator({ retainedBytes: 256 * 1024, stepCount: 20 });
+  const features = assemblyModel({ parts: 4, count: 4, late: 2, patternAfter: [1] });
+  try {
+    check(evaluator, features, 'first');
+    for (const diameter of [6.5, 7, 7.5]) check(evaluator, changed(features, 'c0a', { diameter }), `edit ${diameter}`);
+    const detail = evaluator.retainedDetail();
+    assert.ok(detail.steps.size <= 20, `at most stepCount recordings (${detail.steps.size})`);
+    check(evaluator, features, 'back after eviction');
+  } finally { evaluator.dispose(); }
+  // Without step reuse the evaluator works as before.
+  const plain = kernel.createDocumentEvaluator({ stepReuse: false });
+  try {
+    check(plain, features, 'no reuse: first');
+    const result = check(plain, changed(features, 'c0a', { diameter: 7 }), 'no reuse: edit');
+    assert.equal(result.reused, 0);
+    assert.equal(plain.retainedDetail().steps, null);
+  } finally { plain.dispose(); }
+});

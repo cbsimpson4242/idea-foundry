@@ -97,6 +97,7 @@ const SUITES = [
   ['face-center', 'tests/face-center-runner.js'],
   ['face-edit-regression', 'tests/face-edit-regression-browser-runner.js'],
   ['ortho-views', 'tests/ortho-views-run.js'],
+  ['sketch-ortho', 'tests/sketch-ortho-run.js'],
   ['profile-extrude-handle', 'tests/profile-extrude-handle-runner.js'],
   ['profile-selection', 'tests/profile-selection-runner.js'],
   ['kernel-parallel', 'tests/kernel-parallel-browser.js'],

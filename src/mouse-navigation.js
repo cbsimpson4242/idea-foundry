@@ -13,10 +13,9 @@ export function createMouseNavigation(element, camera, target, {
   const rayAt = (x, y) => {
     const rect = element.getBoundingClientRect();
     camera.updateMatrixWorld();
-    raycaster.setFromCamera(new THREE.Vector2(
-      (x - rect.left) / rect.width * 2 - 1,
-      1 - (y - rect.top) / rect.height * 2,
-    ), camera);
+    const coords = new THREE.Vector2((x - rect.left) / rect.width * 2 - 1, 1 - (y - rect.top) / rect.height * 2);
+    // A projection camera (projection-camera.js) starts orthographic rays behind the eye, where it still draws.
+    if (camera.castRay) camera.castRay(raycaster, coords); else raycaster.setFromCamera(coords, camera);
     return raycaster;
   };
   const viewPlane = (point) => new THREE.Plane().setFromNormalAndCoplanarPoint(

@@ -20,6 +20,8 @@ import { describeFace, movedDisplay, patternMaps, transformedDisplay } from './m
 import { chamferTypeOf, edgeKey, edgeMatches, radiusTypeOf, roundSets } from './round.js';
 import { buildEllipticTool, ellipticEnds, ellipticSupport, reachMessage } from './round-elliptic.js';
 import { filletOpenEnds, sizeLimitMessage } from './round-ends.js';
+import { ballPastAxis, blendOverlap, roundCheck } from './round-check.js';
+import { SweepUnsupported, sweepRound, sweepSetbacks } from './round-sweep.js';
 import { unit as unit3 } from './round-section.js';
 import { faceEditNormal } from './face-edit.js';
 import { extrudeBodies, extrudeFaceList, isExtrude } from './extrude.js';
@@ -988,6 +990,14 @@ function collectMarks(feature, list, marks) {
   list.delete();
 }
 
+// The faces the builder made from an edge (a list it hands over), as Faces the caller frees.
+function generatedFaces(list) {
+  const faces = [];
+  while (list.Size() > 0) { const generated = cast(list.First()); if (generated instanceof Face) faces.push(generated); else generated.delete(); list.RemoveFirst(); }
+  list.delete();
+  return faces;
+}
+
 // What the interface needs to put the two handles of an edge back on the model later (see roundFrames).
 const frameMark = (feature, index, item) => ({
   round: feature.id, type: 'edge-frame', center: item.m, edge: index,
@@ -1082,6 +1092,14 @@ function ellipticRound(feature, target, picked) {
     tools.forEach(({ tool }) => tool.delete());
     if (bodyFaces) free(bodyFaces);
   }
+  // As on every route, the result must be sound (round-check.js): one solid, material removed on outside edges and added on inside
+  // ones, valid blend faces (they are followed through the cuts above, not told apart per edge).
+  const why = roundCheck(target.shape, current, { items: picked }) ?? (blends.every((face) => isValidShape(face)) ? null : 'OpenCascade made an invalid blend face');
+  if (why) {
+    current.delete();
+    const mm = (value) => String(Math.round(value * 1000) / 1000);
+    throw failure(feature, `Radius A (${mm(feature.size)} mm) with Radius B (${mm(feature.size2)} mm) is too large for ${picked.length === 1 ? 'this edge' : 'these edges'}: ${why}.`);
+  }
   const marks = blends.map((face) => ({ round: feature.id, type: face.geomType, center: face.center.toTuple() }));
   if (!marks.length) {
     current.delete();
@@ -1144,6 +1162,19 @@ function roundBodies(feature, bodies) {
     const plain = all.filter((group) => !elliptic(group.set));
     const total = all.reduce((sum, group) => sum + group.picked.length, 0);
     const crowd = total === 1 ? 'this edge' : 'these edges';
+    const tooLarge = (why) => failure(feature, `The ${word} is too large for ${crowd}: ${why}${/[.!?]$/.test(why) ? '' : '.'}`);
+    // Sizes no route can make sound (round-check.js): fillets whose blends would overlap across a face, or whose rolling ball would
+    // cross the axis of a circular edge.
+    if (feature.kind === 'fillet' && radiusTypeOf(feature) !== 'variable') {
+      const sized = all.flatMap(({ set, picked }) => picked.map((item) => {
+        const r = radiusTypeOf(feature) === 'chord' ? chordRadius(feature, item, set.size) : set.size;
+        const r2 = elliptic(set) ? set.size2 : r;
+        return { item, radius: r, plain: !elliptic(set), setbacks: [r * item.frame.k, r2 * item.frame.k], per: [item.frame.k, item.frame.k * r2 / r] };
+      }));
+      const overlap = blendOverlap(sized);
+      if (overlap) throw tooLarge(overlap.message);
+      for (const entry of sized) { const past = entry.plain ? ballPastAxis(entry.item, entry.radius) : null; if (past) throw tooLarge(past.message); }
+    }
     if (plain.length) {
       const oc = getOC();
       const chamfer = chamferTypeOf(feature), radius = radiusTypeOf(feature);
@@ -1156,6 +1187,7 @@ function roundBodies(feature, bodies) {
       for (const { set, picked } of plain) for (const item of picked) entries.push({ item, set });
       const radiusOf = ({ item, set }) => (radius === 'chord' ? chordRadius(feature, item, set.size) : set.size);
       let recovered = null;
+      let unsound = null;
       try {
         for (const { set, picked } of plain) {
           for (const item of picked) {
@@ -1176,6 +1208,11 @@ function roundBodies(feature, bodies) {
         }
         built = cast(builder.Shape());
         if (!builder.IsDone()) throw new Error('not done');
+        // OpenCascade's word that it is done is not enough: the result must be sound (round-check.js).
+        const items = entries.map((entry) => entry.item);
+        const blends = items.map((item) => generatedFaces(builder.Generated(item.edge.wrapped)));
+        try { unsound = roundCheck(shape, built, { items, blends }); } finally { blends.flat().forEach((face) => face.delete()); }
+        if (unsound) throw new Error('unsound');
         for (const { picked } of plain) for (const item of picked) collectMarks(feature, builder.Generated(item.edge.wrapped), marks);
       } catch (error) {
         if (built) built.delete();
@@ -1196,9 +1233,29 @@ function roundBodies(feature, bodies) {
             point.delete();
           }
         } catch { faulty = []; }
-        if (sized && !contours && faulty.length) {
+        if (sized && !unsound && !contours && faulty.length) {
           try { recovered = filletOpenEnds(shape, found, sized, faulty, feature); } catch { recovered = null; }
+          if (recovered) {
+            const why = roundCheck(shape, recovered.shape, { items: sized.map((entry) => entry.item) });
+            if (why) { recovered.shape.delete(); recovered = null; }
+          }
         }
+        // Built another exact way where the geometry allows it (round-sweep.js): a chamfer that runs on past a neighbouring face, a
+        // full round, a fillet whose contact line leaves a face.
+        if (!recovered && (constant || chamfer)) {
+          const bodyFaces = shape.faces;
+          try {
+            const swept = entries.map((entry) => ({ item: entry.item, ...sweepSetbacks(feature, entry.item, entry.set, radiusOf(entry)) }));
+            recovered = sweepRound(shape, swept, { faces: bodyFaces, feature });
+          } catch (failed) {
+            if (failed instanceof SweepUnsupported) { /* OpenCascade's answer stands */ } else {
+              let measured = null;
+              try { measured = failed?.faceWidth && sized ? sizeLimitMessage(sized, word, bodyFaces, { most: true }) : null; } catch { measured = null; }
+              throw tooLarge(measured || failed?.message || 'it cannot be built');
+            }
+          } finally { free(bodyFaces); }
+        }
+        if (!recovered && unsound) throw tooLarge(unsound);
         if (!recovered) {
           let limit = null;
           const bodyFaces = shape.faces;
@@ -1211,7 +1268,7 @@ function roundBodies(feature, bodies) {
         builder.delete();
       }
       if (recovered) {
-        // Already checked in round-ends.js: one valid solid, every picked blend present, no completion blend left.
+        // Checked in round-ends.js (one valid solid, every picked blend present, no completion blend left) or round-sweep.js, and above.
         shape = recovered.shape;
         marks.push(...recovered.marks);
       } else {

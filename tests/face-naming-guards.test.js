@@ -1,0 +1,189 @@
+// Persistent face names (docs/TOPOLOGY_NAMING.md, stage 2) never move a reference onto another face: against the real OCCT kernel,
+// a face that is gone from its body is not found on a copy of the body or on a sibling body made by the same step; a face stored
+// with its order among faces of the same name is not replaced by whichever of them is left; and a face split in two is taken only
+// where the reference's stored point lies (a face Extrude of the whole face extrudes every piece). In each case the result is either
+// the right face or exactly what today's guard gives without names (the repairable error), never another face.
+import assert from 'node:assert/strict';
+import { before, test } from 'node:test';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { evaluateDocument, initializeKernel } from '../src/kernel.js';
+import { resolveFeatures } from '../src/document.js';
+import { analyzeSketch } from '../src/sketch-profiles.js';
+import { faceObject } from '../src/extrude-options.js';
+import { exactFaceReference } from '../src/face-reference.js';
+import { storedFaceName } from '../src/face-names.js';
+import { circleSketch, multi, rectangle } from './sketch-fixtures.js';
+
+before(async () => {
+  await initializeKernel({ wasmBinary: await readFile(fileURLToPath(import.meta.resolve('replicad-opencascadejs/wasm'))) });
+});
+
+const run = (features) => evaluateDocument(resolveFeatures(features));
+const profiles = (sketch) => analyzeSketch(sketch).profiles.map((profile) => profile.key);
+const extrude = (sketch, id, distance, operation = 'join', rest = {}) => ({ id, type: 'profile-extrude', sketch: sketch.id, profiles: profiles(sketch), operation, distance, ...rest });
+// The part: a 20 x 10 rectangle (f1) extruded `distance` (f2).
+const base = ({ distance = 10 } = {}) => {
+  const sketch = rectangle(20, 10, { id: 'f1' });
+  return [sketch, extrude(sketch, 'f2', distance, 'new')];
+};
+const faceNamed = (mesh, name, body) => {
+  const found = mesh.faces.filter((face) => face.body === body && JSON.stringify(face.name?.faces) === JSON.stringify([name]));
+  assert.equal(found.length, 1, `expected one face named ${name} on ${body}, found ${found.length}`);
+  return found[0];
+};
+const near = (actual, expected, what, tolerance = 1e-6) => assert.ok(Math.abs(actual - expected) <= tolerance * Math.max(1, Math.abs(expected)), `${what}: ${actual} vs ${expected}`);
+// What a document gives: its model (body ids and volumes) or the step that fails and why.
+const outcome = (features) => {
+  try {
+    const mesh = run(features);
+    return { bodies: mesh.bodies.map((body) => [body.id, Math.round(body.volume * 1e6) / 1e6]) };
+  } catch (error) { return { failed: error.featureId, message: error.message }; }
+};
+// The same document with every face name left out: today's guard alone.
+const unnamed = (features) => features.map((feature) => {
+  const copy = structuredClone(feature);
+  if (copy.placement?.name) delete copy.placement.name;
+  if (copy.faceRef?.name) delete copy.faceRef.name;
+  for (const face of copy.extraFaces ?? []) if (face.faceRef?.name) delete face.faceRef.name;
+  for (const key of ['face', 'object']) if (copy[key]?.name) delete copy[key].name;
+  for (const key of ['start', 'extent']) if (copy[key]?.object?.name) delete copy[key].object.name;
+  delete copy.faceNames;
+  return copy;
+});
+// A step that fails exactly as it does without names (the repairable error), or builds the same model: never on another face.
+const asWithoutNames = (features, what) => {
+  const named = outcome(features);
+  assert.deepEqual(named, outcome(unnamed(features)), what);
+  return named;
+};
+const placementOn = (face) => ({ frame: face.plane, name: storedFaceName(face.name, face.body) });
+
+test('a face gone from its body is never found on a copy of the body', () => {
+  // The part, and a copy of it 30 mm higher (Move with Create Copy: the copy keeps the part's face names).
+  const copy = { id: 'f3', type: 'move', bodies: ['f2'], t: [0, 0, 30], r: [0, 0, 0], pivot: [0, 0, 0], copy: true };
+  const mesh = run([...base(), copy]);
+  const top = faceNamed(mesh, 'f2:end', 'f2');
+  assert.ok(mesh.faces.some((face) => face.body === 'f3:copy:f2' && face.name?.faces.includes('f2:end')), 'the copy carries the same names');
+  const boss = { ...circleSketch(3, [10, 5], { id: 'f5' }), placement: placementOn(top) };
+  // The Hole and the To Object face are picked on the top as each sees it (with the boss, and the hole, in it).
+  const bossed = faceNamed(run([...base(), copy, boss, extrude(boss, 'f6', 5)]), 'f2:end', 'f2');
+  const hole = { id: 'f7', type: 'hole', placement: 'point', face: faceObject(bossed), point: [3, 3, 10], holeType: 'simple', tap: 'simple', diameter: 2, extent: 'distance', depth: 3, drillPoint: 'flat' };
+  const post = circleSketch(1, [40, 5], { id: 'f8' });
+  const holed = faceNamed(run([...base(), copy, boss, extrude(boss, 'f6', 5), hole]), 'f2:end', 'f2');
+  const toTop = extrude(post, 'f9', 1, 'new', { extent: { type: 'object', object: faceObject(holed) } });
+  const steps = (inserted) => [...base(), copy, ...inserted, boss, extrude(boss, 'f6', 5), hole, post, toTop];
+  // Unchanged, everything stands on the original's top.
+  const plain = run(steps([]));
+  assert.equal(plain.faceRefresh, undefined);
+  // A step inserted before the sketch takes the original's top away (a Cut 4 mm deep over the whole part; the copy is out of its
+  // reach): the top is gone from the part. The sketch, its Extrude, the Hole and the To Object face stay as today's guard leaves them
+  // (the stored plane, or the repairable error), never on the copy's top.
+  const cut = { id: 'f4', type: 'box', operation: 'cut', placement: { origin: 'XY' }, u: -5, v: -5, length: 30, width: 20, height: 10, lift: 6 };
+  for (const list of [steps([cut]), [...base(), copy, cut, hole], [...base(), copy, cut, post, toTop]]) {
+    const result = asWithoutNames(list, 'as without names');
+    if (!result.failed) {
+      const copyBody = result.bodies.find(([id]) => id === 'f3:copy:f2');
+      near(copyBody[1], 2000, 'the copy is left as it was');
+    }
+    let report;
+    try { report = run(list).faceRefresh; } catch { report = undefined; }
+    assert.ok(!JSON.stringify(report ?? {}).includes('f3:copy:f2'), 'no reference is moved onto the copy');
+  }
+});
+
+test('a face of a body merged into another is followed there, but not onto a copy', () => {
+  // A block (f0) beside the part, the part, a copy of the part 30 mm higher, then a bridge Joined across the block and the part
+  // (inserted later, before the sketch): the part goes into the block, which keeps its id, so the part's id no longer exists.
+  const block = { id: 'f0', type: 'box', operation: 'new', placement: { origin: 'XY' }, u: -10, v: 0, length: 10, width: 10, height: 10 };
+  const copy = { id: 'f3', type: 'move', bodies: ['f2'], t: [0, 0, 30], r: [0, 0, 0], pivot: [0, 0, 0], copy: true };
+  const bridge = { id: 'f4', type: 'box', operation: 'join', placement: { origin: 'XY' }, u: -2, v: 0, length: 4, width: 10, height: 4 };
+  const top = faceNamed(run([block, ...base(), copy]), 'f2:end', 'f2');
+  const boss = { ...circleSketch(3, [10, 5], { id: 'f5' }), placement: placementOn(top) };
+  for (const distance of [10, 14]) {
+    const list = [block, ...base({ distance }), copy, bridge, boss, extrude(boss, 'f6', 5)];
+    const mesh = run(list);
+    assert.deepEqual(mesh.bodies.map((body) => body.id).sort(), ['f0', 'f3:copy:f2']);
+    const merged = mesh.bodies.find((body) => body.id === 'f0');
+    // Block 1000 + part 200 x distance + bridge overlap-free part (-2..0 over the block is inside it; 0..2 inside the part) + boss.
+    near(merged.volume, 1000 + 200 * distance + Math.PI * 9 * 5, `the boss stands on the merged part's top at ${distance}`);
+    if (distance === 14) assert.equal(mesh.faceRefresh?.f5?.placement?.frame?.offset, 14, 'the sketch is brought up to the part\'s top in the merged body');
+  }
+});
+
+test('faces of one name stored with their order are never replaced by whichever is left', () => {
+  // A plate, two pads Joined onto it by one Extrude of two profiles: the pads' tops are both f4:end, told apart by their order.
+  const plate = rectangle(40, 10, { id: 'f1' });
+  const pads = multi([{ rect: [6, 6, 2, 2] }, { rect: [6, 6, 30, 2] }], { id: 'f3', placement: { frame: { axis: 'z', sign: 1, offset: 10 } } });
+  const [a, b] = analyzeSketch(pads).profiles.map((profile) => profile.key);
+  const padStep = (keys) => ({ id: 'f4', type: 'profile-extrude', sketch: 'f3', profiles: keys, operation: 'join', distance: 5 });
+  const start = [plate, extrude(plate, 'f2', 10, 'new'), pads];
+  const mesh = run([...start, padStep([a, b])]);
+  const tops = mesh.faces.filter((face) => face.name?.faces[0] === 'f4:end').sort((x, y) => x.center[0] - y.center[0]);
+  assert.equal(tops.length, 2);
+  assert.deepEqual([tops[0].name.index, tops[0].name.of], [0, 2], 'pad A\'s top is the first of two');
+  const [topA] = tops;
+  const push = { id: 'f5', type: 'extrude', body: 'f2', plane: topA.plane, pivot: [5, 5, 15], faceRef: exactFaceReference(topA, { named: true }), distance: 3, operation: 'join' };
+  const hole = { id: 'f6', type: 'hole', placement: 'point', face: faceObject(topA), point: [5, 5, 15], holeType: 'simple', tap: 'simple', diameter: 2, extent: 'distance', depth: 3, drillPoint: 'flat' };
+  for (const step of [push, hole]) {
+    // Both pads: the reference is pad A's top.
+    near(run([...start, padStep([a, b]), step]).volume, step === push ? 4000 + 360 + 108 : 4000 + 360 - Math.PI * 3, `${step.id} on pad A`);
+    // Pad A's profile left out: one face is still f4:end (pad B's). Today's guard decides, which gives the repairable error.
+    const result = asWithoutNames([...start, padStep([b]), step], `${step.id} without pad A`);
+    assert.equal(result.failed, step.id, `${step.id} reports that its face is gone`);
+    // Pad B's left out instead: pad A's top is where it was stored, so the reference still finds it.
+    near(run([...start, padStep([a]), step]).volume, step === push ? 4000 + 180 + 108 : 4000 + 180 - Math.PI * 3, `${step.id} on pad A alone`);
+  }
+});
+
+test('a face split in two: a Hole or object face takes the piece its point lies on, a face Extrude extrudes every piece', () => {
+  const mesh = run(base());
+  const top = faceNamed(mesh, 'f2:end', 'f2');
+  // A slot cut across the middle of the top (x 9..11, 2 mm deep), inserted before the references: the top is in two pieces, both f2:end.
+  const slot = (distance) => ({ id: 'f3', type: 'box', operation: 'cut', placement: { origin: 'XY' }, u: 9, v: -1, length: 2, width: 12, height: 2, lift: distance - 2 });
+  const push = { id: 'f4', type: 'extrude', body: 'f2', plane: top.plane, pivot: [10, 5, 10], faceRef: exactFaceReference(top, { named: true }), distance: 5, operation: 'join' };
+  for (const distance of [10, 13]) {
+    const result = run([...base({ distance }), slot(distance), push]);
+    // Both pieces (9 x 10 each) are extruded 5 mm: what the user chose was that face.
+    near(result.volume, 200 * distance - 40 + 2 * 90 * 5, `every piece of the top is extruded at ${distance}`);
+    const faces = [result.faceRefresh.f4, { extraFaces: result.faceRefresh.f4.extraFaces }];
+    assert.equal(faces[1].extraFaces.length, 1, 'the second piece is stored as one more face of the Extrude');
+    assert.deepEqual(result.faceRefresh.f4.extraFaces[0].faceRef.name, { faces: ['f2:end'] });
+  }
+  // Stored as brought up to date, the Extrude builds the same, and follows a further change of the part.
+  const stored = { ...push, ...run([...base(), slot(10), push]).faceRefresh.f4 };
+  near(run([...base(), slot(10), stored]).volume, 2000 - 40 + 900, 'stored');
+  assert.equal(run([...base(), slot(10), stored]).faceRefresh, undefined, 'nothing more to bring up to date');
+  near(run([...base({ distance: 12 }), slot(12), stored]).volume, 2400 - 40 + 900, 'followed again');
+  // The slot removed again: the pieces are one face, which the Extrude takes, once.
+  near(run([...base({ distance: 12 }), stored]).volume, 2400 + 1000, 'one face again');
+
+  // A Hole placed at x = 5 is on the left piece; a Hole placed at x = 10 is where the slot now is: neither piece, so today's guard
+  // decides (the repairable error where it gives it).
+  const hole = (x) => ({ id: 'f5', type: 'hole', placement: 'point', face: faceObject(top), point: [x, 5, 10], holeType: 'simple', tap: 'simple', diameter: 2, extent: 'distance', depth: 3, drillPoint: 'flat' });
+  const left = run([...base({ distance: 12 }), slot(12), hole(5)]);
+  near(left.volume, 2400 - 40 - Math.PI * 3, 'the hole is drilled into the left piece');
+  assert.ok(left.faceRefresh.f5.face.center[0] < 9, 'the hole is stored on the left piece');
+  assert.equal(asWithoutNames([...base(), slot(10), hole(10)], 'the hole in the slot').failed, 'f5');
+  asWithoutNames([...base({ distance: 12 }), slot(12), hole(10)], 'the hole in the slot, the part taller');
+  // A To Object face stored at the top's centre (now in the slot): neither piece, the repairable error as without names.
+  const post = circleSketch(1, [40, 5], { id: 'f6' });
+  const toTop = extrude(post, 'f7', 1, 'new', { extent: { type: 'object', object: faceObject(top) } });
+  assert.equal(asWithoutNames([...base(), slot(10), post, toTop], 'To Object of a split face').failed, 'f7');
+  asWithoutNames([...base({ distance: 12 }), slot(12), post, toTop], 'To Object of a split face, the part taller');
+});
+
+test('a Midplane between two named faces follows both', () => {
+  const mesh = run(base());
+  const top = faceNamed(mesh, 'f2:end', 'f2');
+  const bottom = faceNamed(mesh, 'f2:start', 'f2');
+  const mid = { id: 'f3', type: 'plane', method: 'midplane', a: { frame: top.plane }, b: { frame: bottom.plane }, faceNames: { a: storedFaceName(top.name, 'f2'), b: storedFaceName(bottom.name, 'f2') } };
+  // A tab sketched on the midplane beside the part, extruded 1 mm up from it.
+  const tab = { ...rectangle(4, 1, { id: 'f4', u: 22, v: 4 }), placement: { construction: 'f3' } };
+  for (const distance of [10, 16, 4]) {
+    const result = run([...base({ distance }), mid, tab, extrude(tab, 'f5', 1, 'new')]);
+    const low = Math.min(...result.faces.filter((face) => face.body === 'f5').map((face) => face.bounds.min[2]));
+    near(low, distance / 2, `the tab stands on the midplane at ${distance}`);
+    if (distance !== 10) assert.deepEqual(Object.keys(result.faceRefresh.f3).sort(), ['a']);
+  }
+});

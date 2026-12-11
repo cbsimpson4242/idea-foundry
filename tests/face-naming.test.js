@@ -207,10 +207,10 @@ test('references saved without names rebuild exactly as before, and names need n
   const mesh = run(project.features);
   // The values the app gave for this file before names existed.
   assert.equal(mesh.faceRefresh, undefined);
-  assert.equal(mesh.volume, 2188.495559215388);
-  assert.deepEqual(mesh.bodies.map((body) => body.id), ['f2', 'f9']);
-  assert.equal(mesh.faces.length, 13);
-  assert.equal(mesh.vertices.length, 2358);
+  assert.equal(mesh.volume, 2588.495559215388);
+  assert.deepEqual(mesh.bodies.map((body) => body.id), ['f2', 'f9', 'f12']);
+  assert.equal(mesh.faces.length, 19);
+  assert.equal(mesh.vertices.length, 2430);
   // The same picks with names (each the name of the face the reference stores, on the model its step sees) give the same model and
   // are written with the same version.
   const nameAt = (index, body, faceIndex) => run(project.features.slice(0, index)).faces.find((face) => face.body === body && face.index === faceIndex).name;
@@ -218,6 +218,7 @@ test('references saved without names rebuild exactly as before, and names need n
     if (feature.type === 'extrude') return { ...feature, faceRef: { ...feature.faceRef, name: storedFaceName(nameAt(index, feature.body, feature.faceRef.index)) } };
     if (feature.type === 'hole') return { ...feature, face: { ...feature.face, name: storedFaceName(nameAt(index, feature.face.body, feature.face.index)) } };
     if (feature.id === 'f5') return { ...feature, placement: { ...feature.placement, name: { body: 'f2', faces: ['f2:end'] } } }; // the boss sketch on the top
+    if (feature.id === 'f10') return { ...feature, faceNames: { support: { body: 'f2', faces: ['f2:end'] } } }; // the plane above the top
     if (feature.extent?.object?.kind === 'face') return { ...feature, extent: { ...feature.extent, object: { ...feature.extent.object, name: storedFaceName(nameAt(index, feature.extent.object.body, feature.extent.object.index)) } } };
     return feature;
   });

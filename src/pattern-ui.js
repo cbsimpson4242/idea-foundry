@@ -11,6 +11,7 @@ import { resolveFeatures } from './document.js';
 import { displayName, featuresBefore, geometryFeatures, timelinePositionOf } from './timeline-view.js';
 import { originPatternReference, edgePatternReference } from './pattern-references.js';
 import { AXIS_PROMPT, DIRECTION_PROMPT, axisCandidateLabel, axisSegment, constructionSegment, patternAxisReference, pickAxisCandidate } from './axis-pick.js';
+import { NEW_PATTERN_BOOLEANS } from './pattern-speedup.js';
 
 const $ = id => document.getElementById(id);
 
@@ -381,8 +382,9 @@ export function createPatternUI({ editor, viewport, container, changed, kernel =
       pathRefs: [], pathLabels: [], pathCount: DEF_COUNT, pathSpacing: DEF_SPACING,
       pathMode: 'spacing', pathStart: 0, pathStartMode:'percent', pathReverse: false, pathOrientation: 'identical', pathDistribution: 'one-direction',
       suppressed: [], inputMesh: state.mesh,
-      // One Boolean per instance unless the row asks to combine them: a combined step is saved as file version 15.
-      booleans: 'per-instance',
+      // A new Features pattern combines its Booleans (the same solid, built faster); the Booleans row can still choose one per
+      // instance. A combined step is saved as file version 15. Existing steps keep their own choice (editExisting).
+      booleans: NEW_PATTERN_BOOLEANS,
     };
     // Seed a minimal valid draft so the editor has a draft id
     const seed = { type: 'pattern', kind, objectType: 'bodies', objects: sel, compute: 'identical', suppressed: [],

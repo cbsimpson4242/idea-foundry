@@ -74,8 +74,11 @@ export function createStepExport({ whereFieldset, whereFor, getSelection, nameBo
     if (picked && !picked.length) throw new Error('Nothing to export: the selection is not in the model.');
     const label = 'Exporting STEP · writing the exact model…';
     notify(label);
-    // 1. The complete model (every step, whatever the marker shows): its bodies, names and colours, and what to ask.
-    const complete = await editor.exportModel({ label });
+    // 1. The complete model (every step, whatever the marker shows): its bodies, names and colours, and what to ask. With the marker
+    // rolled back, the engine lists them from its retained build of the complete model if it has one; otherwise the model is built
+    // once, and step 2 then writes from that build.
+    let complete = await editor.exportModel({ list: true, label });
+    if (!complete.mesh) complete = await editor.exportModel({ label });
     if (!complete.mesh?.bodies?.length) throw nothing(complete.failed, 'the model has no solid bodies yet');
     const state = editor.state;
     const { colors, faceColors } = nameBodies(complete.mesh, state.metadata);

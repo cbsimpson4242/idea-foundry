@@ -135,5 +135,24 @@ export async function exerciseStepExport(page) {
   assert.equal(facts.Solids, '2');
   assert.equal(facts.Valid, 'Yes');
   await page.locator('#asset-ok').click();
-  await page.waitForFunction((expected) => { const s = document.querySelector('#status'); return s.dataset.state === 'ready' && Math.abs(Number(s.dataset.volume) - expected) < Math.max(1e-6, expected * 1e-9); }, volume * 2, { timeout: 90000 });
+  const volumeIs = (expected) => page.waitForFunction((value) => { const s = document.querySelector('#status'); return s.dataset.state === 'ready' && Math.abs(Number(s.dataset.volume) - value) < Math.max(1e-6, value * 1e-9); }, expected, { timeout: 90000 });
+  await volumeIs(volume * 2);
+
+  // ---- 7. The marker rolled back: the file still holds the complete model (listed from the engine's retained build); the marker stays
+  await page.locator('#timeline-back').click();
+  await volumeIs(volume);
+  const rolled = await download(async () => {
+    await choose(page, '#file-export-step');
+    await page.locator('#step-export-model').check();
+    await page.locator('#step-export-ok').click();
+    await page.locator('#export-check-dialog').waitFor({ state: 'visible' });
+    assert.match(await page.locator('#export-check-dialog [data-check="rolled-back"]').innerText(), /timeline is rolled back/);
+    await page.locator('#export-check-ok').click();
+  }, 'rolled.step');
+  const leaves = (node) => (node.children ? node.children.flatMap(leaves) : [node.name]);
+  assert.equal(leaves(readStepStructure(rolled.bytes).tree).length, 4, 'the two boxes and the two imported solids');
+  await waitStatus(page, /Exported Untitled\.step: 4 bodies/);
+  await volumeIs(volume);
+  await page.locator('#timeline-end').click();
+  await volumeIs(volume * 2);
 }

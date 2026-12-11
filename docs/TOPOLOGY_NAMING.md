@@ -33,7 +33,12 @@ exactly (ellipses, splines, tapered or thin walls) gets no name: the side is unn
   A face cut in two keeps its name on both pieces; two coplanar faces of different steps merged into one carry both names (a
   face's names are a sorted set). The tool's faces bring the tool's names (a Cut's pocket floor is `<cut id>:end`).
 - Fillet and Chamfer: the trimmed faces keep their names (Modified), the blend faces get their `blend:` name (Generated from the
-  rounded edge), so a fillet picked on an earlier fillet's blend also follows upstream edits.
+  rounded edge), so a fillet picked on an earlier fillet's blend also follows upstream edits. A round OpenCascade's blend builder
+  refuses and `round-sweep.js` builds with Booleans instead (a chamfer past a neighbouring face, a full round, a fillet past a face)
+  is named the same way: its cuts (`BRepAlgoAPI_Cut` / `Fuse`, unsimplified) carry the names through their history, the merge of
+  same-surface faces that follows (`ShapeUpgrade_UnifySameDomain`, whose history is not reachable from JavaScript) gives a merged
+  face the names of every face that went into it, found by a point of each, and each face the round made on an edge's section takes
+  that edge's `blend:<set>.<edge>` name (a full round's one half cylinder carries both edges' names).
 - Move (and Create Copy, joints): a rigid motion keeps every face and the face order, so the names are carried over unchanged.
 
 **Edges.** An edge is named by the unordered pair of its two faces' name sets. Where several edges of the body have the same pair

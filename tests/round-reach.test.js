@@ -10,7 +10,7 @@ import { Face, cast, getOC, makeBox, makeCylinder } from 'replicad';
 import { createDocumentEvaluator, evaluateDocument, initializeKernel } from '../src/kernel.js';
 import { resolveFeatures } from '../src/document.js';
 import { bindEdgeTable, computeEdgeTable } from '../src/edge-table-kernel.js';
-import { ballPastAxis, blendOverlap, roundCheck } from '../src/round-check.js';
+import { arcPastAxis, blendOverlap, roundCheck } from '../src/round-check.js';
 import { sketchOf } from './sketch-fixtures.js';
 
 before(async () => initializeKernel({ wasmBinary: await readFile(fileURLToPath(import.meta.resolve('replicad-opencascadejs/wasm'))) }));
@@ -114,20 +114,19 @@ test('OpenCascade\'s accepted 6.1 mm fillet round all four edges of a 12 mm face
   } finally { bound.release(); result?.delete(); shape.delete(); }
 });
 
-test('a rod chamfered to a cone takes a fillet at the knee up to the rod radius, and the body sections and cuts cleanly', () => {
+test('a rod chamfered to a cone takes a fillet at the knee larger than the rod radius, and the body sections and cuts cleanly', () => {
   const rod = cylinder(5, 45);
   const top = at(run([rod]), (m) => m[2] === 45);
   const chamfered = [rod, { id: 'f2', type: 'round', body: 'f1', kind: 'chamfer', chamferType: 'two', size: 2.4, size2: 6, edges: top.map(ref) }];
   const knee = at(run(chamfered), (m) => Math.abs(m[2] - 39) < 1e-6);
   assert.equal(knee.length, 1);
-  // The rolling ball must stay inside the 2.5 mm rod: 2.5 is the largest, where it reaches the axis (OpenCascade's builder made 3.2
-  // and far more).
-  for (const r of [2.6, 3.2]) assert.throws(() => run([...chamfered, round('fillet', r, knee)]), /The radius is too large for this edge: a [\d.]+ mm fillet would not fit inside the 2\.5 mm radius of the (cylindrical|conical) face beside the edge: its rolling ball would cross the axis, which it reaches at 2\.5 mm\.$/);
+  // The knee turns by only 21.8 degrees: the fillet's arc stays far from the axis (only the arc has to; its rolling ball may cross it),
+  // so the reported 3.2 builds as OpenCascade makes it.
   // The section through the axis is the profile, less the fillet's corner: r² (tan(β/2) − β/2) for the β the generators turn by.
   const beta = Math.atan(2.4 / 6);
   const profile = (r) => 2 * (2.5 * 39 + (2.5 + 0.1) / 2 * 6 - r * r * (Math.tan(beta / 2) - beta / 2));
   const evaluator = createDocumentEvaluator();
-  for (const r of [1, 2.5]) {
+  for (const r of [1, 2.5, 3.2]) {
     const features = resolveFeatures([...chamfered, round('fillet', r, knee)]);
     const mesh = run(features.map((f) => f));
     assert.equal(mesh.bodies.length, 1);
@@ -173,7 +172,7 @@ test('a cylinder rim fillet past the side wall, and chamfer, stop short of the a
   // arc's angle θ, z = 4 − r + r sin θ and the ring outside it is π (25 − ρ²), ρ = 5 − r + r cos θ.
   const removed = (r) => integrate((t) => Math.PI * (25 - (5 - r + r * Math.cos(t)) ** 2) * r * Math.cos(t), Math.max(0, Math.asin((r - 4) / r)), Math.PI / 2);
   sound([disc], tenths(3.8, 4.9), (r) => round('fillet', r, rim), (r) => Math.PI * 100 - removed(r));
-  assert.throws(() => run([disc, round('fillet', 5.1, rim)]), /rolling ball would cross the axis, which it reaches at 5 mm\.$/);
+  assert.throws(() => run([disc, round('fillet', 5.1, rim)]), /The radius is too large for this edge: a 5\.1 mm fillet does not fit on this 5 mm radius edge: its arc would cross the axis the edge turns about, which it reaches at 5 mm\.$/);
   assert.throws(() => run([disc, round('chamfer', 5, rim)]), /the chamfer would reach the axis the edge turns about/);
 });
 
@@ -189,7 +188,7 @@ test('an inside fillet fills exactly to the far edges of its faces, and no furth
   assert.throws(() => run([...l, fillet(30.1)]), /needs 30\.1 mm of the flat face beside the edge .* only 30 mm wide there\. Use a radius of at most 30 mm/);
 });
 
-test('the checks before building: overlapping fillets across a face, and a rolling ball past the axis', () => {
+test('the checks before building: overlapping fillets across a face, and a fillet\'s arc past the axis', () => {
   const shape = makeBox([0, 0, 0], [12, 8, 30]);
   const bound = bindEdgeTable(computeEdgeTable(shape), shape);
   try {
@@ -203,13 +202,13 @@ test('the checks before building: overlapping fillets across a face, and a rolli
     assert.equal(corner.length, 2);
     assert.equal(blendOverlap(corner.map((item) => ({ item, setbacks: [9, 9], per: [1, 1] }))), null);
   } finally { bound.release(); shape.delete(); }
-  // A rim between a flat end and a 2.5 mm cylinder: the ball's centre sits r in from the rim, so 2.5 is the most.
+  // A rim between a flat end and a 2.5 mm cylinder: the arc's end on the flat face sits r in from the rim, so 2.5 is the most.
   const rod = makeCylinder(2.5, 10);
   const rim = bindEdgeTable(computeEdgeTable(rod), rod);
   try {
     const item = rim.found.find((entry) => entry.frame.kind === 'CIRCLE' && Math.abs(entry.m[2] - 10) < 1e-9);
-    assert.equal(ballPastAxis(item, 2.5), null);
-    const past = ballPastAxis(item, 2.6);
+    assert.equal(arcPastAxis(item, 2.5), null);
+    const past = arcPastAxis(item, 2.6);
     assert.ok(past && Math.abs(past.limit - 2.5) < 1e-9, JSON.stringify(past));
   } finally { rim.release(); rod.delete(); }
 });
@@ -227,4 +226,26 @@ test('a counterbore rim fillet reaches the floor and no further: past the wall i
   const base = run(flange).volume;
   sound(flange, [11.8, 11.9, 12], (r) => ({ ...round('fillet', r, rim), body: 'f1' }), (r) => base - removed(r));
   for (const r of [12.1, 15]) assert.throws(() => run([...flange, round('fillet', r, rim)]), /The radius is too large for this edge: the fillet would cut into the body past the end of a face beside the edge\.$/);
+});
+
+test('the faces of a round built past a face keep their names: a later fillet on its edge follows an upstream size change', () => {
+  // A 12 x 12 bar whose top edge is chamfered 15 mm: past the 12 mm top face, which OpenCascade's builder refuses, so round-sweep.js
+  // builds it. The chamfer face is named after the stored edge (f2:blend:0.0) and the trimmed side keeps its box name (f1:-v).
+  const bar = (height) => ({ ...box(12, 12, height), id: 'f1' });
+  const reference = ({ a, m, b, d, name }) => ({ a, m, b, d, ...(name ? { name } : {}) });
+  const top = (height) => at(run([bar(height)]), (m) => m[0] === 12 && m[2] === height);
+  const chamfer = { id: 'f2', type: 'round', body: 'f1', kind: 'chamfer', size: 15, edges: top(60).map(reference) };
+  assert.ok(chamfer.edges[0].name, 'the top edge is stored with its name');
+  const chamfered = run([bar(60), chamfer]);
+  near(chamfered.volume, 12 * 12 * 60 - 12 * (15 * 15 / 2 - 3 * 3 / 2), 1e-9);
+  const edge = chamfered.edges.filter((item) => JSON.stringify(item.name?.faces) === JSON.stringify([['f1:-v'], ['f2:blend:0.0']]));
+  assert.equal(edge.length, 1, 'the edge between the chamfer face and the -v side is named after both');
+  const fillet = { id: 'f3', type: 'round', body: 'f1', kind: 'fillet', size: 1, edges: [reference(edge[0])] };
+  // The bar grows by 10 mm: the chamfer follows its top edge by name, and the later fillet its edge on the chamfer face.
+  const grown = run([bar(70), chamfer, fillet]);
+  const made = grown.faces.filter((face) => face.round === 'f3');
+  assert.ok(made.length, 'the later fillet is built');
+  assert.ok(made.every((face) => Math.abs(face.center[1]) < 1 && face.center[2] > 54 && face.center[2] < 68), JSON.stringify(made.map((face) => face.center)));
+  // Found by its coordinates alone, the fillet's edge is gone from where it was stored.
+  assert.throws(() => run([bar(70), chamfer, { ...fillet, edges: [ref(edge[0])] }]), /no longer exists/);
 });

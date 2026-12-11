@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BALL_PAST_AXIS, CUTS_PAST, LIMIT_RESOLUTION, MAX_LIMIT_PROBES, OVERLAP, REACHES_AXIS, createLimit, heldSize, limitFor, limitSettled, limitVerified, nextLimitProbe, recordLimit, refusesLarger } from '../src/round-limit.js';
+import { ARC_PAST_AXIS, CUTS_PAST, LIMIT_RESOLUTION, MAX_LIMIT_PROBES, OVERLAP, REACHES_AXIS, createLimit, heldSize, limitFor, limitSettled, limitVerified, nextLimitProbe, recordLimit, refusesLarger } from '../src/round-limit.js';
 
 // The largest Fillet / Chamfer size that fits, searched for while a drag is held (src/round-limit.js).
 
@@ -131,6 +131,6 @@ test('a refusal certain for every larger size is a ceiling: a far drag is verifi
   assert.equal(limit.ceiling, null);
   assert.equal(recordLimit(createLimit('k'), 8, true, { ceiling: true }).ceiling, null);
   // The kernel's words for the refusals that are certain.
-  for (const phrase of [OVERLAP, BALL_PAST_AXIS, REACHES_AXIS, CUTS_PAST]) assert.ok(refusesLarger(`OCCT round failed: The radius is too large for this edge: the fillet ${phrase}.`));
+  for (const phrase of [OVERLAP, ARC_PAST_AXIS, REACHES_AXIS, CUTS_PAST]) assert.ok(refusesLarger(`OCCT round failed: The radius is too large for this edge: the fillet ${phrase}.`));
   for (const other of ['OCCT round failed: The radius is too large for this edge: an edge would be left without its blend.', '', undefined]) assert.equal(refusesLarger(other), false);
 });

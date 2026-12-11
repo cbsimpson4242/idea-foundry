@@ -10,7 +10,9 @@ import { serializeProject } from '../src/project.js';
 // size that consumes the 12 mm face beside the edge. A chamfer of the top end edge dragged to 15 mm carries on past the 12 mm end
 // face (the chamfer plane cuts on: round-sweep.js) and commits as one body of the exact volume; fillets on both long edges of the
 // 12 mm side face dragged far past 6 mm hold at exactly 6 mm, the full round across that face, which the status calls the largest
-// that fits (the overlap refusal above it is certain for every larger size: round-limit.js), and commit as one body.
+// that fits (the overlap refusal above it is certain for every larger size: round-limit.js), and commit as one body. A fillet of the
+// top end edge dragged past the 12 mm top face ends at a sharp edge there, and the panel says so while that size is shown (and not
+// below 12 mm, where OpenCascade's own fillet builds it).
 const BAR = [{ id: 'f1', type: 'box', operation: 'new', placement: { origin: 'XY' }, u: 0, v: 0, length: 12, width: 12, height: 60 }];
 const VOLUME = 12 * 12 * 60;
 const EDGES = {
@@ -41,6 +43,7 @@ const panel = (page) => page.evaluate(() => ({
   title: document.querySelector('#round-title').textContent,
   a: document.querySelector('#round-size').value,
   status: document.querySelector('#status').textContent,
+  note: document.querySelector('#round-note').hidden ? '' : document.querySelector('#round-note').textContent,
   error: [document.querySelector('#round-error'), document.querySelector('#dimension-error')].filter((e) => e && !e.hidden && e.textContent.trim()).map((e) => e.textContent).join(' '),
 }));
 // The handle's disc, the screen direction its size grows in, and what it says.
@@ -170,4 +173,30 @@ export async function exerciseRoundReach(page, project) {
   const held = await grip(page);
   assert.ok(held.held && /largest that fits/.test(held.label) && held.size === 6, `the handle is held at the full round (${JSON.stringify(held)})`);
   await commit(page, project, 'fillet', 6, VOLUME - 2 * (1 - Math.PI / 4) * 36 * 60);
+
+  // 3. The top end edge again, as a fillet: at 5 mm OpenCascade builds it and nothing is said; dragged past the 12 mm top face, the
+  //    arc stays tangent to the side face and ends at a sharp edge where it leaves the top, and the panel's note says so. Esc.
+  await clickEdge(page, EDGES.end, 1);
+  await page.keyboard.press('f');
+  await until(page, () => document.querySelector('#status').dataset.rounding === 'true');
+  await settled(page);
+  const shownFillet = (size) => until(page, (wanted) => {
+    const s = document.querySelector('#status');
+    const d = JSON.parse(s.dataset.roundDraft || 'null');
+    return s.dataset.state === 'ready' && d?.kind === 'fillet' && d.size >= wanted && Number(s.dataset.previewBodies) === 1;
+  }, size);
+  await dragUntil(page, 'FILLET', 5, 1);
+  await page.mouse.up();
+  await shownFillet(5);
+  state = await panel(page);
+  assert.deepEqual([state.error, state.note], ['', ''], `5 mm: no note (${JSON.stringify(state)})`);
+  await dragUntil(page, 'FILLET', 14, 1);
+  await page.mouse.up();
+  await shownFillet(14);
+  await until(page, () => !document.querySelector('#round-note').hidden);
+  state = await panel(page);
+  assert.equal(state.error, '');
+  assert.match(state.note, /ends in a sharp edge/, JSON.stringify(state));
+  await page.keyboard.press('Escape');
+  await accepted(page, project.count);
 }

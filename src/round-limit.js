@@ -12,7 +12,7 @@
 // (quick when they are), then tries the untried sizes left in the gap from the bottom up (where an island would hide the true
 // limit), every success moving the hold up. When its builds run out first, the hold stays but is not claimed as the largest.
 // Some refusals hold for every larger size too, because what they measure only grows with the size: fillets on the two edges of a
-// face overlapping across it, a rolling ball or a section crossing the axis a circular edge turns about, a round's wedge cutting into
+// face overlapping across it, a fillet's arc or a section crossing the axis a circular edge turns about, a round's wedge cutting into
 // material past the end of a face beside the edge (round-check.js, round-sweep.js word these with the phrases below). Such a refusal
 // is a ceiling: the sizes above it need no build.
 // What is known holds only for one `key`: the round with the dragged size left out (its edges, kind, type and other sizes), so
@@ -21,11 +21,11 @@
 //             probes: exact builds the search has asked for }
 export const LIMIT_RESOLUTION = 0.1;
 export const OVERLAP = 'would overlap';
-export const BALL_PAST_AXIS = 'its rolling ball would cross the axis';
+export const ARC_PAST_AXIS = 'its arc would cross the axis the edge turns about';
 export const REACHES_AXIS = 'would reach the axis the edge turns about';
 export const CUTS_PAST = 'would cut into the body past the end of a face beside the edge';
 // Does the kernel's refusal hold for every larger size as well?
-export const refusesLarger = (message) => [OVERLAP, BALL_PAST_AXIS, REACHES_AXIS, CUTS_PAST].some((phrase) => String(message ?? '').includes(phrase));
+export const refusesLarger = (message) => [OVERLAP, ARC_PAST_AXIS, REACHES_AXIS, CUTS_PAST].some((phrase) => String(message ?? '').includes(phrase));
 export const MAX_LIMIT_PROBES = 24;
 const EPSILON = 1e-9;
 

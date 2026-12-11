@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { Face, Vector, basicFaceExtrusion, cast, getOC, makeBox, makeCylinder, makePolygon, measureVolume } from 'replicad';
 import { evaluateDocument, initializeKernel } from '../src/kernel.js';
 import { resolveFeatures } from '../src/document.js';
-import { ballPastAxis, blendOverlap, roundCheck } from '../src/round-check.js';
+import { arcPastAxis, blendOverlap, roundCheck } from '../src/round-check.js';
 import { bindEdgeTable, computeEdgeTable } from '../src/edge-table-kernel.js';
 import { sketchOf } from './sketch-fixtures.js';
 
@@ -56,7 +56,7 @@ function precheck(kind, items, size) {
   if (kind !== 'fillet') return null;
   const overlap = blendOverlap(items.map((item) => ({ item, setbacks: [size * item.frame.k, size * item.frame.k], per: [item.frame.k, item.frame.k] })));
   if (overlap) return `overlap (full round ${overlap.limit.toFixed(3)})`;
-  for (const item of items) { const past = ballPastAxis(item, size); if (past) return `ball past axis (max ${past.limit.toFixed(3)})`; }
+  for (const item of items) { const past = arcPastAxis(item, size); if (past) return `arc past axis (max ${past.limit.toFixed(3)})`; }
   return null;
 }
 

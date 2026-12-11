@@ -20,7 +20,7 @@ import { describeFace, movedDisplay, patternMaps, transformedDisplay } from './m
 import { chamferTypeOf, edgeKey, edgeMatches, radiusTypeOf, roundSets } from './round.js';
 import { buildEllipticTool, ellipticEnds, ellipticSupport, reachMessage } from './round-elliptic.js';
 import { filletOpenEnds, sizeLimitMessage } from './round-ends.js';
-import { ballPastAxis, blendOverlap, roundCheck } from './round-check.js';
+import { arcPastAxis, blendOverlap, roundCheck } from './round-check.js';
 import { SweepUnsupported, sweepRound, sweepSetbacks } from './round-sweep.js';
 import { unit as unit3 } from './round-section.js';
 import { faceEditNormal } from './face-edit.js';
@@ -1288,17 +1288,16 @@ function roundBodies(feature, bodies) {
     const total = all.reduce((sum, group) => sum + group.picked.length, 0);
     const crowd = total === 1 ? 'this edge' : 'these edges';
     const tooLarge = (why) => failure(feature, `The ${word} is too large for ${crowd}: ${why}${/[.!?]$/.test(why) ? '' : '.'}`);
-    // Sizes no route can make sound (round-check.js): fillets whose blends would overlap across a face, or whose rolling ball would
-    // cross the axis of a circular edge.
+    // Sizes no route can make sound (round-check.js): fillets whose blends would overlap across a face, or whose arc would cross the
+    // axis of a circular edge.
     if (feature.kind === 'fillet' && radiusTypeOf(feature) !== 'variable') {
       const sized = all.flatMap(({ set, picked }) => picked.map((item) => {
         const r = radiusTypeOf(feature) === 'chord' ? chordRadius(feature, item, set.size) : set.size;
         const r2 = elliptic(set) ? set.size2 : r;
         return { item, radius: r, plain: !elliptic(set), setbacks: [r * item.frame.k, r2 * item.frame.k], per: [item.frame.k, item.frame.k * r2 / r] };
       }));
-      const overlap = timed('round:precheck', () => blendOverlap(sized));
-      if (overlap) throw tooLarge(overlap.message);
-      for (const entry of sized) { const past = entry.plain ? ballPastAxis(entry.item, entry.radius) : null; if (past) throw tooLarge(past.message); }
+      const refused = timed('round:precheck', () => blendOverlap(sized) ?? sized.map((entry) => (entry.plain ? arcPastAxis(entry.item, entry.radius) : null)).find(Boolean));
+      if (refused) throw tooLarge(refused.message);
     }
     if (plain.length) {
       const oc = getOC();
@@ -1310,7 +1309,7 @@ function roundBodies(feature, bodies) {
       let builtNames = null;
       // Constant (or chord) fillets can be rebuilt by round-ends.js when OpenCascade only fails to close an open end.
       const entries = [];
-      for (const { set, picked } of plain) for (const item of picked) entries.push({ item, set });
+      for (const { set, picked, labels } of plain) picked.forEach((item, at) => entries.push({ item, set, name: `${feature.id}:blend:${labels[at]}` }));
       const radiusOf = ({ item, set }) => (radius === 'chord' ? chordRadius(feature, item, set.size) : set.size);
       let recovered = null;
       let unsound = null;
@@ -1376,8 +1375,8 @@ function roundBodies(feature, bodies) {
         if (!recovered && (constant || chamfer)) {
           const bodyFaces = shape.faces;
           try {
-            const swept = entries.map((entry) => ({ item: entry.item, ...sweepSetbacks(feature, entry.item, entry.set, radiusOf(entry)) }));
-            recovered = timed('round:sweep', () => sweepRound(shape, swept, { faces: bodyFaces, feature }));
+            const swept = entries.map((entry) => ({ item: entry.item, name: entry.name, ...sweepSetbacks(feature, entry.item, entry.set, radiusOf(entry)) }));
+            recovered = timed('round:sweep', () => sweepRound(shape, swept, { faces: bodyFaces, feature, names: faceNames }));
           } catch (failed) {
             if (failed instanceof SweepUnsupported) { /* OpenCascade's answer stands */ } else {
               let measured = null;
@@ -1400,10 +1399,13 @@ function roundBodies(feature, bodies) {
       }
       if (recovered) {
         // Checked in round-ends.js (one valid solid, every picked blend present, no completion blend left) or round-sweep.js, and above.
-        // Its faces are not followed by name (yet): the body is unnamed after it.
+        // round-sweep.js names the faces through its Booleans (the blends after their edges); round-ends.js does not name them (yet):
+        // the body is unnamed after it.
         shape = recovered.shape;
         marks.push(...recovered.marks);
-        faceNames = null;
+        // A fillet run past a face beside its edge ends at a sharp edge there: the round panel says so while this size is shown.
+        if (recovered.cliff) marks.push({ round: feature.id, type: 'round-note', note: 'cliff', center: entries[0].item.m });
+        faceNames = recovered.names ?? null;
       } else {
         const solids = built.solids;
         if (solids.length !== 1 || !(measureVolume(solids[0]) > EMPTY_VOLUME)) {
@@ -2166,11 +2168,14 @@ function meshBodies(bodies, features) {
   const selectionEdges = [];
   const summary = [];
   const roundFrames = {};
+  const roundNotes = {};
   let volume = 0;
   for (const [at, body] of bodies.entries()) {
     const display = displays[at];
     // Where each rounded edge's two faces ran, so the editor can put the two handles back on the model.
     for (const mark of body.marks ?? []) if (mark.type === 'edge-frame') (roundFrames[mark.round] ??= [])[mark.edge] = mark.frame;
+    // What a round's panel says about its result (a fillet that ends at a sharp edge past a face: 'cliff').
+    for (const mark of body.marks ?? []) if (mark.type === 'round-note' && !(roundNotes[mark.round] ??= []).includes(mark.note)) roundNotes[mark.round].push(mark.note);
     const { mesh, volume: bodyVolume } = display;
     const vertexOffset = vertexLength / 3;
     const triangleOffset = triangleLength / 3;
@@ -2205,6 +2210,7 @@ function meshBodies(bodies, features) {
     faces, edges, selectionEdges, bodies: summary, volume,
     cosmeticThreads: bodies.flatMap(b=>(b.threads??[]).filter(t=>!t.modeled).map(t=>({body:b.id,id:t.id,segments:cosmeticThreadSegments(t)}))),
     ...(Object.keys(roundFrames).length ? { roundFrames } : {}),
+    ...(Object.keys(roundNotes).length ? { roundNotes } : {}),
     ...(bodies.some(b => b.patterns?.length) ? { patterns: [...new Map(bodies.flatMap(b => b.patterns ?? []).map(p => [p.id, p])).values()] } : {}),
   };
 }

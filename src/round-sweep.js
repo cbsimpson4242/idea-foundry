@@ -19,13 +19,16 @@
 // refuses a size or its result fails the check, so models OpenCascade rounds soundly rebuild exactly as before; for a given feature and
 // input the route is always the same. Anything else (spline or other edges, curved faces it cannot section, open arcs, edges that meet
 // at a corner, variable radii) is not supported here, and the caller keeps OpenCascade's own answer.
-import { DistanceQuery, Vector, assembleWire, basicFaceExtrusion, makeFace, makeLine, makeThreePointArc, makeVertex, measureVolume, revolution } from 'replicad';
+import { Compound, CompSolid, DistanceQuery, Shell, Solid, Vector, assembleWire, basicFaceExtrusion, cast, getOC, makeFace, makeLine, makeThreePointArc, makeVertex, measureVolume, revolution } from 'replicad';
 import { add, conicPoint, cross, dot, length, scale, sectionConic, sub, unit, wedgeAngle } from './round-section.js';
 import { chamferTypeOf } from './round.js';
 import { buildEllipticTool, ellipticEnds } from './round-elliptic.js';
 import { roundCheck } from './round-check.js';
 import { facePoints, splitLines, unify } from './face-ops-kernel.js';
 import { CUTS_PAST, OVERLAP, REACHES_AXIS } from './round-limit.js';
+import { historyNames } from './topology-names-kernel.js';
+import { shapeFaces } from './edge-table-kernel.js';
+import { nameSet } from './topology-names.js';
 
 const free = (items) => items.forEach((item) => { try { item?.delete(); } catch { /* already freed */ } });
 const REVOLVABLE = new Set(['PLANE', 'CYLINDRE', 'CONE']);
@@ -35,6 +38,7 @@ const EMPTY = 1e-7;
 export class SweepUnsupported extends Error {}
 const unsupported = (why) => { throw new SweepUnsupported(why); };
 
+const HASH_CODE_MAX = 2147483647;
 const distanceToFace = (face, point) => {
   const vertex = makeVertex(point);
   const query = new DistanceQuery(face);
@@ -160,10 +164,97 @@ function onSection(frame, section, sample, tolerance) {
   return dot(normal, expected) > 1 - 1e-6;
 }
 
-// Rounds `entries` ([{ item, s1, s2 (setbacks along face A and B), fillet }]) of `shape` (not consumed). `faces`: all faces of the
-// body; `feature` names the marks. -> { shape, marks }, or throws SweepUnsupported (this route does not apply) or a plain-words Error
-// (the reason, to follow "too large for this edge: ").
-export function sweepRound(shape, entries, { faces, feature }) {
+// ---- Face names (docs/TOPOLOGY_NAMING.md) ------------------------------------------------------------------------------------
+// Finds a face of a list by identity (IsSame), through hash buckets. -> index, or -1.
+function identity(list) {
+  const oc = getOC();
+  const buckets = new Map();
+  list.forEach((item, index) => {
+    const hash = oc.ReplicadShapeHasher.HashCode(item.wrapped, HASH_CODE_MAX);
+    if (!buckets.has(hash)) buckets.set(hash, []);
+    buckets.get(hash).push(index);
+  });
+  return (wrapped) => buckets.get(oc.ReplicadShapeHasher.HashCode(wrapped, HASH_CODE_MAX))?.find((index) => list[index].wrapped.IsSame(wrapped)) ?? -1;
+}
+
+// A Boolean exactly as replicad's cut / fuse make it with { simplify: false }, and the names of the result's faces from `names` (the
+// face names of `left`, or null) through OpenCascade's history, as every other Boolean user names them. -> { shape, names }
+function namedStep(kind, left, names, right) {
+  const oc = getOC();
+  const builder = new oc[kind === 'fuse' ? 'BRepAlgoAPI_Fuse' : 'BRepAlgoAPI_Cut'](left.wrapped, right.wrapped);
+  try {
+    builder.Build();
+    const shape = cast(builder.Shape());
+    if (!(shape instanceof Shell || shape instanceof Solid || shape instanceof CompSolid || shape instanceof Compound)) {
+      shape.delete();
+      throw new Error(`Could not ${kind} as a 3d shape`);
+    }
+    let out = null;
+    if (names) try { out = historyNames(builder, [{ shape: left, names }], shape); } catch { out = null; }
+    return { shape, names: out };
+  } finally { builder.delete(); }
+}
+
+// The names of `after`, which unify made of `before` (named `names`): a face it left alone is the very same face; a face it merged
+// from several takes all their names. OpenCascade's ShapeUpgrade_UnifySameDomain keeps a history, but it is not reachable from
+// JavaScript here, so a merged face is found by position: a point of each face that is gone lies on the face it went into.
+function unifiedNames(before, names, after) {
+  if (!names) return null;
+  const old = shapeFaces(before), now = shapeFaces(after);
+  try {
+    const find = identity(old);
+    const sets = now.map(() => null);
+    const matched = new Set();
+    now.forEach((face, index) => {
+      const at = find(face.wrapped);
+      if (at >= 0) { sets[index] = new Set(names[at] ?? []); matched.add(at); }
+    });
+    const open = now.map((_, index) => index).filter((index) => !sets[index]);
+    old.forEach((face, at) => {
+      if (matched.has(at) || !names[at] || !open.length) return;
+      const sample = facePoints(face, 1)[0] ?? facePoints(face, 3)[0];
+      if (!sample) return;
+      const tolerance = 1e-6 * Math.max(1, length(sample.p));
+      const into = open.find((index) => distanceToFace(now[index], sample.p) <= tolerance);
+      if (into === undefined) return;
+      sets[into] ??= new Set();
+      for (const name of names[at]) sets[into].add(name);
+    });
+    const out = sets.map((set) => (set ? nameSet([...set]) : null));
+    return out.some(Boolean) ? out : null;
+  } finally { free(old); free(now); }
+}
+
+// The names of `solid` (the one solid of `from`, whose faces are named `names` or not at all) with each blend's name added to its
+// faces (`blends[i]`: the faces of the round on edge i, named `blendNames[i]`). -> names by face of `solid`, or null.
+function blendNames(from, names, solid, labels, blends) {
+  const faces = shapeFaces(solid);
+  try {
+    let source = null;
+    if (names) {
+      const own = shapeFaces(from);
+      try {
+        const find = identity(own);
+        source = faces.map((face) => { const at = find(face.wrapped); return at >= 0 ? names[at] ?? null : null; });
+      } finally { free(own); }
+    }
+    const find = identity(faces);
+    const sets = faces.map((_, index) => new Set(source?.[index] ?? []));
+    blends.forEach((list, at) => {
+      if (!labels[at]) return;
+      for (const face of list) { const index = find(face.wrapped); if (index >= 0) sets[index].add(labels[at]); }
+    });
+    const out = sets.map((set) => nameSet([...set]));
+    return out.some(Boolean) ? out : null;
+  } finally { free(faces); }
+}
+
+// Rounds `entries` ([{ item, s1, s2 (setbacks along face A and B), fillet, name (the blend name of its faces, or none) }]) of `shape`
+// (not consumed). `faces`: all faces of the body; `feature` names the marks; `names`: the face names of `shape`, or null.
+// -> { shape, marks, names (of the result's faces: those of `shape` carried through, and each blend's name), cliff (a fillet ran past
+// a face beside its edge and ends at a sharp edge there) }, or throws SweepUnsupported (this route does not apply) or a plain-words
+// Error (the reason, to follow "too large for this edge: ").
+export function sweepRound(shape, entries, { faces, feature, names = null }) {
   for (const { item } of entries) { const why = sweepSupport(item.frame); if (why) unsupported(why); }
   // Rounds that meet at a corner need OpenCascade's corner patches.
   const tolerance = 1e-7 * Math.max(1, ...entries.map(({ item }) => length(item.m)));
@@ -176,6 +267,7 @@ export function sweepRound(shape, entries, { faces, feature }) {
   const owned = [];
   let current = shape;
   let solid = null;
+  let cliff = false;
   try {
     const tools = [];
     for (const entry of entries) {
@@ -206,6 +298,8 @@ export function sweepRound(shape, entries, { faces, feature }) {
       if (fillet) {
         const on = [section.t1, section.t2].map((t, side) => distanceToFace(frame.faces[side], add(frame.middle, t)) <= 1e-5 * Math.max(1, size));
         if (!on.some(Boolean)) throw new Error('the fillet would no longer touch either face beside the edge');
+        // Past the far edge of one face its arc leaves the body there: a sharp edge, not a rolling-ball blend.
+        if (!on.every(Boolean)) cliff = true;
       }
       const { tool, ends } = wedgeTool(frame, section, size);
       owned.push(tool, ...ends);
@@ -229,16 +323,20 @@ export function sweepRound(shape, entries, { faces, feature }) {
         if (measureVolume(inside) > EMPTY) throw new Error(`the fillets ${OVERLAP}`);
       }
     }
+    let currentNames = names;
     for (const { tool, fill } of tools) {
-      const next = fill ? current.fuse(tool, { simplify: false }) : current.cut(tool, { simplify: false });
+      const next = namedStep(fill ? 'fuse' : 'cut', current, currentNames, tool);
       if (current !== shape) owned.push(current);
-      current = next;
+      current = next.shape;
+      currentNames = next.names;
     }
     const merged = unify(current, splitLines(shape));
+    try { currentNames = unifiedNames(current, currentNames, merged); } catch { currentNames = null; }
     if (current !== shape) owned.push(current);
     current = merged;
     // The round's own faces: those it made or changed that lie on its section's surface.
     let marks = [];
+    let blendFaces = [];
     const findBlends = (added) => {
       const samples = added.map((face) => facePoints(face, 1)[0] ?? facePoints(face, 3)[0]);
       const blends = tools.map(({ entry, section }) => {
@@ -255,6 +353,9 @@ export function sweepRound(shape, entries, { faces, feature }) {
         }
       }
       marks = [...ours].map((face) => ({ round: feature.id, type: face.geomType, center: face.center.toTuple() }));
+      // Kept (as handles of their own) to be named once the result is accepted.
+      blendFaces = blends.map((list) => list.map((face) => cast(face.wrapped)));
+      owned.push(...blendFaces.flat());
       return blends;
     };
     const why = roundCheck(shape, current, { items: tools.map(({ entry }) => entry.item), blends: findBlends, full: true });
@@ -262,7 +363,9 @@ export function sweepRound(shape, entries, { faces, feature }) {
     const solids = current.solids;
     solid = solids[0];
     free(solids.slice(1));
-    return { shape: solid, marks };
+    let resultNames = null;
+    try { resultNames = blendNames(current, currentNames, solid, tools.map(({ entry }) => entry.name), blendFaces); } catch { resultNames = null; }
+    return { shape: solid, marks, names: resultNames, cliff };
   } finally {
     if (current !== shape) owned.push(current);
     free(owned.filter((item) => item !== shape && item !== solid));

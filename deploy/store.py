@@ -28,7 +28,7 @@ Running
 Folders (identical under --data and --mirror)
     Projects/<Folder>/<Folder>.foundry.json            the latest save, byte-identical to the upload
     Projects/<Folder>/Earlier Saves/<Folder> - save 0007 - 2026-12-02 17.30.foundry.json
-    Projects/<Folder>/Exports/<file>.stl | .3mf
+    Projects/<Folder>/Exports/<file>.stl | .3mf | .step
     Projects/<Folder>/.store/project.json              the project record (see below)
     Projects/<Folder>/.store/geometry/save-<n>.json    a part's built solids at save n (derived; see Linked parts)
     Deleted Projects/<Folder> - deleted 2026-12-02 17.30/   a deleted project, moved whole
@@ -148,7 +148,7 @@ Cache-Control: no-store and never any CORS header)
     Drafts of saved projects older than 30 days are moved to .store/displaced/ at start-up. Drafts
     of never-saved projects never expire: they may be the only copy of that work.
   Exports
-    PUT projects/<id>/exports/<file>  binary body; .stl or .3mf only; the name is made safe like a
+    PUT projects/<id>/exports/<file>  binary body; .stl, .3mf or .step only; the name is made safe like a
                                       folder name and returned; a name equal ignoring case
                                       overwrites -> 201 (new) or 200 {name, bytes, sha256, savedAt}.
                                       A file at that name the record does not account for is
@@ -382,7 +382,7 @@ RESERVED = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {
     f"{kind}{digit}" for kind in ("COM", "LPT") for digit in "123456789\u00b9\u00b2\u00b3"
 }
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
-EXPORT_TYPES = {".stl": "model/stl", ".3mf": "model/3mf"}
+EXPORT_TYPES = {".stl": "model/stl", ".3mf": "model/3mf", ".step": "model/step"}
 # Mount types that count as a network drive for --mirror (extended with --mirror-fs-type).
 NETWORK_FS_TYPES = {"nfs", "nfs4", "cifs", "smb3", "smbfs", "fuse.sshfs", "ceph", "9p"}
 OS_DROPPINGS = {"thumbs.db", "desktop.ini"}  # Besides every dot-file (".DS_Store", "._<name>" ...).
@@ -990,7 +990,7 @@ def export_name(raw):
     stem, dot, extension = raw.rpartition(".")
     extension = "." + extension.lower()
     if not dot or extension not in EXPORT_TYPES:
-        raise StoreError(400, "exports must be .stl or .3mf files")
+        raise StoreError(400, "exports must be .stl, .3mf or .step files")
     stem = safe_file_stem(stem, 100, 200)
     if not stem:
         raise StoreError(400, "the export needs a name")
@@ -999,7 +999,7 @@ def export_name(raw):
 
 def export_name_ok(name):
     """Whether a file name in Exports/ is one the store could have written: the export-name rules leave
-    it unchanged (and it is .stl or .3mf, in lower case)."""
+    it unchanged (and it is .stl, .3mf or .step, in lower case)."""
     if not name_ok(name):
         return False
     try:
@@ -1701,7 +1701,7 @@ class Store:
 
     def _repair_exports(self, record):
         """Record export files missing from the record or newer than it; drop records of exports that are
-        gone. Only names the export-name rules produce unchanged (.stl or .3mf) are exports: dot-files and
+        gone. Only names the export-name rules produce unchanged (.stl, .3mf or .step) are exports: dot-files and
         OS droppings are ignored, anything else is reported once and left alone."""
         exports_dir = self.record_path(record, "Exports")
         on_disk, foreign = {}, []
@@ -3457,7 +3457,7 @@ project is saved, renamed, deleted or exported. Nothing here is read back by the
 Projects/<Name>/<Name>.foundry.json      the latest save of a project. Open it in Idea Foundry with
                                          File > Open to recover the project from this copy.
 Projects/<Name>/Earlier Saves/           every save, numbered; any of them can be opened the same way.
-Projects/<Name>/Exports/                 STL and 3MF files exported from the project.
+Projects/<Name>/Exports/                 STL, 3MF and STEP files exported from the project.
 Projects/<Name>/.store/project.json      the project's record (id, name and the list of saves).
 Deleted Projects/                        deleted projects, kept whole.
 

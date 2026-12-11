@@ -48,6 +48,7 @@
     "test:browser:thread": "node tests/thread-browser-runner.js",
     "test:browser:thread-performance": "node tests/thread-performance-browser.js",
     "test:browser:project": "node tests/project-browser-runner.js",
+    "test:browser:step-export": "node tests/step-export-browser-runner.js",
     "test:browser:recovery": "node tests/recovery-browser-runner.js",
     "test:browser:reload": "node tests/reload-browser-runner.js",
     "test:browser:geometry-cache": "node tests/geometry-cache-browser-runner.js",

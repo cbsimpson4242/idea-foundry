@@ -4,11 +4,17 @@
 // sheet's views are not current, and are drawn as one path per view and line class so a sheet of many views stays smooth.
 //
 // Commands are buttons in role="menu" lists in the ribbon, so the command palette finds them with the ribbon hidden, and each command
-// that takes input is a panel with OK / Cancel (Enter / Esc), as the modeling commands are.
+// that takes input is a panel with OK / Cancel (Enter / Esc), as the modeling commands are. A panel is an edit session: it keeps the
+// changes made in it (session.ops), shown applied to the sheets as they are, and OK applies exactly those to the sheets as they are
+// then, as one Undo step. Undo and Redo are not available while a panel is open (main.js asks `editing`).
+//
+// View results are keyed by the document (its editor history, `historyId`), the model and the view's request; the slot of a view is
+// the document, sheet and view id, and ids are never reused while a document is open (nextId), so a view never shows another view's
+// lines. A view whose result is not for its current inputs is drawn faded and marked (Out of date, Waiting, Computing, Failed).
 import { geometryFeatures, geometryToken } from './timeline-view.js';
 import {
   SHEET_SIZES, SHEET_SIZE_NAMES, TITLE_FIELDS, TITLE_LABELS, addSheet, addView, defaultProjection, deleteSheet, deleteViews, drawingsOf,
-  duplicateSheet, moveView, paperSize, renameSheet, updateSheet, updateView, withDrawings,
+  duplicateSheet, moveView, nextId, paperSize, renameSheet, updateSheet, updateView, withDrawings,
 } from './drawing-sheet.js';
 import {
   ISO_ORIENTATIONS, ORIENTATION_LABELS, STANDARD_ORIENTATIONS, STANDARD_SCALES, constrainedAt, fittingScale, formatScale, frameFromPose,
@@ -73,7 +79,7 @@ export function createDrawingUI({
 }) {
   let active = false;
   let sheetId = null;                 // the open sheet
-  let session = null;                 // the open command: { kind, sheetId, drawings, ... }
+  let session = null;                 // the open command: { kind, sheetId, ops, memo, ... }
   let selected = new Set();           // selected view ids of the open sheet
   let pointer = null;                 // a press on the sheet: { id, x, y, kind, ... }
   let camera = null;                  // { k, x, y, sheet } screen px per mm and offset
@@ -84,6 +90,9 @@ export function createDrawingUI({
   let featuresMemo = { features: null, value: null };
   let tokenMemo = { token: null, hash: '' };
   let refreshQueued = false;
+  let shownDocument = null;           // the document (docKey) the workspace last showed
+  let switched = false;               // reset() was called: the next document shown is another tab's, not one opened in place
+  const highWater = new Map();        // document -> { s, v }: the highest sheet and view numbers handed out (ids are never reused)
 
   const compute = createDrawingCompute({
     draw: (features, request, options) => kernel.drawView(features, request, options),
@@ -92,8 +101,36 @@ export function createDrawingUI({
   });
 
   // ---- Model ------------------------------------------------------------------------------------------------------------------------
+  const docKey = (state = editor.state) => `h${state.historyId ?? 0}`;
   const committed = () => drawingsOf(editor.state.metadata);
-  const shown = () => session?.drawings ?? pointer?.drawings ?? committed();
+  // The open command's sheets: its changes applied, in order, to the sheets as they are now (the result is kept while they stay).
+  function draft() {
+    const now = committed();
+    if (!session) return now;
+    const memo = session.memo;
+    let drawings = now, start = 0;
+    if (memo && memo.base === now) { drawings = memo.drawings; start = memo.count; }
+    try { for (const op of session.ops.slice(start)) drawings = op(drawings); } catch (error) { session.broken = error instanceof Error ? error.message : String(error); return now; }
+    session.memo = { base: now, count: session.ops.length, drawings };
+    return drawings;
+  }
+  // Add a change to the open command (false, with the reason on the status line, when it cannot be made).
+  function apply(op) {
+    const next = attempt(() => op(draft()));
+    if (!next) return false;
+    session.ops.push(op);
+    session.memo = { base: committed(), count: session.ops.length, drawings: next };
+    return true;
+  }
+  // A new sheet ('s') or view ('v') id: never one this document has handed out before, even if it was deleted or undone.
+  function freshId(items, prefix) {
+    const marks = highWater.get(docKey()) ?? { s: 0, v: 0 };
+    const id = nextId(items, prefix, marks[prefix]);
+    marks[prefix] = Number(id.slice(1));
+    highWater.set(docKey(), marks);
+    return id;
+  }
+  const shown = () => (session ? draft() : pointer?.drawings ?? committed());
   const sheetOf = (drawings = shown(), id = sheetId) => drawings.sheets.find((sheet) => sheet.id === id) ?? null;
   const modelHash = (state) => {
     const token = geometryToken(state);
@@ -113,15 +150,23 @@ export function createDrawingUI({
     if (choice.mode === 'bodies') return choice.ids.filter((id) => known.has(id));
     return ctx.componentBodies(choice.id);
   }
-  // Every view of a sheet as a computation: { slot, key, features, request, empty }.
+  // Bodies a view was given that are not in the model any more (deleted since), so its note can say they are left out.
+  function goneOf(sheet, view, ctx) {
+    const choice = viewBodies(sheet, view);
+    if (choice.mode !== 'bodies') return [];
+    const known = new Set(ctx.bodies.map(({ id }) => id));
+    return choice.ids.filter((id) => !known.has(id));
+  }
+  // Every view of a sheet as a computation: { slot, key, features, request, empty, gone }.
   function jobsOf(sheet, state, ctx) {
     let frames;
     try { frames = sheetFrames(sheet); } catch { return []; }
     const hash = modelHash(state);
+    const doc = docKey(state);
     return sheet.views.map((view) => {
       const ids = bodiesOf(sheet, view, ctx);
       const request = viewRequest(frames.get(view.id), ids);
-      return { slot: `${sheet.id}/${view.id}`, key: `${hash}|${JSON.stringify(request)}`, request, empty: !ids.length, get features() { return features(state); } };
+      return { slot: `${doc}/${sheet.id}/${view.id}`, key: `${doc}|${hash}|${JSON.stringify(request)}`, request, empty: !ids.length, gone: goneOf(sheet, view, ctx), get features() { return features(state); } };
     });
   }
   // What each view of a sheet shows now: view id -> { result, state, error, key, empty }.
@@ -130,12 +175,28 @@ export function createDrawingUI({
     for (const [index, view] of sheet.views.entries()) {
       const job = jobs[index];
       if (!job) { out.set(view.id, { result: null, state: 'failed', error: 'The views of this sheet depend on each other in a cycle.' }); continue; }
-      if (job.empty) { out.set(view.id, { result: null, state: 'empty', error: '', key: job.key, empty: true }); continue; }
+      if (job.empty) { out.set(view.id, { result: null, state: 'empty', error: '', key: job.key, empty: true, gone: job.gone }); continue; }
       const entry = compute.entry(job.slot, job.key);
       const state = entry.state !== 'current' && pausedHash !== null && (entry.state === 'waiting' || entry.state === 'stale') ? 'stale' : entry.state;
-      out.set(view.id, { ...entry, state, key: job.key });
+      out.set(view.id, { ...entry, state, key: job.key, gone: job.gone });
     }
     return out;
+  }
+
+  // What a view leaves out, said on the sheet under it (and in the status line and export message): bodies without exact geometry
+  // (meshes), bodies it was given that are gone, and how many curves were fitted rather than copied exactly. '' when nothing.
+  function noteOf(entry, ctx) {
+    const names = (ids) => {
+      const list = ids.map((id) => ctx.bodies.find((body) => body.id === id)?.name ?? id);
+      return list.length > 4 ? `${list.slice(0, 4).join(', ')} and ${list.length - 4} more` : list.join(', ');
+    };
+    const parts = [];
+    if (entry.gone?.length) parts.push(`Not in the model any more: ${names(entry.gone)}`);
+    const result = entry.state === 'current' ? entry.result : null;
+    if (result?.skipped?.length) parts.push(`Not drawn (mesh bodies have no exact edges): ${names(result.skipped)}`);
+    if (result?.missing?.length) parts.push(`Not found in the model: ${names(result.missing)}`);
+    if (result?.stats?.approximated) parts.push(`${result.stats.approximated === 1 ? '1 curve' : `${result.stats.approximated} curves`} fitted within 0.0001 mm`);
+    return parts.join(' · ');
   }
 
   // ---- Commits ----------------------------------------------------------------------------------------------------------------------
@@ -217,9 +278,9 @@ export function createDrawingUI({
     removeView: { id: 'delete-view', label: 'Delete View', title: 'Delete the selected views and the views projected from them (Delete)' },
     update: { id: 'update-views', label: 'Update Views', title: 'Compute every view of this sheet that is out of date, and retry views that failed' },
     stop: { id: 'stop-views', label: 'Stop Updating', title: 'Stop computing views; they stay marked out of date' },
-    pdf: { id: 'export-pdf', label: 'Export PDF', icon: 'pdf', title: 'Every sheet as one PDF page each, at its paper size' },
-    svgExport: { id: 'export-svg', label: 'Export SVG', title: 'This sheet as an SVG file in millimetres' },
-    dxf: { id: 'export-dxf', label: 'Export DXF', title: 'This sheet as a DXF file in millimetres, with layers for visible, hidden, centre and title block' },
+    pdf: { id: 'export-pdf', label: 'Export PDF (All Sheets)', icon: 'pdf', title: 'Every sheet as one PDF page each, at its paper size' },
+    svgExport: { id: 'export-svg', label: 'Export SVG (Open Sheet)', title: 'The open sheet only, as an SVG file in millimetres (an SVG file holds one sheet; Export PDF writes every sheet)' },
+    dxf: { id: 'export-dxf', label: 'Export DXF (Open Sheet)', title: 'The open sheet only, as a DXF file in millimetres, with layers for visible, hidden, centre and title block (a DXF file holds one sheet; Export PDF writes every sheet)' },
     print: { id: 'print', label: 'Print', title: 'Print every sheet through its PDF' },
     finish: { id: 'finish', label: 'Finish Drawing', icon: 'finish', title: 'Return to the model (Design workspace)' },
   };
@@ -328,12 +389,14 @@ export function createDrawingUI({
 
   // ---- Pointer -----------------------------------------------------------------------------------------------------------------------
   const viewAt = (event) => event.target.closest?.('[data-view]')?.dataset.view ?? null;
+  let lastPress = null; // the view under the last press: a double-click's own target is the canvas (pointer capture)
   canvas.addEventListener('pointerdown', (event) => {
     if (!camera || !sheetOf()) return;
     root.focus({ preventScroll: true });
     message = '';
     const at = sheetPoint(event);
     const hit = viewAt(event);
+    lastPress = hit;
     canvas.setPointerCapture(event.pointerId);
     if (event.button === 1 || event.button === 2 || (event.button === 0 && !hit && !session)) {
       event.preventDefault();
@@ -357,7 +420,7 @@ export function createDrawingUI({
       selected = new Set(selected);
     } else if (!selected.has(hit)) selected = new Set([hit]);
     const view = sheetOf().views.find((item) => item.id === hit);
-    pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, kind: 'move', view: hit, at, from: committed(), start: [...view.at], moved: false };
+    pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, kind: 'move', view: hit, at, start: [...view.at], moved: false };
     redraw();
     changed();
   });
@@ -376,8 +439,8 @@ export function createDrawingUI({
       if (!far && !pointer.moved) return;
       pointer.moved = true;
       const at = sheetPoint(event);
-      const target = [pointer.start[0] + at[0] - pointer.at[0], pointer.start[1] + at[1] - pointer.at[1]];
-      try { pointer.drawings = moveView(pointer.from, sheetId, pointer.view, target); } catch { /* the view went away */ }
+      pointer.target = [pointer.start[0] + at[0] - pointer.at[0], pointer.start[1] + at[1] - pointer.at[1]];
+      try { pointer.drawings = moveView(committed(), sheetId, pointer.view, pointer.target); } catch { /* the view went away */ }
       redraw();
     } else if (pointer.kind === 'project' || pointer.kind === 'place') {
       if (pointer.kind === 'project') showGhost(sheetPoint(event));
@@ -390,15 +453,17 @@ export function createDrawingUI({
     if (cancelled) { redraw(); return; }
     if (done.kind === 'pan') { if (!done.moved && done.clear && selected.size) { selected = new Set(); redraw(); changed(); } return; }
     if (done.kind === 'move') {
-      if (done.moved && done.drawings) commit(done.drawings);
+      // The move is applied to the sheets as they are now.
+      const moved = done.moved && done.target ? attempt(() => moveView(committed(), sheetId, done.view, done.target)) : null;
+      if (moved) commit(moved);
       redraw();
       changed();
       return;
     }
     const at = sheetPoint(event);
     if (done.kind === 'place' && session?.kind === 'base') {
-      const moved = attempt(() => moveView(session.drawings, session.sheetId, session.viewId, at));
-      if (moved) { session.drawings = moved; session.placed = true; }
+      const { sheetId: sheet, viewId: view } = session;
+      if (apply((drawings) => moveView(drawings, sheet, view, at))) session.placed = true;
       refresh();
       return;
     }
@@ -408,7 +473,7 @@ export function createDrawingUI({
   canvas.addEventListener('pointercancel', (event) => endPointer(event, true));
   canvas.addEventListener('lostpointercapture', (event) => { if (pointer?.id === event.pointerId) endPointer(event, pointer.kind !== 'project'); });
   canvas.addEventListener('dblclick', (event) => {
-    const hit = viewAt(event);
+    const hit = viewAt(event) ?? lastPress;
     if (!hit || session) return;
     selected = new Set([hit]);
     startEdit(hit);
@@ -440,10 +505,9 @@ export function createDrawingUI({
     if (box && at[0] >= box.min[0] && at[0] <= box.max[0] && at[1] >= box.min[1] && at[1] <= box.max[1]) return;
     const step = stepToward(parent.at, at);
     if (!step) return;
-    const made = attempt(() => addView(session.drawings, session.sheetId, { kind: 'projected', parent: parent.id, step, at }));
-    if (!made) return;
-    session.drawings = made.drawings;
-    session.made.push(made.id);
+    const id = freshId(sheet.views, 'v'), target = session.sheetId, from = parent.id;
+    if (!apply((drawings) => addView(drawings, target, { kind: 'projected', parent: from, step, at }, { id }).drawings)) return;
+    session.made.push(id);
     refresh();
   }
 
@@ -482,7 +546,7 @@ export function createDrawingUI({
     frameGroup.replaceChildren(...parts);
   }
   const STATE_LABEL = { stale: 'Out of date', computing: 'Computing…', waiting: 'Waiting…', failed: 'Failed', empty: 'No bodies to draw' };
-  function viewGroup(sheet, view, entry) {
+  function viewGroup(sheet, view, entry, note) {
     const g = svg('g', { class: 'dw-view', 'data-view': view.id });
     const result = entry.result;
     let box = result ? viewBox(sheet, { ...view, at: [0, 0] }, result) : null;
@@ -503,6 +567,15 @@ export function createDrawingUI({
       const text = svg('text', { class: `dw-state dw-state-${entry.state}`, transform: `matrix(1 0 0 -1 ${round(x0)} ${round(y1 + 1.2)})` });
       text.textContent = label.length > 90 ? `${label.slice(0, 89)}…` : label;
       g.append(text);
+    }
+    if (note) {
+      const text = svg('text', { class: 'dw-note', transform: `matrix(1 0 0 -1 ${round(x0)} ${round(y0 - 3.4)})` });
+      text.textContent = note.length > 120 ? `${note.slice(0, 119)}…` : note;
+      const title = svg('title');
+      title.textContent = note;
+      text.append(title);
+      g.append(text);
+      g.dataset.note = note;
     }
     g.dataset.state = entry.state;
     return { group: g, box };
@@ -528,17 +601,22 @@ export function createDrawingUI({
     lastEntries = entries;
     const keep = new Set();
     const order = [];
-    for (const view of sheet.views) {
+    const notes = {};
+    for (const [index, view] of sheet.views.entries()) {
       const entry = entries.get(view.id);
-      const signature = JSON.stringify([resultId(entry.result), entry.state, entry.error ?? '', baseScale(sheet, view), view.hidden, view.tangent, view.centres]);
+      const note = noteOf(entry, ctx);
+      if (note) notes[view.id] = note;
+      const signature = JSON.stringify([resultId(entry.result), entry.state, entry.error ?? '', baseScale(sheet, view), view.hidden, view.tangent, view.centres, note]);
       let item = drawn.get(view.id);
       if (!item || item.signature !== signature) {
-        const made = viewGroup(sheet, view, entry);
+        const made = viewGroup(sheet, view, entry, note);
         item?.group.remove();
         item = { signature, group: made.group, box: made.box };
         drawn.set(view.id, item);
       }
       item.group.setAttribute('transform', `translate(${round(view.at[0])} ${round(view.at[1])})`);
+      // Read-only hook for tests: the direction the view looks along (first and third angle place views differently).
+      item.group.dataset.normal = jobs[index]?.request.normal?.map((value) => round(value)).join(',') ?? '';
       item.group.classList.toggle('dw-selected', selected.has(view.id));
       item.group.classList.toggle('dw-draft', Boolean(session?.viewId === view.id || session?.made?.includes(view.id)));
       item.group.classList.toggle('dw-parent', session?.kind === 'projected' && session.parent === view.id);
@@ -553,7 +631,10 @@ export function createDrawingUI({
     canvas.dataset.views = String(sheet.views.length);
     canvas.dataset.current = String([...entries.values()].filter((entry) => entry.state === 'current').length);
     canvas.dataset.states = JSON.stringify(Object.fromEntries([...entries].map(([id, entry]) => [id, entry.state])));
+    canvas.dataset.notes = JSON.stringify(notes);
+    lastNotes = notes;
   }
+  let lastNotes = {};
   const baseScale = (sheet, view) => {
     const byId = new Map(sheet.views.map((item) => [item.id, item]));
     let current = view, guard = 0;
@@ -573,7 +654,7 @@ export function createDrawingUI({
     if (!sheet) return;
     // The command's new views first, then the sheet in order.
     const jobs = jobsOf(sheet, state, ctx).filter((job) => !job.empty);
-    const first = new Set([session?.viewId, ...(session?.made ?? [])].filter(Boolean).map((id) => `${sheet.id}/${id}`));
+    const first = new Set([session?.viewId, ...(session?.made ?? [])].filter(Boolean).map((id) => `${docKey(state)}/${sheet.id}/${id}`));
     compute.want([...jobs.filter((job) => first.has(job.slot)), ...jobs.filter((job) => !first.has(job.slot))]);
   }
   function queueRefresh() {
@@ -594,10 +675,10 @@ export function createDrawingUI({
     const extent = entry.result.extent;
     const scale = fittingScale([extent.max[0] - extent.min[0], extent.max[1] - extent.min[1]], room);
     if (scale !== view.scale) {
-      const next = attempt(() => updateView(session.drawings, session.sheetId, session.viewId, { scale }));
-      if (next) session.drawings = next;
+      const { sheetId: target, viewId: id } = session;
+      const done = apply((drawings) => updateView(drawings, target, id, { scale }));
       renderPanel();
-      return Boolean(next);
+      return done;
     }
     return false;
   }
@@ -620,7 +701,7 @@ export function createDrawingUI({
   function startSession(next) {
     if (session) cancelSession();
     closeMenus();
-    session = next;
+    session = { ops: [], memo: null, ...next };
     message = '';
     renderPanel(true);
     refresh();
@@ -636,8 +717,9 @@ export function createDrawingUI({
   function accept() {
     if (!session) return;
     const done = session;
+    if (done.broken) { message = `${done.broken} The command was cancelled.`; cancelSession(); changed(); return; }
     if (done.kind === 'new') {
-      const made = attempt(() => addSheet(committed(), { size: done.size, orientation: done.orientation, projection: done.projection }));
+      const made = attempt(() => addSheet(committed(), { size: done.size, orientation: done.orientation, projection: done.projection, id: freshId(committed().sheets, 's') }));
       if (!made || !commit(made.drawings)) return;
       session = null;
       panel.hidden = true;
@@ -647,14 +729,15 @@ export function createDrawingUI({
     }
     if (done.kind === 'sheet') {
       const name = done.name.trim();
-      let next = done.drawings;
-      if (name && name !== sheetOf(committed(), done.sheetId)?.name) next = attempt(() => renameSheet(next, done.sheetId, name));
+      // Only what the panel changed, applied to the sheets as they are now.
+      let next = draft();
+      if (name && name !== sheetOf(next, done.sheetId)?.name) next = attempt(() => renameSheet(next, done.sheetId, name));
       if (!next) return;
-      if (!commit(next)) return;
+      if (next !== committed() && !commit(next)) return;
     } else if (done.kind === 'projected') {
-      if (done.made.length && !commit(done.drawings)) return;
+      if (done.made.length && !commit(draft())) return;
     } else if (done.kind === 'base' || done.kind === 'edit') {
-      if (!commit(done.drawings)) return;
+      if (done.ops.length && !commit(draft())) return;
       if (done.kind === 'base') selected = new Set([done.viewId]);
     }
     session = null;
@@ -680,33 +763,33 @@ export function createDrawingUI({
       const frame = frameFromPose(pose);
       view.frame = { normal: frame.normal, up: frame.up };
     }
-    const made = attempt(() => addView(committed(), sheet.id, view));
-    if (!made) return;
+    const id = freshId(sheet.views, 'v'), target = sheet.id;
+    const op = (drawings) => addView(drawings, target, view, { id }).drawings;
+    if (!attempt(() => op(committed()))) return;
     selected = new Set();
-    startSession({ kind: 'base', sheetId: sheet.id, drawings: made.drawings, viewId: made.id, autoScale: true, placed: false, fitted: null });
+    startSession({ kind: 'base', sheetId: sheet.id, ops: [op], viewId: id, autoScale: true, placed: false, fitted: null });
   }
   function startProjected() {
     const sheet = sheetOf(committed());
     if (!sheet) return;
     if (!sheet.views.length) { message = 'Place a base view first: Projected View projects from an existing view.'; changed(); return; }
     const parent = selected.size === 1 ? [...selected][0] : sheet.views.length === 1 ? sheet.views[0].id : null;
-    startSession({ kind: 'projected', sheetId: sheet.id, drawings: committed(), parent, made: [] });
+    startSession({ kind: 'projected', sheetId: sheet.id, parent, made: [] });
   }
   function startEdit(id = [...selected][0]) {
     const sheet = sheetOf(committed());
     const view = sheet?.views.find((item) => item.id === id);
     if (!view) { message = 'Select a view to edit first.'; changed(); return; }
-    startSession({ kind: 'edit', sheetId: sheet.id, drawings: committed(), viewId: view.id });
+    startSession({ kind: 'edit', sheetId: sheet.id, viewId: view.id });
   }
   function startSheetSettings(focusName = false) {
     const sheet = sheetOf(committed());
     if (!sheet) return;
-    startSession({ kind: 'sheet', sheetId: sheet.id, drawings: committed(), name: sheet.name, focusName });
+    startSession({ kind: 'sheet', sheetId: sheet.id, name: sheet.name, focusName });
   }
   // Apply a change to the open command's views or sheet.
   function change(update) {
-    const next = attempt(() => update(session.drawings));
-    if (next) { session.drawings = next; refresh(); }
+    if (apply(update)) refresh();
   }
 
   function renderPanel(fresh = false) {
@@ -903,14 +986,15 @@ export function createDrawingUI({
     const sheet = sheetOf(committed());
     switch (id) {
       case 'new-sheet': {
-        const made = attempt(() => addSheet(committed(), sheet ? { size: sheet.size, orientation: sheet.orientation, projection: sheet.projection } : {}));
+        const id = freshId(committed().sheets, 's');
+        const made = attempt(() => addSheet(committed(), sheet ? { size: sheet.size, orientation: sheet.orientation, projection: sheet.projection, id } : { id }));
         if (made && commit(made.drawings)) open(made.id);
         break;
       }
       case 'sheet-settings': startSheetSettings(false); break;
       case 'rename-sheet': startSheetSettings(true); break;
       case 'duplicate-sheet': {
-        const made = attempt(() => duplicateSheet(committed(), sheet.id));
+        const made = attempt(() => duplicateSheet(committed(), sheet.id, { id: freshId(committed().sheets, 's') }));
         if (made && commit(made.drawings)) open(made.id);
         break;
       }
@@ -969,6 +1053,7 @@ export function createDrawingUI({
     if (!complete || run.stopped) { message = 'Export stopped.'; refresh(); return; }
     // Every view must be current: an export never writes out-of-date or failed line work.
     const plots = [];
+    const notes = [];
     for (const { sheet, jobs } of perSheet) {
       const results = new Map();
       for (const [index, view] of sheet.views.entries()) {
@@ -982,29 +1067,32 @@ export function createDrawingUI({
           return;
         }
         results.set(view.id, { result: entry.result, state: 'current' });
+        const note = noteOf({ ...entry, gone: job.gone }, ctx);
+        if (note) notes.push(`${sheet.name}, ${viewName(sheet, view)}: ${note}`);
       }
       const index = drawings.sheets.indexOf(sheet);
       plots.push({ sheet, plot: plotSheet(sheet, results, { index, count: drawings.sheets.length, auto: autoTitle(sheet, ctx) }) });
     }
     const stem = fileStem(projectName());
+    const leftOut = notes.length ? ` · ${notes[0]}${notes.length > 1 ? ` (and ${notes.length - 1} more views leave something out)` : ''}` : '';
     try {
       if (format === 'pdf' || format === 'print') {
         const bytes = writePdf(plots.map(({ plot }) => plot), { title: stem });
         if (format === 'print') printPdf(bytes);
         else {
           const saved = await saveFile({ data: bytes, fileName: `${stem}.pdf`, mime: 'application/pdf', description: 'PDF document', extensions: ['.pdf'] });
-          message = saved?.cancelled ? '' : `Exported ${plots.length === 1 ? '1 sheet' : `${plots.length} sheets`} as PDF`;
+          message = saved?.cancelled ? '' : `Exported ${plots.length === 1 ? '1 sheet' : `${plots.length} sheets`} as PDF${leftOut}`;
         }
       } else if (format === 'svg') {
         const { sheet, plot } = plots[0];
         const text = writeSvg(plot, { title: `${stem} – ${sheet.name}` });
-        const saved = await saveFile({ data: new TextEncoder().encode(text), fileName: `${stem} - ${fileStem(sheet.name)}.svg`, mime: 'image/svg+xml', description: 'SVG drawing', extensions: ['.svg'] });
-        message = saved?.cancelled ? '' : `Exported ${sheet.name} as SVG`;
+        const saved = await saveFile({ data: new TextEncoder().encode(text), fileName: `${stem} - ${fileStem(sheet.name)}.svg`, mime: 'image/svg+xml', description: 'SVG drawing (the open sheet only)', extensions: ['.svg'] });
+        message = saved?.cancelled ? '' : `Exported ${sheet.name} as SVG (the open sheet; Export PDF writes every sheet)${leftOut}`;
       } else if (format === 'dxf') {
         const { sheet, plot } = plots[0];
         const { text } = writeDxf(plot);
-        const saved = await saveFile({ data: new TextEncoder().encode(text), fileName: `${stem} - ${fileStem(sheet.name)}.dxf`, mime: 'application/dxf', description: 'DXF drawing', extensions: ['.dxf'] });
-        message = saved?.cancelled ? '' : `Exported ${sheet.name} as DXF`;
+        const saved = await saveFile({ data: new TextEncoder().encode(text), fileName: `${stem} - ${fileStem(sheet.name)}.dxf`, mime: 'application/dxf', description: 'DXF drawing (the open sheet only)', extensions: ['.dxf'] });
+        message = saved?.cancelled ? '' : `Exported ${sheet.name} as DXF (the open sheet; Export PDF writes every sheet)${leftOut}`;
       }
     } catch (error) {
       message = `Export failed: ${error instanceof Error ? error.message : String(error)}`;
@@ -1026,8 +1114,13 @@ export function createDrawingUI({
   }
 
   // ---- Workspace --------------------------------------------------------------------------------------------------------------------
+  function forgetSheet() {
+    selected = new Set(); camera = null; frameSignature = ''; lastEntries = new Map(); lastNotes = {};
+    for (const item of drawn.values()) item.group.remove();
+    drawn.clear(); boxes.clear();
+  }
   function open(id) {
-    if (id !== sheetId) { selected = new Set(); camera = null; frameSignature = ''; for (const item of drawn.values()) item.group.remove(); drawn.clear(); boxes.clear(); }
+    if (id !== sheetId) forgetSheet();
     sheetId = id;
     refresh();
   }
@@ -1117,7 +1210,7 @@ export function createDrawingUI({
     if (typing) return false;
     if ((event.ctrlKey || event.metaKey) && !event.altKey && ['z', 'y'].includes(event.key.toLowerCase())) {
       event.preventDefault();
-      if (session || event.repeat || editor.state.pending) return true;
+      if (session || pointer?.kind === 'move' || event.repeat || editor.state.pending) return true;
       if (event.key.toLowerCase() === 'y' || event.shiftKey) void editor.redo(); else void editor.undo();
       return true;
     }
@@ -1131,8 +1224,18 @@ export function createDrawingUI({
     lastState = state;
     renderTree(state);
     refreshCommands();
+    // The document's history was replaced (a project opened in this tab): what was kept for the one before is let go.
+    const doc = docKey(state);
+    if (doc !== shownDocument) {
+      if (shownDocument !== null && !switched) release(shownDocument);
+      shownDocument = doc;
+      switched = false;
+      if (session) { session = null; panel.hidden = true; }
+      forgetSheet();
+    }
     if (!active) return;
     showSolid();
+    if (session?.broken) { message = `${session.broken} The command was cancelled.`; cancelSession(); }
     const drawings = committed();
     // The open sheet went away (Undo of New Sheet, a project opened): show another, or none.
     if (sheetId && !drawings.sheets.some((sheet) => sheet.id === sheetId) && !session?.drawings?.sheets.some((sheet) => sheet.id === sheetId)) {
@@ -1163,12 +1266,14 @@ export function createDrawingUI({
     const states = [...lastEntries.values()].map((entry) => entry.state);
     const stale = states.filter((state) => state === 'stale' || state === 'waiting').length;
     const failed = states.filter((state) => state === 'failed').length;
+    const noted = Object.keys(lastNotes).length;
     const parts = [`${sheet.name} · ${sheet.views.length === 1 ? '1 view' : `${sheet.views.length} views`}`];
     // A view that sticks out of the paper (the sheet was made smaller, or the view was dragged there) is not printed whole.
     const [w, h] = paperSize(sheet);
     const off = sheet.views.filter((view) => { const box = boxes.get(view.id); return box && (box.min[0] < 0 || box.min[1] < 0 || box.max[0] > w || box.max[1] > h); }).length;
     if (off) parts.push(`${off === 1 ? '1 view goes' : `${off} views go`} off the paper`);
     if (failed) parts.push(`${failed} failed · Update Views tries again`);
+    if (noted) parts.push(noted === 1 ? `${Object.values(lastNotes)[0]}` : `${noted} views leave something out (see the notes under them)`);
     if (stale) parts.push(`${stale} out of date${pausedHash !== null ? ' · Update Views recomputes' : ''}`);
     if (selected.size) parts.push(`${selected.size === 1 ? '1 view' : `${selected.size} views`} selected · drag to move · double-click to edit · Delete removes`);
     else if (sheet.views.length) parts.push('drag a view to move it · double-click to edit it · drag the paper to pan · wheel zooms');
@@ -1176,13 +1281,22 @@ export function createDrawingUI({
     return parts.join(' · ');
   }
 
-  // Leaving the document (another tab shown, a project opened): the workspace closes and its computations stop.
-  function reset() { leave({ quiet: true }); sheetId = null; camera = null; compute.stop(); }
+  // Leaving the document (another tab shown): the workspace closes, its computations stop and no view keeps the lines it showed (the
+  // results stay, by their keys, for when the tab is shown again).
+  function reset() { leave({ quiet: true }); sheetId = null; compute.stop(); compute.forget(); forgetSheet(); switched = true; }
+  // A document is gone (its tab closed, or a project was opened in its place): its results go with it. `historyId`: editor state's.
+  function release(document) {
+    const key = typeof document === 'string' ? document : `h${document}`;
+    compute.release(key);
+    highWater.delete(key);
+  }
 
   render(lastState);
   return {
     get active() { return active; },
     get busy() { return compute.status().busy || Boolean(exporting); },
+    // A panel is open or a view is being dragged: Undo and Redo wait for it (main.js).
+    get editing() { return active && (Boolean(session) || pointer?.kind === 'move'); },
     popups,
     render,
     key,
@@ -1191,6 +1305,7 @@ export function createDrawingUI({
     enter: (id) => enter(id),
     leave: () => leave(),
     reset,
+    release: (historyId) => release(historyId),
     run,
     clearMessage() { message = ''; },
   };

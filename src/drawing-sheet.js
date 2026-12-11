@@ -5,7 +5,7 @@
 // sheet: { id: 's<n>', name, size (SHEET_SIZES key), orientation: 'landscape' | 'portrait', projection: 'first' | 'third',
 //          title: { title, partNumber, material, scale, date, drawnBy } (strings; '' means automatic where the field has one),
 //          views: [view] }
-// view:  { id: 'v<n>' (unique on its sheet), kind: 'base', orientation (drawing-views.js ORIENTATIONS), frame?: { normal, up } (for
+// view:  { id: 'v<n>' (unique on its sheet; the interface never reuses one while a document is open: nextId), kind: 'base', orientation (drawing-views.js ORIENTATIONS), frame?: { normal, up } (for
 //          'current'), scale, at: [x, y] (sheet mm from the lower left corner of the paper: the view's anchor), bodies,
 //          hidden: 'dashed' | 'off', tangent: 'off' | 'thin' | 'full', centres: boolean }
 //      | { id, kind: 'projected', parent: view id, step: [sx, sy], at, hidden, tangent, centres }   (scale and bodies: the base view's)
@@ -145,6 +145,14 @@ export const usesDrawings = (metadata) => Array.isArray(metadata?.drawings?.shee
 
 // ---- Sheet edits (each returns new drawings) -------------------------------------------------------------------------------------------
 const serial = (items, prefix) => items.reduce((max, item) => Math.max(max, Number(item.id.slice(prefix.length)) || 0), 0) + 1;
+// The id for a new sheet ('s') or view ('v') among `items`: above every id there and above `after` (the highest number the caller has
+// handed out before, so an id deleted or undone is not given to another sheet or view while the document is open).
+export const nextId = (items, prefix, after = 0) => `${prefix}${Math.max(serial(items, prefix), Math.floor(after) + 1)}`;
+const takeId = (items, prefix, id) => {
+  if (id === undefined) return nextId(items, prefix);
+  if (typeof id !== 'string' || !(prefix === 's' ? SHEET_ID : VIEW_ID).test(id) || items.some((item) => item.id === id)) throw new Error(`The id ${id} cannot be used.`);
+  return id;
+};
 const nextName = (sheets, base) => {
   const taken = new Set(sheets.map((sheet) => sheet.name));
   if (!taken.has(base)) return base;
@@ -160,9 +168,9 @@ const replaceSheet = (drawings, sheet) => validateDrawings({ sheets: drawings.sh
 export const isoDate = (now = new Date()) => `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
 // A new empty sheet after the others. -> { drawings, id }
-export function addSheet(drawings, { size = 'A3', orientation = 'landscape', projection = defaultProjection(size), name = '', now = new Date() } = {}) {
+export function addSheet(drawings, { size = 'A3', orientation = 'landscape', projection = defaultProjection(size), name = '', now = new Date(), id: wanted } = {}) {
   if (drawings.sheets.length >= MAX_SHEETS) throw new Error(`A project can have at most ${MAX_SHEETS} sheets.`);
-  const id = `s${serial(drawings.sheets, 's')}`;
+  const id = takeId(drawings.sheets, 's', wanted);
   const sheet = {
     id, name: cleanText(name, NAME_LIMIT) || nextName(drawings.sheets, `Sheet ${drawings.sheets.length + 1}`),
     size, orientation, projection,
@@ -177,10 +185,10 @@ export function renameSheet(drawings, id, name) {
   return replaceSheet(drawings, { ...findSheet(drawings, id), name: clean });
 }
 // A copy right after the original, with every view. -> { drawings, id }
-export function duplicateSheet(drawings, id) {
+export function duplicateSheet(drawings, id, { id: wanted } = {}) {
   if (drawings.sheets.length >= MAX_SHEETS) throw new Error(`A project can have at most ${MAX_SHEETS} sheets.`);
   const source = findSheet(drawings, id);
-  const copy = { ...structuredClone(source), id: `s${serial(drawings.sheets, 's')}`, name: nextName(drawings.sheets, `${source.name} copy`.slice(0, NAME_LIMIT)) };
+  const copy = { ...structuredClone(source), id: takeId(drawings.sheets, 's', wanted), name: nextName(drawings.sheets, `${source.name} copy`.slice(0, NAME_LIMIT)) };
   const at = drawings.sheets.indexOf(source) + 1;
   return { drawings: validateDrawings({ sheets: [...drawings.sheets.slice(0, at), validateSheet(copy), ...drawings.sheets.slice(at)] }), id: copy.id };
 }
@@ -204,11 +212,11 @@ export function updateSheet(drawings, id, patch) {
 // ---- View edits -------------------------------------------------------------------------------------------------------------------------
 export const VIEW_DEFAULTS = Object.freeze({ hidden: 'dashed', tangent: 'off', centres: true });
 // A new view on a sheet; projected views take their parent's display settings, and a pictorial one hides hidden lines (as Fusion's
-// projected isometric views do). -> { drawings, id }
-export function addView(drawings, sheetId, view) {
+// projected isometric views do). `id`: the new view's id (nextId), else the next free one. -> { drawings, id }
+export function addView(drawings, sheetId, view, { id: wanted } = {}) {
   const sheet = findSheet(drawings, sheetId);
   if (sheet.views.length >= MAX_VIEWS) throw new Error(`A sheet can have at most ${MAX_VIEWS} views.`);
-  const id = `v${serial(sheet.views, 'v')}`;
+  const id = takeId(sheet.views, 'v', wanted);
   let made;
   if (view.kind === 'projected') {
     const parent = sheet.views.find((item) => item.id === view.parent);

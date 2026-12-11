@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { EMPTY_DRAWINGS, addSheet, addView, deleteSheet, deleteViews, drawingsOf, duplicateSheet, moveView, paperSize, renameSheet, updateSheet, updateView, usesDrawings, validateDrawings, withDrawings } from '../src/drawing-sheet.js';
+import { EMPTY_DRAWINGS, addSheet, addView, deleteSheet, deleteViews, drawingsOf, duplicateSheet, moveView, nextId, paperSize, renameSheet, updateSheet, updateView, usesDrawings, validateDrawings, withDrawings } from '../src/drawing-sheet.js';
 import { baseOf, constrainedAt, fittingScale, formatScale, orientationFrame, parseScale, projectedFrame, sheetFrames, stepToward, validateViewRequest, viewRequest, viewScale } from '../src/drawing-views.js';
-import { parseProject, projectVersionFor, serializeProject } from '../src/project.js';
+import { PROJECT_VERSION, parseProject, projectVersionFor, serializeProject } from '../src/project.js';
 
 const near = (actual, expected, tolerance = 1e-12) => actual.forEach((value, i) => assert.ok(Math.abs(value - expected[i]) <= tolerance, `${actual} vs ${expected}`));
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -167,4 +167,38 @@ test('a project with sheets is version 20 and round-trips; one without is writte
   const bad = structuredClone(metadata);
   bad.drawings.sheets[0].views[0].hidden = 'sometimes';
   assert.throws(() => serializeProject({ name: 'Bracket', features, metadata: bad }), /drawings are invalid/);
+});
+
+test('a version-19 file is refused with a clear message, and sheets keep a project at version 20 whatever else it uses', () => {
+  const features = [{ id: 'f1', type: 'box', operation: 'new', placement: { origin: 'XY' }, u: 0, v: 0, length: 20, width: 10, height: 5 }];
+  const text = serializeProject({ name: 'Bracket', features, metadata: {} }, { now });
+  // Version 19 is another addition (sketch text) this build does not know: its entities would be lost, so the file is not opened.
+  assert.throws(() => parseProject(text.replace('"version":1,', '"version":19,')), /file version 19\), which this one cannot read\. Update the app/);
+  assert.throws(() => parseProject(text.replace('"version":1,', `"version":${PROJECT_VERSION + 1},`)), /newer Idea Foundry/);
+  for (const version of [1, 18, 20]) assert.equal(parseProject(text.replace('"version":1,', `"version":${version},`)).features.length, 1, `version ${version} opens`);
+  // The drawings check comes first: a project with sheets and an Extrude with targets (18) is 20.
+  const extrude = { id: 'f2', type: 'extrude', targets: ['f1'] };
+  assert.equal(projectVersionFor([...features, extrude], {}), 18);
+  assert.equal(projectVersionFor([...features, extrude], withDrawings({}, sheetWithViews().drawings)), 20);
+});
+
+test('ids handed out are never reused: explicit ids, and nextId above a high-water mark', () => {
+  let { drawings, id: sheet } = addSheet(EMPTY_DRAWINGS, { now });
+  assert.equal(sheet, 's1');
+  const base = { kind: 'base', orientation: 'front', scale: 1, at: [100, 100], bodies: { mode: 'visible' } };
+  ({ drawings } = addView(drawings, sheet, base));
+  ({ drawings } = addView(drawings, sheet, base));
+  assert.deepEqual(drawings.sheets[0].views.map((view) => view.id), ['v1', 'v2']);
+  ({ drawings } = deleteViews(drawings, sheet, ['v2']));
+  // Without a mark the next free number would be 2 again; with the caller's mark (2 was handed out) it is 3.
+  assert.equal(nextId(drawings.sheets[0].views, 'v'), 'v2');
+  const id = nextId(drawings.sheets[0].views, 'v', 2);
+  assert.equal(id, 'v3');
+  const made = addView(drawings, sheet, base, { id });
+  assert.equal(made.id, 'v3');
+  assert.throws(() => addView(made.drawings, sheet, base, { id: 'v3' }), /cannot be used/);
+  assert.throws(() => addView(made.drawings, sheet, base, { id: 'view' }), /cannot be used/);
+  assert.equal(addSheet(made.drawings, { now, id: nextId(made.drawings.sheets, 's', 4) }).id, 's5');
+  assert.equal(duplicateSheet(made.drawings, sheet, { id: 's9' }).id, 's9');
+  assert.throws(() => duplicateSheet(made.drawings, sheet, { id: 's1' }), /cannot be used/);
 });

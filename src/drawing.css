@@ -21,7 +21,9 @@
 #drawing-canvas .dw-view.dw-draft .dw-outline, #drawing-canvas .dw-view.dw-parent .dw-outline { stroke: #e3ae61; stroke-width: calc(1.5px / var(--k)); stroke-dasharray: calc(5px / var(--k)) calc(3px / var(--k)); }
 #drawing-canvas .dw-view[data-state="stale"] .dw-outline, #drawing-canvas .dw-view[data-state="computing"] .dw-outline, #drawing-canvas .dw-view[data-state="waiting"] .dw-outline { stroke: #d08a2a; stroke-dasharray: calc(5px / var(--k)) calc(3px / var(--k)); }
 #drawing-canvas .dw-view[data-state="failed"] .dw-outline { stroke: #d9534f; }
-#drawing-canvas .dw-view[data-state="stale"] path, #drawing-canvas .dw-view[data-state="computing"] path { opacity: 0.55; }
+/* Lines that are not the result for the view's current inputs (out of date, waiting, computing, failed) are drawn faded, never at full strength. */
+#drawing-canvas .dw-view:not([data-state="current"]) path { opacity: 0.4; }
+#drawing-canvas .dw-note { font-family: system-ui, sans-serif; font-size: calc(10px / var(--k)); fill: #8a5a12; pointer-events: auto; }
 #drawing-canvas .dw-state { font-family: system-ui, sans-serif; font-size: calc(11px / var(--k)); fill: #b3661b; pointer-events: none; }
 #drawing-canvas .dw-state-failed { fill: #c9302c; }
 #drawing-canvas .dw-state-empty { fill: #666; }

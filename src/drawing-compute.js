@@ -2,12 +2,35 @@
 // by its key (the model's geometry token and the view's request: drawing-views.js viewRequest), so a view is computed once per state of
 // the model, Undo and Redo find earlier results again, and settings that only change how lines are drawn never recompute. No DOM.
 //
-// A slot is one view of one sheet ('<sheet id>/<view id>'). While its current key has no result, the slot shows its last result
-// marked out of date ('stale'), then 'waiting' / 'computing' once it is asked for, and 'current' when the new result arrives.
-export const RESULT_LIMIT = 80;
+// A slot is one view of one sheet of one document ('<document>/<sheet id>/<view id>', drawing-ui.js; ids are never reused while
+// a document is open). While its current key has no result, the slot shows its last result marked out of date ('stale'), then
+// 'waiting' / 'computing' once it is asked for, and 'current' when the new result arrives. Keys and slots start with their
+// document ('<document>|…', '<document>/…'), so `release` drops everything of a document that closed.
+//
+// The results kept are bounded by count and by an estimate of their size in memory (resultBytes); the least recently used go first.
+export const RESULT_LIMIT = 200;
+export const RESULT_BYTES = 64 * 1024 * 1024;
 
-export function createDrawingCompute({ draw, cancel = () => {}, onChange = () => {}, limit = RESULT_LIMIT }) {
+// An estimate of the memory a result takes: 8 bytes a number, 2 a character, 16 for every array and object (drawing-kernel.js
+// results are curves of numbers, centre marks and small records).
+export function resultBytes(value) {
+  let bytes = 0;
+  const stack = [value];
+  while (stack.length) {
+    const item = stack.pop();
+    if (typeof item === 'number' || typeof item === 'boolean') bytes += 8;
+    else if (typeof item === 'string') bytes += 16 + 2 * item.length;
+    else if (Array.isArray(item)) { bytes += 16; for (const child of item) stack.push(child); }
+    else if (ArrayBuffer.isView(item)) bytes += 16 + item.byteLength;
+    else if (item && typeof item === 'object') { bytes += 16; for (const [key, child] of Object.entries(item)) { bytes += 2 * key.length; stack.push(child); } }
+  }
+  return bytes;
+}
+
+export function createDrawingCompute({ draw, cancel = () => {}, onChange = () => {}, limit = RESULT_LIMIT, bytes: byteLimit = RESULT_BYTES }) {
   const results = new Map();          // key -> result (insertion order = least recently used first)
+  const sizes = new Map();            // key -> resultBytes
+  let total = 0;
   const latest = new Map();           // slot -> { key, result }: the last result each slot showed
   const failures = new Map();         // key -> message
   let queue = [];                     // [{ slot, key, features, request }]
@@ -17,10 +40,21 @@ export function createDrawingCompute({ draw, cancel = () => {}, onChange = () =>
   let stopped = false;
   let serial = 0;
 
+  const drop = (key) => {
+    if (!results.delete(key)) return;
+    total -= sizes.get(key) ?? 0;
+    sizes.delete(key);
+    // A slot does not hold on to a result the store let go of.
+    for (const [slot, last] of latest) if (last.key === key) latest.delete(slot);
+  };
   const remember = (key, result) => {
-    results.delete(key);
+    drop(key);
+    const size = resultBytes(result);
     results.set(key, result);
-    while (results.size > limit) results.delete(results.keys().next().value);
+    sizes.set(key, size);
+    total += size;
+    // The newest result stays even when it alone is over the limit (the view on screen needs it).
+    while (results.size > 1 && (results.size > limit || total > byteLimit)) drop(results.keys().next().value);
   };
   const touch = (key) => { const result = results.get(key); if (result) { results.delete(key); results.set(key, result); } return result; };
 
@@ -34,7 +68,7 @@ export function createDrawingCompute({ draw, cancel = () => {}, onChange = () =>
     onChange();
     try {
       const result = await draw(job.features, job.request, { onProgress: (update) => { if (mine === serial) { progress = update; onChange(); } } });
-      remember(job.key, result);
+      if (!job.released) remember(job.key, result);
       failures.delete(job.key);
     } catch (error) {
       if (mine === serial && !stopped) failures.set(job.key, error instanceof Error ? error.message : String(error));
@@ -112,7 +146,22 @@ export function createDrawingCompute({ draw, cancel = () => {}, onChange = () =>
       }
       return !stopped;
     },
-    clear() { results.clear(); latest.clear(); failures.clear(); queue = []; },
+    // Forget what every slot showed last (another document is shown): results stay, found again by their keys.
+    forget() { latest.clear(); },
+    // Drop every result, failure, slot and waiting job of a document (its tab closed, or a project was opened in its place). A
+    // running job of it is abandoned without a cancel (its engine is going away with the document).
+    release(document) {
+      const key = `${document}|`, slot = `${document}/`;
+      for (const name of [...results.keys()]) if (name.startsWith(key)) drop(name);
+      for (const name of [...failures.keys()]) if (name.startsWith(key)) failures.delete(name);
+      for (const name of [...latest.keys()]) if (name.startsWith(slot)) latest.delete(name);
+      queue = queue.filter((job) => !job.key.startsWith(key));
+      if (running?.key.startsWith(key)) { running.released = true; serial++; running = null; progress = null; done = planned = 0; void pump(); }
+      onChange();
+    },
+    // { results, bytes } kept now (tests, the status of a long session).
+    size: () => ({ results: results.size, bytes: total }),
+    clear() { results.clear(); sizes.clear(); total = 0; latest.clear(); failures.clear(); queue = []; },
   };
 }
 

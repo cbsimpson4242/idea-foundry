@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computeText, createDrawingCompute, hashText } from '../src/drawing-compute.js';
+import { computeText, createDrawingCompute, hashText, resultBytes } from '../src/drawing-compute.js';
 
 // A fake drawing worker: each draw waits until the test resolves it.
 function fakeWorker() {
@@ -123,4 +123,43 @@ test('hashText names long texts briefly and distinctly', () => {
   assert.equal(hashText(token), hashText(`${token}`));
   assert.notEqual(hashText(token), hashText(token.replace('"length":7}', '"length":8}')));
   assert.ok(hashText(token).length < 40);
+});
+
+test('results are bounded by size, released with their document, and slots forget what they showed', async () => {
+  const worker = fakeWorker();
+  const big = (n) => ({ curves: Array.from({ length: n }, (_, i) => ({ c: 'visible', g: [i, 0, i, 1], s: '' })) });
+  const size = resultBytes(big(100));
+  assert.ok(size > 100 * 4 * 8, 'every number counts');
+  const compute = createDrawingCompute({ draw: worker.draw, bytes: size * 2.5 });
+  compute.want([job('h1/s1/v1', 'h1|m|a'), job('h1/s1/v2', 'h1|m|b'), job('h2/s1/v1', 'h2|m|a')]);
+  for (let i = 0; i < 3; i++) { await tick(); worker.finish(i, big(100)); await tick(); }
+  // Three results of about `size` each do not fit in 2.5 × size: the least recently used went.
+  assert.equal(compute.size().results, 2);
+  assert.ok(compute.size().bytes <= size * 2.5);
+  assert.equal(compute.entry('h1/s1/v1', 'h1|m|a').state, 'waiting', 'evicted, and its slot does not keep it either');
+  assert.equal(compute.entry('h1/s1/v1', 'h1|m|a').result, null);
+  assert.equal(compute.entry('h2/s1/v1', 'h2|m|a').state, 'current');
+  // A document that closed takes its results with it; another document's stay.
+  compute.release('h1');
+  assert.equal(compute.has('h1|m|b'), false);
+  assert.equal(compute.has('h2|m|a'), true);
+  assert.equal(compute.size().results, 1);
+  // A new key for a slot shows its last result out of date; after forget() it shows nothing until its own result arrives.
+  assert.equal(compute.entry('h2/s1/v1', 'h2|m2|a').state, 'stale');
+  compute.forget();
+  assert.deepEqual(compute.entry('h2/s1/v1', 'h2|m2|a'), { state: 'waiting', result: null, error: '' });
+  assert.equal(compute.entry('h2/s1/v1', 'h2|m|a').state, 'current', 'a result is still found by its key');
+});
+
+test('a job of a released document is dropped, even when its result arrives later', async () => {
+  const worker = fakeWorker();
+  const compute = createDrawingCompute({ draw: worker.draw });
+  compute.want([job('h1/s1/v1', 'h1|m|a'), job('h1/s1/v2', 'h1|m|b')]);
+  await tick();
+  compute.release('h1');
+  assert.deepEqual(compute.status(), { busy: false });
+  worker.finish(0);
+  await tick();
+  assert.equal(compute.has('h1|m|a'), false);
+  assert.equal(worker.calls.length, 1, 'the waiting job of that document was not started');
 });

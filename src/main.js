@@ -3041,8 +3041,10 @@ function render(state, { drag: dragging = false } = {}) {
     }
     // The Appearance and Physical Material dialogs only edit metadata: Undo and Redo stay available while they are open.
     const historyBlocked = (moving || extrudeWaiting) && !((appearanceUI?.active || materialUI?.active) && !runningCommands(['appearance', 'material']).length);
-    undoButton.disabled = unavailable || toolOn || historyBlocked || !state.canUndo;
-    redoButton.disabled = unavailable || toolOn || historyBlocked || !state.canRedo;
+    // A drawing command panel is an edit session like any other: Undo and Redo wait until it is finished or cancelled.
+    const drawingEdit = Boolean(drawingUI?.editing);
+    undoButton.disabled = unavailable || toolOn || historyBlocked || drawingEdit || !state.canUndo;
+    redoButton.disabled = unavailable || toolOn || historyBlocked || drawingEdit || !state.canRedo;
     moveButton.disabled = unavailable || !bodyIds.length || state.pending || held;
     moveButton.setAttribute('aria-pressed', String(Boolean(moveSession) || Boolean(faceSession)));
     const cannotExtrude = unavailable || (!bodyIds.length && !geometryFeatures(state).some(feature => feature.type === 'sketch')) || state.pending || held;
@@ -5844,6 +5846,7 @@ async function closeDocumentTab(doc) {
   }
   documentList.remove(doc);
   doc.closed = true;
+  drawingUI?.release(doc.editor.state.historyId);
   for (const resolve of doc.readyWaiters.splice(0)) resolve(false);
   doc.kernel.dispose();
   projectUI?.documentChanged();
@@ -7834,8 +7837,8 @@ function moveDrag(event) {
 window.addEventListener('blur', () => { endDrag(); modifyUI?.cancelDrag(); gizmo?.cancelDrag(); faceGizmo?.cancelDrag(); roundGizmo?.cancelDrag(); shellGizmo?.cancelDrag(); planeGizmo?.cancelDrag(); });
 
 // ---- History and keyboard -----------------------------------------------------
-undoButton.addEventListener('click', () => { void editor.undo(); });
-redoButton.addEventListener('click', () => { void editor.redo(); });
+undoButton.addEventListener('click', () => { if (!drawingUI?.editing) void editor.undo(); });
+redoButton.addEventListener('click', () => { if (!drawingUI?.editing) void editor.redo(); });
 // While a sketch is being drawn, Fit frames the model along the current view (as Fusion's Fit does), so the sketch's square,
 // orthographic plan view stays; elsewhere it returns to the Home direction.
 fitButton.addEventListener('click', () => viewport?.fit(!['draw', 'spat'].includes(container.dataset.sketchPhase)));

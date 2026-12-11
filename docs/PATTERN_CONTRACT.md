@@ -66,9 +66,10 @@ change is cut (or joined) again and again while it gains faces: a belt pulley wi
 faces and edges of one Boolean's result differently from those of many. Face and edge references (face Extrude and edits, Shell,
 face steps, joints, pattern axes) and face appearances name faces by index, guarded by their centre or the body's face count, so
 switching an existing step would leave references made after it pointing at other faces or refused. That is why the choice is
-stored on the step and never made for it: a step without it (every existing one, and a new one unless asked) keeps one Boolean
-per instance, and the Pattern panel's Booleans row (Features only) switches it. A file using it is version 15, which an older app
-refuses to open.
+stored on the step and never made for it silently: a step without it (every existing one) keeps one Boolean per instance, and the
+Pattern panel's Booleans row (Features only) switches it. A new Features pattern starts at Combined (`NEW_PATTERN_BOOLEANS` in
+`src/pattern-speedup.js`): nothing after it can refer to its faces yet, and the combined path gives the one-by-one solid or falls
+back to it (below). A file using it is version 15, which an older app refuses to open.
 
 The combined result is used only when it provably equals the one-by-one result apart from that numbering. Otherwise the step
 falls back to one Boolean per instance and gives exactly its usual result or error: when the selected operations are not all Cut
@@ -77,6 +78,38 @@ or all Join, an instance carries a thread, two instances' tools touch or overlap
 would split or vanish, or the combined body is not a valid solid with the volume its instances remove or add (1e-6). Every check
 uses non-destructive Booleans, so a fallback starts from the step's untouched input. `setPatternBooleans` (tests, benchmarks)
 overrides the step's choice; `patternBooleanReport` says what each combined pattern did.
+
+### Speeding up existing patterns
+
+*Speed Up Pattern* (`src/pattern-speedup*.js`) switches an existing step only after proving the switch changes nothing. It is
+offered for an active, unsuppressed Features pattern without `booleans` whose selected steps are all Cut or all Join (a Hole without
+a thread counts as Cut): on the step's timeline menu, and for every such step from Modify ▸ *Speed Up Patterns* (so the command
+palette). For each step, in timeline order, the editor resolves the whole document (every step, whatever the marker, with its
+expressions applied) and a candidate with that step, and every step already accepted in this run, combined, and asks the modeling
+worker (`kernel.patternSpeedup(baseline, candidate, { patterns, appearances })`, worker message `kind:'pattern-speedup'`, evaluator
+method `patternSpeedup`). The worker builds the baseline (the cached result when it is the accepted document) and replays the
+candidate from a checkpoint before the step, so the step is rebuilt and reports what it did, and compares the two on their exact
+OCCT bodies (`src/pattern-speedup-kernel.js`), never on a display mesh:
+
+- the step really combined (`patternBooleanReport` says `combined`; a step that falls back gains nothing and is left as it is);
+- every step that builds now still builds: a step that fails in the candidate refuses the change, naming that step (a step after
+  the marker that already fails in the document is left out of both builds, as a rebuild leaves it out);
+- the same bodies: count, ids and order, kind, validity (`BRepCheck_Analyzer`), volume and surface area (relative 1e-6), exact
+  bounding box (`BRepBndLib::AddOptimal` without triangulation) and centre of mass (1e-6 of the body's diagonal), face and edge
+  counts, and the same faces as a set (surface type, exact centre and area of each face, whatever their numbers). A later reference
+  guarded only by a count (a picked edge or face axis, a face appearance) that would quietly name another entity changes a body
+  here and is refused;
+- the same sketch projections, joint and Boundary Fill reports (numbers within relative 1e-7);
+- no face appearance (`metadata.appearance.faces`, resolved as `faceAppearanceMap` resolves it) would land on another face.
+
+A candidate that passes is retained by the worker as a result checkpoint, so the commit replays nothing. The steps that pass are
+committed together with `editor.replaceDocument` (one Undo step, marker kept); the others are left as they are and named, with the
+first difference, in the summary. Nothing is committed if the document changed while it was checked.
+
+A slow pattern is noticed while opening or rebuilding: the editor's progress updates (`{ phase: 'step', featureId }`, one per
+replayed step) time each step (`createStepTimer`); when the operation ends, an offered step that took `SLOW_PATTERN_MS` (3 s) or more
+gives one quiet hint offering the command, at most once per document per session (a document is a new or opened one: the state its
+history starts from). A step restored from the geometry cache is not replayed, so it gives none.
 
 Independently of that choice, a Cut, Join or Intersect skips the Boolean for a body whose bounding box is apart from the tool's
 (nothing can change there), and the pieces a cut leaves keep their body's box, so a pattern measures each body once. That alone

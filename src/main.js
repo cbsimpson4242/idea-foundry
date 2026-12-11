@@ -2466,7 +2466,7 @@ function loadingText() {
 // panel owns, and steps that fail when the timeline is rebuilt) or the status line (information and progress only). render()
 // routes them after the panels have drawn themselves; nothing else writes an error into the status line.
 let statusWritten = { text: '', state: '' }; // what render() last put in the status line
-const canvasNotice = createCanvasNotice($('#canvas-notice'));
+const canvasNotice = createCanvasNotice($('#canvas-notice'), { above: ['store-notice', 'parts-notice'] }); // stacked above their bars
 const noticeDismissed = new Set(); // keys of notices the user dismissed while their cause lasts
 // The input a failure of `command` concerns, when its text tells it (messages.js fieldOf) and the field is on screen.
 const MESSAGE_FIELDS = { round: { size: roundSize, size2: roundSize2, end: roundEnd, angle: roundAngle }, shell: { inside: shellInside, outside: shellOutside }, extrude: { distance: extrudeDistance, taper: () => $('#extrude-taper') } };

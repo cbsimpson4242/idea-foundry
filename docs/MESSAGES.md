@@ -78,7 +78,11 @@ bar for prompts.
   `failedSteps`, `routeMessages` (pure: given the open command, the editor's error, the blocked reason, the app's
   failures and the failed steps, it returns the panel line, the notice and the status text, never the same text
   twice), `showPanelMessage` (every command panel's message line; `failure-view.js` re-exports it under its old
-  name) and `createCanvasNotice` (`#canvas-notice`, with Edit and Dismiss).
+  name) and `createCanvasNotice` (`#canvas-notice`, with Edit and Dismiss; it sits above the store's and the linked parts' bars
+  while one of them shows, so it never covers their buttons).
+- The store's and the linked parts' bars (`#store-notice`, `#parts-notice`) stay: they report an operation's result with its
+  action (Get Latest's Undo, Open Part, a newer save to open). When Get Latest breaks steps, its bar says why and offers Undo,
+  and the canvas notice names the step and offers Edit: two actions for two choices, stacked, not one message twice.
 - `src/main.js` `render()`: computes the status line's information text, asks `routeMessages` where everything
   goes after the panels have drawn themselves (`panelShowsError` checks that a visible panel line already shows the
   editor's error; if none does, it goes to the notice, so an error is never shown nowhere), and shows the notice.
@@ -97,6 +101,7 @@ bar for prompts.
 | Sketch error | `#sketch-error` / `#extrude-error` only | The next sketch action |
 | Engine, 3D view, updated page, unexpected error | The canvas notice (Restart stays in the status bar) | Engine ready, Restart, switching documents, Dismiss |
 | File and store failures | The canvas notice | The next File or store message, switching documents, Dismiss |
+| A save the user stopped ("Save of … stopped · nothing was saved") | The status line, as information (Save as Part already said it so) | The next message |
 | Failed steps (open, recovery, upstream edit, Undo/Redo) | The timeline step (marker, tooltip, label in the shared wording) and one canvas notice with Edit and Dismiss | A rebuild without the failure; Dismiss until it changes |
 | Information and progress | The status line | As before |
 | Store and part notices, recovery bar, dialogs | As before (they carry decisions and actions, not plain errors) | As before |

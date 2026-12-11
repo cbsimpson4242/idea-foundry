@@ -661,7 +661,8 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
         else {
           entry.failed = unreachableKind(error);
           entry.unconfirmed = unconfirmedKind(error);
-          fail(error.kind === 'aborted' ? `Save of "${name}" stopped · nothing was saved; your changes are kept in this browser` : savedNothing(name, error));
+          if (error.kind === 'aborted') host.notify(`Save of "${name}" stopped · nothing was saved; your changes are kept in this browser`); // asked for: information, as Save as Part says it
+          else fail(savedNothing(name, error));
         }
       }
       return false;
@@ -729,7 +730,8 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
           entry.failed = unreachableKind(error);
           entry.unconfirmed = unconfirmedKind(error);
           if (error.kind === 'uncertain' && written) entry.uncertain = { id: binding.id, sha256: written.sha256, documentId: snap.documentId };
-          fail(error.kind === 'aborted' ? `Save of "${name}" stopped · nothing was saved; your changes are kept in this browser` : savedNothing(name, error));
+          if (error.kind === 'aborted') host.notify(`Save of "${name}" stopped · nothing was saved; your changes are kept in this browser`); // asked for: information, as Save as Part says it
+          else fail(savedNothing(name, error));
         }
       }
       return false;

@@ -186,8 +186,36 @@ function describe(ok, element, shown) {
 // The one strip on the canvas (`element`, role="alert"): its text, the repair action (Edit <step>) when there is one, and Dismiss.
 // `show(notice, { edit, dismiss })` with routeMessages' notice (null hides it): `edit(step)` opens the failed step's Edit Feature,
 // `dismiss(notice)` hides it until its cause changes. Hooks: data-kind, data-key, data-raw-error.
-export function createCanvasNotice(element) {
+// `above`: ids of other bars at the bottom of the same container (the store's and the linked parts' notices, which their modules
+// add later): while one shows, the notice sits just above it instead of covering it, and it follows their size.
+export function createCanvasNotice(element, { above = [] } = {}) {
   if (!element) return { show() {} };
+  const container = element.parentElement;
+  const place = () => {
+    if (element.hidden || !container) return;
+    const bottom = container.getBoundingClientRect().bottom;
+    let lift = 0;
+    for (const id of above) {
+      const bar = document.getElementById(id);
+      if (!bar || bar.hidden || bar.parentElement !== container) continue;
+      const box = bar.getBoundingClientRect();
+      if (box.height > 0) lift = Math.max(lift, bottom - box.top + 6);
+    }
+    element.style.bottom = lift ? `${Math.round(lift)}px` : '';
+  };
+  if (above.length && container && typeof ResizeObserver === 'function' && typeof MutationObserver === 'function') {
+    const sizes = new ResizeObserver(place); // a bar shown, hidden (display: none) or wrapped onto more lines
+    const watched = new Set();
+    const watch = () => {
+      for (const id of above) {
+        const bar = document.getElementById(id);
+        if (bar && !watched.has(bar)) { watched.add(bar); sizes.observe(bar); }
+      }
+      place();
+    };
+    new MutationObserver(watch).observe(container, { childList: true });
+    watch();
+  }
   const text = document.createElement('span');
   text.className = 'canvas-notice-text';
   const editButton = document.createElement('button');
@@ -212,6 +240,7 @@ export function createCanvasNotice(element) {
       if (key === shownKey) return;
       shownKey = key;
       element.hidden = !notice;
+      place();
       if (!notice) { text.textContent = ''; delete element.dataset.kind; delete element.dataset.key; delete element.dataset.rawError; return; }
       element.dataset.kind = notice.kind;
       element.dataset.key = notice.key;

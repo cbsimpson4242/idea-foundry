@@ -292,6 +292,10 @@ export async function exerciseLinkedPartsLater({ a, b, storeOrigin, shot, seeded
   const names = (await features(a)).map((f) => f.name);
   assert.equal(states[names.indexOf('Cap')].status, 'error', 'Cap failed');
   if (shot) await shot(a, 'get-latest-failed-step');
+  // The canvas notice names the failed step too; it sits above this notice, never over its buttons.
+  await waitCanvasNotice(a, /Cap could not be rebuilt/);
+  const [noticeBox, partsBox] = [await a.locator('#canvas-notice').boundingBox(), await partNotice(a).boundingBox()];
+  assert.ok(noticeBox.y + noticeBox.height <= partsBox.y + 0.5, `the canvas notice is above the parts notice: ${JSON.stringify([noticeBox, partsBox])}`);
   // Another edit: the notice's Undo would undo that edit, not the update, so it is not offered; an Undo of the edit brings it back.
   assert.equal(await partNotice(a).locator('button[data-action="undo"]').count(), 1);
   await a.locator('.timeline-feature').first().focus();

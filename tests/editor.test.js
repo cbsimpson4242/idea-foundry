@@ -598,3 +598,24 @@ test('a quiet preview: a refusal sets no error, keeps the last good preview and 
   assert.equal(await editor.preview({ ...round(50), id }), false);
   assert.notEqual(editor.state.error, '');
 });
+
+test('a new or changed step is evaluated as edited (the stricter Fillet / Chamfer checks); an unchanged re-edit is not', async () => {
+  const asked = [];
+  const editor = createEditor({ evaluate: async (resolved, options) => { asked.push(options ?? {}); return evaluateDocument(resolved); }, cancel() {} });
+  const edited = () => asked.splice(0).map((options) => options.edited ?? null);
+  assert.equal(editor.begin(seed(40, 30, 20)), true);
+  await editor.preview({ ...editor.state.draft, length: 50 });
+  assert.deepEqual(edited(), ['f1']);
+  assert.equal(await editor.apply({ ...editor.state.draft, length: 50 }), true);
+  assert.deepEqual(edited(), ['f1'], 'Apply of a new step');
+  assert.equal(editor.begin(null, 0), true);
+  const draft = editor.state.draft;
+  await editor.preview({ ...draft });
+  assert.deepEqual(edited(), [null], 'the step as the document has it is rebuilt, not edited');
+  await editor.preview({ ...draft, length: 55 });
+  assert.deepEqual(edited(), ['f1']);
+  assert.equal(await editor.apply({ ...draft, length: 55 }), true);
+  assert.deepEqual(edited(), ['f1'], 'Apply of a changed step');
+  assert.equal(await editor.undo(), true);
+  assert.deepEqual(edited(), [null], 'Undo rebuilds');
+});

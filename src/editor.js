@@ -40,6 +40,9 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
   // that step (kernel.js createDocumentEvaluator), and Apply or Cancel end it. A new step has no session: it is the last step.
   let sessionSerial = 0;
   const sessionOptions = (options, session = draft?.session, before = draft?.feature.id) => session ? { ...options, session: { id: session, before } } : options;
+  // The kernel checks a step being edited more strictly than one rebuilt from the document (kernel.js editedFeature): a draft is
+  // edited when it is new or differs from the step it replaces; an unchanged re-edit is rebuilt as the document has it.
+  const editedOptions = (options, feature) => (draft && !(draft.index !== null && featureEqual(features()[draft.index], feature)) ? { ...options, edited: feature.id } : options);
   const endSession = (session) => { if (session) kernel.endSession?.(session); };
   let pending = false;
   let exporting = null; // what File > Export is doing while it meshes the model (a status line text), else null
@@ -503,7 +506,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         publish(); return Promise.resolve(quiet ? { ok: true, stale: false, error: '' } : true);
       }
       const waiters = [];
-      const job = { shown: draft.resolved, document, failures, limit: draftLimit(), revision, epoch, request, quiet, before, options: { ...sessionOptions(options), preview: true },
+      const job = { shown: draft.resolved, document, failures, limit: draftLimit(), revision, epoch, request, quiet, before, options: { ...editedOptions(sessionOptions(options), feature), preview: true },
         wait: () => new Promise((resolve) => waiters.push(resolve)), settle: (value) => { for (const resolve of waiters.splice(0)) resolve(value); } };
       queuedPreview = job;
       const result = job.wait();
@@ -544,7 +547,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         supersede(); activePreview = null; draft = null; clearPreview(); error = ''; endSession(session); if(!commitMetadata(nextMetadata))publish(); return true;
       }
       // A refused Apply keeps the command (and its session) open for another value.
-      const applied = await evaluate(document, null, limit, feature.id, nextMetadata, { options: sessionOptions(undefined, session, feature.id), operation: 'apply' });
+      const applied = await evaluate(document, null, limit, feature.id, nextMetadata, { options: editedOptions(sessionOptions(undefined, session, feature.id), feature), operation: 'apply' });
       if (applied) endSession(session);
       return applied;
     },

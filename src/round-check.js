@@ -12,8 +12,9 @@
 //   arcPastAxis    a fillet on a circular edge between flat, cylindrical or conical faces whose arc would cross the axis the edge
 //                  turns about: the blend would be part of a self-overlapping (spindle) torus. A 10 mm cylinder's end takes at most
 //                  a 5 mm fillet on its rim; a knee that turns little takes far more than the rod's radius (R / (1 - cos turn)).
-// Each may refuse only what OpenCascade then fails to build or builds unsound, and what round-sweep.js refuses too: the survey in
-// tests/round-precheck.test.js builds sizes either side of each limit without them.
+// Both apply to constant and chord-length fillets of one size only (kernel.js). Each may refuse only what OpenCascade then fails to
+// build or builds unsound, and what round-sweep.js refuses too: tests/round-precheck.test.js builds sizes either side of each limit
+// without them, and every round kind there against the answers the app gave before these checks existed.
 // After building (roundCheck), cheap enough for every preview (kernel.js times it as the 'round:check' phase): about 1 ms of a 4 ms
 // fillet step on a box, 5 ms of 27 ms on a 118-face part, 14 to 18 ms of 84 to 100 ms on a 262-face plate (200 x 200 x 10 with 256
 // holes), whose meshing then takes 3.6 s; most of it is the exact volume of the 256-hole face the fillet trims. BRepCheck_Analyzer
@@ -24,7 +25,11 @@
 //   - every picked edge left at least one blend face in the result, and OpenCascade's analyser finds each blend face valid;
 //   - every blend face faces the right way: on a straight edge between flat faces, or a circular edge between flat, cylindrical
 //     or conical faces, its outward normal points between the outward normals of the edge's two faces (an inverted blend fails).
-// `full` adds BRepCheck_Analyzer on the whole solid (for the Boolean routes, which are slower anyway).
+// `full` adds BRepCheck_Analyzer on the whole solid (for the Boolean routes, which are slower anyway). The per-blend checks are the
+// stricter part: kernel.js applies them to the step being edited only. A step rebuilt from the document keeps OpenCascade's result
+// when it passes the rest with `full` (one solid, valid, volume moved the right way), as it did before these checks existed: its
+// blend builder can report no generated face for an edge of a result that is otherwise sound (a variable fillet on every edge of a
+// box whose vertical edges were filleted first, tests/round-rebuild.test.js).
 import { HASH_CODE_MAX, cast, getOC } from 'replicad';
 import { add, conicPoint, cross, dot, length, scale, sectionConic, sub, unit } from './round-section.js';
 import { facePoints } from './face-ops-kernel.js';

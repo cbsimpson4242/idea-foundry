@@ -193,7 +193,8 @@ try {
       if (unusable(error)) return;
       const message = failureMessage(error, { features, oc });
       self.postMessage({ id, featureId: error?.featureId, error: message });
-      if (error?.featureId && options?.accepted && options.preview !== true && !options.inferProfileOperation) cache?.noteFailure(features, { featureId: error.featureId, error: message }, performance.now() - started);
+      // A refusal of the step being edited (options.edited: the stricter round checks) says nothing about the document rebuilt.
+      if (error?.featureId && options?.accepted && options.preview !== true && !options.inferProfileOperation && !options.edited) cache?.noteFailure(features, { featureId: error.featureId, error: message }, performance.now() - started);
     }
   };
   const pump = async () => {

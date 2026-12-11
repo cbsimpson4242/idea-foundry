@@ -1,5 +1,9 @@
-// The checks a Fillet makes before building (src/round-check.js blendOverlap and arcPastAxis) may refuse only what would fail anyway:
-// on several shapes, sizes just inside and just outside each check's limit are built without it, the way the kernel builds a round
+// The checks a Fillet makes before building (src/round-check.js blendOverlap and arcPastAxis, for constant and chord-length fillets of
+// one size; two-size fillets, variable radius and chamfers have none) may refuse only what would fail anyway. First, every round
+// kind on six shapes (straight edges, whole circles and part circles) at sizes either side of a check's limit, against the answers
+// the app gave before the checks existed (tests/fixtures/round-precheck-main.json): a round that was one sound solid then builds
+// with the same volume now, and a check refuses only where the round was refused or unsound then. Then, built directly:
+// on more shapes, sizes just inside and just outside each check's limit are built without it, the way the kernel builds a round
 // (OpenCascade's blend builder and the soundness check, then round-sweep.js where the builder fails or its result is unsound). Just
 // outside, every route refuses; just inside, the check lets the size through and the round builds as one sound body. So a round
 // that builds without the checks still builds with them, and existing project files rebuild as they did.
@@ -8,7 +12,9 @@ import { before, test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { Face, cast, draw, getOC, makeBox, makeCylinder, measureVolume } from 'replicad';
-import { initializeKernel } from '../src/kernel.js';
+import { evaluateDocument, initializeKernel } from '../src/kernel.js';
+import { resolveFeatures } from '../src/document.js';
+import { PRECHECK_KINDS, PRECHECK_SHAPES, precheckCases } from './round-precheck-cases.js';
 import { bindEdgeTable, computeEdgeTable } from '../src/edge-table-kernel.js';
 import { arcPastAxis, blendOverlap, roundCheck } from '../src/round-check.js';
 import { SweepUnsupported, sweepRound } from '../src/round-sweep.js';
@@ -31,8 +37,8 @@ const prism = (points, depth) => {
 };
 
 // A constant fillet of `radius` on `items` of `shape`, built as the kernel builds it but with no check before building.
-// -> { built: 'builder' | 'sweep', volume } or { refused: { builder: why the builder's answer was not taken, sweep: why round-sweep.js
-// refused (null: it does not apply, and the builder's answer stands) } }.
+// -> { built: 'builder' | 'sweep', volume } or { refused: { builder: why the builder's answer was not one sound solid, sweep: why
+// round-sweep.js refused (null: it does not apply, and the builder's answer stands) } }.
 function withoutPrecheck(shape, items, radius) {
   const oc = getOC();
   const builder = new oc.BRepFilletAPI_MakeFillet(shape.wrapped, oc.ChFi3d_FilletShape.ChFi3d_Rational);
@@ -49,7 +55,8 @@ function withoutPrecheck(shape, items, radius) {
         return out;
       });
       try {
-        unsound = roundCheck(shape, result, { items, blends });
+        // Judged as an existing project's rebuild is (kernel.js): one solid, valid for OpenCascade's analyser, volume down.
+        unsound = roundCheck(shape, result, { items, full: true });
         if (!unsound) return { built: 'builder', volume: measureVolume(result) };
       } finally { free(blends.flat()); result.delete(); }
     }
@@ -62,6 +69,28 @@ function withoutPrecheck(shape, items, radius) {
     return { refused: { builder: unsound, sweep: error instanceof SweepUnsupported ? null : error.message } };
   } finally { free(faces); }
 }
+
+test('every round kind either side of each check\'s limit: what built soundly before builds the same, and only what did not is refused', async () => {
+  const before = JSON.parse(await readFile(new URL('./fixtures/round-precheck-main.json', import.meta.url), 'utf8'));
+  const run = (features) => evaluateDocument(resolveFeatures(features));
+  const cases = precheckCases(run);
+  assert.equal(cases.length, PRECHECK_SHAPES.length * PRECHECK_KINDS.length * 3);
+  const refusedBefore = new Set();
+  for (const { key, shape, base, round } of cases) {
+    assert.ok(key in before, key);
+    let now;
+    try { now = run([...base, round]).volume; } catch (error) { now = String(error.message); }
+    const then = before[key];
+    if (typeof then === 'number') assert.ok(typeof now === 'number' && Math.abs(now - then) <= 1e-9 * then, `${key}: built ${then} before, now ${now}`);
+    if (typeof now === 'string' && /either side of the|its arc would cross the axis/.test(now)) {
+      assert.notEqual(typeof then, 'number', `${key}: refused before building, but it built soundly before`);
+      assert.ok(round.kind === 'fillet' && round.size2 === undefined && round.radiusType !== 'variable', `${key}: only constant and chord fillets are checked before building`);
+      refusedBefore.add(shape.name);
+    }
+  }
+  // Each shape's check does refuse past its limit.
+  assert.deepEqual([...refusedBefore].sort(), PRECHECK_SHAPES.map((shape) => shape.name).sort());
+});
 
 // The edges of `shape` whose midpoints pass `pick`, bound for building; `run(items)` gets them and must not keep them.
 function withEdges(shape, pick, run) {

@@ -2479,7 +2479,7 @@ function loadingText() {
 // panel owns, and steps that fail when the timeline is rebuilt) or the status line (information and progress only). render()
 // routes them after the panels have drawn themselves; nothing else writes an error into the status line.
 let statusWritten = { text: '', state: '' }; // what render() last put in the status line
-const canvasNotice = createCanvasNotice($('#canvas-notice'), { above: ['store-notice', 'parts-notice'] }); // stacked above their bars
+const canvasNotice = createCanvasNotice($('#canvas-notice'), { above: ['store-notice', 'parts-notice', 'pattern-speedup-note'] }); // stacked above their bars
 // Keys of the notices the user dismissed, per document tab: a dismissal lasts while that failure lasts unchanged (routeMessages
 // keys), through commands, edits and tab switches.
 const dismissedNotices = new WeakMap();

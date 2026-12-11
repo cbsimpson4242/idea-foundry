@@ -92,8 +92,9 @@ bar for prompts.
   failures and the failed steps, it returns the panel line, the notice and the status text, never the same text
   twice), `showPanelMessage` (every command panel's message line; `failure-view.js` re-exports it under its old
   name) and `createCanvasNotice` (`#canvas-notice`, with Edit and Dismiss; it sits above the store's and the linked parts' bars
-  while one of them shows, so it never covers their buttons).
-- The store's and the linked parts' bars (`#store-notice`, `#parts-notice`) stay: they report an operation's result with its
+  and Speed Up Pattern's note while one of them shows, so it never covers their buttons).
+- The store's and the linked parts' bars (`#store-notice`, `#parts-notice`) and Speed Up Pattern's note (`#pattern-speedup-note`,
+  its hint, progress and summary with its own actions) stay: they report an operation's result with its
   action (Get Latest's Undo, Open Part, a newer save to open, a deleted project). What such a bar says is said there only:
   `parts-ui.js` and `store-ui.js` no longer also send it to the status line or the canvas notice (before, a failed Get Latest
   or a project deleted on another computer was in the status line as well, in other words). When Get Latest breaks steps, the

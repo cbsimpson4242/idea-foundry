@@ -6,6 +6,7 @@ import { bodies, box, ready, sampleScreen } from './component-inspect-helpers.js
 import { planePoint } from '../src/frames.js';
 import { resolveFeatures } from '../src/document.js';
 import { curveOf } from '../src/sketch-model.js';
+import { onlyIn } from './message-places.js';
 
 // Fusion-style selection with the real mouse and keyboard: filters, click, multi-select, window and crossing boxes,
 // selecting through overlapping geometry, Browser rows and viewport staying in step, clearing, visibility, and orbit vs drag.
@@ -653,7 +654,8 @@ export async function exerciseSelection(page, mode = 'development') {
   await waitCounts(page, only({ edge: 2 }));
   assert.ok((await state(page)).edge.some((key) => key.startsWith('f1|')) && (await state(page)).edge.some((key) => key.startsWith('f2|')), 'edges of both bodies are selected');
   await page.keyboard.press('f');
-  await page.waitForFunction(() => /one body at a time/.test(document.querySelector('#status').textContent), null, { timeout: 8000 });
+  // A refusal outside any panel: the canvas notice only (docs/MESSAGES.md), not the status line.
+  await onlyIn(page, '#canvas-notice', /one body at a time/, { timeout: 8000 });
   assert.equal(await page.locator('#status').getAttribute('data-rounding'), null);
   await page.keyboard.press('Escape');
 

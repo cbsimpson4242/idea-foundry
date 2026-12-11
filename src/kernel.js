@@ -1159,7 +1159,7 @@ function ellipticRound(feature, target, picked) {
   }
   // As on every route, the result must be sound (round-check.js): one solid, material removed on outside edges and added on inside
   // ones, valid blend faces (they are followed through the cuts above, not told apart per edge).
-  const why = roundCheck(target.shape, current, { items: picked }) ?? (blends.every((face) => isValidShape(face)) ? null : 'OpenCascade made an invalid blend face');
+  const why = timed('round:check', () => roundCheck(target.shape, current, { items: picked })) ?? (blends.every((face) => isValidShape(face)) ? null : 'OpenCascade made an invalid blend face');
   if (why) {
     current.delete();
     const mm = (value) => String(Math.round(value * 1000) / 1000);
@@ -1251,7 +1251,7 @@ function roundBodies(feature, bodies) {
         const r2 = elliptic(set) ? set.size2 : r;
         return { item, radius: r, plain: !elliptic(set), setbacks: [r * item.frame.k, r2 * item.frame.k], per: [item.frame.k, item.frame.k * r2 / r] };
       }));
-      const overlap = blendOverlap(sized);
+      const overlap = timed('round:precheck', () => blendOverlap(sized));
       if (overlap) throw tooLarge(overlap.message);
       for (const entry of sized) { const past = entry.plain ? ballPastAxis(entry.item, entry.radius) : null; if (past) throw tooLarge(past.message); }
     }
@@ -1292,7 +1292,7 @@ function roundBodies(feature, bodies) {
         // OpenCascade's word that it is done is not enough: the result must be sound (round-check.js).
         const items = entries.map((entry) => entry.item);
         const blends = items.map((item) => generatedFaces(builder.Generated(item.edge.wrapped)));
-        try { unsound = roundCheck(shape, built, { items, blends }); } finally { blends.flat().forEach((face) => face.delete()); }
+        try { unsound = timed('round:check', () => roundCheck(shape, built, { items, blends })); } finally { blends.flat().forEach((face) => face.delete()); }
         if (unsound) throw new Error('unsound');
         for (const { picked } of plain) for (const item of picked) collectMarks(feature, builder.Generated(item.edge.wrapped), marks);
         // The faces' names through the round, and each blend named after the stored edge it rounds.
@@ -1332,7 +1332,7 @@ function roundBodies(feature, bodies) {
           const bodyFaces = shape.faces;
           try {
             const swept = entries.map((entry) => ({ item: entry.item, ...sweepSetbacks(feature, entry.item, entry.set, radiusOf(entry)) }));
-            recovered = sweepRound(shape, swept, { faces: bodyFaces, feature });
+            recovered = timed('round:sweep', () => sweepRound(shape, swept, { faces: bodyFaces, feature }));
           } catch (failed) {
             if (failed instanceof SweepUnsupported) { /* OpenCascade's answer stands */ } else {
               let measured = null;

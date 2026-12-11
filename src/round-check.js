@@ -12,9 +12,10 @@
 //   ballPastAxis   a fillet on a circular edge between flat, cylindrical or conical faces whose rolling ball would have to cross
 //                  the axis the edge turns about: the ball no longer fits inside the round face (a 2.5 mm rod takes at most a
 //                  2.5 mm fillet where it meets a cone), and the blend would be part of a self-overlapping (spindle) torus.
-// After building (roundCheck), cheap enough for every preview: on a 262-face plate (200 x 200 x 10 with 256 holes) 20 to 30 ms
-// next to a 25 to 40 ms fillet, most of it the exact volume of the 256-hole face the fillet trims (which the display then remeshes
-// anyway); BRepCheck_Analyzer on the whole solid would take 80 ms and each point-in-solid query 4 ms there.
+// After building (roundCheck), cheap enough for every preview (kernel.js times it as the 'round:check' phase): about 1 ms of a 4 ms
+// fillet step on a box, 5 ms of 27 ms on a 118-face part, 14 to 18 ms of 84 to 100 ms on a 262-face plate (200 x 200 x 10 with 256
+// holes), whose meshing then takes 3.6 s; most of it is the exact volume of the 256-hole face the fillet trims. BRepCheck_Analyzer
+// on the whole solid would take 80 ms and each point-in-solid query 4 ms there.
 //   - exactly one solid;
 //   - its volume moves the right way (down when only outside edges are rounded, up when only inside ones are), measured on the
 //     faces the round changed only (divergence theorem: the faces it left alone contribute the same before and after);

@@ -24,7 +24,7 @@ import { add, conicPoint, cross, dot, length, scale, sectionConic, sub, unit, we
 import { chamferTypeOf } from './round.js';
 import { buildEllipticTool, ellipticEnds } from './round-elliptic.js';
 import { roundCheck } from './round-check.js';
-import { facePoints, pointDistance, splitLines, unify } from './face-ops-kernel.js';
+import { facePoints, splitLines, unify } from './face-ops-kernel.js';
 import { CUTS_PAST, OVERLAP, REACHES_AXIS } from './round-limit.js';
 
 const free = (items) => items.forEach((item) => { try { item?.delete(); } catch { /* already freed */ } });
@@ -110,24 +110,40 @@ function clearOfAxis(frame, section) {
   return points.every((vector) => dot(add(toward, vector), radial) >= 1e-6 * radius);
 }
 
+// A point of a face of the result with its outward normal ({ p, n }), carried into the section plane at the middle of the edge
+// (along a straight edge, or round the axis of a circular one) -> { q: relative to the edge point, normal }, or null on the axis.
+function toSection(frame, { p, n }, tolerance) {
+  let q = sub(p, frame.middle), normal = unit(n);
+  if (frame.kind === 'LINE') return { q: sub(q, scale(frame.tangent, dot(q, frame.tangent))), normal };
+  const { centre, axis } = frame.circle;
+  const flat = (v) => sub(v, scale(axis, dot(v, axis)));
+  const from = flat(sub(p, centre)), to = flat(sub(frame.middle, centre));
+  if (!(length(from) > tolerance)) return null;
+  const angle = Math.atan2(dot(cross(from, to), axis), dot(from, to));
+  const c = Math.cos(angle), s = Math.sin(angle);
+  const rotate = (v) => add(add(scale(v, c), scale(cross(axis, v), s)), scale(axis, dot(axis, v) * (1 - c)));
+  q = sub(add(centre, rotate(sub(p, centre))), frame.middle);
+  return { q, normal: rotate(normal) };
+}
+
+// Does `sample` lie on the surface of one of the edge's two faces (in the section, the line through the edge point along u) but face
+// the other way? The wedge's sides lie on those surfaces with the cut on their outer side, so a face of the result there that faces
+// back into the material is a wall the cut made through material past the end of that face: a groove, not a round. A face that
+// is what is left of face A or B keeps its normal.
+function grooveWall(frame, sample, tolerance) {
+  const mapped = toSection(frame, sample, tolerance);
+  if (!mapped) return false;
+  return frame.u.some((u, side) => length(sub(mapped.q, scale(u, dot(mapped.q, u)))) <= tolerance && dot(mapped.normal, unit(frame.n[side])) < -(1 - 1e-6));
+}
+
 // Is `sample` ({ p, n }: a point of a face of the result with its outward normal) on the round's own surface? The section is the
 // same all along a straight edge and all round a circular one, so the point is carried into the section plane at the middle of the
 // edge and must lie on the section's line or arc, with the normal the round's face has there (a neighbouring face may meet the
 // section's line, which the normal tells apart). Exact wherever the round was clipped by the rest of the body.
-function onSection(frame, section, { p, n }, tolerance) {
-  let q = sub(p, frame.middle), normal = unit(n);
-  if (frame.kind === 'LINE') q = sub(q, scale(frame.tangent, dot(q, frame.tangent)));
-  else {
-    const { centre, axis } = frame.circle;
-    const flat = (v) => sub(v, scale(axis, dot(v, axis)));
-    const from = flat(sub(p, centre)), to = flat(sub(frame.middle, centre));
-    if (!(length(from) > tolerance)) return false;
-    const angle = Math.atan2(dot(cross(from, to), axis), dot(from, to));
-    const c = Math.cos(angle), s = Math.sin(angle);
-    const rotate = (v) => add(add(scale(v, c), scale(cross(axis, v), s)), scale(axis, dot(axis, v) * (1 - c)));
-    q = sub(add(centre, rotate(sub(p, centre))), frame.middle);
-    normal = rotate(normal);
-  }
+function onSection(frame, section, sample, tolerance) {
+  const mapped = toSection(frame, sample, tolerance);
+  if (!mapped) return false;
+  const { q, normal } = mapped;
   let expected;
   if (section.conic) {
     const { centre, major, minor, a, b } = section.conic;
@@ -223,25 +239,20 @@ export function sweepRound(shape, entries, { faces, feature }) {
     current = merged;
     // The round's own faces: those it made or changed that lie on its section's surface.
     let marks = [];
-    const findBlends = (added, removed) => {
+    const findBlends = (added) => {
       const samples = added.map((face) => facePoints(face, 1)[0] ?? facePoints(face, 3)[0]);
       const blends = tools.map(({ entry, section }) => {
         const tolerance = 1e-6 * Math.max(1, entry.s1, entry.s2, length(entry.item.m));
         return added.filter((face, index) => samples[index] && onSection(entry.item.frame, section, samples[index], tolerance));
       });
-      // Every other face made or changed is what is left of a face of the body: a face of the cut anywhere else (the wedge running
-      // on through material past the end of a face beside the edge) would be a groove, not a round.
+      // Every other face made or changed is what is left of a face of the body, or a wall the cut made through material past the end
+      // of a face beside the edge: a groove (grooveWall).
       const ours = new Set(blends.flat());
-      const extent = Math.max(1, ...entries.map((entry) => Math.max(entry.s1, entry.s2, length(entry.item.m))));
-      for (const face of added) {
-        if (ours.has(face)) continue;
-        const points = facePoints(face, 3);
-        const left = points.length && points.every(({ p, n }) => removed.some((old) => {
-          if (!(pointDistance(old, p).value < 1e-6 * extent)) return false;
-          const normal = old.normalAt(p);
-          try { return dot(unit(normal.toTuple()), unit(n)) > 1 - 1e-6; } finally { normal.delete(); }
-        }));
-        if (!left) return `the ${entries.some((entry) => entry.fillet) ? 'fillet' : 'chamfer'} ${CUTS_PAST}`;
+      for (let index = 0; index < added.length; index++) {
+        if (ours.has(added[index]) || !samples[index]) continue;
+        if (tools.some(({ entry }) => grooveWall(entry.item.frame, samples[index], 1e-6 * Math.max(1, entry.s1, entry.s2, length(entry.item.m))))) {
+          return `the ${entries.some((entry) => entry.fillet) ? 'fillet' : 'chamfer'} ${CUTS_PAST}`;
+        }
       }
       marks = [...ours].map((face) => ({ round: feature.id, type: face.geomType, center: face.center.toTuple() }));
       return blends;

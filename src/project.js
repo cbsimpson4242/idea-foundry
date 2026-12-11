@@ -51,11 +51,15 @@
 // 17: faces of several bodies moved in one step: a Move Face with body groups (face-ops.js `bodyFaces`) and a push/pull face edit
 // of several flat faces (face-edit.js `extraFaces`); an older app would refuse the groups or push only the first face. Move Face
 // steps of one body and single-face edits are written as before.
+// 18: Extrude's participating bodies (extrude-targets.js `targets`, Fusion's Objects To Join / Cut / Intersect); an older app would
+// join or cut every body the extrusion reaches, hidden ones too, and could merge bodies the user kept apart. Only an Extrude's
+// `targets` count (an Import's replacement `targets` are older); Extrude steps without the list are written as before.
 // 20: drawing sheets in the metadata (drawing-sheet.js, docs/DRAWINGS.md); an older app would drop them on its next save. A project
-// without sheets is written as before. (18 and 19 are other additions.)
+// without sheets is written as before. (19 is another addition.)
 import { validateFeature } from './document.js';
 import { usesAssemblyVersion12 } from './joint-math.js';
 import { hasExtrudeOptions, usesThin } from './extrude-options.js';
+import { usesTargets } from './extrude-targets.js';
 import { validateAssembly } from './components.js';
 import { usesVersion3, usesVersion5 } from './sketch-model.js';
 import { isForm } from './form-features.js';
@@ -139,7 +143,7 @@ function usesVersion10(feature, features) {
   return feature?.type === 'pattern' && feature.objectType === 'features' && (feature.objects ?? []).some((id) => PATTERN_V10_SOURCES.has(features.find((item) => item.id === id)?.type));
 }
 // The lowest file version that describes these features (see the header).
-export const projectVersionFor = (features, metadata = {}) => usesDrawings(metadata) ? 20 : features.some((feature) => multiBodyIds(feature)) ? 17 : features.some((feature) => feature?.type === 'hole' && feature.center !== undefined) ? 16 : features.some((feature) => feature?.type === 'pattern' && feature.booleans !== undefined) ? 15 : hasProjectLinks(features) ? 14 : features.some((feature) => feature?.type === 'extrude' && feature.extraFaces?.length) ? 13 : usesAssemblyVersion12(features, metadata) ? 12 : usesParameters(features, metadata) ? 11 : features.some((feature) => usesVersion10(feature, features)) ? 10 : features.some(usesMoveVersion9) || usesAppearance(metadata) || usesMaterials(metadata) ? 9 : usesVersion8(features) ? 8 : features.some((feature) => isFaceOp(feature) || usesRoundOptions(feature)) ? 7 : features.some((feature) => CREATE_V6_TYPES.includes(feature?.type)) ? 6 : features.some(usesVersion5) ? 5 : features.some(isForm) ? 4 : features.some(usesVersion3) ? 3 : features.some((feature) => hasExtrudeOptions(feature) ||
+export const projectVersionFor = (features, metadata = {}) => usesDrawings(metadata) ? 20 : features.some(usesTargets) ? 18 : features.some((feature) => multiBodyIds(feature)) ? 17 : features.some((feature) => feature?.type === 'hole' && feature.center !== undefined) ? 16 : features.some((feature) => feature?.type === 'pattern' && feature.booleans !== undefined) ? 15 : hasProjectLinks(features) ? 14 : features.some((feature) => feature?.type === 'extrude' && feature.extraFaces?.length) ? 13 : usesAssemblyVersion12(features, metadata) ? 12 : usesParameters(features, metadata) ? 11 : features.some((feature) => usesVersion10(feature, features)) ? 10 : features.some(usesMoveVersion9) || usesAppearance(metadata) || usesMaterials(metadata) ? 9 : usesVersion8(features) ? 8 : features.some((feature) => isFaceOp(feature) || usesRoundOptions(feature)) ? 7 : features.some((feature) => CREATE_V6_TYPES.includes(feature?.type)) ? 6 : features.some(usesVersion5) ? 5 : features.some(isForm) ? 4 : features.some(usesVersion3) ? 3 : features.some((feature) => hasExtrudeOptions(feature) ||
   (['profile-extrude', 'extrude', 'box', 'cylinder'].includes(feature?.type) && feature.operation === 'intersect')) ? 2 : 1;
 
 const stepLabel = (feature, index) => `Step ${index + 1}${typeof feature?.type === 'string' ? ` (${feature.type})` : ''}`;

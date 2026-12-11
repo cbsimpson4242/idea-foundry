@@ -50,7 +50,7 @@ const panel = (page) => page.evaluate(() => {
     kind: document.querySelector('#round-gizmo').dataset.kind,
     step: Number(document.querySelector('#round-gizmo').dataset.snapStep),
     status: document.querySelector('#status').textContent,
-    error: [document.querySelector('#round-error'), document.querySelector('#dimension-error')].filter((e) => e && !e.hidden && e.textContent.trim()).map((e) => e.textContent).join(' '),
+    error: [document.querySelector('#round-error')].filter((e) => e && !e.hidden && e.textContent.trim()).map((e) => e.textContent).join(' '),
   };
 });
 
@@ -205,7 +205,7 @@ export async function exerciseRoundDrag(page, project) {
   assert.equal((await panel(page)).error, '');
   // It is the largest on the 0.1 mm grid: a tenth more, typed, is refused with the kernel's reason (typed sizes are not held).
   await page.getByLabel('Radius A', { exact: true }).fill(String(tenth(held + 0.1)));
-  await page.waitForFunction(() => /(too large|reaches past|fit|failed)/i.test(document.querySelector('#dimension-error').textContent + document.querySelector('#round-error').textContent), null, { timeout: 60000 });
+  await page.waitForFunction(() => /(too large|reaches past|fit|failed)/i.test(document.querySelector('#round-error').textContent), null, { timeout: 60000 });
   await page.getByLabel('Radius A', { exact: true }).fill(String(held));
   await settled(page);
   assert.equal((await panel(page)).error, '');

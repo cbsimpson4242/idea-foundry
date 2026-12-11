@@ -43,6 +43,12 @@ const waitState = (page, states, what, timeout = 60000) => page.waitForFunction(
   .catch(async () => { throw new Error(`${what}: the save state is ${await saveState(page)} (${await page.locator('#doc-save-state').textContent()}); status: ${await statusText(page)}`); });
 const waitStatus = (page, pattern, timeout = 60000) => page.waitForFunction((source) => new RegExp(source).test(document.querySelector('#status').textContent), pattern.source, { timeout })
   .catch(async () => { throw new Error(`the status line never matched ${pattern}: ${await statusText(page)}`); });
+// A failure (a save or open that did not work) is in the canvas notice, never the status line (docs/MESSAGES.md).
+const noticeText = async (page) => ((await page.locator('#canvas-notice').isVisible()) ? (await page.locator('#canvas-notice .canvas-notice-text').innerText()).trim() : '');
+const waitCanvasNotice = (page, pattern, timeout = 60000) => page.waitForFunction((source) => { const n = document.querySelector('#canvas-notice'); return Boolean(n) && !n.hidden && new RegExp(source).test(n.textContent); }, pattern.source, { timeout })
+  .catch(async () => { throw new Error(`the canvas notice never matched ${pattern}: "${await noticeText(page)}" (status: ${await statusText(page)})`); });
+// Information in the status line, or a failure in the notice (where an outcome can be either).
+const waitMessage = (page, pattern, timeout = 60000) => page.waitForFunction((source) => ['#status', '#canvas-notice'].some((css) => { const n = document.querySelector(css); return Boolean(n) && !n.hidden && new RegExp(source).test(n.textContent); }), pattern.source, { timeout });
 const idle = (page, count) => page.waitForFunction((expected) => {
   const s = document.querySelector('#status');
   return s.dataset.state !== 'working' && s.dataset.state !== 'loading' && s.dataset.tool === 'idle' && (expected === null || JSON.parse(s.dataset.features || '[]').length === expected);
@@ -619,7 +625,7 @@ export async function exerciseProjectStore({ a, b, app, mode, evidence, dialogs 
   await a.locator('#store-unreachable-dialog').waitFor({ state: 'visible' });
   assert.equal(await a.locator('#store-unreachable-dialog h2').innerText(), '"Housing v2" cannot be saved to the store right now');
   assert.match(await a.locator('#store-unreachable-dialog').innerText(), /The project store cannot be reached\. Your work is kept in this browser/);
-  await waitStatus(a, /"Housing v2" was not saved: the project store cannot be reached · your work is kept in this browser/);
+  await waitCanvasNotice(a, /"Housing v2" was not saved: the project store cannot be reached · your work is kept in this browser/);
   const [download] = await Promise.all([a.waitForEvent('download'), (async () => {
     await a.locator('#store-unreachable-dialog [data-choice="copy"]').click();
     await nameDialog(a, 'Housing v2 backup');
@@ -698,7 +704,7 @@ export async function exerciseProjectStore({ a, b, app, mode, evidence, dialogs 
   await panel(a);
   await selectRow(a, 'Bracket');
   await detailButton(a, 'open').click();
-  await waitStatus(a, /Could not open "Bracket": the stored save is damaged\. Its earlier saves are listed in the Projects panel: open one of them as a copy instead\./);
+  await waitCanvasNotice(a, /Could not open "Bracket": the stored save is damaged\. Its earlier saves are listed in the Projects panel: open one of them as a copy instead\./);
   await a.locator('#projects-panel').waitFor({ state: 'visible' });
   await a.waitForFunction(() => document.querySelector('#projects-detail h3')?.textContent === 'Bracket' && document.querySelectorAll('.projects-saves li').length === 3, null, { timeout: 30000 });
   await a.locator('.projects-saves li[data-save="2"] [data-action="open-save"]').click();
@@ -729,12 +735,12 @@ export async function exerciseProjectStore({ a, b, app, mode, evidence, dialogs 
   await edit(a, 'Unconfirmed');
   app.fault.on('record-dirsync');
   await save(a);
-  await waitStatus(a, /The store could not confirm the save of "Housing v2": it may or may not have been kept, .* use File ▸ Save a Copy to File to keep them now\./);
+  await waitCanvasNotice(a, /The store could not confirm the save of "Housing v2": it may or may not have been kept, .* use File ▸ Save a Copy to File to keep them now\./);
   app.fault.off('record-dirsync');
   await waitState(a, 'unconfirmed', 'the status line says the save is not confirmed');
   await waitTabs(a, ['Wide bracket*', 'Housing v2*', 'Bracket (save 1)', 'Wide bracket*', 'Large scan', 'Bracket (save 2)'], 'still unsaved');
   await save(a);
-  await waitStatus(a, /Could not save "Housing v2": the store is holding this project until its service is restarted/);
+  await waitCanvasNotice(a, /Could not save "Housing v2": the store is holding this project until its service is restarted/);
   // A held project in the panel: it says so, and its saves (by number: the list cannot be read) still open as copies.
   await panel(a);
   await selectRow(a, 'Housing v2');
@@ -812,7 +818,7 @@ export async function exerciseStoreRobustness({ app, mode, open, evidence }) {
   await waitState(c, 'saving', 'the save is on its way');
   await edit(c, 'Made while saving');
   await menu(c, '#file-rename');
-  await waitStatus(c, /"Gearbox cover" is being saved: rename it once the save is done/);
+  await waitCanvasNotice(c, /"Gearbox cover" is being saved: rename it once the save is done/);
   assert.equal(await c.locator('#project-dialog').isVisible(), false, 'no rename while the save is on its way');
   await c.locator('#viewport').focus();
   await c.keyboard.press('Control+Shift+s');
@@ -976,7 +982,7 @@ export async function exerciseStoreRobustness({ app, mode, open, evidence }) {
   await save(c);
   await waitFor(() => committed, 'the store has the save');
   await c.locator('#store-activity-cancel').click();
-  await waitStatus(c, /The save of "Motor mount" was stopped after it was sent: it may not have been saved|The save of "Motor mount" had reached the store/);
+  await waitMessage(c, /The save of "Motor mount" was stopped after it was sent: it may not have been saved|The save of "Motor mount" had reached the store/);
   await waitStatus(c, /The save of "Motor mount" had reached the store · save 4/);
   await waitState(c, SAVED, 'linked to the save the store kept');
   await c.unroute(projectPath);
@@ -988,7 +994,7 @@ export async function exerciseStoreRobustness({ app, mode, open, evidence }) {
   await edit(c, 'After a proxy 404');
   await c.route(projectPath, async (route) => { if (isPut(route)) await route.fulfill({ status: 404, contentType: 'text/html', body: '<html><body>Not Found</body></html>' }); else await route.continue(); });
   await save(c);
-  await waitStatus(c, /Could not save "Motor mount": the project store did not answer properly/);
+  await waitCanvasNotice(c, /Could not save "Motor mount": the project store did not answer properly/);
   await c.unroute(projectPath);
   await waitFor(async () => { if (await c.locator('#store-unreachable-dialog').isVisible()) await c.keyboard.press('Escape'); await save(c); return c.waitForFunction(() => /Saved "Motor mount" · save 5/.test(document.querySelector('#status').textContent), null, { timeout: 4000 }).then(() => true, () => false); }, 'the tab is still linked: the next save goes to Motor mount', 60000);
   assert.equal(await c.locator('#project-dialog').isVisible(), false, 'no name asked: still linked');

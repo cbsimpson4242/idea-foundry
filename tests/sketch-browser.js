@@ -96,7 +96,7 @@ export async function exerciseSketch(page,mode='sketch'){
  // Open profile refusal also works alongside existing bodies, without stealing face Extrude.
  await create(page,'XZ');await page.getByRole('button',{name:'Line',exact:true}).click();await typedPoint(page,50,0);await page.locator('#sketch-size').fill('10');await page.locator('#sketch-second').fill('0');await page.locator('#sketch-enter').click();await finish(page);
  // Extrude opens empty (waiting for a pick) and its status says why the open sketch gives nothing to extrude.
- await page.getByRole('button',{name:'Extrude',exact:true}).click();assert.match(await page.locator('#status').innerText(),/no closed profile/i);assert.equal(await page.locator('#extrude-panel').getAttribute('data-pick'),'none');await page.keyboard.press('Escape');await page.locator('#extrude-panel').waitFor({state:'hidden'});await page.locator('#undo').click();await ready(page);
+ await page.getByRole('button',{name:'Extrude',exact:true}).click();assert.match(await page.locator('#extrude-error').innerText(),/no closed profile/i);assert.doesNotMatch(await page.locator('#status').innerText(),/no closed profile/i,'the Extrude panel says it, the status line does not repeat it');assert.equal(await page.locator('#extrude-panel').getAttribute('data-pick'),'none');await page.keyboard.press('Escape');await page.locator('#extrude-panel').waitFor({state:'hidden'});await page.locator('#undo').click();await ready(page);
  // Profile Join and Cut preserve exact bodies through their actual panel.
  await create(page,'XZ');await drawRect(page,'XZ',[0,0],[10,10]);await finish(page);
  await extrude(page,'XZ',[5,5],-2,'join');await volume(page,(1200-Math.PI*25)*3+200);
@@ -127,7 +127,7 @@ export async function exerciseSketch(page,mode='sketch'){
  await page.getByRole('button',{name:'Line',exact:true}).click();await click(page,'XY',[12.45,6.32],false);await click(page,'XY',[20.25,10.75]);
  snapped=await draft(page);assert.equal(snapped.entities[0].b,snapped.entities[1].a,'endpoint snap reuses the existing point');await page.locator('#sketch-cancel').click();await page.locator('#sketch-discard-ok').click();
  await create(page);await page.getByRole('button',{name:'Circle',exact:true}).click();await page.locator('#sketch-construction').check();await typedPoint(page,0,0);await page.locator('#sketch-size').fill('10');await page.locator('#sketch-enter').click();await finish(page);
- await page.getByRole('button',{name:'Extrude',exact:true}).click();assert.match(await page.locator('#status').innerText(),/no closed profile.*open or construction/i);assert.equal(await page.locator('#extrude-panel').getAttribute('data-pick'),'none');await page.keyboard.press('Escape');await page.locator('#extrude-panel').waitFor({state:'hidden'});
+ await page.getByRole('button',{name:'Extrude',exact:true}).click();assert.match(await page.locator('#extrude-error').innerText(),/no closed profile.*open or construction/i);assert.equal(await page.locator('#extrude-panel').getAttribute('data-pick'),'none');await page.keyboard.press('Escape');await page.locator('#extrude-panel').waitFor({state:'hidden'});
  await fresh(page);
  // A three-point arc plus a closing line is an exact OCCT profile, including a hole.
  await create(page);await page.getByRole('button',{name:'3-point arc',exact:true}).click();await typedPoint(page,0,0);await typedPoint(page,5,5);await typedPoint(page,10,0);

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { createProjector } from './projection.js';
 import { expectTool, pickPlane, pointerTo } from './box-tool-browser.js';
+import { nowhere, onlyIn } from './message-places.js';
 
 // Moving between Solid commands the way Fusion does, with the real mouse and keyboard: starting a command while another is open
 // accepts the open one first (one timeline step each), a command with nothing to commit is cancelled quietly, one whose inputs fail
-// stays open and the status line says why; a blocked command says why in the status line, the palette, the radial menu and the
-// tooltip; Delete removes the selected body; Repeat starts the last command again; the radial menu offers OK and Cancel during a
+// stays open and its panel says why (only there: docs/MESSAGES.md); a blocked command says why in the status line (or the open
+// command's panel), the palette, the radial menu and the tooltip; Delete removes the selected body; Repeat starts the last command again; the radial menu offers OK and Cancel during a
 // command; the Browser's body menu has Isolate, Edit Feature and Remove. `shots` names the screenshots taken on the way.
 const status = (page) => page.locator('#status');
 const features = async (page) => JSON.parse(await status(page).getAttribute('data-features') || '[]');
@@ -87,6 +88,7 @@ export async function exerciseCommandFlow(page, { shot = async () => {} } = {}) 
   await page.keyboard.press('f');
   await blocked(page, /^Needs a body with edges$/);
   assert.match(await status(page).innerText(), /Needs a body with edges/, 'F with no model says what Fillet needs');
+  await onlyIn(page, '#status', /Needs a body with edges/);
   await shot('status-blocked-key');
   assert.match(await page.locator('#tool-round').getAttribute('title'), /Not available now: Needs a body with edges/, 'the ribbon tooltip gives the reason');
   await openPalette(page, 'fillet');
@@ -99,6 +101,7 @@ export async function exerciseCommandFlow(page, { shot = async () => {} } = {}) 
   await page.mouse.click(700, 560);
   await page.waitForFunction(() => !document.querySelector('#status').dataset.blocked, null, { timeout: 10000 });
   assert.doesNotMatch(await status(page).innerText(), /Needs a body with edges/, 'a click ends the notice');
+  await nowhere(page, /Needs a body with edges/);
 
   // 2. Fillet open with an edge and a valid size; M accepts the fillet (one step) and starts Move.
   await makeBox(page);
@@ -148,7 +151,8 @@ export async function exerciseCommandFlow(page, { shot = async () => {} } = {}) 
   await focusCanvas(page);
   await page.keyboard.press('m');
   await blocked(page, /^Fillet can't be applied: .+ Fix it or press Esc\.$/);
-  assert.match(await status(page).innerText(), /Fillet can't be applied/);
+  await onlyIn(page, '#round-error', /Fillet can't be applied/);
+  assert.doesNotMatch(await status(page).innerText(), /can't be applied|too large/, 'the status line does not repeat it');
   assert.equal(await visible(page, '#round-panel'), true, 'Fillet stays open');
   assert.equal(await visible(page, '#move-panel'), false, 'Move did not start');
   assert.equal((await features(page)).length, 2, 'nothing was committed');
@@ -156,6 +160,7 @@ export async function exerciseCommandFlow(page, { shot = async () => {} } = {}) 
   // 6. The radial's OK of a valid fillet is the panel's OK: one more round step.
   await typeRadius(page, 1);
   await page.waitForFunction(() => { const s = document.querySelector('#status'); return s.dataset.state === 'ready' && s.dataset.previewFeature; }, null, { timeout: 60000 });
+  await nowhere(page, /can't be applied|too large/);
   await openRadial(page);
   await page.locator('#radial-ring .radial-item[data-command="command-ok"]').click();
   await accepted(page, 3);
@@ -208,6 +213,7 @@ export async function exerciseCommandFlow(page, { shot = async () => {} } = {}) 
   await focusCanvas(page);
   await page.keyboard.press('i');
   await blocked(page, /^Finish or cancel Shell first$/);
+  await onlyIn(page, '#shell-note', /Finish or cancel Shell first/);
   assert.equal(await visible(page, '#measure-panel'), false);
   assert.equal(await visible(page, '#shell-panel'), true, 'Shell stays open');
   await page.keyboard.press('Escape');
@@ -218,6 +224,7 @@ export async function exerciseCommandFlow(page, { shot = async () => {} } = {}) 
   await focusCanvas(page);
   await page.keyboard.press('Delete');
   await blocked(page, /edge cannot be deleted on its own/);
+  await onlyIn(page, '#status', /edge cannot be deleted on its own/);
   assert.equal((await features(page)).length, 4, 'an edge has no Delete of its own');
   await page.keyboard.press('Escape');
   await page.locator('.body-row').first().click();

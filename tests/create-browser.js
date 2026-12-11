@@ -40,7 +40,7 @@ const refused = (page, pattern) => page.waitForFunction((source) => {
   return !note.hidden && new RegExp(source).test(note.textContent) && document.querySelector('#create-ok').disabled;
 }, pattern, { timeout: 60000 });
 const primitiveRefused = (page, pattern) => page.waitForFunction((source) => {
-  const error = document.querySelector('#dimension-error');
+  const error = document.querySelector('#box-error');
   return !error.hidden && new RegExp(source).test(error.textContent) && document.querySelector('#status').dataset.state === 'error';
 }, pattern, { timeout: 60000 });
 const field = (page) => status(page).getAttribute('data-create-field');

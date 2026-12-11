@@ -31,6 +31,10 @@ export const idle = (page, count = null) => page.waitForFunction((expected) => {
 const statusText = async (page) => (await status(page).innerText()).trim();
 const waitStatus = (page, pattern, timeout = 240000) => page.waitForFunction((source) => new RegExp(source).test(document.querySelector('#status').textContent), pattern.source, { timeout })
   .catch(async () => { throw new Error(`the status line never matched ${pattern}: ${await statusText(page)}`); });
+// A failure (a save or open that did not work) is in the canvas notice, never the status line (docs/MESSAGES.md).
+const noticeText = async (page) => ((await page.locator('#canvas-notice').isVisible()) ? (await page.locator('#canvas-notice .canvas-notice-text').innerText()).trim() : '');
+const waitCanvasNotice = (page, pattern, timeout = 240000) => page.waitForFunction((source) => { const n = document.querySelector('#canvas-notice'); return Boolean(n) && !n.hidden && new RegExp(source).test(n.textContent); }, pattern.source, { timeout })
+  .catch(async () => { throw new Error(`the canvas notice never matched ${pattern}: "${await noticeText(page)}" (status: ${await statusText(page)})`); });
 // Per body [minX, minY, minZ, maxX, maxY, maxZ] from the kernel's mesh, and per body its exact volume.
 const bounds = async (page) => Object.fromEntries(Object.entries(JSON.parse((await data(page, 'body-bounds')) || '{}')).map(([id, box]) => [id, [...box.min, ...box.max]]));
 const volumes = async (page) => JSON.parse((await data(page, 'body-volumes')) || '{}');
@@ -343,7 +347,7 @@ export async function exerciseLinkedPartsLater({ a, b, storeOrigin, shot, seeded
   assert.equal(await projectRow(a, 'Bracket').count(), 0, 'not offered for itself');
   await selectRow(a, 'Frame');
   await a.locator('#projects-detail button[data-action="open"]').click();
-  await waitStatus(a, /would make a loop: Bracket → Frame → Bracket/);
+  await waitCanvasNotice(a, /would make a loop: Bracket → Frame → Bracket/);
   assert.equal((await features(a)).length, 2, 'nothing was inserted');
   log('a loop through uses is refused, naming the chain; the open project is not offered');
 
@@ -479,7 +483,7 @@ export async function exerciseNoStoreLinks(page, { log }) {
   await (await chooser).setFiles({ name: 'Frame.foundry.json', mimeType: 'application/json', buffer: Buffer.from(lastHostText) });
   // Opened (its links published), or refused: a failed open says why on the status line and is reported at once.
   await page.waitForFunction(() => Boolean(document.documentElement.dataset.linkedParts) || document.querySelector('#status').dataset.state === 'error', null, { timeout: 240000 });
-  assert.ok(await page.evaluate(() => Boolean(document.documentElement.dataset.linkedParts)), `the file did not open: ${await statusText(page)}`);
+  assert.ok(await page.evaluate(() => Boolean(document.documentElement.dataset.linkedParts)), `the file did not open: ${await noticeText(page)} (status: ${await statusText(page)})`);
   await idle(page);
   const parts = await linked(page);
   assert.equal(parts[0].status, 'nostore');

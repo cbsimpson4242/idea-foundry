@@ -158,7 +158,7 @@ export async function exerciseMultiplePrimitives(page) {
   await sketchOn(page, 'XY', [-40, -40], [-30, -30]);
   await page.locator('#panel-operation').selectOption('join');
   await page.waitForFunction(() => document.querySelector('#status').dataset.state === 'error');
-  assert.match(await page.locator('#dimension-error').innerText(), /Join needs the new shape to touch/);
+  assert.match(await page.locator('#box-error').innerText(), /Join needs the new shape to touch/);
   await press(page, 'Enter');
   assert.equal(await status(page).getAttribute('data-editing'), 'true', 'a refused Join keeps the session open');
   await page.locator('#panel-operation').selectOption('new');

@@ -149,7 +149,8 @@ import './panels.css';
 const $ = (selector) => document.querySelector(selector);
 const status = $('#status');
 const roundError = $('#round-error');
-const roundNote = $('#round-note');
+// Not named *-note or *-error: the command-flow notice takes the first such line of the open panel.
+const roundRemark = $('#round-remark');
 const planeError = $('#plane-error');
 
 // ---- Remembered values (remembered.js) --------------------------------------------
@@ -4310,8 +4311,8 @@ function renderRound(state, { unavailable, rounding, shownEdges }) {
   // rolling ball would roll on over the next face. Said while that result is shown, never for an instant picture or an error.
   const onScreen = state.previewFeature ? state.previewMesh : state.mesh;
   const cliff = rounding && !state.error && !state.previewPending && !roundInstant(state) && Boolean(onScreen?.roundNotes?.[state.draft?.id]?.includes('cliff'));
-  roundNote.hidden = !cliff;
-  roundNote.textContent = cliff ? 'Past the end of a face beside the edge, this fillet ends in a sharp edge (it does not roll on over the next face).' : '';
+  roundRemark.hidden = !cliff;
+  roundRemark.textContent = cliff ? 'Past the end of a face beside the edge, this fillet ends in a sharp edge (it does not roll on over the next face).' : '';
   // The handles: by the first edge of the active set of the open session, or of the idle edge selection; where that edge was
   // clicked when it was (as in Plasticity), else at its midpoint.
   if (rounding) {

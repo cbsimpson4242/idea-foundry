@@ -43,7 +43,7 @@ const panel = (page) => page.evaluate(() => ({
   title: document.querySelector('#round-title').textContent,
   a: document.querySelector('#round-size').value,
   status: document.querySelector('#status').textContent,
-  note: document.querySelector('#round-note').hidden ? '' : document.querySelector('#round-note').textContent,
+  note: document.querySelector('#round-remark').hidden ? '' : document.querySelector('#round-remark').textContent,
   error: [document.querySelector('#round-error'), document.querySelector('#dimension-error')].filter((e) => e && !e.hidden && e.textContent.trim()).map((e) => e.textContent).join(' '),
 }));
 // The handle's disc, the screen direction its size grows in, and what it says.
@@ -193,7 +193,7 @@ export async function exerciseRoundReach(page, project) {
   await dragUntil(page, 'FILLET', 14, 1);
   await page.mouse.up();
   await shownFillet(14);
-  await until(page, () => !document.querySelector('#round-note').hidden);
+  await until(page, () => !document.querySelector('#round-remark').hidden);
   state = await panel(page);
   assert.equal(state.error, '');
   assert.match(state.note, /ends in a sharp edge/, JSON.stringify(state));

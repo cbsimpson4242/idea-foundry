@@ -70,7 +70,7 @@ Which runner for which area (`npm run <script>`):
 
 | Area | Scripts |
 | --- | --- |
-| General smoke, primitives, box workflow | `test:browser`, `test:browser:solid-create` |
+| General smoke, primitives, box workflow | `test:browser`, `test:browser:solid-create`, `test:browser:cut-bodies` |
 | Selection, picking | `test:browser:select`, `test:browser:profile-selection`, `test:browser:face-center` |
 | Extrude | `test:browser:extrude-drag`, `test:browser:extrude-options`, `test:browser:extrude-multi-face`, `test:browser:extrude-empty`, `test:browser:profile-extrude-handle` |
 | Sketch | `test:browser:sketch`, `test:browser:sketch-tools`, `test:browser:sketch-solver`, `test:browser:sketch-snap`, `test:browser:sketch-typed` |

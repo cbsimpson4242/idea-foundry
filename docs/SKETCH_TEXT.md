@@ -48,8 +48,8 @@ download small; fonts whose licence notices carry personal contact details were 
 - A height expression is stored in the sketch's `expressions` under `text.<id>.height` (`parameters.js`), the same mechanism as
   a dimension's `dim.<id>`.
 
-Projects with a text entity are file version 19. Version 18 is reserved for another change (Extrude participating bodies); the
-version rules are in the header of `src/project.js`.
+Projects with a text entity are file version 19 (version 18 is Extrude participating bodies, so a file with both is version 19);
+the version rules are in the header of `src/project.js`.
 
 ## Geometry
 

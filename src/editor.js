@@ -373,7 +373,9 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
     // as a STEP file instead and `mesh` is its report ({ step: { bytes, ... }, bodies }). While it runs the editor is pending (no
     // command can start) and `exporting` says what is happening (`label`). Resolves { mesh | null, failed, suppressed }; rejects on
     // transport failure.
-    async exportModel({ quality = null, step = null, label = '' } = {}) {
+    // `list`: only the complete model's bodies (STEP export with the marker rolled back), from the engine's retained evaluation of
+    // the complete document; `mesh` is null when it holds none, and the caller asks again without `list`.
+    async exportModel({ quality = null, step = null, list = false, label = '' } = {}) {
       if (!idle()) throw new Error('Finish the current command before exporting.');
       const document = features();
       const suppressed = document.filter((feature) => feature.timelineSuppressed === true).length;
@@ -382,7 +384,8 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
       // Steps already known to fail (before the marker) fail in the complete document too: the export starts without them.
       const failures = prepared(document).failures;
       for (const step of failedSteps(document, featureStates)) if (!failures.has(step.id)) failures.set(step.id, step.error);
-      const options = step ? { export: { ...step, format: 'step' } }
+      const options = list ? { export: { format: 'step-bodies' } }
+        : step ? { export: { ...step, format: 'step' } }
         : quality ? { export: { tolerance: quality.tolerance, angularTolerance: quality.angularTolerance, ...(Array.isArray(quality.bodies) ? { bodies: [...quality.bodies] } : {}) } } : undefined;
       pending = true;
       operation = 'export'; // Stop (abort) ends an export like any pending operation: the rebuild below then resolves null

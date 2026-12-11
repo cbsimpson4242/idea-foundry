@@ -3,6 +3,31 @@
 // The geometry itself is read back through the app's own STEP import (imported-brep.js readSTEP); OCCT's XCAF reader, which would
 // read names and colours, is not in the pinned build.
 
+// A Part 21 string's text: '' is an apostrophe, \\ a backslash, \X\hh one ISO 8859-1 character, \X2\ and \X4\ runs of 4 and 8
+// hex digits (UCS-2, UCS-4) end at \X0\, and line breaks are not part of the string. Anything else outside ASCII is an error.
+export function decodeStepString(raw) {
+  if (/[^\x20-\x7e\r\n]/.test(raw)) throw new Error(`A STEP string has a character outside 7-bit ASCII: ${JSON.stringify(raw)}`);
+  const text = raw.replace(/[\r\n]/g, '');
+  let out = '';
+  for (let at = 0; at < text.length;) {
+    const run = /^\\X([24])\\([0-9A-F]*)\\X0\\/.exec(text.slice(at));
+    if (run) {
+      const digits = run[1] === '2' ? 4 : 8;
+      if (run[2].length % digits) throw new Error(`A STEP \\X${run[1]}\\ run has a broken length: ${run[0]}`);
+      for (let index = 0; index < run[2].length; index += digits) out += String.fromCodePoint(parseInt(run[2].slice(index, index + digits), 16));
+      at += run[0].length;
+      continue;
+    }
+    const single = /^\\X\\([0-9A-F]{2})/.exec(text.slice(at));
+    if (single) { out += String.fromCharCode(parseInt(single[1], 16)); at += single[0].length; continue; }
+    if (text.startsWith('\\\\', at)) { out += '\\'; at += 2; continue; }
+    if (text.startsWith("''", at)) { out += "'"; at += 2; continue; }
+    if (text[at] === '\\') throw new Error(`A STEP string has an unknown escape: ${JSON.stringify(text.slice(at, at + 8))}`);
+    out += text[at++];
+  }
+  return out;
+}
+
 // Splits a Part 21 parameter list into values: strings, '#n' references, numbers, '.ENUM.', '$', '*' and nested lists.
 function parameters(text) {
   let at = 0;
@@ -13,11 +38,11 @@ function parameters(text) {
       let out = '';
       at++;
       for (;;) {
-        if (text[at] === "'" && text[at + 1] === "'") { out += "'"; at += 2; continue; }
+        if (text[at] === "'" && text[at + 1] === "'") { out += "''"; at += 2; continue; }
         if (text[at] === "'") { at++; break; }
         out += text[at++];
       }
-      return out;
+      return decodeStepString(out);
     }
     if (char === '(') { at++; const list = []; for (;;) { while (/\s/.test(text[at])) at++; if (text[at] === ')') { at++; return list; } list.push(value()); while (/\s/.test(text[at])) at++; if (text[at] === ',') at++; } }
     const match = /^[^,()]+(\([^)]*\))?/.exec(text.slice(at));
@@ -98,6 +123,6 @@ export function readStepStructure(bytes) {
     }
     return null;
   };
-  const colours = of('STYLED_ITEM').map((entity) => ({ product: productOfItem(entity.args[2]), face: entities.get(entity.args[2])?.type === 'ADVANCED_FACE', colour: colourBelow(entity.args[1][0]) }));
+  const colours = [...of('STYLED_ITEM'), ...of('OVER_RIDING_STYLED_ITEM')].map((entity) => ({ product: productOfItem(entity.args[2]), face: entities.get(entity.args[2])?.type === 'ADVANCED_FACE', colour: colourBelow(entity.args[1][0]) }));
   return { schema, lengthUnit, tree: root ? tree(root) : null, products: of('PRODUCT').map((entity) => entity.args[1]), colours };
 }

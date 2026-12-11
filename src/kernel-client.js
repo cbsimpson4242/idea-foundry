@@ -190,7 +190,7 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
   start();
   return {
     // `features` is the resolved document (each feature carries its concrete `plane`). `options` pass through to the worker's
-    // evaluator as they are: `preview`, `session`, `inferProfileOperation`, `export`, and `accepted` (the editor's accepted document,
+    // evaluator as they are: `preview`, `session`, `inferProfileOperation` (with `inferTargets` and `keepOperation`), `export`, and `accepted` (the editor's accepted document,
     // whose result the worker keeps for Inspect and Export until the next accepted one; kernel.js createDocumentEvaluator).
     // `onProgress(update)` (never for a preview) hears how far the evaluation is while it runs (evaluation-progress.js).
     evaluate(features, options, { onProgress = null } = {}) {

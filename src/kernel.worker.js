@@ -4,6 +4,8 @@ import { initializeKernel, createDocumentEvaluator } from './kernel.js';
 import { brokenInstance, failureMessage, instanceHealthy } from './kernel-failure.js';
 import { readExactBodies, transferList, writeExactBodies } from './brep-transfer.js';
 import { createGeometryCache, createIndexedGeometryStore, engineKey } from './geometry-cache.js';
+import { createGeometryShare } from './geometry-share.js';
+import { createStoreClient } from './store-client.js';
 
 // Start-up reports its progress so the client can time out a stalled start, not a slow download (kernel-client.js):
 // { type: 'progress', loaded, total } while the engine file downloads, { type: 'compiled' } once it is compiled, then
@@ -76,6 +78,8 @@ try {
   // The modeling engine's geometry cache (geometry-cache.js); the analysis engine (same script, unnamed) has none.
   const modeling = self.name === 'occt-model' || self.name === 'occt-single';
   let cache = null;
+  // Shared geometry (geometry-share.js): the store project the page says this document belongs to ({ project, machine } or null).
+  let share = null, shareConfig = null;
   // Requests are handled one at a time and in order; one that must read the cache first waits for it, and so do those behind it.
   const queue = [];
   let handling = false;
@@ -84,11 +88,15 @@ try {
     if (!modeling) return;
     // The cache it replaces lets go of its connection to the database first.
     void cache?.close();
+    share?.close();
     cache = null;
+    share = null;
     const engine = engineKey({ workerUrl: self.location.href, wasmUrl: parallel ? __OCCT_MULTI_WASM__ : wasmUrl, extra });
     let store = null;
     try { store = engine ? createIndexedGeometryStore() : null; } catch { store = null; }
-    cache = store ? createGeometryCache({ evaluator, store, engine, brep: { write: writeExactBodies, read: readExactBodies }, ...(Number.isFinite(worthMs) ? { worthMs } : {}), readOnly: Boolean(readOnly), busy: () => handling || queue.length > 0, report: (note) => self.postMessage({ type: 'cache', note }) }) : null;
+    const report = (note) => self.postMessage({ type: 'cache', note });
+    if (store && !readOnly) { share = createGeometryShare({ client: createStoreClient(), store, evaluator, engine, report, busy: () => handling || queue.length > 0 }); share.configure(shareConfig); }
+    cache = store ? createGeometryCache({ evaluator, store: share ? share.wrap(store) : store, engine, brep: { write: writeExactBodies, read: readExactBodies }, ...(Number.isFinite(worthMs) ? { worthMs } : {}), readOnly: Boolean(readOnly), busy: () => handling || queue.length > 0, report }) : null;
   };
   configure();
   const handle = ({ id, kind, features, options, request, session, bodies, config }) => {
@@ -99,6 +107,7 @@ try {
       self.postMessage({ type: 'cache', note: { configured: { on: Boolean(cache), readOnly: Boolean(cache && config?.readOnly) } } });
       return;
     }
+    if (kind === 'geometry-share') { shareConfig = config ?? null; share?.configure(shareConfig); return; }
     if (kind === 'end-session') { evaluator.endSession(session); return; }
     if (kind === 'analysis') {
       try {
@@ -155,7 +164,9 @@ try {
     const progress = options?.progress ? (update) => self.postMessage({ id, progress: update }) : null;
     // An evaluation with a long replay ahead looks for the document's shapes in the cache first (geometry-cache.js).
     if (cache?.wanted(features, options)) {
-      return cache.restore(features, { onProgress: progress }).catch(() => null).then((found) => {
+      // Shapes another computer built (the project store) come into this browser's cache first, when it has none as long.
+      const fetched = share && !cache.off ? share.fill(features, { onProgress: progress }).catch(() => null) : Promise.resolve(null);
+      return fetched.then((got) => cache.restore(features, { onProgress: progress }).catch(() => null).then((found) => { if (got) void share?.settle(got, found); return found; })).then((found) => {
         if (broken) return;
         if (found?.failure) { self.postMessage({ id, featureId: found.failure.featureId, error: found.failure.error }); return; }
         if (found?.kept && progress) progress({ phase: 'kept', steps: found.kept, of: features.length });

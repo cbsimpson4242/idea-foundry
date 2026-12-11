@@ -29,7 +29,9 @@ const UPDATED = 'The app was updated. Save your work, then press Ctrl+R to reloa
 
 // `cacheWrites: false`: this engine reads the shapes kept on this computer but never writes or evicts any (geometry-cache.js): the
 // engines of hidden documents (main.js createHiddenDocument) that build linked parts in the background.
-export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = true } = {}) {
+// `share()`: the store project whose shared geometry this engine reads and adds to ({ project, machine } or null; geometry-share.js),
+// asked before every evaluation and told to the worker when it changes (and to every new worker).
+export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = true, share = null } = {}) {
   const analysis = createAnalysisClient();
   const timed = typeof location !== 'undefined' && new URLSearchParams(location.search).has('timing');
   const cacheOptions = globalThis.__geometryCacheOptions ?? null;
@@ -49,6 +51,7 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
   let overdue = false;
   let nextId = 0;
   let generation = 0;
+  let shared; // the share configuration this worker was last told (JSON), undefined for none yet
   const requests = new Map();
   const abandoned = new Set();
   const reject = (request, message, extra) => request.reject(Object.assign(new Error(message), extra));
@@ -68,6 +71,7 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
     overdue = false;
     abandoned.clear();
     generation++;
+    shared = undefined;
     ready = false;
     worker?.terminate();
     worker = null;
@@ -142,6 +146,7 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
         // The geometry cache's settings (geometry-cache.js): read-only for a hidden document's engine; tests also set the threshold
         // and an engine key of their own. Sent before any request, so the first evaluation already sees them.
         if (cacheOptions || !cacheWrites) worker.postMessage({ kind: 'cache-config', config: { ...cacheOptions, ...(cacheWrites ? {} : { readOnly: true }) } });
+        tellShare();
         const sending = outbox;
         outbox = [];
         queueing = false;
@@ -184,6 +189,15 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
       if (overdue && abandoned.size) replace();
     });
   };
+  // The worker hears the share configuration before the request that follows (in order: the outbox, or the ready worker).
+  const tellShare = () => {
+    if (!share || (!ready && !queueing)) return;
+    let text = 'null';
+    try { text = JSON.stringify(share() ?? null); } catch { text = 'null'; }
+    if (text === shared) return;
+    shared = text;
+    post({ kind: 'geometry-share', config: JSON.parse(text) });
+  };
   // The modeling engine's exact bodies of `features` for the analysis worker, or null (brep-transfer.js; kernel.worker.js).
   const handover = (features) => send({ kind: 'exact-bodies', features }, { inspect: true }).catch(() => null);
   onState('loading', '', {});
@@ -197,6 +211,7 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
       // `?timing` in the page address (benchmarks only) asks the kernel where each evaluation's time went (kernel.js timing).
       if (timed && (ready || queueing)) { options = { ...options, timing: true }; globalThis.__kernelRequests = (globalThis.__kernelRequests ?? 0) + 1; (globalThis.__kernelRequestLog ??= []).push({ at: performance.now(), stack: new Error().stack }); }
       if (onProgress) options = { ...options, progress: true };
+      tellShare();
       return send({ features, options }, onProgress ? { onProgress } : {});
     },
     // Inspect > Measure: an exact query about `features` (the resolved accepted document). It shares the worker with

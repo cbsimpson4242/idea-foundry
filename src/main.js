@@ -2293,7 +2293,7 @@ function createDocument() {
     view: null, fitOnShow: false, restoring: null, restoringSaved: false, restoringStore: null, restoringId: null, engineNotice: '', closed: false, project: null,
     progress: null, progressSince: 0,
   };
-  doc.kernel = createKernelClient((state, error, detail) => documentKernelState(doc, state, error, detail));
+  doc.kernel = createKernelClient((state, error, detail) => documentKernelState(doc, state, error, detail), { share: () => storeUI?.geometryShare(doc) ?? null });
   // Only the shown document's progress reaches the status line (noteProgress); another one's Open says nothing until it is shown,
   // and then says how far it is at once (its latest update is kept here until its operation ends: documentChanged).
   const own = createEditor(doc.kernel, (state) => documentChanged(doc, state), {

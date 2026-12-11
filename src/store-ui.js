@@ -868,10 +868,12 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
     const allowed = guard ?? (() => !doc.closed && doc.editor.state.documentId === startId);
     const activity = startActivity('open', `${title}…`, () => controller.abort());
     entry.opening = true;
+    // While it loads, the tab's engine may fetch the shapes another computer built for this project (geometryShare).
+    entry.sharing = id ?? null;
     p.incoming = shown;
     host.paint();
     let settled = false;
-    const release = () => { if (settled) return false; settled = true; entry.opening = false; p.incoming = null; activity.done(); return true; };
+    const release = () => { if (settled) return false; settled = true; entry.opening = false; entry.sharing = null; p.incoming = null; activity.done(); return true; };
     const settle = () => { if (release()) { host.paint(); applyDeferred(doc); } };
     let got;
     try {
@@ -926,7 +928,8 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
         const otherId = other.editor.state.documentId;
         record(other).incoming = shown;
         stateOf(other).opening = true;
-        try { result = await host.loadInto(other, project, fill(other), { guard: () => !other.closed && other.editor.state.documentId === otherId }); } finally { stateOf(other).opening = false; record(other).incoming = null; }
+        stateOf(other).sharing = id ?? null;
+        try { result = await host.loadInto(other, project, fill(other), { guard: () => !other.closed && other.editor.state.documentId === otherId }); } finally { stateOf(other).opening = false; stateOf(other).sharing = null; record(other).incoming = null; }
         if (!result.ok) { if (!result.closed) failOpen(`Could not open ${label}: ${result.error}`); await host.dropTarget(next); return false; }
         if (other === documents.active) host.notify(`The tab changed while ${label} was on its way: it opened in a new tab instead`);
         return finishOpen(other, { project, size, got, draft, asCopy, id, name, save, storeName, result, quiet: true, onOpened });
@@ -1476,6 +1479,13 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
     showProjects,
     // 'detecting', 'none', 'store' or 'expected'.
     get mode() { return mode; },
+    // The store project whose shared geometry `doc`'s engine reads and adds to (kernel-client.js `share`, geometry-share.js): the
+    // project the tab is bound to or is being opened from, while a store answers here; else null (nothing is shared).
+    geometryShare(doc) {
+      if (mode !== 'store' || !doc || doc.closed) return null;
+      const project = bound(doc)?.id ?? per.get(doc)?.sharing ?? null;
+      return project ? { project, machine } : null;
+    },
     // A project chosen in the Projects panel without opening it (for a later linked-parts command), or null.
     pickProject: (options) => panel?.pick(options) ?? Promise.resolve(null),
     get available() { return available; },

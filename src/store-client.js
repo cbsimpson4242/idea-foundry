@@ -97,6 +97,8 @@ const decodeHeader = (value) => { try { return decodeURIComponent(value ?? ''); 
 const segment = (value) => encodeURIComponent(String(value));
 const checkId = (id) => { if (!PROJECT_ID.test(String(id))) throw new StoreError('That is not a store project id.', { kind: 'refused' }); return id; };
 const checkSession = (session) => { if (!SESSION_ID.test(String(session))) throw new StoreError('That is not a draft session id.', { kind: 'refused' }); return session; };
+export const ENTRY_KEY = /^[0-9a-f]{16}\.[1-9][0-9]{0,6}$/;
+const checkEntryKey = (key) => { if (!ENTRY_KEY.test(String(key))) throw new StoreError('That is not a geometry entry address.', { kind: 'refused' }); return key; };
 const draftPath = (id, session) => (id ? `projects/${checkId(id)}/drafts/${checkSession(session)}` : `drafts/${checkSession(session)}`);
 
 // `fetch`: the page's fetch (or Node's in tests). `base`: where the API lives ('/api/store/' in the page, a full URL in tests).
@@ -291,6 +293,41 @@ export function createStoreClient({ fetch = globalThis.fetch?.bind(globalThis), 
         throw error;
       }
     },
+    // Shared geometry cache entries (geometry-share.js; deploy/store.py EntryCache). `geometryEntries`: { entries, off? } of a
+    // project, only those of `engine`, `cacheFormat` and `codec` when given. `openGeometryEntry`: { body (a ReadableStream the
+    // caller reads or cancels), bytes, sha256, record } or null when none is kept; it has no timeout of its own (the caller's
+    // signal stops it). `putGeometryEntry`: `blob` kept as it is (compressed by the caller), resolves the record or { conflict:
+    // true } (another entry is kept there; `replace` replaces it). `dropGeometryEntry`: only while it still holds `sha256`.
+    geometryEntries: async (id, { engine, cacheFormat, codec, signal, ms } = {}) => {
+      const query = new URLSearchParams({ ...(engine ? { engine } : {}), ...(cacheFormat ? { cacheFormat: String(cacheFormat) } : {}), ...(codec ? { codec: String(codec) } : {}) });
+      const answer = await json('GET', `projects/${checkId(id)}/geometry-cache?${query}`, { signal, ms });
+      return { entries: Array.isArray(answer?.entries) ? answer.entries.filter((entry) => entry && typeof entry === 'object') : [], off: answer?.off === true };
+    },
+    async openGeometryEntry(id, key, { signal } = {}) {
+      const { response } = await send('GET', `projects/${checkId(id)}/geometry-cache/${checkEntryKey(key)}`, { signal, ms: 0 });
+      if (response.status === 404) {
+        const error = await errorFrom(response);
+        if (error.body?.entry === false) return null;
+        throw error;
+      }
+      if (!response.ok) throw await errorFrom(response);
+      let record = null;
+      try { record = JSON.parse(decodeURIComponent(response.headers.get('X-Foundry-Entry') ?? '')); } catch { record = null; }
+      return { body: response.body, bytes: Number(response.headers.get('Content-Length')) || 0, sha256: /^"([0-9a-f]{64})"$/.exec(response.headers.get('ETag') ?? '')?.[1] ?? null, record };
+    },
+    async putGeometryEntry(id, key, blob, record, { machine, replace = false, signal } = {}) {
+      const headers = { 'Content-Type': 'application/octet-stream', 'X-Foundry-Entry': header(JSON.stringify(record)), ...machineHeaders({ machine }), ...(replace ? { 'X-Foundry-Replace-Entry': '1' } : {}) };
+      const { response, handle, timer } = await send('PUT', `projects/${checkId(id)}/geometry-cache/${checkEntryKey(key)}`, { headers, body: blob, signal, ms: uploadTimeout(blob.size) });
+      try {
+        if (!response.ok) {
+          const error = await errorFrom(response);
+          if (error.status === 409 && error.body?.conflict === true) return { conflict: true };
+          throw error;
+        }
+        return await response.json();
+      } catch (cause) { throw failure(cause, signal, timer.signal); } finally { if (handle) clearTimeout(handle); }
+    },
+    dropGeometryEntry: (id, key, sha256, { signal } = {}) => json('DELETE', `projects/${checkId(id)}/geometry-cache/${checkEntryKey(key)}`, { headers: sha256 ? { 'If-Match': `"${sha256}"` } : {}, signal }),
     // The live projects whose latest save links to this one: [{ id, name, save, pinned }].
     usedIn: async (id, { signal } = {}) => numbered((await json('GET', `projects/${checkId(id)}/used-in`, { signal })).usedIn, ['save', 'pinned']),
     // The latest save (save: null) or save N, as { text, save, name, savedAt, machine, sha256, deleted } (`asBlob`: { blob, ... }).

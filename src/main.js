@@ -141,7 +141,7 @@ import { curveSamples } from './sketch-geometry.js';
 import { tally } from './frame-counters.js';
 import { axialFacesJson, bodyBounds, bodyBoundsJson, bodyVolumesJson, modelFocus } from './mesh-bounds.js';
 import { plainFailure } from './kernel-failure.js';
-import { PLACES, createCanvasNotice, failedSteps, fieldOf, routeMessages, showPanelMessage } from './messages.js';
+import { createCanvasNotice, failedSteps, fieldOf, routeMessages, showPanelMessage } from './messages.js';
 import { VIEW_PREFERENCES_KEY, committedTexts, createRemembered } from './remembered.js';
 import { createBrowserPanel } from './browser-panel-ui.js';
 import './panels.css';
@@ -621,6 +621,7 @@ function sayBlocked(text) {
 // Ends the notice; the status line catches up after the event (a render inside it would undo what the event's own handlers do next,
 // such as the value just typed into a field).
 function clearFlowNotice() {
+  if (commandNote) { commandNote = null; if (!flowNotice) setTimeout(() => render(editor.state), 0); }
   if (!flowNotice) return false;
   flowNotice = null;
   setTimeout(() => { if (!flowNotice) render(editor.state); }, 0);
@@ -1015,7 +1016,9 @@ function toggleExtrudeObject(id) {
   const open = extrudeTargetsOf();
   if (!id || !open || editor.state.pending || !TARGET_OPERATIONS.includes(open.operation)) return false;
   const input = extrudeObjectsMesh();
-  if (input && !input.bodies.some((body) => body.id === id)) { notice = 'That body is not in the model before this Extrude.'; render(editor.state); return false; }
+  // Refused in the Extrude's own panel (an input problem of the open command), cleared by the next body it can take.
+  if (input && !input.bodies.some((body) => body.id === id)) { extrudeOptions.say('That body is not in the model before this Extrude.'); render(editor.state); return false; }
+  extrudeOptions.say('');
   if (sketchUI?.extrudeTargets) { sketchUI.toggleExtrudeTarget(id); render(editor.state); return true; }
   extrudeSession.targets = toggleTarget(extrudeSession.targets ?? [], id);
   extrudeSession.autoTargets = false;
@@ -1040,6 +1043,12 @@ let shellSession = null;
 let shellGizmo;
 let shellGizmoState = { handles: [], disabled: false };
 let notice = '';
+// An action outside any command that was refused or failed (a Fillet start on a selection it cannot round, a component change, a
+// joint drag): the canvas notice says it (docs/MESSAGES.md), not the status line. It lasts until the selection or the open command
+// changes, another message replaces it, or Dismiss. { text, selection, open }.
+let refusal = null;
+// A transient note of the open command's own panel (a refused pick inside Fillet): { kind, text }, cleared by the next click or typing.
+let commandNote = null;
 let projectError = ''; // last failed Save / Open / Export message; cleared by the next project command or any document change
 // A project note the status line shows even while a command owns it (a Save that leaves an open sketch out, recovery copies off);
 // cleared like projectError.
@@ -2467,7 +2476,13 @@ function loadingText() {
 // routes them after the panels have drawn themselves; nothing else writes an error into the status line.
 let statusWritten = { text: '', state: '' }; // what render() last put in the status line
 const canvasNotice = createCanvasNotice($('#canvas-notice'), { above: ['store-notice', 'parts-notice'] }); // stacked above their bars
-const noticeDismissed = new Set(); // keys of notices the user dismissed while their cause lasts
+// Keys of the notices the user dismissed, per document tab: a dismissal lasts while that failure lasts unchanged (routeMessages
+// keys), through commands, edits and tab switches.
+const dismissedNotices = new WeakMap();
+function noticeDismissed() {
+  if (!dismissedNotices.has(activeDoc ?? dismissedNotices)) dismissedNotices.set(activeDoc ?? dismissedNotices, new Set());
+  return dismissedNotices.get(activeDoc ?? dismissedNotices);
+}
 // The input a failure of `command` concerns, when its text tells it (messages.js fieldOf) and the field is on screen.
 const MESSAGE_FIELDS = { round: { size: roundSize, size2: roundSize2, end: roundEnd, angle: roundAngle }, shell: { inside: shellInside, outside: shellOutside }, extrude: { distance: extrudeDistance, taper: () => $('#extrude-taper') } };
 function messageField(command, text) {
@@ -2475,15 +2490,35 @@ function messageField(command, text) {
   const element = typeof field === 'function' ? field() : field;
   return element && !element.closest('[hidden]') ? element : null;
 }
-// Does a panel on screen already show the editor's error (a panel line, data-message="panel", or the Thread panel's note)?
-function panelShowsError(state) {
-  if (!state.error) return false;
-  const text = plainFailure(state.error, { command: state.draft?.type ?? '' });
-  return [...document.querySelectorAll(`[data-message="${PLACES.panel}"], #thread-note`)].some((node) => !node.hidden && !node.closest('[hidden]')
-    && (node.dataset.rawError === state.error || node.textContent.includes(text) || node.textContent.includes(state.error)));
+// What each open command's panel line shows for a state, computed from the state by the same functions the panels draw with (never
+// read back from the page), so where a message goes does not depend on which panel happens to draw first.
+const roundLineText = (state) => (roundSession ? (commandNote?.kind === 'round' ? commandNote.text : '') || (state.draft?.type === 'round' ? state.error : '') : '');
+const shellLineText = (state) => (shellSession ? shellSession.notice || (state.draft?.type === 'shell' && isShell(state.draft) ? state.error : '') : '');
+const extrudeLineText = (state) => (extrudeEmpty ? extrudeEmpty.notice ?? '' : extrudeSession ? extrudeOptions.notice || extrudeSession.notice || (state.draft?.type === 'extrude' ? state.error : '') : '');
+const moveLineText = (state) => (faceSession ? faceSession.notice || (state.draft?.type === 'face' ? state.error : '') || ''
+  : moveSession?.notice || (moveSession && state.draft?.type === 'move' && !alignUI?.owns(state.draft) ? state.error : '') || '');
+const combineLineText = (state) => (combineSession ? combineSession.notice || (state.draft?.type === 'combine' && isCombine(state.draft) ? state.error : '') : '');
+const planeLineText = (state) => (planeSession && isConstruction(state.draft) ? state.error : '');
+const MODULE_LINES = { sketch: () => sketchUI, 'profile-extrude': () => sketchUI, split: () => splitUI, modify: () => modifyUI, form: () => formUI, create: () => createUI,
+  align: () => alignUI, assemble: () => assembleUI, pattern: () => patternUI, thread: () => threadUI, insert: () => insertUI };
+function panelLineText(open, state, { editing = false } = {}) {
+  switch (open?.kind) {
+    case 'tool': case 'edit': return editing ? state.error : '';
+    case 'round': return roundLineText(state);
+    case 'shell': return shellLineText(state);
+    case 'extrude': return extrudeLineText(state);
+    case 'move': case 'face': return moveLineText(state);
+    case 'combine': return combineLineText(state);
+    case 'plane': return planeLineText(state);
+    default: return MODULE_LINES[open?.kind]?.()?.panelMessage?.(state) ?? '';
+  }
 }
-// The open panel's line a blocked start's reason goes to, if it has one.
-const flowNoteOf = (open) => open?.panel?.querySelector('[id$="-error"], [id$="-note"]:not([id$="-sym-note"])') ?? null;
+// The panel line a blocked start's reason takes over while it shows, for each open command that has one (the line its own messages
+// use). Commands without one (Section Analysis, Measure, a sketch, Appearance) leave the reason to the status line.
+const FLOW_LINES = { tool: 'box-error', edit: 'box-error', move: 'move-note', face: 'move-note', extrude: 'extrude-error', 'profile-extrude': 'extrude-error',
+  round: 'round-error', combine: 'combine-note', shell: 'shell-note', split: 'split-note', modify: 'modify-note', form: 'form-note', create: 'create-note',
+  plane: 'plane-error', pattern: 'pattern-note', thread: 'thread-note', align: 'align-note', assemble: 'assemble-note' };
+const flowNoteOf = (open) => (open?.panel && FLOW_LINES[open.kind] ? open.panel.querySelector(`#${FLOW_LINES[open.kind]}`) : null);
 // The notice's repair: Edit Feature of the failed step it names.
 function repairStep(step) {
   const index = editor.state.features.findIndex((feature) => feature.id === step.id);
@@ -2495,7 +2530,24 @@ function dismissNotice(item) {
   if (item.kind === 'editor') editor.dismissError?.();
   else if (item.kind === 'project') projectError = '';
   else if (item.kind === 'unexpected') unexpectedError = '';
-  else noticeDismissed.add(item.key);
+  else if (item.kind === 'refused') refusal = null;
+  else noticeDismissed().add(item.key);
+  render(editor.state);
+}
+// The modules' notify(text, failed): information for the status line, or (failed) a refusal for the canvas notice.
+function moduleNotify(text, failed = false) {
+  if (failed) { refuse(text); return; }
+  notice = text; refusal = null;
+  render(editor.state);
+}
+function refuse(text) {
+  refusal = text ? { text, selection: selectionSignatureNow(), open: openCommand()?.id ?? null } : null;
+  if (text) notice = '';
+  render(editor.state);
+}
+const selectionSignatureNow = () => JSON.stringify([selection, selectedKeys, selectedEdgeKeys, selectedVertexKeys, selectedPlaneId]);
+function noteInPanel(kind, text) {
+  commandNote = text ? { kind, text } : null;
   render(editor.state);
 }
 // The command a preview is computed for, in the status line ("Fillet · Updating preview…").
@@ -2685,8 +2737,8 @@ function setBodiesHidden(ids, hidden) {
   if (!bodies.length || !bodyVisibilityAvailable(state)) return false;
   let metadata;
   try { metadata = applyComponentAction(state.metadata, { type: 'bodyVisibility', bodies, hidden }, bodyIds); }
-  catch (error) { notice = error.message; render(editor.state); return false; }
-  if (!editor.setMetadata(metadata)) { if (editor.state.error) { notice = editor.state.error; render(editor.state); } return false; }
+  catch (error) { refuse(error.message); return false; }
+  if (!editor.setMetadata(metadata)) { if (editor.state.error) refuse(editor.state.error); return false; }
   return true;
 }
 function showAllBodies() {
@@ -2751,7 +2803,7 @@ function render(state, { drag: dragging = false } = {}) {
     assetUI?.sync(state, { unavailable: kernelState !== 'ready' || Boolean(viewportError) });
     libraryUI?.sync(state, { unavailable: kernelState !== 'ready' || Boolean(viewportError) });
     partsUI?.sync();
-    if (state.documentId !== lastDocumentId) { lastDocumentId = state.documentId; projectError = ''; projectNote = ''; unexpectedError = ''; noticeDismissed.clear(); }
+    if (state.documentId !== lastDocumentId) { lastDocumentId = state.documentId; projectError = ''; projectNote = ''; unexpectedError = ''; refusal = null; }
     projectUI?.sync(state, { unavailable: kernelState !== 'ready' || Boolean(viewportError) });
     recoveryUI?.observe(activeDoc, state);
     storeUI?.observe(activeDoc, state);
@@ -3254,12 +3306,16 @@ function render(state, { drag: dragging = false } = {}) {
 
   // Kernel and editor failures in plain words (kernel-failure.js); the raw text stays in data-raw-error and the tooltip.
   // After an update the advice depends on whether Ctrl+R would bring the unsaved work back (reload.js).
+  // A refusal lasts while what it refused does (the selection, the open command); a panel note while its command is open.
+  if (refusal && (refusal.selection !== selectionSignatureNow() || refusal.open !== (openCommand(state)?.id ?? null))) refusal = null;
+  if (commandNote?.kind === 'round' && !roundSession) commandNote = null;
   // Each message has one place (messages.js): the failures of the app, most important first, go to the canvas notice.
   const appFailures = [
     { kind: 'view', text: viewportError },
     { kind: 'engine', text: kernelState === 'error' && kernelDetail.updated ? updatedText({ copies: recoveryUI?.copiesOn ?? false }) : kernelError },
     { kind: 'project', text: projectError },
     { kind: 'unexpected', text: unexpectedError },
+    { kind: 'refused', text: refusal?.text ?? '' },
   ];
   const error = appFailures.some((item) => item.text) || Boolean(state.error);
   syncEngineActions(state);
@@ -3327,13 +3383,15 @@ function render(state, { drag: dragging = false } = {}) {
     : planeCount || axisPointText ? `${[planeCount ? plural(planeCount, 'construction plane', 'construction planes') : '', axisPointText].filter(Boolean).join(', ')} · no bodies`
     : 'Empty workspace · Create ▸ Box or Cylinder to begin');
   const openNow = openCommand(state);
+  const dismissed = noticeDismissed();
   const routed = routeMessages({
-    open: openNow ? { panel: Boolean(openNow.panel) || panelShowsError(state) } : null,
-    editor: { raw: state.error, command: state.draft?.type ?? '' }, panelShows: panelShowsError(state),
-    blocked: flowNotice && !flowNoteOf(openNow) ? flowNotice.text : '',
-    app: appFailures, steps: failedSteps(state, (id) => displayName(state.features, id)), dismissed: noticeDismissed, info: infoText,
+    open: openNow, editor: { raw: state.error, command: state.draft?.type ?? '' },
+    panelText: openNow && state.error ? panelLineText(openNow, state, { editing }) : '',
+    blocked: flowNotice?.text ?? '', blockedLine: Boolean(flowNoteOf(openNow)),
+    app: appFailures, steps: failedSteps(state, (id) => displayName(state.features, id)), dismissed, info: infoText,
   });
-  for (const key of noticeDismissed) if (!routed.keys.includes(key)) noticeDismissed.delete(key);
+  // A dismissal is forgotten once its failure went away or changed; not mid-rebuild, while the step states are not settled yet.
+  if (!state.pending) for (const key of dismissed) if (!routed.keys.includes(key)) dismissed.delete(key);
   canvasNotice.show(routed.notice, { edit: repairStep, dismiss: dismissNotice });
   status.textContent = routed.status + hint;
   // The pending operation's text (and the hint after it), which drawProgress() keeps up to date between renders.
@@ -3359,6 +3417,7 @@ function render(state, { drag: dragging = false } = {}) {
   setData('previewBodyVolumes', state.previewFeature ? JSON.stringify((state.previewMesh?.bodies ?? []).map(({ id, volume }) => [id, volume])) : null);
   setData('previewBodies', state.previewFeature ? state.previewMesh?.bodies.length ?? 0 : null);
   // Read-only test hooks for Move/Copy: selection, the live Move draft, and per-body bounds on screen.
+  setData('openCommand', openNow?.kind ?? null); // the open command's kind (main.js openCommand), for message-place tests
   setData('selected', selection.length ? JSON.stringify(selection) : null);
   setData('moving', movingEdit ? 'true' : null);
   setData('moveDraft', movingEdit ? JSON.stringify(state.draft) : null);
@@ -3509,7 +3568,7 @@ function renderExtrude(state, { unavailable, extrudingEdit, historical = false }
   extrudeOperation.value = extrudeSession?.operation ?? 'join';
   extrudeOperation.disabled = locked;
   extrudeOk.disabled = locked;
-  const extrudeMessage = extrudeEmpty ? extrudeEmpty.notice : extrudeSession ? extrudeOptions.notice || extrudeSession.notice || (extrudingEdit ? state.error : '') : '';
+  const extrudeMessage = extrudeLineText(state);
   showPanelMessage(extrudeError, extrudeMessage, { command: 'extrude', ok: extrudeOk, field: messageField('extrude', extrudeMessage) });
   if (!extrudeSession) { extrudeGizmo2State = null; extrudeGizmo2?.update(null); return; }
   extrudeOptions.render({ disabled: locked });
@@ -3877,8 +3936,8 @@ function renderMove(state, { unavailable, movingEdit, facingEdit, historical = f
       moveFaceGroups.replaceChildren(...lines.map((line) => { const item = document.createElement('li'); item.textContent = line; return item; }));
     }
     moveSelectionClear.hidden = true;
-    // A face pick the session cannot take says why.
-    showPanelMessage(moveNote, faceSession.notice ?? '', { command: 'face' });
+    // A face pick the session cannot take says why, else a refused preview of the open face edit in plain words.
+    showPanelMessage(moveNote, moveLineText(state), { command: 'face' });
     delete moveNote.dataset.tone;
     moveOk.disabled = !facingEdit || state.pending || unavailable;
     const edit = candidateFaceSafe();
@@ -3929,9 +3988,9 @@ function renderMove(state, { unavailable, movingEdit, facingEdit, historical = f
   }
   moveCopy.checked = Boolean(moveSession?.copy);
   moveCopy.disabled = !moveSession || moveSession.objectType === 'sketches' || state.pending || unavailable;
-  // The session's own note, else a refused preview of the open Move (or Press Pull) in plain words.
-  const noteText = moveSession?.notice || ((movingEdit || facingEdit) && state.error) || '';
-  showPanelMessage(moveNote, noteText, { command: facingEdit ? 'face' : 'move' });
+  // The session's own note, else a refused preview of the open Move in plain words.
+  const noteText = moveLineText(state);
+  showPanelMessage(moveNote, noteText, { command: 'move' });
   if (noteText && noteText === (state.error || null)) moveNote.dataset.tone = 'error'; else delete moveNote.dataset.tone;
   // Picked references and the one under the pointer.
   moveMarkers?.update(moving && moveSession ? [
@@ -4312,7 +4371,7 @@ function renderRound(state, { unavailable, rounding, shownEdges }) {
     button.disabled = locked;
   });
   roundOk.disabled = locked || !rounding || !isRoundValid(roundSession);
-  showPanelMessage(roundError, rounding ? state.error : '', { command: kind, ok: roundOk, field: messageField('round', rounding ? state.error : '') });
+  showPanelMessage(roundError, roundLineText(state), { command: kind, ok: roundOk, field: messageField('round', roundLineText(state)) });
   // The handles: by the first edge of the active set of the open session, or of the idle edge selection; where that edge was
   // clicked when it was (as in Plasticity), else at its midpoint.
   if (rounding) {
@@ -4461,13 +4520,11 @@ function startRound(kind = 'fillet') {
     return;
   }
   if (picked.some(edge => edge.roundable === false)) {
-    notice = `${word} · this selection includes an edge that cannot be rounded`;
-    render(state);
+    refuse(`${word} · this selection includes an edge that cannot be rounded`);
     return;
   }
   if (new Set(picked.map((edge) => edge.body)).size > 1) {
-    notice = `${word} · select edges of one body at a time`;
-    render(state);
+    refuse(`${word} · select edges of one body at a time`);
     return;
   }
   selectedKeys = [];
@@ -4516,7 +4573,7 @@ function roundFollow(mode) {
   const spot = roundGizmo.spot('a');
   const at = lastPointer.inside ? { x: lastPointer.x, y: lastPointer.y } : spot ? { x: box.left + spot.x, y: box.top + spot.y } : { x: box.left + box.width / 2, y: box.top + box.height / 2 };
   if (mode === 'angle') {
-    if (!(Math.abs(toNumber(set.texts.a)) >= MIN_ROUND_SIZE)) { notice = 'Chamfer angle · set a distance first (D or C, or type it)'; render(editor.state); return; }
+    if (!(Math.abs(toNumber(set.texts.a)) >= MIN_ROUND_SIZE)) { noteInPanel('round', 'Chamfer angle · set a distance first (D or C, or type it)'); return; }
     if (roundSession.kind !== 'chamfer' || roundSession.chamferType !== 'angle') {
       Object.assign(roundSession, { kind: 'chamfer', chamferType: 'angle' });
       if (!Number.isFinite(toNumber(set.texts.angle, 'deg'))) set.texts.angle = '45';
@@ -4679,7 +4736,7 @@ function roundToggleEdges(records) {
   // A round opened with nothing selected (or emptied again) takes the body of the first edge picked.
   if (records.length && roundSetsOf(roundSession).every((item) => !item.edges.length)) roundSession.body = records[0].body;
   const usable = records.filter((edge) => edge.body === roundSession.body);
-  if (!usable.length) { notice = 'Fillet / Chamfer · pick edges of the same body'; render(editor.state); return; }
+  if (!usable.length) { noteInPanel('round', 'Fillet / Chamfer · pick edges of the same body'); return; }
   const keyOf = (edge) => edgeKey(roundSession.body, edge.a, edge.m, edge.b);
   const held = new Set(roundSetsOf(roundSession).flatMap((item) => item.edges.map(keyOf)));
   const mine = new Set(set.edges.map(keyOf));
@@ -4911,7 +4968,7 @@ function renderShell(state, { unavailable, shelling, historical = false }) {
   }
   shellTangent.checked = session.tangentChain;
   shellTangent.disabled = locked;
-  const shellMessage = session.notice || (shelling && isShell(state.draft) ? state.error : '');
+  const shellMessage = shellLineText(state);
   showPanelMessage(shellNote, shellMessage, { command: 'shell', ok: shellOk, field: messageField('shell', shellMessage) });
   shellOk.disabled = locked || !isShellValid();
   // Thickness handles stand on the first picked face (or the body's main face) of the frozen model.
@@ -5454,7 +5511,7 @@ function renderPlane(state, { unavailable, fx, items }) {
   }
   planePanel.setAttribute('aria-label', planeSession ? `Construction ${tool.result}` : 'Construction geometry');
   planeOk.disabled = !draftPlane || state.pending || unavailable;
-  showPanelMessage(planeError, draftPlane ? state.error : '', { command: state.draft?.type ?? 'plane' });
+  showPanelMessage(planeError, planeLineText(state), { command: state.draft?.type ?? 'plane' });
   // Arrow (distance, position along a line) or arc (angle, position round a circle) for the live plane.
   let handle = null;
   if (draftPlane && state.draftResolved?.type === 'plane') {
@@ -5549,7 +5606,7 @@ if (viewport) {
   assembleUI = createAssembleUI({
     editor, viewport, container, changed: () => render(editor.state), canStart: () => canStartCommand(), kernelReady: () => kernelState === 'ready',
     prepare: () => { selectedKeys = []; selectedEdgeKeys = []; preselectKey = null; preselectEdgeKey = null; selection = []; selectedPlaneId = null; clearExtraSelection(); notice = ''; highlighted = undefined; selectionSignature = undefined; },
-    notify: (text) => { notice = text; render(editor.state); }, displayName, getSelection: () => selection, showSketching: () => Boolean(sketchUI?.active),
+    notify: moduleNotify, displayName, getSelection: () => selection, showSketching: () => Boolean(sketchUI?.active),
     selectClick: (event) => { const rect = container.getBoundingClientRect(); onSelectClick({ clientX: event.clientX, clientY: event.clientY, x: event.clientX - rect.left, y: event.clientY - rect.top, additive: event.ctrlKey || event.metaKey || event.shiftKey, toggle: event.ctrlKey || event.metaKey, alt: event.altKey, shift: event.shiftKey }); },
     editStep: (index) => editExisting(index), deleteStep: (id) => timelineUI?.requestDelete(id),
   });
@@ -5634,7 +5691,7 @@ if (viewport) solidAnalysisUI=createSolidAnalysisUI({
 });
 if (viewport) assetUI = createAssetUI({
   editor, container, kernel, viewport, resolveDocument: activeDocument,
-  getSelection: () => selection, canStart: () => canStartCommand(), notify: (text) => { notice = text; render(editor.state); }, changed: () => render(editor.state),
+  getSelection: () => selection, canStart: () => canStartCommand(), notify: moduleNotify, changed: () => render(editor.state),
   selectBodies: (ids) => setBodySelection(ids),
 });
 if (viewport) insertUI = createInsertUI({
@@ -5643,7 +5700,7 @@ if (viewport) insertUI = createInsertUI({
   canStart: () => idleForInsert(editor.state),
   prepare: () => { selectedKeys = []; selectedEdgeKeys = []; preselectKey = null; preselectEdgeKey = null; selection = []; selectedPlaneId = null; clearExtraSelection(); closeMenu(); },
   sketchUI: () => sketchUI, timeline: () => timelineUI,
-  notify: (text) => { notice = text; render(editor.state); },
+  notify: moduleNotify,
 });
 for (const item of insertMenuItems) item.addEventListener('click', () => { closeMenu(); void insertUI?.start(item.dataset.insert); });
 for (const item of document.querySelectorAll('[data-sketch-insert]')) item.addEventListener('click', () => { void insertUI?.start(item.dataset.sketchInsert); });
@@ -5651,7 +5708,7 @@ canvasButton?.addEventListener('click', () => { closeMenu(); void insertUI?.star
 if (viewport) libraryUI = createLibraryUI({
   editor, kernel, container, resolveDocument: activeDocument, assetUI, onNamed: (name) => projectUI?.setName(name),
   getMeshBodies: () => editor.state.mesh?.bodies ?? [], getSelection: () => selection, getActiveComponent: () => componentUI?.active ?? 'root',
-  canStart: () => canStartCommand(), notify: (text) => { notice = text; render(editor.state); }, changed: () => render(editor.state),
+  canStart: () => canStartCommand(), notify: moduleNotify, changed: () => render(editor.state),
 });
 if (viewport && solidAnalysisUI) componentUI = createComponentUI({
   // The local library's mark; a linked part's link (kind 'project') has its own (partOf).
@@ -5669,7 +5726,7 @@ if (viewport && solidAnalysisUI) componentUI = createComponentUI({
   moveBodies: () => startMove(),
   ground: (id, on) => { void assembleUI?.ground(id, on).then(() => render(editor.state)); },
   changed: () => render(editor.state),
-  notify: (text) => { notice = text; render(editor.state); },
+  notify: moduleNotify,
 });
 if (viewport) sketchUI = createSketchUI({
   instant: { begin: () => { profileDragging = true; profileCommand.pacer.begin(); }, live: () => profileCommand.live(),
@@ -6463,7 +6520,7 @@ function renderCombine(state, { unavailable, combining }) {
   combineOperation.disabled = locked;
   combineKeep.checked = session.keep;
   combineKeep.disabled = locked;
-  showPanelMessage(combineNote, session.notice || (combining && isCombine(state.draft) ? state.error : ''), { command: 'combine' });
+  showPanelMessage(combineNote, combineLineText(state), { command: 'combine' });
   combineOk.disabled = locked || !isCombineValid();
 }
 function canStartPattern() {
@@ -6800,8 +6857,7 @@ function startMove() {
     if (picked.face) { beginFaceEdit(null, picked.face); return; }
     // Curved faces, or flat faces facing different ways: Move Face moves them rigidly (the neighbours follow), on any bodies.
     if (picked.faces && startModify('move-face')) return;
-    notice = picked.problem ?? '';
-    render(state);
+    refuse(picked.problem ?? '');
     return;
   }
   // Selected components or sketches (Browser rows, Select filters) start the command with that Move Object.

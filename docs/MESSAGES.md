@@ -3,7 +3,8 @@
 Every message the app gives has one place, and one text. This document records how messages reached the user before
 (the audit), the rules that now decide the place (Autodesk Fusion is the reference), and how the code applies them.
 The rules live in one small module, `src/messages.js`; `tests/messages.test.js` tests them in Node and
-`tests/feedback-browser.js` (`exerciseMessagePlaces`) and `tests/command-flow-browser.js` check them in the browser.
+`tests/feedback-browser.js` (`exerciseMessagePlaces`), `tests/command-flow-browser.js` (`exerciseBlockedPanels`: a
+blocked reason with every command panel open) and `tests/sketch-messages-browser.js` check them in the browser.
 
 ## Audit: how messages reached the user
 
@@ -15,6 +16,10 @@ Before this change. "Where it shows" lists every place the same message appeared
 | The open command's own notice (`session.notice`: "Select at least one face to move.", "Only flat faces can be extruded.", "1 face no longer matches…"), `main.js`, `*-ui.js` | The panel line; Extrude with nothing picked also in the status line (`extrudeEmptyStatus` repeated it) | When the session clears it (input changes, a new pick) or the command ends |
 | Panel lines: `#box-error`, `#round-error`, `#extrude-error`, `#shell-note`, `#combine-note`, `#move-note`, `#plane-error` (`main.js`); `#split-note`, `#modify-note`, `#form-note`, `#create-note`, `#align-note`, `#assemble-note`, `#pattern-note`, `#sketch-error`, `#sketch-repeat-note` (their `*-ui.js`), all through `failure-view.js` `showFailure`; `#insert-note` and `#thread-note` written directly | The panel, below the last field (not next to the field it concerns); OK enabled with no explanation | With the command's notice or the editor error |
 | Blocked start (`command-flow.js` `startBlockReason`, `switchPlan`; `main.js` `sayBlocked`): "Needs a body with edges", "Fillet can't be applied: … Fix it or press Esc." | The status line **and** the open panel's note line (which it took over), plus the button's tooltip and `data-reason` | The next click, key or typing; or when the open command or the engine changes |
+| Refusals of a command's start outside any panel (`main.js` `startRound`: "Fillet · this selection includes an edge that cannot be rounded", "… select edges of one body at a time"; `startMove`: the picked selection's problem; hiding or showing bodies refused) and module failures (`assemble-ui.js` grounding and joint drags, `asset-ui.js` STL import and fastener placement, `insert-ui.js`, `library-ui.js`, `component-ui.js`: their `notify(text)`) | The status line only, as if they were information, and overwritten by the next prompt | The next status message |
+| An Extrude's Objects pick refused (`main.js` `toggleExtrudeObject`: "That body is not in the model before this Extrude.") | Nowhere: written into the status line while the Extrude's own prompt replaces it on the same render | — |
+| Fillet input notes outside the panel (`main.js`: "Chamfer angle · set a distance first", "… pick edges of the same body") | The status line, while the Fillet panel was open | The next status message |
+| The timeline's live detail line (`timeline-ui.js` `#timeline-detail`, `role="status"`) | Announced the selected step's title with its whole error, a second announcement of a failure the notice or panel already gives | The selection changes |
 | Sticky module error (`main.js` `stickyError`): an error a module wrote into the status line itself | The status line, kept through redraws (`data-error-stale`) | The next click, key or typing, or the model moving on |
 | Sketch (`sketch-ui.js` refresh): its error, hint or prompt | Its error in `#sketch-error` / `#extrude-error` **and** written into the status line | The next sketch action |
 | Geometry engine stopped or could not start (`kernelError`), updated page (`updatedText`), 3D view unavailable (`viewportError`) | The status line only (Restart beside it) | When the engine is ready again |
@@ -46,16 +51,24 @@ kernel's raw words), and a failed save or open lived only in the status line, wh
    (after an upstream edit, on open, after Undo/Redo or a parameter change) shows on its timeline step (the error
    marker, the message on hover and in Edit Feature) and in one canvas notice that names the step and offers
    **Edit <step>**, the repair. It is not in the status line as well. The notice waits while a command is open (the
-   panel is where the user looks, and Edit Feature then says it itself); **Dismiss** hides it while the failure is
-   the same; a successful rebuild or an Undo that removes the failure clears it.
+   panel is where the user looks, and Edit Feature then says it itself); a successful rebuild or an Undo that removes
+   the failure clears it. The timeline's live detail line says only that the selected step failed ("Round 1 — Fillet
+   — Error"), so the failure's words are announced once, by the notice or the panel.
 3. **The canvas notice is also for failures no panel owns**: a failed save, open or export, the geometry engine or
    the 3D view stopping, an unexpected error, an operation outside any command that was refused (a timeline action,
    a parameter change). One notice at a time, the most important first (view, engine, file, unexpected, editor,
    failed steps); a dismissed one gives way to the next. It clears when its cause does (the next file operation that
-   works, the engine back, the editor's error cleared) or with Dismiss.
+   works, the engine back, the editor's error cleared) or with Dismiss. A refusal of a command's start that no panel
+   can show (Fillet on an edge that cannot be rounded, Move on a selection it cannot take) is a notice too, and goes
+   when the selection changes or a command opens.
+   **Dismiss** is kept, per document tab, for as long as that failure lasts unchanged: through commands opened and
+   closed, other edits and Undo/Redo that keep it. It is forgotten when the failure goes away (a rebuild without it,
+   an Undo before it) or changes (another step fails, other words), and the notice then shows what is there now.
 4. **The status line is information.** What a tool expects next, progress, a finished save, a count, the model
-   summary, a blocked start when no panel is open (it ends with the next action and is also in the button's
-   tooltip). An error never shows there; `#status[data-state="error"]` remains as the app's state for tests and
+   summary. A blocked start (why a button cannot be used now) goes to the open command's message line when its panel
+   has one (`main.js` `FLOW_LINES`); with no command open, or one whose panel has no message line (Measure, Section and
+   the other analyses, Appearance, Physical Material, Press Pull), it is the status line's. It is always in exactly
+   one visible place (and in the button's tooltip), and ends with the next action. An error never shows there; `#status[data-state="error"]` remains as the app's state for tests and
    says a failure shows somewhere (in a panel or the notice).
 5. **A dialog is a decision.** Unsaved changes, a save conflict, export options, a destructive confirmation. A plain
    error is never a dialog. (The audit found none that was.)
@@ -83,12 +96,18 @@ bar for prompts.
 - The store's and the linked parts' bars (`#store-notice`, `#parts-notice`) stay: they report an operation's result with its
   action (Get Latest's Undo, Open Part, a newer save to open, a deleted project). What such a bar says is said there only:
   `parts-ui.js` and `store-ui.js` no longer also send it to the status line or the canvas notice (before, a failed Get Latest
-  or a project deleted on another computer was in the status line as well, in other words). When Get Latest breaks steps, its
-  bar says why and offers Undo, and the canvas notice names the step and offers Edit: two actions for two choices, stacked.
-- `src/main.js` `render()`: computes the status line's information text, asks `routeMessages` where everything
-  goes after the panels have drawn themselves (`panelShowsError` checks that a visible panel line already shows the
-  editor's error; if none does, it goes to the notice, so an error is never shown nowhere), and shows the notice.
-  `messageField` maps Fillet, Shell and Extrude failures to their inputs.
+  or a project deleted on another computer was in the status line as well, in other words). When Get Latest breaks steps, the
+  failing steps are named once, by the canvas notice (with Edit, in the shared wording); the bar gives only the count and
+  Undo ("1 step of this project now fails: Undo restores the previous version.").
+- `src/main.js` `render()`: computes the status line's information text and asks `routeMessages` where everything goes.
+  The decision is made from the state, never from what the page shows at that instant, so the order in which the panels
+  draw themselves does not matter: `panelLineText` gives the text the open command's panel line shows for this state
+  (`roundLineText`, `extrudeLineText`, … in `main.js`, and each module's `panelMessage(state)`, which its own render
+  uses as well), `routeMessages` compares it with the editor's error (if the panel does not show it, the error goes to
+  the notice, so an error is never shown nowhere), and `blockedLine` says whether the open panel has a line for a
+  blocked reason (`FLOW_LINES`). `#status[data-open-command]` names the open command for tests. Modules report through
+  `notify(text, failed)`; `failed` makes it a refusal for the canvas notice. `messageField` maps Fillet, Shell and
+  Extrude failures to their inputs.
 - `src/timeline-view.js` gives each failed step its `message` (`stepErrorText`), used by the tooltip and the
   screen-reader label (`timeline-ui.js`); `parameters-ui.js` shows the same text.
 
@@ -99,11 +118,16 @@ bar for prompts.
 | Editor error with a command open | That command's panel line, under the field it concerns where one can be told | Input changes, the preview succeeds, the command ends |
 | Editor error with no command open, or one no visible panel shows | The canvas notice | The editor clears it, or Dismiss |
 | The open command's own notice | Its panel line only (Extrude's status line now only says what it expects) | As before |
-| Blocked start | The open panel's line if a command is open, else the status line; the button's tooltip | The next action |
-| Sketch error | `#sketch-error` / `#extrude-error` only | The next sketch action |
+| Blocked start | The open panel's message line (`FLOW_LINES`); with no command open, or a panel without one (Measure, the analyses, Appearance, Physical Material, Press Pull), the status line; the button's tooltip. Never nowhere, never two places | The next action |
+| Sketch error, a refused Finish Sketch, a refused sketch-profile Extrude preview | `#sketch-error` / `#extrude-error` only, whichever panel draws last | The next sketch action |
+| A command's start refused outside a panel: "Fillet · this selection includes an edge that cannot be rounded", "… select edges of one body at a time", Move's selection problem, hiding or showing bodies refused | The canvas notice | The selection changes, a command opens, Dismiss |
+| Module failures (Assemble grounding and joint drags, STL import and fasteners, Insert, Library, components) | The canvas notice (`notify(text, true)`) | The next message from that module, the selection changes, Dismiss |
+| An Extrude's Objects pick refused ("That body is not in the model before this Extrude.") | The Extrude panel's line (face or sketch-profile Extrude) | The next body it can take, the command ends |
+| Fillet input notes ("Chamfer angle · set a distance first", "… pick edges of the same body") | The Fillet panel's line | The next pick or value, the command ends |
+| Insert Part of a save whose steps could not all be rebuilt, after the user confirmed the "is incomplete" dialog | The status line, as the result of that decision | The next message |
 | Engine, 3D view, updated page, unexpected error | The canvas notice (Restart stays in the status bar) | Engine ready, Restart, switching documents, Dismiss |
 | File and store failures | The canvas notice | The next File or store message, switching documents, Dismiss |
 | A save the user stopped ("Save of … stopped · nothing was saved") | The status line, as information (Save as Part already said it so) | The next message |
-| Failed steps (open, recovery, upstream edit, Undo/Redo) | The timeline step (marker, tooltip, label in the shared wording) and one canvas notice with Edit and Dismiss | A rebuild without the failure; Dismiss until it changes |
+| Failed steps (open, recovery, upstream edit, Undo/Redo, Get Latest) | The timeline step (marker, tooltip in the shared wording; its live detail line says only "Error") and one canvas notice with Edit and Dismiss | A rebuild without the failure; Dismiss until it changes or goes away |
 | Information and progress | The status line | As before |
 | Store and part notices, recovery bar, dialogs | As before (they carry decisions and actions, not plain errors); what a bar says is no longer repeated in the status line or the notice | As before |

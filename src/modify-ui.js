@@ -274,6 +274,12 @@ export function createModifyUI({ editor, viewport, changed, canStart, prepare, k
     list.replaceChildren(...lines.map((line) => { const item = document.createElement('li'); item.textContent = line; return item; }));
   }
   const setValue = (input, text) => { if (document.activeElement !== input && input.value !== text) input.value = text; };
+  // What the panel's message line shows for `state` (messages.js routes the editor's error by it, from the state, not the page).
+  function panelMessage(state) {
+    if (!session) return '';
+    // A distance that would collapse a selected face says why (and, for a hole, how to close it) without asking the kernel.
+    return session.notice || collapseReason(session, formatMm) || (state.error && isDraft() ? state.error : '');
+  }
   function render(state, { unavailable = false } = {}) {
     el.panel.hidden = !session;
     if (!session) { renderGizmo(true); gizmoHost?.setAttribute('hidden', ''); return; }
@@ -331,9 +337,7 @@ export function createModifyUI({ editor, viewport, changed, canStart, prepare, k
     }
     el.sketch.value = session.tool?.kind === 'sketch' ? session.tool.sketch : '';
     el.sketch.disabled = locked || !options.length;
-    // A distance that would collapse a selected face says why (and, for a hole, how to close it) without asking the kernel.
-    const text = session.notice || collapseReason(session, formatMm) || (state.error && isDraft() ? state.error : '');
-    showPanelMessage(el.note, text, { command: state.draft?.type ?? 'modify' });
+    showPanelMessage(el.note, panelMessage(state), { command: state.draft?.type ?? 'modify' });
     el.ok.disabled = locked || !isValid();
     renderGizmo(locked);
     // Offset Face (Press Pull on a face): the moment its handle shows, its Distance is ready to type, once per session, so a
@@ -362,6 +366,7 @@ export function createModifyUI({ editor, viewport, changed, canStart, prepare, k
     // Cancel is main.js's: it also discards the editor draft.
   }
   return {
+    panelMessage,
     get active() { return Boolean(session); },
     get session() { return session; },
     get type() { return session?.type ?? null; },

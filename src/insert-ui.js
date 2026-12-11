@@ -156,7 +156,7 @@ export function createInsertUI({ editor, viewport, container, kernelReady, chang
 
   // ---- Lifecycle -------------------------------------------------------------------------------------
   async function start(kind, file = null) {
-    if (session || !canStart()) { if (session) notify('Finish the current insert first.'); return false; }
+    if (session || !canStart()) { if (session) notify('Finish the current insert first.', true); return false; }
     prepare();
     session = { kind, phase: 'file', notice: '', feature: null, index: null, drawing: null, placement: { x: 0, y: 0, angle: 0, scale: 1, flipH: false, flipV: false }, layers: null, units: null, plane: null, placementRef: null, calib: null };
     changed();
@@ -189,7 +189,7 @@ export function createInsertUI({ editor, viewport, container, kernelReady, chang
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       close();
-      notify(message);
+      notify(message, true);
       return false;
     }
     if (!session) return false;
@@ -491,6 +491,10 @@ export function createInsertUI({ editor, viewport, container, kernelReady, chang
 
   // ---- Panel rendering ---------------------------------------------------------------------------------
   const setValue = (input, value) => { if (document.activeElement !== input && input.value !== String(value)) input.value = String(value); };
+  // What the panel's message line shows for `state` (messages.js routes the editor's error by it, from the state, not the page).
+  function panelMessage(st) {
+    return session ? session.notice || (st.error && st.draft && isDisplayFeature(st.draft) ? st.error : '') : '';
+  }
   function render(st) {
     lastState = st;
     panel.hidden = !session;
@@ -567,8 +571,7 @@ export function createInsertUI({ editor, viewport, container, kernelReady, chang
     } else if (sess.phase === 'place') summary = PROMPTS[sess.kind];
     else if (sess.phase === 'file') summary = 'Choose a file…';
     el.summary.textContent = summary;
-    const problem = sess.notice || (st.error && st.draft && isDisplayFeature(st.draft) ? st.error : '');
-    showPanelMessage(el.note, problem, { command: st.draft?.type ?? 'insert' });
+    showPanelMessage(el.note, panelMessage(st), { command: st.draft?.type ?? 'insert' });
     el.ok.disabled = st.pending || !(sess.phase === 'edit' && (sess.drawing ? true : Boolean(f)));
     el['calibrate-apply'].disabled = !(sess.calib?.points.length === 2);
     draw();
@@ -782,12 +785,13 @@ export function createInsertUI({ editor, viewport, container, kernelReady, chang
     event.stopImmediatePropagation();
     container.dataset.stlDrop = '';
     document.querySelector('#stl-drop-overlay')?.setAttribute('hidden', '');
-    if (files.length > 1) { notify('Drop one picture, SVG or DXF at a time.'); return; }
-    if (session || !canStart()) { notify('Finish the current command before inserting a file.'); return; }
+    if (files.length > 1) { notify('Drop one picture, SVG or DXF at a time.', true); return; }
+    if (session || !canStart()) { notify('Finish the current command before inserting a file.', true); return; }
     void start(kinds[0] === 'image' ? 'canvas' : kinds[0], files[0]);
   }, true);
 
   return {
+    panelMessage,
     get active() { return Boolean(session); },
     get kind() { return session?.kind ?? null; },
     get phase() { return session?.phase ?? null; },

@@ -302,8 +302,9 @@ Autodesk Fusion's *Insert into Current Design* works, and a component can be sav
   step, so everything later in the timeline (the placing Move, joints, patterns, sketches and features on its faces) is rebuilt on the
   new solids, as Fusion recomputes after Get Latest. Get Latest, Get All Latest and Use Save need the timeline marker at the end
   (every later step is rebuilt and checked); with the marker rolled back they say so and offer **Move Marker to End**. Steps that
-  used faces or edges of the part may then fail (faces are found by their place and order): the message names each of them, and
-  **Undo** in the message restores the previous version (offered only while the update is still the document's latest step).
+  used faces or edges of the part may then fail (faces are found by their place and order): they are marked in the timeline and the
+  canvas notice names them with **Edit** (as for any step that fails on a rebuild), and the update's message says how many and
+  offers **Undo**, which restores the previous version (only while the update is still the document's latest step).
 - Bodies are matched **by name**: each insertion remembers the names of the part's bodies it holds, and when the names are unique in
   the insertion and in the new save, every body keeps its place in the host (its joints, Moves, features, visibility and looks) even
   when the part lists its bodies in another order. Bodies left over on both sides (a renamed body), and every body when names are
@@ -1287,8 +1288,10 @@ Fillet or Chamfer size, a Shell thickness, an Extrude distance or taper) the lin
 invalid, and OK is described by the line; it clears as soon as the input changes or the preview succeeds, and with the command.
 A step that fails when the timeline is rebuilt (after an upstream edit, on open, after Undo or Redo) shows on its timeline step
 and in one notice at the bottom of the canvas that names it ("Round 1 could not be rebuilt. …") with **Edit Round 1** to repair
-it and **Dismiss**; it waits while a command is open and goes when a rebuild succeeds. The same notice carries failures no panel
-owns: a failed save, open or export, the geometry engine stopping. The status line never shows an error; a dialog only asks for
+it and **Dismiss**; it waits while a command is open and goes when a rebuild succeeds. A dismissed notice stays hidden while that
+failure lasts unchanged, through other commands and edits, and shows again only when it changes or comes back after going away.
+The same notice carries failures no panel owns: a failed save, open or export, the geometry engine stopping, a command refused
+before it could open (a Fillet on an edge that cannot be rounded). The status line never shows an error; a dialog only asks for
 a decision. Every place uses the same sentence, from one module (`src/messages.js`); [MESSAGES.md](MESSAGES.md) has the rules
 and where each message shows. A failure reads in
 plain words, without the engine's "OCCT … failed:" prefix, and says what to try, with advice that fits the command: "The shell
@@ -1296,7 +1299,8 @@ cannot be made at this thickness: the offset walls would cross each other or spl
 selection, or another offset type." The engine's own words stay available as the line's tooltip (and `data-raw-error`). One
 table in `src/kernel-failure.js` (`plainFailure`) turns the raw texts into sentences; `tests/failure-text.test.js` lists them.
 Clicking a blocked ribbon button says why, as its key does: in the open command's panel when the open command is what blocks
-it ("Fillet can't be applied: …"), otherwise in the status line ("Needs a body with edges").
+it ("Fillet can't be applied: …") when that panel has a message line, otherwise in the status line ("Needs a body with edges"),
+so the reason is always visible in exactly one place.
 
 **Status line.** It says what the geometry engine is doing from the moment it starts ("Undoing… · Esc stops it", "Fillet ·
 Updating preview…", "Confirming shell…"); once that has taken longer than a moment (about 300 ms) a small spinning ring joins

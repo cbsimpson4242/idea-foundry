@@ -238,7 +238,7 @@ export function createLibraryUI({ editor, kernel, container, resolveDocument, ge
       return true;
     } catch (error) {
       editor.cancel();
-      notify(`Could not open the library component: ${error.message}`);
+      notify(`Could not open the library component: ${error.message}`, true);
       return false;
     }
   }

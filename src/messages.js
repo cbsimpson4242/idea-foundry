@@ -72,42 +72,53 @@ export function stepFailureText(steps) {
 export const stepsKey = (steps) => (steps?.length ? `steps:${steps.map((step) => `${step.id}=${step.error}`).join('|')}` : '');
 
 // ---- Routing -------------------------------------------------------------------------------------------------------------------
-// Decides the one place of every message there is now. Inputs (all optional):
-//   open        the open command: { id, name, panel: true when its panel is on screen } or null
+// Decides the one place of every message there is now, from the state alone (never from what happens to be on the page at that
+// instant, so the order the panels draw in does not matter). Inputs (all optional):
+//   open        the open command ({ kind }) or null
 //   editor      the editor's error: { raw, command } (raw '' when none)
-//   panelShows  true when the open command's panel already shows the editor's error (it renders it itself)
+//   panelText   what the open command's panel line shows for this state (main.js panelLineText), '' when it has none
 //   blocked     a blocked start's reason (command-flow.js), transient: it ends with the user's next action
+//   blockedLine true when the open command's panel has a line the reason can take over (main.js FLOW_LINES)
 //   app         failures of the app, most important first: [{ kind: 'view' | 'engine' | 'unexpected' | 'project', text, raw }]
 //   steps       failedSteps(state)
 //   dismissed   the keys of the notices the user dismissed (a Set, or one key)
 //   info        what the status line would say otherwise (the tool's prompt, a count, progress)
 // Returns { panel, notice, status, keys } where
-//   panel  { text, raw, command, field } or null: the open command's panel line;
+//   panel  { text, raw, command, field } or null: what the open command's panel line carries (the panels draw it themselves);
 //   notice { key, kind, text, raw, step } or null: the canvas notice (`step`: the failed step Edit opens);
 //   status the status line's text (never an error, never the text the panel or the notice shows);
-//   keys   the keys of every notice that could show now (a dismissed key no longer among them can be forgotten).
-export function routeMessages({ open = null, editor = null, panelShows = false, blocked = '', app = [], steps = [], dismissed = '', info = '' } = {}) {
+//   keys   the keys of every failure that lasts now, shown or not (a dismissed key no longer among them can be forgotten: its
+//          failure went away or changed).
+export function routeMessages({ open = null, editor = null, panelText = '', blocked = '', blockedLine = false, app = [], steps = [], dismissed = '', info = '' } = {}) {
   const raw = String(editor?.raw ?? '').trim();
   const command = editor?.command ?? '';
   let panel = null;
-  let notice = null;
   let status = String(info ?? '');
-  // The open command's panel owns its input problems, and a blocked start while it is open.
-  if (open?.panel) {
-    if (blocked) panel = { text: blocked, raw: '', command, field: '' };
-    else if (raw && panelShows) panel = { text: messageText(raw, { command }), raw, command, field: fieldOf(command, raw) };
-  } else if (blocked) status = blocked;
-  // What no panel owns goes to the notice, the most important first; a dismissed one gives way to the next.
+  // The open command's panel shows the editor's error when its own line says it (an own notice of the panel can come first).
+  const panelShows = Boolean(open && raw && sameError(panelText, raw, command));
+  // A blocked start's reason: in the open command's panel line when it has one, else in the status line. Always one place.
+  if (blocked && open && blockedLine) panel = { text: blocked, raw: '', command, field: '' };
+  else if (blocked) status = blocked;
+  else if (panelShows) panel = { text: messageText(raw, { command }), raw, command, field: fieldOf(command, raw) };
+  // What no panel shows goes to the notice, the most important first; a dismissed one gives way to the next.
   const gone = dismissed instanceof Set ? dismissed : new Set(dismissed ? [dismissed] : []);
-  const candidates = app.filter((item) => item?.text).map((item) => ({ key: `${item.kind}:${item.text}`, kind: item.kind, text: item.text, raw: item.raw ?? '', step: null }));
-  if (raw && !(open?.panel && panelShows)) candidates.push({ key: `editor:${raw}`, kind: 'editor', text: messageText(raw, { command }), raw, step: null });
-  // Failed steps wait while a command is open: its panel is where the user looks, and Edit would end it.
-  if (steps.length && !open) candidates.push({ key: stepsKey(steps), kind: 'steps', text: stepFailureText(steps), raw: steps[0].error, step: steps[0] });
-  notice = candidates.find((item) => !gone.has(item.key)) ?? null;
-  const keys = candidates.map((item) => item.key);
+  const failures = app.filter((item) => item?.text).map((item) => ({ key: `${item.kind}:${item.text}`, kind: item.kind, text: item.text, raw: item.raw ?? '', step: null }));
+  if (raw && !panelShows) failures.push({ key: `editor:${raw}`, kind: 'editor', text: messageText(raw, { command }), raw, step: null });
+  const stepFailure = steps.length ? { key: stepsKey(steps), kind: 'steps', text: stepFailureText(steps), raw: steps[0].error, step: steps[0] } : null;
+  // Failed steps wait while a command is open (its panel is where the user looks, and Edit would end it); they still last.
+  const candidates = stepFailure && !open ? [...failures, stepFailure] : failures;
+  const notice = candidates.find((item) => !gone.has(item.key)) ?? null;
+  const keys = [...failures.map((item) => item.key), ...(stepFailure ? [stepFailure.key] : [])];
   // One text in one place: the status line never repeats what the panel or the notice says.
   if ((panel && sameText(status, panel.text)) || (notice && sameText(status, notice.text))) status = '';
   return { panel, notice, status, keys };
+}
+// Does a panel line's text say this failure (raw, or in its plain words; a line may add a lead-in such as "Preview unavailable: ")?
+function sameError(text, raw, command) {
+  const line = String(text ?? '').trim();
+  if (!line) return false;
+  const plain = messageText(raw, { command });
+  return line === raw || line === plain || line.includes(plain) || line.includes(raw) || messageText(line, { command }) === plain;
 }
 const sameText = (a, b) => Boolean(a) && Boolean(b) && String(a).trim() === String(b).trim();
 

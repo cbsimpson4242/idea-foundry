@@ -549,7 +549,8 @@ export function createPartsUI(host) {
     const failed = after.features.filter((feature) => statusBefore.get(feature.id) === 'active' && statusAfter.get(feature.id)?.status === 'error').map((feature) => featureName(feature.id));
     const updated = plan.entries.map((entry) => entry.insertion.state.componentName);
     const matched = matchReport(plan.entries);
-    const failText = failed.length ? ` These steps of this project now fail because they used faces or edges of the part: ${listNames(failed)}. Undo restores the previous version.` : '';
+    // The steps that now fail are named once, by the canvas notice and the timeline (docs/MESSAGES.md); this message keeps the way back.
+    const failText = failed.length ? ` ${plural(failed.length, 'step', 'steps')} of this project now ${failed.length === 1 ? 'fails' : 'fail'}: Undo restores the previous version.` : '';
     return {
       ok: true, problem: Boolean(failed.length || plan.refused.length || matched), failed,
       text: `Updated "${geometry.project.name}" to save ${geometry.project.save} in ${listNames(updated)}.${matched ? ` ${matched}` : ''}${refusedText.length ? ` ${refusedText.join(' ')}` : ''}${failText}`,

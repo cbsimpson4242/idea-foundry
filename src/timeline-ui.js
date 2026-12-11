@@ -109,7 +109,7 @@ export function createTimelineUI({ editor, onEdit }) {
     if (editStep) parts.push(`Editing ${editStep.name || editStep.defaultName}`);
     const step = stepOf(selection.primary);
     if (selection.ids.length > 1) parts.push(`${selection.ids.length} steps selected`);
-    else if (step) parts.push(step.title);
+    else if (step) parts.push(step.label ?? step.title);
     const text = parts.join(' · ');
     if (detail.textContent !== text) detail.textContent = text;
     detail.dataset.state = step?.status === 'error' ? 'error' : model.rolledBack ? 'rolled' : '';

@@ -108,15 +108,18 @@ export function timelineModel(state, describe = describeFeature) {
       suppressed: feature.timelineSuppressed === true,
       glyph: `${glyphFor(feature)}:${feature.operation ?? ''}`,
       title: stepTitle({ name, description, status, error: message, suppressed: feature.timelineSuppressed === true }),
+      // For the timeline's live detail line: the failure's words have one place of their own (the canvas notice or the open
+      // panel, docs/MESSAGES.md), so the announcement only says that the step failed.
+      label: stepTitle({ name, description, status, error: message, suppressed: feature.timelineSuppressed === true, brief: true }),
     };
   });
   return { steps, position, count: features.length, rolledBack: position < features.length };
 }
 
 // Tooltip / accessible text. An unnamed, active step is just its description.
-export function stepTitle({ name, description, status, error, suppressed }) {
+export function stepTitle({ name, description, status, error, suppressed, brief = false }) {
   let text = name ? `${name} — ${description}` : description;
-  if (status === 'error') text += ` — Error: ${error || 'this step could not be rebuilt'}`;
+  if (status === 'error') text += brief ? ' — Error' : ` — Error: ${error || 'this step could not be rebuilt'}`;
   else if (suppressed) text += ' (suppressed)';
   else if (status === 'future') text += ' (after the marker)';
   return text;

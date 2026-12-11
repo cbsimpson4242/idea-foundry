@@ -7,7 +7,8 @@ import { plainFailure } from '../src/kernel-failure.js';
 
 const FILLET = 'OCCT round failed: The radius is too large for these edges.';
 const SHELL = 'OCCT shell failed: Inside Thickness 15 mm leaves no room for the cavity: the body is too thin for it somewhere. Use a smaller thickness.';
-const fillet = { id: 'fillet', name: 'Fillet', panel: true };
+const fillet = { kind: 'round', id: 'fillet', name: 'Fillet' };
+const shown = messageText(FILLET, { command: 'round' }); // what the Fillet panel's line says for FILLET
 
 test('one text per failure: every place takes the sentence from messageText', () => {
   assert.equal(messageText(FILLET, { command: 'round' }), plainFailure(FILLET, { command: 'round' }));
@@ -32,14 +33,14 @@ test('the field a failure concerns, where the text tells it', () => {
 });
 
 test('an input problem shows in the open panel only: never in the status line or the notice', () => {
-  const routed = routeMessages({ open: fillet, editor: { raw: FILLET, command: 'round' }, panelShows: true, info: 'Fillet 40 mm · 1 edge' });
+  const routed = routeMessages({ open: fillet, editor: { raw: FILLET, command: 'round' }, panelText: shown, info: 'Fillet 40 mm · 1 edge' });
   assert.deepEqual(routed.panel, { text: messageText(FILLET, { command: 'round' }), raw: FILLET, command: 'round', field: 'size' });
   assert.equal(routed.notice, null);
   assert.equal(routed.status, 'Fillet 40 mm · 1 edge', 'the status line keeps saying what the command does');
 });
 
 test('it clears as soon as the editor no longer has it (input changed, preview succeeded, command ended)', () => {
-  const routed = routeMessages({ open: fillet, editor: { raw: '', command: 'round' }, panelShows: false, info: 'Fillet 2 mm · 1 edge' });
+  const routed = routeMessages({ open: fillet, editor: { raw: '', command: 'round' }, panelText: '', info: 'Fillet 2 mm · 1 edge' });
   assert.equal(routed.panel, null);
   assert.equal(routed.notice, null);
   assert.equal(routeMessages({ open: null, editor: { raw: '' } }).notice, null, 'Cancel and Undo leave nothing behind');
@@ -50,21 +51,38 @@ test('an editor failure no panel shows goes to the one canvas notice (safety net
   assert.equal(undo.notice.kind, 'editor');
   assert.equal(undo.panel, null);
   assert.equal(undo.status, '1 body');
-  // A command whose panel does not show its error (it closed, or it has none): the notice, not nowhere.
-  const hidden = routeMessages({ open: { ...fillet, panel: false }, editor: { raw: FILLET, command: 'round' }, panelShows: false });
+  // A command whose panel does not show its error (it has no line, or its own note comes first): the notice, not nowhere.
+  const hidden = routeMessages({ open: fillet, editor: { raw: FILLET, command: 'round' }, panelText: '' });
   assert.equal(hidden.notice.kind, 'editor');
   assert.equal(hidden.notice.text, messageText(FILLET, { command: 'round' }));
+  const noted = routeMessages({ open: fillet, editor: { raw: FILLET, command: 'round' }, panelText: 'Select edges or faces to round.' });
+  assert.equal(noted.notice.kind, 'editor', 'the panel shows its own note instead');
+  // The decision is the state's: a panel that says it with a lead-in (Thread: "Preview unavailable: …") counts.
+  const thread = routeMessages({ open: { kind: 'thread' }, editor: { raw: FILLET, command: 'thread' }, panelText: `Preview unavailable: ${messageText(FILLET, { command: 'thread' })}` });
+  assert.equal(thread.notice, null);
+  assert.equal(thread.panel.raw, FILLET);
 });
 
-test('a blocked start: in the open panel when there is one, else transient information in the status line', () => {
+test('a blocked start: in the open panel\'s line when it has one, else the status line; always exactly one place', () => {
   const text = "Fillet can't be applied: The radius is too large for these edges. Fix it or press Esc.";
-  const inPanel = routeMessages({ open: fillet, editor: { raw: FILLET, command: 'round' }, panelShows: true, blocked: text, info: 'Fillet' });
+  const inPanel = routeMessages({ open: fillet, editor: { raw: FILLET, command: 'round' }, panelText: shown, blocked: text, blockedLine: true, info: 'Fillet' });
   assert.equal(inPanel.panel.text, text);
   assert.equal(inPanel.status, 'Fillet');
+  assert.equal(inPanel.notice, null, 'the error the line showed is not moved to the notice for that moment');
   const inStatus = routeMessages({ open: null, blocked: 'Needs a body with edges', info: 'Empty workspace' });
   assert.equal(inStatus.status, 'Needs a body with edges');
   assert.equal(inStatus.panel, null);
   assert.equal(inStatus.notice, null);
+  // A command whose panel has no line for it (Section Analysis, Measure, a sketch): the status line, never nowhere.
+  for (const open of [{ kind: 'analysis' }, { kind: 'measure' }, { kind: 'sketch' }]) {
+    const routed = routeMessages({ open, blocked: 'Needs a body with a cylindrical face', blockedLine: false, info: 'Section Analysis' });
+    assert.equal(routed.status, 'Needs a body with a cylindrical face', open.kind);
+    assert.equal(routed.panel, null, open.kind);
+  }
+  // Also while a sketch's own line shows an error of the editor: the reason still lands, and the error keeps its own place.
+  const sketch = routeMessages({ open: { kind: 'sketch' }, editor: { raw: 'Close the profile first.', command: 'sketch' }, panelText: 'Close the profile first.', blocked: 'Needs a body to drill' });
+  assert.equal(sketch.status, 'Needs a body to drill');
+  assert.equal(sketch.notice, null, 'the sketch panel shows its error');
 });
 
 test('failed steps: one notice naming the first, with its repair; never while a command is open', () => {
@@ -81,7 +99,9 @@ test('failed steps: one notice naming the first, with its repair; never while a 
   assert.equal(routed.notice.kind, 'steps');
   assert.equal(routed.notice.step.id, 'f2', 'Edit repairs the first failed step');
   assert.equal(routed.status, 'OCCT 1 body · 6,000 mm³', 'not in the status line as well');
-  assert.equal(routeMessages({ open: fillet, steps }).notice, null, 'a command is open: its panel is where the user looks');
+  const open = routeMessages({ open: fillet, steps });
+  assert.equal(open.notice, null, 'a command is open: its panel is where the user looks');
+  assert.deepEqual(open.keys, [stepsKey(steps)], 'the failure still lasts while it waits, so a dismissal of it is kept');
   assert.equal(routeMessages({ open: null, steps: [] }).notice, null, 'a successful rebuild clears it');
 });
 
@@ -98,6 +118,18 @@ test('Dismiss hides exactly what it was shown; a new failure shows again, the ne
   const routed = routeMessages({ app, steps: one, dismissed: 'project:Could not save the project: disk full' });
   assert.equal(routed.notice.kind, 'steps');
   assert.deepEqual(routed.keys, ['project:Could not save the project: disk full', key]);
+  // A dismissal lasts while its failure does: through an open command (Box, Measure) and back, the same failure stays hidden.
+  const dismissed = new Set([key]);
+  for (const open of [{ kind: 'tool' }, { kind: 'measure' }, null]) {
+    const now = routeMessages({ open, steps: one, dismissed });
+    for (const item of dismissed) if (!now.keys.includes(item)) dismissed.delete(item);
+    assert.equal(now.notice, null, String(open?.kind));
+  }
+  assert.ok(dismissed.has(key), 'still dismissed after the command closed');
+  // Once the failure goes away (a successful rebuild) the dismissal is forgotten: a later failure shows again.
+  const fixed = routeMessages({ steps: [], dismissed });
+  for (const item of dismissed) if (!fixed.keys.includes(item)) dismissed.delete(item);
+  assert.equal(routeMessages({ steps: one, dismissed }).notice.kind, 'steps');
 });
 
 test('failures of the app: the most important one in the notice, one at a time', () => {
@@ -116,9 +148,9 @@ test('failures of the app: the most important one in the notice, one at a time',
 
 test('de-duplication: the status line never repeats the text the panel or the notice shows', () => {
   const text = messageText(FILLET, { command: 'round' });
-  assert.equal(routeMessages({ open: fillet, editor: { raw: FILLET, command: 'round' }, panelShows: true, info: text }).status, '');
+  assert.equal(routeMessages({ open: fillet, editor: { raw: FILLET, command: 'round' }, panelText: shown, info: text }).status, '');
   assert.equal(routeMessages({ app: [{ kind: 'project', text: 'Could not open a.json: bad' }], info: 'Could not open a.json: bad' }).status, '');
-  const routed = routeMessages({ open: fillet, editor: { raw: FILLET, command: 'round' }, panelShows: true, app: [], info: 'Fillet' });
+  const routed = routeMessages({ open: fillet, editor: { raw: FILLET, command: 'round' }, panelText: shown, app: [], info: 'Fillet' });
   const places = [routed.panel?.text, routed.notice?.text, routed.status].filter((value) => value && value.includes('too large'));
   assert.equal(places.length, 1, 'exactly one place carries the failure');
 });

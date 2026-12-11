@@ -3,6 +3,7 @@ import {runManufacturingAnalysis} from './manufacturing-kernel.js';
 import {surfaceMesh,isocurves,edgeCombs} from './surface-kernel.js';
 import { cast, getOC, makeBox, measureShapeSurfaceProperties, measureShapeVolumeProperties } from 'replicad';
 import { boundsSide, boxReach, normalizedSectionPlanes } from './section-rules.js';
+import { EDGE_SAMPLES, capMismatch, capTolerance, commonWithSection, sampleEdge, soundSolid } from './section-cap-check.js';
 
 const dot = (a, b) => a.reduce((total, value, index) => total + value * b[index], 0);
 const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
@@ -12,6 +13,10 @@ const volumeOf = (shape) => {
   if (!solids(shape)) return 0;
   const properties = measureShapeVolumeProperties(shape);
   try { return Math.abs(properties.volume); } finally { properties.delete(); }
+};
+const signedVolume = (shape) => {
+  const properties = measureShapeVolumeProperties(shape);
+  try { return properties.volume; } finally { properties.delete(); }
 };
 const areaOf = (shape) => {
   const properties = measureShapeSurfaceProperties(shape);
@@ -100,7 +105,8 @@ export function interference(bodies, request, progress = () => {}) {
 export { normalizedSectionPlanes };
 
 // What the section needs to know about one exact body, kept for as long as the analysis worker holds that body (kernel.js
-// cloneBodies hands every request the same `display` object for a held body): its bounding box, and the plane of each flat face.
+// cloneBodies hands every request the same `display` object for a held body): its bounding box, the plane of each flat face, and
+// points along each edge (to find the edges that lie in a section plane: section-cap-check.js).
 const bodyFacts = new WeakMap();
 function sectionFacts(body) {
   const slot = body.display && typeof body.display === 'object' ? body.display : null;
@@ -122,7 +128,10 @@ function sectionFacts(body) {
       } finally { surface.delete(); }
     }
   } finally { release(faces); }
-  const facts = { bounds, flat };
+  const edges = body.shape.edges;
+  let edgePoints;
+  try { edgePoints = edges.map((edge) => sampleEdge(edge, EDGE_SAMPLES, false).map(({ point }) => point)); } finally { release(edges); }
+  const facts = { bounds, flat, edgePoints };
   if (slot) bodyFacts.set(slot, facts);
   return facts;
 }
@@ -170,6 +179,19 @@ function contains(solid, at) {
 }
 // How far inside the kept side a flat cap piece is probed (mm): far beyond OCCT's tolerances, far thinner than any real wall.
 const PROBE = 1e-3;
+// The flat faces of a body that lie in the plane, to within this (mm), are the ones a cap piece may be a copy of.
+const ON_FACE = 1e-5;
+// The centroid of the largest triangle of a face's mesh group: a point well inside the piece (the first triangle can be a sliver
+// along its edge, whose centroid single-precision vertices can put just outside the body).
+function innerPoint(mesh, group) {
+  let best = null, largest = -1;
+  for (let at = group.start; at < group.start + group.count; at += 3) {
+    const [a, b, c] = [0, 1, 2].map((k) => [0, 1, 2].map((axis) => mesh.vertices[mesh.triangles[at + k] * 3 + axis]));
+    const area = Math.hypot(...cross(a.map((v, i) => b[i] - v), a.map((v, i) => c[i] - v)));
+    if (area > largest) { largest = area; best = [0, 1, 2].map((axis) => (a[axis] + b[axis] + c[axis]) / 3); }
+  }
+  return best;
+}
 
 // The retained halfspace is dot(point - origin, normal) <= 0.
 // Only the caps are returned; the viewport clips the ORIGINAL model with the same plane equations.
@@ -180,53 +202,75 @@ const PROBE = 1e-3;
 // inside the solid), trimmed to the other planes' kept sides, and only those faces are meshed. That is the same face the solid
 // clipped by a half-space box has on the plane, without building and meshing the whole clipped solid. A body whose bounding box
 // is wholly on one side of a plane is not cut there (boundsSide). Where the plane lies on one of the body's own flat faces, the
-// common also returns that face; a piece is then kept only where the solid is on the kept side of it, as the clipped solid has it.
+// common also returns that face; a piece is then kept only where the solid is on the kept side of it, as the clipped solid has it
+// (or where the plane lies a hair inside the material beside that face: the thin slab kept is still cut by the plane).
+//
+// Every cap is checked against the body's section curves (section-cap-check.js) before it is returned. A cap that is not the
+// whole cut (seen on bodies that are not sound solids) is not returned at all: the body is listed in `inexact` with the reason,
+// and the viewport fills that body's cut from its display mesh instead (analysis-view.js), never a cap with material missing.
 export function sectionAnalysis(bodies, request, progress = () => {}) {
   const planes = normalizedSectionPlanes(request.planes);
   if (request.bodies !== undefined && (!Array.isArray(request.bodies) || !request.bodies.every((id) => typeof id === 'string'))) throw new Error('Choose the bodies to section.');
   const wanted = request.bodies === undefined ? null : new Set(request.bodies);
   const selected = bodies.filter((body) => !body.inspectOnly && (!wanted || wanted.has(body.id)));
-  const vertices = [], normals = [], triangles = [], faces = [], outlines = [];
+  const vertices = [], normals = [], triangles = [], faces = [], outlines = [], inexact = [];
   let completed = 0;
   progress({ phase: 'section', current: 0, total: selected.length });
   for (const body of selected) {
     try {
-      const { bounds, flat } = sectionFacts(body);
+      const { bounds, flat, edgePoints } = sectionFacts(body);
       const sides = planes.map((plane) => boundsSide(bounds, plane));
       if (sides.includes('removed')) continue;
+      const size = Math.hypot(...bounds[1].map((value, axis) => value - bounds[0][axis]));
+      // This body's caps, as plain data, until every plane has been cut: a body whose cap is not exact on one plane gets none.
+      const made = [], failed = [];
       sides.forEach((side, planeIndex) => {
         if (side !== 'crosses') return;
         const plane = planes[planeIndex];
         const tool = planeFace(plane, boxReach(bounds, plane.origin));
-        let cut;
-        try { cut = commonOf(body.shape.wrapped, tool); } finally { tool.delete(); }
+        let cut, curves;
+        try { ({ shape: cut, edges: curves } = commonWithSection(body.shape.wrapped, tool)); } finally { tool.delete(); }
+        // The section curves also include the body's own edges that lie in the plane (a seam, the outline of a face in the plane).
+        const level = dot(plane.origin, plane.normal), tolerance = capTolerance(size);
+        const lying = edgePoints.flatMap((points, index) => (points.every((point) => Math.abs(dot(point, plane.normal) - level) <= tolerance) ? [index] : []));
+        if (lying.length) { const edges = body.shape.edges; lying.forEach((index) => curves.push(edges[index])); edges.forEach((edge, index) => { if (!lying.includes(index)) edge.delete(); }); }
+        const others = [];
         for (let other = 0; other < planes.length; other++) {
           if (other === planeIndex || sides[other] !== 'crosses') continue;
+          others.push(planes[other]);
           const box = keptBox(bounds, planes[other]);
           try { const next = commonOf(cut, box.wrapped); cut.delete(); cut = next; } finally { box.delete(); }
         }
         const shape = cast(cut);
         const pieces = shape.faces;
+        const kept = [];
         try {
-          if (!pieces.length) return;
-          const mesh = shape.mesh({ tolerance: 0.05, angularTolerance: 0.1 });
-          const groups = new Map(mesh.faceGroups.map((group) => [group.faceId, group]));
-          const level = dot(plane.origin, plane.normal);
-          const onFace = flat.some((face) => { const along = dot(face.normal, plane.normal); return Math.abs(Math.abs(along) - 1) <= 1e-7 && Math.abs(face.offset * Math.sign(along) - level) <= 1e-5; });
-          const offset = vertices.length / 3;
-          let used = false;
+          const mesh = pieces.length ? shape.mesh({ tolerance: 0.05, angularTolerance: 0.1 }) : null;
+          const groups = new Map((mesh?.faceGroups ?? []).map((group) => [group.faceId, group]));
+          // How far each of the body's flat faces in this plane is from it, along the plane normal (+: the plane is on the face's
+          // outer side, -: the plane is a hair inside the material behind the face).
+          const coplanar = flat.flatMap((face) => { const along = dot(face.normal, plane.normal); return Math.abs(Math.abs(along) - 1) <= 1e-7 ? [level * Math.sign(along) - face.offset] : []; }).filter((gap) => Math.abs(gap) <= ON_FACE);
+          // Probe depths below the plane: the usual one, and half the slab between the plane and a face it lies a hair inside of.
+          const depths = [PROBE, ...coplanar.map((gap) => Math.abs(gap)).filter((gap) => gap > 2e-7).map((gap) => gap / 2)];
           for (const piece of pieces) {
             const group = groups.get(piece.hashCode);
             if (!group || !group.count) continue;
-            if (onFace) {
-              const corner = (k, axis) => mesh.vertices[mesh.triangles[group.start + k] * 3 + axis];
-              const probe = [0, 1, 2].map((axis) => (corner(0, axis) + corner(1, axis) + corner(2, axis)) / 3 - plane.normal[axis] * PROBE);
-              if (!contains(body.shape.wrapped, probe)) continue;
+            if (coplanar.length) {
+              const at = innerPoint(mesh, group);
+              if (!depths.some((depth) => contains(body.shape.wrapped, at.map((value, axis) => value - plane.normal[axis] * depth)))) continue;
             }
-            const start = triangles.length / 3;
-            for (let at = group.start; at < group.start + group.count; at++) triangles.push(mesh.triangles[at] + offset);
-            faces.push({ body: body.id, planeIndex, area: areaOf(piece), start, count: group.count / 3 });
-            used = true;
+            kept.push({ piece, group });
+          }
+          let problem;
+          try { problem = capMismatch({ body: body.shape, plane, pieces: kept.map((k) => k.piece), curves, others, size }); }
+          catch { problem = 'its cut could not be checked'; }
+          if (problem) { failed.push({ planeIndex, reason: problem }); return; }
+          if (!kept.length) return;
+          const cap = { triangles: [], faces: [], outlines: [], vertices: mesh.vertices, normals: mesh.normals };
+          for (const { piece, group } of kept) {
+            const start = cap.triangles.length / 3;
+            for (let at = group.start; at < group.start + group.count; at++) cap.triangles.push(mesh.triangles[at]);
+            cap.faces.push({ body: body.id, planeIndex, area: areaOf(piece), start, count: group.count / 3 });
             const edges = piece.edges;
             try {
               for (const edge of edges) {
@@ -234,17 +278,30 @@ export function sectionAnalysis(bodies, request, progress = () => {}) {
                 try {
                   const points = []; const count = curve.curveType === 'LINE' ? 1 : 64;
                   for (let step = 0; step <= count; step++) { const sample = curve.pointAt(step/count); points.push(...sample.toTuple()); sample.delete(); }
-                  outlines.push({ body: body.id, planeIndex, points });
+                  cap.outlines.push({ body: body.id, planeIndex, points });
                 } finally { curve.delete(); }
               }
             } finally { release(edges); }
           }
-          if (used) { for (const value of mesh.vertices) vertices.push(value); for (const value of mesh.normals) normals.push(value); }
-        } finally { release(pieces); shape.delete(); }
+          made.push(cap);
+        } finally { release(pieces); shape.delete(); release(curves); }
       });
+      if (failed.length) {
+        let sound = null;
+        try { sound = soundSolid(body.shape, signedVolume); } catch { sound = false; }
+        for (const { planeIndex, reason } of failed) inexact.push({ body: body.id, planeIndex, reason, sound });
+        continue;
+      }
+      for (const cap of made) {
+        const offset = vertices.length / 3, first = triangles.length / 3;
+        for (const index of cap.triangles) triangles.push(index + offset);
+        for (const face of cap.faces) faces.push({ ...face, start: face.start + first });
+        outlines.push(...cap.outlines);
+        for (const value of cap.vertices) vertices.push(value); for (const value of cap.normals) normals.push(value);
+      }
     } finally { progress({ phase: 'section', current: ++completed, total: selected.length }); }
   }
-  return { planes, caps: { vertices: new Float32Array(vertices), normals: new Float32Array(normals), triangles: new Uint32Array(triangles), faces }, outlines };
+  return { planes, caps: { vertices: new Float32Array(vertices), normals: new Float32Array(normals), triangles: new Uint32Array(triangles), faces }, outlines, inexact };
 }
 
 export function runSolidAnalysis(bodies, request, progress = () => {}) {

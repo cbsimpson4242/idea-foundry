@@ -55,6 +55,7 @@ const SUITES = [
   ['feedback', 'tests/feedback-browser-runner.js'],
   ['engine-recovery', 'tests/engine-recovery-browser-runner.js'],
   ['solid-create', 'tests/create-browser-runner.js'],
+  ['cut-bodies', 'tests/cut-bodies-runner.js'],
   ['sketch-snap', 'tests/sketch-snap-browser-runner.js'],
   ['sketch-typed', 'tests/sketch-typed-browser-runner.js'],
   ['round', 'tests/round-browser-runner.js'],

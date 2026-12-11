@@ -73,6 +73,7 @@
     "test:browser:kernel-parallel": "node tests/kernel-parallel-browser.js",
     "test:browser:revolve-sweep-loft": "node tests/form-browser-runner.js",
     "test:browser:solid-create": "node tests/create-browser-runner.js",
+    "test:browser:cut-bodies": "node tests/cut-bodies-runner.js",
     "test:browser:construct-insert": "node tests/construct-insert-runner.js",
     "test:browser:modify-faces": "node tests/modify-faces-browser-runner.js",
     "test:browser:move-appearance": "node tests/move-appearance-browser-runner.js",
@@ -99,6 +100,7 @@
     "bench:interaction-cost": "node tests/interaction-cost-benchmark.js",
     "bench:interaction-browser": "node tests/interaction-cost-browser.js",
     "bench:pattern-speed": "node tests/pattern-speed-benchmark.js",
+    "bench:pattern-speedup": "node tests/pattern-speedup-benchmark.js",
     "bench:pattern-preview": "node tests/pattern-preview-benchmark.js"
   },
   "dependencies": {

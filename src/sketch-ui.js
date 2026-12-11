@@ -2,6 +2,7 @@ import { createProfileExtrudeGizmo } from './profile-extrude-gizmo.js';
 import { showFailure } from './failure-view.js';
 import { handleSnapStep, snapLength } from './drag-snap.js';
 import { distanceForDirection, extrusionArrows, heightOnPlane, withOptions } from './extrude-options.js';
+import { TARGET_OPERATIONS, toggleTarget, withTargets } from './extrude-targets.js';
 import { expressionRecorder, fieldNumber, fieldText, readField, refreshField } from './expression-field.js';
 import { pruneExpressions } from './parameters.js';
 import { sketchControls, rectangleOf, placeSketchHandle } from './sketch-handles.js';
@@ -35,7 +36,7 @@ const NS='http://www.w3.org/2000/svg';
 
 const el=(name,attrs={})=>{const e=document.createElementNS(NS,name);for(const [k,v]of Object.entries(attrs))e.setAttribute(k,v);return e;};
 const clone=structuredClone;
-export function createSketchUI({instant:instantHooks=null,editor,viewport,container,canStart,commitMetadata=()=>({}),supportFromPick,selectedSupport,changed,closeMenu,patternPicking=()=>false,patternPick=()=>{},visibilityChanged=()=>{},selectSketch=()=>{},extrudePickingChanged=()=>{},statusNote=()=>'',extrudeKey=()=>false,extrudeFromSketch=()=>{},extrudeOptions,extrudeWaiting=()=>false,extrudePick=()=>{}}){
+export function createSketchUI({instant:instantHooks=null,editor,viewport,container,canStart,commitMetadata=()=>({}),supportFromPick,selectedSupport,changed,closeMenu,patternPicking=()=>false,patternPick=()=>{},visibilityChanged=()=>{},selectSketch=()=>{},extrudePickingChanged=()=>{},statusNote=()=>'',extrudeKey=()=>false,extrudeFromSketch=()=>{},extrudeOptions,extrudeWaiting=()=>false,extrudePick=()=>{},hiddenBodies=()=>[]}){
  const $=s=>document.querySelector(s);
  const panel=$('#sketch-panel'), layer=$('#sketch-layer'), tree=$('#browser-sketches');
  // The one Extrude panel (main.js owns it and its option rows, `extrudeOptions`); a profile Extrude fills its Distance, Operation,
@@ -50,7 +51,9 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  const buttons=[$('#create-sketch'),$('#create-menu-sketch')];
  const inputs={u:$('#sketch-u'),v:$('#sketch-v'),size:$('#sketch-size'),second:$('#sketch-second')};
  let savedView=null;
- let explicitOperation=false,extrudePreview=Promise.resolve(false),extrudeAnchor=null,extrudeFrame=null,lastShown=null,extrudeInput=null,extrudeSource=null;
+ // `autoTargets`: a new Extrude's participating bodies (extrude-targets.js) are still the default, the shown bodies its profiles
+ // reach, which the kernel works out with every preview; picking a body in Objects makes the list the user's own.
+ let autoTargets=false,explicitOperation=false,extrudePreview=Promise.resolve(false),extrudeAnchor=null,extrudeFrame=null,lastShown=null,extrudeInput=null,extrudeSource=null;
  // Each canvas arrow edits the value its current arrow names ('distance' or 'distance2'); see extrusionArrows.
  const arrowKeys=['distance','distance2'];
  const setArrowValue=(key,raw)=>{if(key==='distance')distanceInput.value=raw;else extrudeOptions.setText('distance2',raw);};
@@ -185,7 +188,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   }else refresh();
  }
  // The distance and option fields take numbers or expressions (expression-field.js); the extrude stores the expressions.
- function candidate(){const r=expressionRecorder();const raw=distanceInput.value;return r.attach(withOptions({...extrusion,distance:r.num('distance',raw),operation:operationInput.value},extrudeOptions.fields(r.num)));}
+ function candidate(){const r=expressionRecorder();const raw=distanceInput.value;return r.attach(withOptions(withTargets({...extrusion,distance:r.num('distance',raw),operation:operationInput.value},extrusion.targets??null),extrudeOptions.fields(r.num)));}
  // `paced`: asked for by the instant preview's pacer (a drag rested or ended), which keeps its record of the drag; anything else
  // (a typed value, an option) asks at once and forgets any ask the pacer still had pending.
  function previewExtrusion(paced=false){
@@ -195,9 +198,13 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   // While an object field waits for its pick there is nothing to build yet: keep the last preview, no error.
   const waiting=extrudeOptions.picking&&!extrudeOptions.texts[extrudeOptions.picking];
   if(waiting){extrudePreview=Promise.resolve(false);refresh();return extrudePreview;}
-  extrudePreview=editor.preview(value,explicitOperation?undefined:{inferProfileOperation:extrusion.id}).then(ok=>{
+  // The kernel infers what is still the default: the operation, and the participating bodies among the shown ones.
+  const inferTargets=autoTargets&&(!explicitOperation||TARGET_OPERATIONS.includes(value.operation));
+  const options=!explicitOperation||inferTargets?{inferProfileOperation:extrusion.id,...(inferTargets?{inferTargets:{hidden:hiddenBodies()}}:{}),...(explicitOperation?{keepOperation:true}:{})}:undefined;
+  extrudePreview=editor.preview(value,options).then(ok=>{
    if(!ok||token!==serial||phase!=='extrude')return false;
    if(!explicitOperation)operationInput.value=editor.state.previewFeature.operation;
+   if(inferTargets){const shown=editor.state.previewFeature.targets;if(shown)extrusion.targets=[...shown];else delete extrusion.targets;}
    refresh();return true;
   });
   refresh();return extrudePreview;
@@ -244,7 +251,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   return true;
  }
  function beginExtrusion(feature,index=null){
-  phase='extrude';extrusion=feature;error='';serial++;explicitOperation=index!==null;lastShown=feature;extrudeInput=null;extrudeOptions.load(feature);extrusionIndex=index;
+  phase='extrude';extrusion=feature;error='';serial++;explicitOperation=index!==null;autoTargets=index===null;lastShown=feature;extrudeInput=null;extrudeOptions.load(feature);extrusionIndex=index;
   if(!placeExtrusion(feature,index)){phase=null;extrusion=null;say('The sketch this extrude uses is no longer in the model. Repair or delete the earlier step first.');return;}
   distanceInput.value=fieldText(feature,'distance',String);operationInput.value=feature.operation;
   if(!editor.begin(index===null?feature:null,index)){phase=null;extrusion=null;return;}
@@ -1763,12 +1770,21 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  return {get active(){return active();},get planePicking(){return phase==='plane';},get selectedProfile(){return profileSelection;},get extrudeOptions(){return phase==='extrude'?extrudeOptions:null;},
   // What a profile Extrude extrudes, for the panel's Profile chip (main.js): counts of closed profiles and open curves; null outside one.
   get extrusionPick(){return phase==='extrude'&&extrusion?{profiles:extrusion.profiles.length,curves:extrusion.curves?.length??0,editing:extrusionIndex!==null}:null;},
+  // The participating bodies of the open profile Extrude, for the panel's Objects row (main.js): the list (null: every body, a step
+  // made before the list existed), the operation and whether the list is still the default. Null outside one.
+  get extrudeTargets(){return phase==='extrude'&&extrusion?{targets:extrusion.targets??null,operation:operationInput.value,auto:autoTargets}:null;},
+  // A body picked for Objects (main.js): added, or removed when listed; the list is the user's own from then on.
+  toggleExtrudeTarget(id){
+   if(phase!=='extrude'||!extrusion||editor.state.pending||!TARGET_OPERATIONS.includes(operationInput.value))return false;
+   // The operation on screen stays too (as when it is chosen): it is no longer re-inferred from every body, hidden ones included.
+   extrusion.targets=toggleTarget(extrusion.targets??[],id);autoTargets=false;explicitOperation=true;void previewExtrusion();return true;
+  },
   extrudeOptionChanged,extrudePickingChanged(){refresh();extrudePickingChanged();},extrudeProfiles,extrudeHint,get extrudeInputMesh(){return phase==='extrude'?extrudeInput:null;},
   // The profile Extrude as its instant preview needs it (main.js): the candidate, the sketch plane and profiles, whether the
-  // operation was chosen (else the kernel infers it), the model before the step. Null outside a solid profile Extrude.
+  // operation was chosen (else the kernel infers it), whether Objects is still the default (inferred too), the model before the step. Null outside a solid profile Extrude.
   instantExtrusion(){
    if(phase!=='extrude'||!extrusion||!extrudeSource||extrudeOptions.picking)return null;
-   return {feature:candidate(),plane:extrudeSource.plane,profiles:extrudeSource.profiles,explicit:explicitOperation,base:extrudeInput};
+   return {feature:candidate(),plane:extrudeSource.plane,profiles:extrudeSource.profiles,explicit:explicitOperation,autoTargets,base:extrudeInput};
   },
   requestExtrusionPreview:()=>previewExtrusion(true),clearProfileSelection(){profileSelection=null;markTree();},resetHidden(){hidden=new Set();markTree();},hiddenIds:()=>[...hidden],setHidden(ids){hidden=new Set(ids);markTree();},setAllShown,idleGeometry,setIdleSelection,isHidden:id=>hidden.has(id),start,choose,edit,cancel,finish,key,startExtrude,draw,
   render(state){lastState=state;refresh();},

@@ -245,7 +245,13 @@ test('exports: STL compressed on the way, 3MF as it is; the same name overwrites
   const downloaded = await fetch(client.exportUrl(made.id, 'Part plate.3mf'));
   assert.equal(downloaded.status, 200);
   assert.deepEqual([...new Uint8Array(await downloaded.arrayBuffer())], [80, 75, 3, 4, 1, 2, 3]);
-  await rejects(client.putExport(made.id, 'Part.obj', stl), 'refused', 'only .stl and .3mf');
+  await rejects(client.putExport(made.id, 'Part.obj', stl), 'refused', 'only .stl, .3mf and .step');
+  // A STEP file (text) is sent compressed like an STL and comes back as it was, as model/step.
+  const step = new TextEncoder().encode(`ISO-10303-21;\nHEADER;\n${'#1 = CARTESIAN_POINT(\'\',(0.,0.,0.));\n'.repeat(200)}END-ISO-10303-21;\n`);
+  assert.equal((await client.putExport(made.id, 'Part.step', step)).bytes, step.length);
+  const stepFile = await fetch(client.exportUrl(made.id, 'Part.step'));
+  assert.equal(stepFile.headers.get('content-type'), 'model/step');
+  assert.deepEqual(new Uint8Array(await stepFile.arrayBuffer()), step);
 });
 
 test('the change feed: a cursor, plain and long polls, a reset cursor, and a poll that is stopped', { skip }, async () => {

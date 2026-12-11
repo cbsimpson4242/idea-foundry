@@ -569,12 +569,19 @@ export async function exerciseProjectStore({ a, b, app, mode, evidence, dialogs 
   await a.locator('#threemf-export-quality').selectOption('draft');
   await a.locator('#threemf-export-ok').click();
   await waitStatus(a, /Exported Housing v2\.3mf: .* · saved into the Exports of "Housing v2" in the store/, 120000);
+  // STEP goes the same way: into the project's Exports by default.
+  await menu(a, '#file-export-step');
+  await a.locator('#step-export-dialog').waitFor({ state: 'visible' });
+  assert.equal(await a.locator('#step-export-to-store').isChecked(), true);
+  await a.locator('#step-export-model').check();
+  await a.locator('#step-export-ok').click();
+  await waitStatus(a, /Exported Housing v2\.step: .*STEP AP242, millimetres, exact geometry.* · saved into the Exports of "Housing v2" in the store/, 120000);
   // Again: the same name is replaced.
   await menu(a, '#file-export-stl');
   await a.locator('#stl-export-ok').click();
   await waitStatus(a, /saved into the Exports of "Housing v2" in the store, replacing the file of that name/, 120000);
   const exported = (await api(`projects/${housing.id}/exports`)).exports;
-  assert.deepEqual(exported.map((item) => item.name), ['Housing v2.3mf', 'Housing v2.stl']);
+  assert.deepEqual(exported.map((item) => item.name), ['Housing v2.3mf', 'Housing v2.step', 'Housing v2.stl']);
   await panel(a);
   await selectRow(a, 'Housing v2');
   await a.locator('.projects-exports li').nth(1).waitFor({ timeout: 30000 });
@@ -584,6 +591,10 @@ export async function exerciseProjectStore({ a, b, app, mode, evidence, dialogs 
   const fetched = await a.evaluate(async (url) => { const res = await fetch(url); return { status: res.status, size: (await res.arrayBuffer()).byteLength }; }, href);
   assert.equal(fetched.status, 200);
   assert.equal(fetched.size, exported.find((item) => item.name === 'Housing v2.stl').bytes);
+  const stepLink = await a.locator('.projects-exports a').filter({ hasText: 'Housing v2.step' }).getAttribute('href');
+  const stepFile = await a.evaluate(async (url) => { const res = await fetch(url); return { type: res.headers.get('content-type'), text: await res.text() }; }, stepLink);
+  assert.equal(stepFile.type, 'model/step');
+  assert.match(stepFile.text, /^ISO-10303-21;[\s\S]*AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF/);
   await closePanel(a);
   await showTab(a, 'Bracket (save 1)');
   await menu(a, '#file-export-stl');
@@ -592,7 +603,7 @@ export async function exerciseProjectStore({ a, b, app, mode, evidence, dialogs 
   assert.equal(await a.locator('#stl-export-to-file').isChecked(), true);
   assert.match(await a.locator('#stl-export-where-note').textContent(), /Save the project to the store first/);
   await a.locator('#stl-export-cancel').click();
-  console.log(`PASS ${mode}: STL and 3MF exports are saved into the project's Exports (the same name replaced), listed with working download links; an unbound document is told to save first`);
+  console.log(`PASS ${mode}: STL, 3MF and STEP exports are saved into the project's Exports (the same name replaced), listed with working download links; an unbound document is told to save first`);
 
   // ---- 14. The store stops mid-session: the save fails cleanly, nothing is lost, a copy still saves to a file; then it recovers -----------
   await showTab(a, 'Housing v2');

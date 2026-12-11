@@ -1193,6 +1193,14 @@ as its new source. A sketch with a missing support requires repairing its suppor
 Boolean tools without a named target conservatively depend on preceding stock operations;
 the deletion dialog shows those possible dependencies before any cascade.
 
+**Rebuilding only what an edit affects.** Editing, previewing, suppressing or deleting an early
+step no longer runs every later step again: a later step whose inputs did not change (its own
+settings, the bodies it names or its Boolean reaches, the steps it repeats) takes its earlier
+result, so editing one part of a 300-step assembly costs that part's steps. The result is
+exactly a full rebuild's. Steps that read every body (Mirror, joints, Split, anything with an
+extent of All, imports) run again after any change before them, and suppressing or deleting a
+step that makes a body replays everything after it, as before. See `docs/STEP_REUSE.md`.
+
 Names, suppression, parameter edits and deletion are undoable transactions. Pattern instance
 suppression remains independent of whole-feature suppression. Names, suppression and the marker are saved with the project file.
 

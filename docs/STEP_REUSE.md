@@ -1,0 +1,129 @@
+# Step reuse: rebuild only what an edit affects
+
+`src/step-reuse.js`, used by `createDocumentEvaluator` in `src/kernel.js`.
+
+## The problem
+
+The evaluator keeps checkpoints of the body list after some steps (kernel.js, Checkpoints). A checkpoint is a prefix: it is
+found by the keys of every step before it. Editing, suppressing, deleting or previewing step 5 of 300 therefore replays steps
+5 to 300, although in a typical document (many parts, each built by a few steps) most of those steps work on other bodies and
+would give exactly what they gave before.
+
+## What it does
+
+Every step a replay runs is recorded: what it read and what it made. A later replay that reaches the same step with the same
+inputs takes the recorded result instead of running OCCT. The replay still walks every step in order; a reused step costs a few
+map lookups and new handles on shapes the recording holds. The result is exactly what running the step gives, because a step
+is a deterministic function of what it reads. The whole difficulty is knowing what it reads, and the rule is: a step is reused
+only when it is shown to read nothing that changed. Anything that cannot be shown replays.
+
+## What a step reads
+
+- **Its own resolved feature**: its step key (kernel.js `stepKey`), the same key checkpoints use.
+- **Bodies.** A body record is never changed once made: a step that changes a body makes a new record. So a body's state is
+  named by a token held for the record object (a `WeakMap`). A checkpoint's copy of a record (new handles on the same shapes)
+  carries the token (`carryToken`); anything else, such as a body read from the geometry cache, gets a new token that no
+  recording holds. A step reads a body fully when
+  - its feature names the body (any string in the feature equal to the body's id), or
+  - the step reads every body (scope `all`), or
+  - the step is a `box` step and its Boolean actually reached the body (below), or
+  - the step consumed the body (did not hand it back), or a body it made carries the body's id in its lineage.
+- **The body list's skeleton**: every body's id, kind, whether it has a shape, its lineage and its pattern layouts, in order.
+  This decides id allocation, Boolean targets found by lineage and the layouts every new body inherits. Any change of the
+  skeleton before a step means the step replays.
+- **History**: the resolved features before the step that its feature names, and transitively what those name; or all of them.
+  A pattern also reads every Move before it (a Move carries the tools a Features pattern repeats).
+- **Reports**: re-projected sketches the feature names, the pattern records (kernel.js `stepFacts`) of the steps it repeats,
+  and the Booleans override.
+
+### Declarations per kind of step (`stepReach`)
+
+| Steps | Scope | Why |
+| --- | --- | --- |
+| Box, Cylinder, Sphere, Torus, Coil as New Body | `ids` | They read nothing but their own feature and named references. |
+| The same as Join, Cut, Intersect; Extrude, profile Extrude, Revolve, Sweep, Loft, Pipe; Hole (to a depth, not tapped) | `box` | Their Boolean tests every other body by its reach box first and passes a body whose box is apart from the tool's through unchanged. |
+| Pattern of Features or Bodies | `box`, reads Moves and the records of what it repeats | As above; bodies it leaves alone come back as new records with its layout (`patternKept`). |
+| Fillet, Chamfer, Combine, Shell, Thread, Move | `ids` | They read only the bodies they name. |
+| Anything with an extent of All, Hole Through All, tapped Hole, Mirror, joints, rigid groups, Split, imports and meshes, linked parts, Scale, Rib, Web, Boundary Fill, sketches, face edits other than those above, and any kind not listed | `all` | They read every body, or reports, or were not audited: reused only when every input is the same. |
+
+### Boolean reach (`box` steps)
+
+While a `box` step runs, the kernel's `reachBox` and `apart` (and the pattern coincidence test) are watched. Each input body
+ends up either *near* (its box overlapped the tool's, or the test could not be decided) and then read fully, or *far*, with the
+list of tool boxes it was found apart from. A far body may change freely: the recording is reused if the far body's token is the
+same, or if its new reach box is still apart from every box it was tested against, which is exactly the test the step itself
+would make, so the step would again leave the body as it is.
+
+A body a Cut's box test reached but whose material the tool misses is near: it was read, and changing it replays the Cut.
+
+### Checks on every recording
+
+A recording is refused (the step then simply runs every time) when the step broke its declaration:
+
+- an input it neither named nor reached nor read came back changed or not at all;
+- a step that may not write reports wrote one (only `all` steps may, and the writes are replayed with the result);
+- a body a pattern passed through is not exactly what `patternKept` makes of the input;
+- a pattern record the step should have written is missing;
+- anything unexpected while analysing the recording.
+
+## Tokens
+
+The tokens of a step's outputs are made from the recording's key (the base key and the tokens of what it read). So a step that
+runs again with the same inputs gives its outputs the same tokens, kept or not, and the steps after it are still reused. A body
+a pattern passed through gets a token from the input's token, the pattern's layout and the skeleton, so it keeps its token
+however the pattern's own tools changed. Tokens never repeat: they carry a per-evaluator prefix and numbers that are never
+reused.
+
+## Equivalence
+
+`tests/step-reuse.test.js` compares the evaluator's result after each edit with a fresh `evaluateDocument` of the same features:
+the whole mesh (bodies in order, ids, volumes, faces and face names, edges, display records), or the same error message. The
+documents are every project fixture, generated multi-part assemblies (`tests/assembly-model.js`) and targeted cases for Cut
+with no target, a body reached but whole, Combine, Move of several bodies, Mirror, Features and Bodies patterns, joints, a step
+that fails after an early edit, parameters used by many steps, and the editor's edit, preview, Undo, Redo, suppress, unsuppress,
+delete, reorder and marker moves.
+
+## What still replays in full
+
+- **A change of the body list's skeleton**: suppressing or deleting an early step that makes a body (later ids, order and
+  lineage change), or an edit that changes whether a Boolean touches a body (the body's lineage changes). Every later step
+  replays, as before.
+- **`all` steps** run again after any change before them. Bodies they hand back as they are keep their tokens; bodies they make
+  get new ones, so the steps that read those run again too.
+- **The first edit after an open from kept shapes** (`src/geometry-cache.js`): nothing was recorded yet, so it replays from the
+  edited step once, as before; from then on edits reuse.
+- **The step a preview infers its operation for** (`inferProfileOperation`) is never recorded.
+- **Inspect analyses** rebuild in their own worker (`analysis-client.js`) without recordings.
+
+## Memory
+
+Recordings hold new handles on shapes the steps made, shared with checkpoints and the display where they are the same shapes.
+They are counted in the evaluator's retained estimate (each shape once, by hash and identity) and evicted under the same bound
+(`retainedBytes`, 256 MiB by default): first recordings the latest evaluation did not use, then checkpoints as before, then any
+recording, least recently used first. At most `stepCount` recordings (8192) are kept. Recordings made by previews are dropped
+at the end of the next evaluation that does not use them. `createDocumentEvaluator({ stepReuse: false })` turns the whole thing
+off. The geometry cache format is unchanged: it stores the complete document's checkpoint, not recordings.
+
+## Measuring
+
+`npm run bench:step-reuse` (`tests/step-reuse-benchmark.js`) builds a generated assembly (`PARTS`, `COUNT`; default 40 parts,
+two circular patterns of 90, late steps on faces of early ones: 294 steps, 44 bodies) and times a cold rebuild, an early edit
+(two previews and the apply), Undo and Redo, suppress and unsuppress, an early block edit, marker moves and an edit of a
+pattern's source. `REUSE=off` runs the same with step reuse turned off.
+
+One run of each on the same host (294 steps, 42 bodies, Node, the real kernel; "ran" is the steps that ran OCCT):
+
+| Operation | Off: ran / ms | On: ran / reused / ms |
+| --- | --- | --- |
+| Open (cold rebuild) | 294 / 15427 | 294 / 0 / 14114 |
+| Early edit (part 1's first hole): first preview | 294 / 13631 | 7 / 287 / 396 |
+| Early edit: second preview | 293 / 14866 | 7 / 286 / 410 |
+| Early suppress | 293 / 15134 | 6 / 287 / 366 |
+| Early block height edit: apply | 294 / 13702 | 8 / 286 / 396 |
+| Marker to step 20 (from the end) | 20 / 268 | 0 / 20 / 70 |
+| Edit of a pattern's source (90 instances): apply | 274 / 14153 | 2 / 272 / 5390 |
+| Apply after a preview, Undo, Redo, unsuppress, marker to the end | 0 / 240 to 400 | 0 / 0 / 250 to 320 |
+
+The pattern-source edit is the pattern's own 90 Booleans. The WebAssembly heap after the whole run was 1211 MiB without step
+reuse and 496 MiB with it (fewer replays leave less garbage behind); the evaluator's retained estimate was 98.6 MiB and 39.3 MiB.
+Recording costs no measurable time on a cold rebuild.

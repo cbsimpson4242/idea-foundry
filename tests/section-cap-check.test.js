@@ -60,14 +60,15 @@ const valid = (shape) => {
 };
 
 // The thin rod of the report: a cylinder (diameter 5, height 45) standing on XY, its lower end chamfered with two distances to a
-// cone that nearly comes to a point (2.4 radially, 6 along the axis), and a 3.2 fillet on the circular edge between cylinder and
-// cone (larger than the cylinder's radius of 2.5).
+// cone that nearly comes to a point (2.4 radially, 6 along the axis), and a fillet on the circular edge between cylinder and cone.
+// The report's 3.2 is larger than the cylinder's radius of 2.5: its rolling ball would cross the axis, so the modeling engine refuses
+// it (round-check.js ballPastAxis); 2.5, the largest the rod takes, puts the blend's ball on the axis.
 function rod() {
   const cylinder = { id: 'f1', type: 'cylinder', operation: 'new', placement: { origin: 'XY' }, u: 0, v: 0, diameter: 5, height: 45 };
   const bottom = modelBodies([cylinder]); dispose(bottom.bodies);
   const chamfer = { id: 'f2', type: 'round', body: 'f1', edges: [ref(bottom.mesh.edges.find((edge) => Math.abs(edge.m[2]) < 1e-9))], kind: 'chamfer', size: 2.4, size2: 6 };
   const chamfered = modelBodies([cylinder, chamfer]); dispose(chamfered.bodies);
-  const fillet = { id: 'f3', type: 'round', body: 'f1', edges: [ref(chamfered.mesh.edges.find((edge) => Math.abs(edge.m[2] - 6) < 1e-6))], kind: 'fillet', size: 3.2 };
+  const fillet = { id: 'f3', type: 'round', body: 'f1', edges: [ref(chamfered.mesh.edges.find((edge) => Math.abs(edge.m[2] - 6) < 1e-6))], kind: 'fillet', size: 2.5 };
   return modelBodies([cylinder, chamfer, fillet]).bodies;
 }
 // The fin of the report, near enough: a plate 7 thick (60 by 160 in XZ, centred on the XZ plane) with a two-distance chamfer on

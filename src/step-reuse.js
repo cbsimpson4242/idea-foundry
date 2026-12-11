@@ -130,10 +130,14 @@ const STEP_COUNT = 8192;
 const INTERNED = 200000;
 let evaluators = 0;
 
-// `access`: what the kernel lends (kernel.js stepReuseAccess). `limits`: { stepCount }.
+// `access`: what the kernel lends (kernel.js stepReuseAccess). `limits`: { stepCount, bytesOf(body) } (the evaluator's estimate of
+// what one body retains, kernel.js retainedParts; without it recordings count as nothing).
 export function createStepReuse(access, limits = {}) {
   const prefix = `e${++evaluators}.`;
   const countLimit = limits.stepCount ?? STEP_COUNT;
+  const bytesOf = limits.bytesOf ?? (() => 0);
+  // The estimated bytes every recording holds (each counted on its own: an over-estimate where two share a shape).
+  let bytes = 0;
   // Recordings by base key (everything but the bodies read and the reach tests); a few may share one base key.
   const memo = new Map();
   let size = 0;
@@ -143,7 +147,8 @@ export function createStepReuse(access, limits = {}) {
   const intern = (text) => { let id = interned.get(text); if (id === undefined) { id = ++internSerial; interned.set(text, id); } return id; };
   let stamp = 0;
   let origin = 'model';
-  const stats = { reused: 0, recorded: 0, refused: 0 };
+  let sessionId = null;
+  const stats = { reused: 0, recorded: 0, refused: 0, peak: 0 }; // peak: the most bytes held after a step (bound)
   // Per evaluation: step keys of history items (by object), skeleton strings of bodies (by object).
   let historyKeys = new WeakMap();
   const skeletonOf = new WeakMap();
@@ -425,8 +430,10 @@ export function createStepReuse(access, limits = {}) {
       }),
       fact: result.fact ? carryFactToken(result.fact, access.copyFact(result.fact)) : null,
       moveFact: result.moveFact ? carryFactToken(result.moveFact, { ...result.moveFact }) : null,
-      used: stamp, origin, base,
+      used: stamp, origin, base, session: origin === 'preview' ? sessionId : null,
     };
+    entry.bytes = entry.slots.reduce((sum, slot) => sum + (slot.made ? bytesOf(slot.made) : 0), 0);
+    bytes += entry.bytes;
     const list = memo.get(base) ?? [];
     // A recording of the same inputs replaces an older one.
     const twin = list.findIndex((other) => other.tokens === entry.tokens);
@@ -437,6 +444,7 @@ export function createStepReuse(access, limits = {}) {
     stats.recorded++;
   }
   function release(entry) {
+    bytes -= entry.bytes ?? 0;
     access.free(entry.slots.flatMap((slot) => (slot.made?.shape ? [slot.made.shape] : [])));
     if (entry.fact) access.releaseFact(entry.fact);
   }
@@ -454,9 +462,10 @@ export function createStepReuse(access, limits = {}) {
 
   return {
     // An evaluation starts: `preview` recordings are dropped at the end of the next evaluation that does not use them.
-    begin({ preview = false } = {}) {
+    begin({ preview = false, session = null } = {}) {
       stamp++;
       origin = preview ? 'preview' : 'model';
+      sessionId = session;
       historyKeys = new WeakMap();
     },
     end() {
@@ -478,6 +487,15 @@ export function createStepReuse(access, limits = {}) {
       else next.forEach((body) => { if (!bodies.includes(body)) bodyTokens.set(body, fresh()); });
       return { bodies: next, reused: false, ms: entry?.ms };
     },
+    // During an evaluation: while the recordings' estimate is above `limit` (what the checkpoints leave of the evaluator's bound),
+    // drop the least useful, so a long replay never holds every intermediate shape until it ends.
+    bound(limit) {
+      while (size && bytes > limit) drop(oldestFirst(all()).slice(0, Math.max(1, Math.ceil(size / 16))));
+      if (bytes > stats.peak) stats.peak = bytes;
+    },
+    // An edit session ended (Apply or Cancel): what its previews recorded and no evaluation since has used goes.
+    endSession(id) { drop(all().filter((entry) => entry.origin === 'preview' && entry.session === id)); },
+    get bytes() { return bytes; },
     // Every body the memo holds (the evaluator's memory estimate counts each shape once, with its checkpoints).
     forEachBody(visit) { for (const entry of all()) for (const slot of entry.slots) if (slot.made) visit(slot.made); },
     get size() { return size; },
@@ -490,7 +508,7 @@ export function createStepReuse(access, limits = {}) {
         drop(pool.slice(0, Math.max(1, Math.ceil(pool.length / 16))));
       }
     },
-    stats() { return { ...stats, size }; },
-    dispose() { all().forEach(release); memo.clear(); size = 0; interned.clear(); },
+    stats() { return { ...stats, size, bytes }; },
+    dispose() { all().forEach(release); memo.clear(); size = 0; bytes = 0; interned.clear(); },
   };
 }

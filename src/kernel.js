@@ -2654,7 +2654,9 @@ export function createDocumentEvaluator(limits = {}) {
   // false` turns it off.
   const records = limits.recordCache === false ? null : createRecordCache(limits.recordCache ?? {});
   // Step results reused when a step's own inputs are unchanged, however much earlier in the document changed (step-reuse.js).
-  const reuse = limits.stepReuse === false ? null : createStepReuse(stepReuseAccess, { stepCount: limits.stepCount });
+  // Its recordings are counted in the estimate below and evicted with the checkpoints (evict), and kept within the bound during an
+  // evaluation too (bound, in evaluate).
+  const reuse = limits.stepReuse === false ? null : createStepReuse(stepReuseAccess, { stepCount: limits.stepCount, bytesOf: (body) => bodyBytes(body) });
   let entries = []; // every retained checkpoint except the session's
   let last = { prefix: null, complete: null };
   let recent = null;
@@ -2698,7 +2700,15 @@ export function createDocumentEvaluator(limits = {}) {
     } catch (error) { free(copied.map((body) => body.shape)); throw error; }
   };
   // The estimate the memory bound uses, by kind: BRep shapes, drawn bodies (triangulation and display arrays), imported meshes.
-  const retainedParts = () => {
+  // One body's share of the estimate on its own (a step recording's): its drawn record and its shape.
+  const bodyBytes = (body) => {
+    const mesh = body.display?.mesh;
+    let total = mesh ? (mesh.vertices.length + mesh.normals.length + mesh.triangles.length) * 16 : 0;
+    if (body.meshData) total += ((body.meshData.vertices?.length ?? 0) + (body.meshData.triangles?.length ?? 0)) * 8;
+    if (body.shape) { try { total += (body.display?.faces?.[0]?.faceCount ?? faceCount(body.shape)) * FACE_BYTES; } catch { /* freed */ } }
+    return total;
+  };
+  const retainedParts = ({ steps = true } = {}) => {
     const parts = new Map();
     const seen = new Set();
     const total = { brep: 0, drawn: 0, meshes: 0 };
@@ -2716,8 +2726,8 @@ export function createDocumentEvaluator(limits = {}) {
       add(hash, 'brep', shapeBytes.get(hash));
     };
     for (const checkpoint of [...entries, ...(session ? [session] : [])]) checkpoint.bodies.forEach(visit);
-    reuse?.forEachBody(visit);
-    for (const hash of shapeBytes.keys()) if (!seen.has(hash)) shapeBytes.delete(hash);
+    if (steps) reuse?.forEachBody(visit);
+    if (steps) for (const hash of shapeBytes.keys()) if (!seen.has(hash)) shapeBytes.delete(hash);
     return total;
   };
   const retainedBytes = () => { const total = retainedParts(); return total.brep + total.drawn + total.meshes; };
@@ -2817,7 +2827,9 @@ export function createDocumentEvaluator(limits = {}) {
       records?.begin();
       timing = options.timing ? { steps: {}, phases: {}, rebuilt: [], cached: cached?.keys.length ?? 0, reused: 0 } : null;
       const evaluateStarted = timing ? now() : 0;
-      reuse?.begin({ preview: origin === 'preview' });
+      reuse?.begin({ preview: origin === 'preview', session: sessionId });
+      // What the retained checkpoints leave of the bound for step recordings while this evaluation runs.
+      const recordingRoom = reuse ? Math.max(0, retainedBytesLimit - ((parts) => parts.brep + parts.drawn + parts.meshes)(retainedParts({ steps: false }))) : 0;
       try {
         beginFacts(features, cached?.facts);
         const start = cached?.keys.length ?? 0;
@@ -2843,6 +2855,7 @@ export function createDocumentEvaluator(limits = {}) {
               const step = reuse.step({ features, index, bodies: input, history, historyIds, key: keys[index], run: () => replayStep(features, index, input, history) });
               bodies = step.bodies;
               if (step.reused) reusedMs = step.ms ?? 0;
+              reuse.bound(recordingRoom);
             } else bodies = replayStep(features, index, bodies, history);
           } catch (error) {
             // The failed step's exact input (its reports as they were before it ran) is kept for the retry. Not after a classified
@@ -2917,6 +2930,8 @@ export function createDocumentEvaluator(limits = {}) {
     // The editor ends its edit session (Apply, Cancel): the session's input checkpoint is released.
     endSession(id) {
       if (session && session.id === id) { release(session); session = null; }
+      // So are the step recordings its previews made that no evaluation since has used.
+      reuse?.endSession(id);
       // What the session's previews made is released, except what the last evaluation used (the accepted result's faces and edges).
       records?.prune(1);
     },

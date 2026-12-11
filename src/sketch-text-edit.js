@@ -2,7 +2,7 @@
 // { ok: false, error }, like the solver's. The draft (sketch-draft.js) accepts them as one Undo step each.
 import { allocate, entityOf, pointOf } from './sketch-model.js';
 import { solveSketch, validateSketch } from './sketch-solver.js';
-import { DEFAULT_FONT, cleanText, hasStyle, isText, layoutText, textGeometry, validateTextFields } from './sketch-text.js';
+import { DEFAULT_FONT, carryCharIds, cleanText, hasStyle, isText, layoutText, textGeometry, validateTextFields } from './sketch-text.js';
 
 const refuse = (error) => ({ ok: false, error });
 export const TEXT_DEFAULTS = { text: 'Text', font: DEFAULT_FONT, height: 5, bold: false, italic: false, halign: 'left', valign: 'bottom', mirror: false };
@@ -77,8 +77,11 @@ export function updateText(sketch, id, values, { angle = null } = {}) {
   const text = entityOf(s, id);
   if (!isText(text)) return refuse('That sketch text no longer exists.');
   const fields = textFields({ ...text, ...values });
+  // Letters kept by the edit keep their identities, so a pick of one letter follows it (sketch-text-model.js carryCharIds).
+  const identities = fields.text === text.text ? null : carryCharIds(text, fields.text);
   for (const key of FIELDS) delete text[key];
   Object.assign(text, fields);
+  if (identities) { delete text.charIds; delete text.nextCharId; Object.assign(text, identities); }
   if (values.construction !== undefined) text.construction = Boolean(values.construction);
   const problem = textProblem(text);
   if (problem) return refuse(problem);

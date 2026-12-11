@@ -17,7 +17,9 @@ export { pickProfiles, profilePicked } from './sketch-text.js';
 //
 // Text (sketch-text.js) adds its glyph contours whole: each is a closed loop of exact lines and Beziers that crosses nothing (a text
 // that crosses other geometry is refused), so it joins the nesting below as a component of its own, without the pairwise
-// arrangement (a few hundred characters are thousands of pieces). Its regions carry { text, ink }.
+// arrangement (a few hundred characters are thousands of pieces). Its regions carry { text, ink }, and those of touching letters
+// `unite` (with the hole loops of a region around them), which the kernel unites exactly. While a text's font is still loading the
+// analysis says so (`loading`) and is not cached.
 const endIds = (entity) => (entity.kind === 'line' ? [entity.a, entity.b] : entity.kind === 'arc' || entity.kind === 'ellipseArc' ? [entity.s, entity.e]
   : entity.kind === 'spline' ? (entity.closed ? [entity.points[0]] : [entity.points[0], entity.points.at(-1)]) : []);
 const BOUNDARY_KINDS = ['line', 'arc', 'circle', 'ellipse', 'ellipseArc', 'spline'];
@@ -42,7 +44,7 @@ export function analyzeSketch(sketch) {
     arrangement = items.length ? arrange(items) : { openCount: 0, components: [] };
     texts = hasText ? textComponents(sketch, items) : [];
   } catch (error) {
-    if (error instanceof ArrangementError) return fail(error.message);
+    if (error instanceof ArrangementError) return error.fontLoading ? { ...fail(error.message), loading: true } : fail(error.message);
     throw error;
   }
   const { openCount } = arrangement;
@@ -69,6 +71,7 @@ export function analyzeSketch(sketch) {
     const strip = ({ halves, ...loop }) => { void halves; return loop; };
     return {
       key: face.key, outer: strip(face.outer), holes: holes.map(strip), ...(face.text !== undefined ? { text: face.text, ink: face.ink } : {}),
+      ...(face.unite ? { unite: face.unite, uniteLabel: face.uniteLabel } : {}),
       area: face.outer.area - holes.reduce((sum, hole) => sum + hole.area, 0),
       entityIds: [...new Set([...face.outer.ids, ...holes.flatMap((hole) => hole.ids)])],
       contains: inside, centroid: interiorPoint(polygon, inside, holePolygons, face.hint),
@@ -138,6 +141,7 @@ export function analyzeSketchCached(sketch) {
     analysisByValue.delete(key);
   } else {
     result = analyzeSketch(sketch);
+    if (result.loading) return result;
     for (const profile of result.profiles) Object.freeze(profile);
     Object.freeze(result.profiles);
     Object.freeze(result);

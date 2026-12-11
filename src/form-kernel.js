@@ -68,8 +68,8 @@ function profileFaces(feature, ctx) {
   if (!sketch?.plane) throw fail('The sketch of the profile no longer exists.');
   let profiles;
   try { profiles = profilesOf(sketch); } catch (error) { throw fail(error instanceof Error ? error.message : String(error)); }
-  const { profiles: chosen, missing } = pickProfiles(profiles, feature.profiles);
-  if (missing) throw fail(`The profile ${missing} no longer exists in the sketch: select a profile again.`);
+  const { profiles: chosen, missing, error: lost } = pickProfiles(profiles, feature.profiles);
+  if (missing) throw fail(lost ?? `The profile ${missing} no longer exists in the sketch: select a profile again.`);
   const faces = [];
   try { for (const profile of chosen) faces.push(ctx.profileFace(profile, sketch.plane)); } catch (error) { free(faces); throw error; }
   const { origin, normal } = frameOf(sketch.plane);

@@ -188,6 +188,9 @@ test('documents without targets rebuild as before (body ids and volumes)', async
 test('targets need file version 17 and survive Save and Open', () => {
   assert.ok(PROJECT_VERSION >= 17);
   assert.ok(projectVersionFor([A, B, extrude()]) < 17, 'a document without lists keeps its older version');
+  // An Import that replaces bodies (asset-features.js) has a `targets` field of its own: it does not need version 17.
+  const replacing = { id: 'f2', type: 'import', name: 'Library part', geometry: ['brep'], targets: ['f1'] };
+  assert.ok(projectVersionFor([{ ...A, id: 'f1' }, replacing]) < 17, 'only an Extrude\'s targets raise the version');
   const features = [{ ...A, id: 'f1' }, { ...B, id: 'f2' }, extrude({ id: 'f3', body: 'f2', targets: ['f2', 'f1'] })];
   assert.equal(projectVersionFor(features), 17);
   const text = serializeProject({ name: 'Objects', features, timelinePosition: features.length });

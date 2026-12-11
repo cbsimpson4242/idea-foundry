@@ -10,7 +10,8 @@
 // body's name, colour, visibility and Browser place stay. Pure data and validation, no DOM or kernel.
 export const TARGET_OPERATIONS = ['join', 'cut', 'intersect'];
 export const MAX_TARGETS = 1000;
-export const usesTargets = (feature) => feature?.targets !== undefined;
+// Only an Extrude's `targets` (other steps, such as a linked part's insertions, have a `targets` field of their own).
+export const usesTargets = (feature) => (feature?.type === 'extrude' || feature?.type === 'profile-extrude') && feature.targets !== undefined;
 
 export function validateTargets(feature) {
   const { targets } = feature;

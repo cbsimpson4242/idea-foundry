@@ -55,7 +55,9 @@
 // join or cut every body the extrusion reaches, hidden ones too, and could merge bodies the user kept apart. Only an Extrude's
 // `targets` count (an Import's replacement `targets` are older); Extrude steps without the list are written as before.
 // 20: drawing sheets in the metadata (drawing-sheet.js, docs/DRAWINGS.md); an older app would drop them on its next save. A project
-// without sheets is written as before. (19 is another addition.)
+// without sheets is written as before.
+// 19 is not read by this build: another addition (sketch text) took that number, and a version-19 file holds entities this build
+// does not know, so it is refused (UNKNOWN_VERSIONS) rather than opened with part of its meaning lost.
 import { validateFeature } from './document.js';
 import { usesAssemblyVersion12 } from './joint-math.js';
 import { hasExtrudeOptions, usesThin } from './extrude-options.js';
@@ -76,6 +78,8 @@ import { usesDrawings, validateDrawings } from './drawing-sheet.js';
 
 export const PROJECT_FORMAT = 'idea-foundry-project';
 export const PROJECT_VERSION = 20;
+// File versions up to PROJECT_VERSION that this build cannot read (see the header), with what they add.
+export const UNKNOWN_VERSIONS = Object.freeze({ 19: 'sketch text' });
 export const PROJECT_EXTENSION = '.foundry.json';
 export const DEFAULT_PROJECT_NAME = 'Untitled';
 export const MAX_PROJECT_BYTES = 400 * 1024 * 1024;
@@ -233,6 +237,7 @@ export function parseProject(text) {
   }
   if (!Number.isInteger(project.version) || project.version < 1) throw new Error('This project file has no valid version.');
   if (project.version > PROJECT_VERSION) throw new Error(`This project was saved by a newer Idea Foundry (file version ${project.version}; this one reads up to ${PROJECT_VERSION}). Update the app to open it.`);
+  if (Object.hasOwn(UNKNOWN_VERSIONS, project.version)) throw new Error(`This project was saved by an Idea Foundry with ${UNKNOWN_VERSIONS[project.version]} (file version ${project.version}), which this one cannot read. Update the app to open it.`);
   const document = validateProjectDocument(project.document);
   return {
     name: cleanProjectName(project.name) || DEFAULT_PROJECT_NAME,

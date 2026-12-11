@@ -29,8 +29,6 @@ export const idle = (page, count = null) => page.waitForFunction((expected) => {
   return s.dataset.state !== 'working' && s.dataset.state !== 'loading' && s.dataset.tool === 'idle' && !document.querySelector('#store-activity:not([hidden])') && (expected === null || JSON.parse(s.dataset.features || '[]').length === expected);
 }, count, { timeout: 240000 });
 const statusText = async (page) => (await status(page).innerText()).trim();
-const waitStatus = (page, pattern, timeout = 240000) => page.waitForFunction((source) => new RegExp(source).test(document.querySelector('#status').textContent), pattern.source, { timeout })
-  .catch(async () => { throw new Error(`the status line never matched ${pattern}: ${await statusText(page)}`); });
 // A failure (a save or open that did not work) is in the canvas notice, never the status line (docs/MESSAGES.md).
 const noticeText = async (page) => ((await page.locator('#canvas-notice').isVisible()) ? (await page.locator('#canvas-notice .canvas-notice-text').innerText()).trim() : '');
 const waitCanvasNotice = (page, pattern, timeout = 240000) => page.waitForFunction((source) => { const n = document.querySelector('#canvas-notice'); return Boolean(n) && !n.hidden && new RegExp(source).test(n.textContent); }, pattern.source, { timeout })

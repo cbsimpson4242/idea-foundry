@@ -293,7 +293,7 @@ export function createStorePanel({ store, now = () => Date.now() }) {
   function exportsHtml(row, exported) {
     if (!exported) return '<h4>Exports</h4><p class="muted">Loading…</p>';
     if (exported.error) return `<h4>Exports</h4><p class="muted">Could not load them: ${escapeHtml(storeFailure(exported.error))}.</p>`;
-    if (!exported.exports.length) return '<h4>Exports</h4><p class="muted">None yet. Export STL or 3MF from this project to keep the files with it.</p>';
+    if (!exported.exports.length) return '<h4>Exports</h4><p class="muted">None yet. Export STL, 3MF or STEP from this project to keep the files with it.</p>';
     return `<h4>Exports</h4><ul class="projects-exports">${exported.exports.map((item) => `<li><a href="${escapeHtml(client.exportUrl(row.id, item.name))}" download="${escapeHtml(item.name)}">${escapeHtml(item.name)}</a> <span class="muted">${escapeHtml(formatBytes(item.bytes))} · ${escapeHtml(exactTime(item.savedAt))}</span></li>`).join('')}</ul>`;
   }
   async function loadDetail(row, { force = false } = {}) {

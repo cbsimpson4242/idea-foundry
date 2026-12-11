@@ -1,5 +1,6 @@
 // The File menu, the document tabs (document-tabs.js), each document's name and unsaved-changes marker, and the keyboard shortcuts
-// (Ctrl/Cmd+S, Ctrl/Cmd+Shift+S, Ctrl/Cmd+O, Ctrl+Tab / Ctrl+Shift+Tab) for local projects, and Export 3MF / STL. Pure file formats
+// (Ctrl/Cmd+S, Ctrl/Cmd+Shift+S, Ctrl/Cmd+O, Ctrl+Tab / Ctrl+Shift+Tab) for local projects, and Export 3MF / STL / STEP (the last in
+// step-export-ui.js). Pure file formats
 // live in project.js / threemf.js / stl-transfer.js, the export quality and the check before saving in export-quality.js; browser
 // pickers and downloads in file-io.js; the tab order and its rules in documents.js; this module only wires them to the open
 // documents and the page.
@@ -38,6 +39,7 @@ import { findOpenFile, isUntouched } from './documents.js';
 import { createDocumentTabs } from './document-tabs.js';
 import { storeFailure as storeFailureText } from './store-model.js';
 import { askInTurn } from './dialog-queue.js';
+import { createStepExport } from './step-export-ui.js';
 
 const $ = (selector) => document.querySelector(selector);
 const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -67,7 +69,7 @@ export function createProjectUI({ documents, kernelReady, canRun, nameBodies, re
   const button = $('#file-menu-button');
   const menu = $('#file-menu');
   const items = {
-    new: $('#file-new'), open: $('#file-open'), save: $('#file-save'), saveAs: $('#file-save-as'), rename: $('#file-rename'), export3mf: $('#file-export-3mf'), exportStl: $('#file-export-stl'),
+    new: $('#file-new'), open: $('#file-open'), save: $('#file-save'), saveAs: $('#file-save-as'), rename: $('#file-rename'), export3mf: $('#file-export-3mf'), exportStl: $('#file-export-stl'), exportStep: $('#file-export-step'),
     next: $('#file-next-document'), previous: $('#file-previous-document'), close: $('#file-close-document'),
     openFile: $('#file-open-file'), importFiles: $('#file-import'), saveCopy: $('#file-save-copy'),
   };
@@ -233,7 +235,12 @@ export function createProjectUI({ documents, kernelReady, canRun, nameBodies, re
       checkDialog.querySelector(cancelFirst ? '#export-check-cancel' : '#export-check-ok').focus();
     });
   }
-  const exportDialogs = [stlDialog, threeMFDialog, checkDialog];
+  // Export STEP (step-export-ui.js): its own dialog, the same check before saving and the same destinations.
+  const stepExport = createStepExport({
+    whereFieldset, whereFor, getSelection: () => getStlSelection(), nameBodies, askChecks, projectName: (doc) => record(doc).name,
+    deliver: (request) => deliverExport(request), notify: (text) => notify(text), fail: (text) => fail(text),
+  });
+  const exportDialogs = [stlDialog, threeMFDialog, stepExport.dialog, checkDialog];
   const openExportDialog = () => exportDialogs.find((item) => item.open) ?? null;
 
   const field = dialog.querySelector('#project-dialog-name');
@@ -359,6 +366,7 @@ export function createProjectUI({ documents, kernelReady, canRun, nameBodies, re
     set(items.rename, !shownLoading, 'Wait for the project to open first.');
     set(items.export3mf, !unavailable && hasSteps && !state.pending && !state.draft, unavailable ? 'Waiting for the geometry engine.' : state.pending || state.draft ? 'Finish the current command first.' : 'Create a body first; there is nothing to export yet.');
     set(items.exportStl, !unavailable && hasSteps && !state.pending && !state.draft, unavailable ? 'Waiting for the geometry engine.' : state.pending || state.draft ? 'Finish the current command first.' : 'Create a body first; there is nothing to export yet.');
+    set(items.exportStep, !unavailable && hasSteps && !state.pending && !state.draft, unavailable ? 'Waiting for the geometry engine.' : state.pending || state.draft ? 'Finish the current command first.' : 'Create a body first; there is nothing to export yet.');
     const several = documents.list.length > 1;
     set(items.next, several, 'Only one document is open.');
     set(items.previous, several, 'Only one document is open.');
@@ -632,7 +640,7 @@ export function createProjectUI({ documents, kernelReady, canRun, nameBodies, re
   // An export file kept with the project in the store. Resolves { name, where }, or null after saying why it failed; the file is
   // then saved to this computer instead (a download where the browser has no picker), so the export is not lost. Cancel (the
   // activity's button) stops it, and nothing is saved anywhere.
-  async function keepExport(doc, fileName, bytes, format) {
+  async function keepExport(doc, fileName, bytes, format, type = null) {
     try {
       const answer = await storeSide.saveExport(doc, fileName, bytes);
       return { name: answer.name, where: `saved into the Exports of "${record(doc).store?.name ?? record(doc).name}" in the store${answer.created ? '' : ', replacing the file of that name'}` };
@@ -641,13 +649,22 @@ export function createProjectUI({ documents, kernelReady, canRun, nameBodies, re
       if (cause?.kind === 'aborted') { notify(`${format} export cancelled · nothing was saved into the store or to a file`); return null; }
       const reason = storeFailureText(cause);
       let saved = null;
-      try { saved = await saveFile({ data: bytes, fileName, mime: format === 'STL' ? 'model/stl' : 'model/3mf', description: format === 'STL' ? 'STL mesh' : '3MF model', extensions: [format === 'STL' ? '.stl' : '.3mf'] }); } catch { saved = null; }
+      const file = type ?? (format === 'STL' ? { mime: 'model/stl', description: 'STL mesh', extensions: ['.stl'] } : { mime: 'model/3mf', description: '3MF model', extensions: ['.3mf'] });
+      try { saved = await saveFile({ data: bytes, fileName, ...file }); } catch { saved = null; }
       fail(saved && !saved.cancelled ? `Could not save ${fileName} into the store: ${reason}. It was saved to this computer instead (${saved.via === 'download' ? 'your downloads' : saved.name}).`
         : `Could not save ${fileName} into the store: ${reason}. Export ${format} again to save it to a file on this computer.`);
       return null;
     }
   }
   const unboundHint = (doc) => (withStore() && !record(doc).store ? ' · save the project to the store first to keep its exports with it' : '');
+  // An export file into the store or to this computer (step-export-ui.js). Resolves { name, where?, hint? }, or null when it was
+  // cancelled or failed (and said so).
+  async function deliverExport({ doc, fileName, bytes, where, format, type }) {
+    if (where === 'store') return keepExport(doc, fileName, bytes, format, type);
+    const saved = await saveFile({ data: bytes, fileName, mime: type.mime, description: type.description, extensions: type.extensions });
+    if (saved.cancelled) { notify(`${format} export cancelled.`); return null; }
+    return { name: saved.name, hint: unboundHint(doc) };
+  }
 
   async function exportThreeMF() {
     if (busy) return false;
@@ -730,6 +747,19 @@ export function createProjectUI({ documents, kernelReady, canRun, nameBodies, re
     } finally { busy = false; if (doc === active()) sync(editor.state); }
   }
 
+  async function exportSTEP() {
+    if (busy) return false;
+    const doc = active();
+    const { editor } = doc;
+    if (!kernelReady(doc)) { fail('The geometry engine is still loading; try again in a moment.'); return false; }
+    if (!canRun(doc)) { fail('Finish the current command before exporting.'); return false; }
+    busy = true;
+    sync(editor.state);
+    try { return await stepExport.run(doc); }
+    catch (cause) { fail(cause?.message || String(cause)); return false; }
+    finally { busy = false; if (doc === active()) sync(editor.state); }
+  }
+
   // ---- Menu -------------------------------------------------------------------------------------------------------------
   const enabledItems = () => [...menu.querySelectorAll('[role="menuitem"]:not(:disabled)')];
   function closeMenu({ focus = false } = {}) {
@@ -767,7 +797,7 @@ export function createProjectUI({ documents, kernelReady, canRun, nameBodies, re
   });
   document.addEventListener('pointerdown', (event) => { if (!menu.hidden && !menu.contains(event.target) && !button.contains(event.target)) closeMenu(); });
   const commands = {
-    new: newProject, open, save: () => save(), saveAs: () => save({ as: true }), rename, export3mf: exportThreeMF, exportStl: exportSTL,
+    new: newProject, open, save: () => save(), saveAs: () => save({ as: true }), rename, export3mf: exportThreeMF, exportStl: exportSTL, exportStep: exportSTEP,
     next: () => step(1), previous: () => step(-1), close: () => closeDocument(),
     openFile, saveCopy: () => saveCopy(), importFiles: () => { if (withStore()) storeSide.showProjects({ importing: true }); },
   };
@@ -825,7 +855,7 @@ export function createProjectUI({ documents, kernelReady, canRun, nameBodies, re
     host,
     // The store was found (store-ui.js): Save, Open and Rename use it from now on, and its menu items appear.
     useStore(side) { storeSide = side; lastSignature = ''; sync(active().editor.state); },
-    sync, save, open, openFile, saveCopy, newProject, rename, exportThreeMF, exportSTL, recover, dirtyFor, isDirty, closeDocument, step, targetTab, dropTarget,
+    sync, save, open, openFile, saveCopy, newProject, rename, exportThreeMF, exportSTL, exportSTEP, recover, dirtyFor, isDirty, closeDocument, step, targetTab, dropTarget,
     // A document was added (its project record), or one that is not shown changed (its tab).
     attach(doc) { record(doc); paint(); },
     // A document whose project did not arrive (a restore that failed) is a plain Untitled one again.

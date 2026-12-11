@@ -438,7 +438,7 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
         kind: 'deleted', text: `"${p.name}" was deleted from the store (it is in Deleted Projects). This tab keeps it as unsaved work: save it to put it in the store as a new project.`,
         actions: [{ id: 'dismiss', label: 'Dismiss', run: () => setNotice(doc, null) }],
       });
-      if (doc === documents.active) fail(`"${p.name}" was deleted from the store · this tab keeps it as unsaved work`);
+      if (doc === documents.active) host.notify(''); // the store bar above says it, once (docs/MESSAGES.md)
       host.paint();
     }
   }

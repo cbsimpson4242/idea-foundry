@@ -495,6 +495,8 @@ export async function exerciseProjectStore({ a, b, app, mode, evidence, dialogs 
   await confirmDialog(b, /Nothing is destroyed/);
   await waitNotice(a, 'deleted', 'A is told of the deletion');
   assert.match(await notice(a).innerText(), /"Wide bracket" was deleted from the store \(it is in Deleted Projects\)\. This tab keeps it as unsaved work/);
+  assert.equal(await a.locator('#canvas-notice').isVisible(), false, 'said once, in the store bar');
+  assert.doesNotMatch(await a.locator('#status').innerText(), /was deleted from the store/);
   await waitState(a, 'unsaved', 'the shown tab is unsaved work now');
   await waitState(a, ['unsaved'], 'and not in the store');
   assert.equal(await a.locator('#doc-save-state').textContent(), 'Not in the store yet · unsaved changes');

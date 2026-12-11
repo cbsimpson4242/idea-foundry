@@ -468,7 +468,7 @@ export function createPartsUI(host) {
     const st = doc.editor.state;
     if (st.timelinePosition === st.features.length) return true;
     const text = `Move the timeline marker to the end before ${what}: every step after the part is rebuilt on its new solids and checked, and steps after the marker would not be.`;
-    host.notify(text, true);
+    host.notify(''); // the result bar below is its one place (docs/MESSAGES.md); older messages go
     setResult(doc, { kind: 'marker', text, actions: [{ id: 'marker-end', label: 'Move Marker to End', primary: true, run: () => { setResult(doc, null); doc.editor.setTimelinePosition(doc.editor.state.features.length); } }] });
     return false;
   }
@@ -507,7 +507,7 @@ export function createPartsUI(host) {
       work.done(); busy = false;
       const note = geometry.failed ? ` · incomplete: ${plural(geometry.failed, 'step', 'steps')} of the part could not be rebuilt and ${geometry.failed === 1 ? 'is' : 'are'} left out (not kept in the store)` : '';
       if (!quiet) {
-        host.notify(result.text + note, result.problem ? true : false);
+        host.notify(result.problem ? '' : result.text + note); // a problem is said once, in the result bar with its Undo
         // Steps that now fail, bodies matched by position, or insertions left as they were, stay in view with the way back (Undo, while
         // this update is still the latest step of the document's history).
         const mark = doc.editor.state.documentId;
@@ -775,7 +775,7 @@ export function createPartsUI(host) {
       work.done(); busy = false;
       lastSaved = made;
       const said = `Saved "${made.name}" as a part in the store (save 1, ${withHistory ? `with its history: ${plural(documentForPart.features.length, 'step', 'steps')}` : 'as a solid without history'})${linked ? ` · ${row.name} is now linked to it; Undo removes the link and keeps the new project in the store` : notLinked ? ` · ${row.name} was not replaced by a link: ${notLinked}` : ''}`;
-      host.notify(said, Boolean(notLinked));
+      host.notify(''); // said once, in the result bar with Open Part
       setResult(doc, { kind: notLinked ? 'saved-part-unlinked' : 'saved-part', text: said, actions: [{ id: 'open-part', label: 'Open Part', primary: true, run: () => { setResult(doc, null); return openPart(made.id); } }] });
       return true;
     } catch (error) {

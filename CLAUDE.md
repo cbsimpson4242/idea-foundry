@@ -90,6 +90,7 @@ Which runner for which area (`npm run <script>`):
 | Meshes, STL | `test:browser:mesh-solid`, `test:browser:mesh-detail` |
 | Projects, recovery, tabs | `test:browser:project`, `test:browser:recovery`, `test:browser:reload`, `test:browser:geometry-cache`, `test:browser:document-tabs` |
 | Project store, linked parts | `test:browser:project-store`, `test:browser:linked-parts` |
+| Drawings (sheets, views, PDF / SVG / DXF export) | `test:browser:drawing` |
 | Kernel start-up and threading | `test:browser:engine-recovery`, `test:browser:kernel-parallel` |
 
 A new browser runner must be added to `SUITES` (or the commented exclusion list) in `tests/browser-all.js` and get

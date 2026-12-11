@@ -31,6 +31,9 @@ const UPDATED = 'The app was updated. Save your work, then press Ctrl+R to reloa
 // engines of hidden documents (main.js createHiddenDocument) that build linked parts in the background.
 export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = true } = {}) {
   const analysis = createAnalysisClient();
+  // Drawing views (drawing-compute.js) have their own analysis worker, started on first use, so a sheet's views never displace an
+  // Inspect analysis or wait behind one.
+  let drawing = null;
   const timed = typeof location !== 'undefined' && new URLSearchParams(location.search).has('timing');
   const cacheOptions = globalThis.__geometryCacheOptions ?? null;
   const isolated = Boolean(globalThis.crossOriginIsolated);
@@ -225,6 +228,14 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
     // an abandoned evaluation like any request.
     endSession(session) { post({ kind: 'end-session', session }); },
     cancelAnalysis() { analysis.cancel(); },
+    // One drawing view's line work (drawing-kernel.js), in the drawing worker; cancelDrawing stops it, releaseDrawing lets the worker go.
+    drawView(features, request, options = {}) {
+      if (!ready && !queueing) return Promise.reject(new Error(NOT_READY));
+      drawing ??= createAnalysisClient();
+      return drawing.analyze(features, request, { ...options, handover });
+    },
+    cancelDrawing() { drawing?.cancel(new Error('Drawing views stopped.')); },
+    releaseDrawing() { drawing?.dispose(); drawing = null; },
     // The document's tab is no longer shown (main.js document tabs): its analysis worker, and the exact bodies it holds, go; the next
     // analysis starts a fresh one. The modeling worker and its checkpoints stay.
     releaseAnalysis() { analysis.reset(); },
@@ -261,10 +272,11 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
       crashRestarts = 0;
       restarting = 'manual';
       analysis.reset();
+      drawing?.reset();
       onState('loading', '', { restarting: true });
       start();
     },
-    dispose() { disposed = true; terminate(); rejectRequests(CANCELLED, { cancelled: true }); analysis.dispose(); },
+    dispose() { disposed = true; terminate(); rejectRequests(CANCELLED, { cancelled: true }); analysis.dispose(); drawing?.dispose(); },
   };
 }
 

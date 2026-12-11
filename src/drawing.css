@@ -1,0 +1,76 @@
+/* Drawing workspace (drawing-ui.js, docs/DRAWINGS.md): the sheet is paper on the dark canvas; line widths are the sheet's ISO
+   widths in millimetres, never thinner on screen than about one pixel (--k: screen pixels per sheet millimetre). */
+#drawing-workspace { position: absolute; inset: 0; z-index: 35; display: block; overflow: hidden; background: #2a2c31; outline: none; }
+#drawing-workspace[hidden] { display: none; }
+#drawing-canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: default; touch-action: none; user-select: none; --k: 1; }
+#drawing-canvas .dw-paper { fill: #fff; filter: drop-shadow(0 0 0.8px #0009) drop-shadow(0 2px 4px #0006); }
+#drawing-canvas path { fill: none; stroke: #111; stroke-linecap: round; stroke-linejoin: round; }
+#drawing-canvas .dw-border { stroke-width: max(0.7px, calc(1.2px / var(--k))); }
+#drawing-canvas .dw-title { stroke-width: max(0.35px, calc(1px / var(--k))); }
+#drawing-canvas .dw-title-thin { stroke-width: max(0.18px, calc(0.7px / var(--k))); stroke: #333; }
+#drawing-canvas .dw-visible { stroke-width: max(0.5px, calc(1px / var(--k))); }
+#drawing-canvas .dw-hidden { stroke-width: max(0.25px, calc(0.8px / var(--k))); stroke: #333; stroke-dasharray: 3px 0.75px; stroke-linecap: butt; }
+#drawing-canvas .dw-tangent { stroke-width: max(0.18px, calc(0.7px / var(--k))); stroke: #555; }
+#drawing-canvas .dw-centre { stroke-width: max(0.18px, calc(0.7px / var(--k))); stroke: #3a5a8c; stroke-dasharray: 6px 1px 0.5px 1px; stroke-linecap: butt; }
+#drawing-canvas .dw-text { fill: #111; font-family: Helvetica, Arial, sans-serif; }
+#drawing-canvas .dw-bold { font-weight: bold; }
+#drawing-canvas .dw-hit { fill: transparent; stroke: none; cursor: move; pointer-events: all; }
+#drawing-canvas .dw-outline { fill: none; stroke: none; stroke-width: calc(1px / var(--k)); pointer-events: none; }
+#drawing-canvas .dw-view:hover .dw-outline { stroke: #7fb6ec; stroke-dasharray: calc(4px / var(--k)) calc(3px / var(--k)); }
+#drawing-canvas .dw-view.dw-selected .dw-outline { stroke: var(--accent, #4da3ff); stroke-width: calc(1.5px / var(--k)); stroke-dasharray: none; }
+#drawing-canvas .dw-view.dw-draft .dw-outline, #drawing-canvas .dw-view.dw-parent .dw-outline { stroke: #e3ae61; stroke-width: calc(1.5px / var(--k)); stroke-dasharray: calc(5px / var(--k)) calc(3px / var(--k)); }
+#drawing-canvas .dw-view[data-state="stale"] .dw-outline, #drawing-canvas .dw-view[data-state="computing"] .dw-outline, #drawing-canvas .dw-view[data-state="waiting"] .dw-outline { stroke: #d08a2a; stroke-dasharray: calc(5px / var(--k)) calc(3px / var(--k)); }
+#drawing-canvas .dw-view[data-state="failed"] .dw-outline { stroke: #d9534f; }
+#drawing-canvas .dw-view[data-state="stale"] path, #drawing-canvas .dw-view[data-state="computing"] path { opacity: 0.55; }
+#drawing-canvas .dw-state { font-family: system-ui, sans-serif; font-size: calc(11px / var(--k)); fill: #b3661b; pointer-events: none; }
+#drawing-canvas .dw-state-failed { fill: #c9302c; }
+#drawing-canvas .dw-state-empty { fill: #666; }
+#drawing-canvas .dw-ghost { fill: #4da3ff14; stroke: #4da3ff; stroke-width: calc(1px / var(--k)); stroke-dasharray: calc(5px / var(--k)) calc(3px / var(--k)); pointer-events: none; }
+#drawing-workspace .drawing-empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; color: var(--muted); text-align: center; }
+#drawing-workspace .drawing-empty[hidden] { display: none; }
+#drawing-workspace .drawing-fit { position: absolute; left: 10px; bottom: 10px; padding: 3px 10px; background: #17181ae6; font-size: 12px; }
+
+/* The command panel, laid out as the modeling command panels are. */
+#drawing-panel { position: absolute; z-index: 3; top: 12px; right: 8px; width: 280px; max-height: calc(100% - 24px); overflow-y: auto; background: #16171aef; border: 1px solid var(--line); border-radius: 3px; box-shadow: 0 4px 14px #0007; font-size: 12px; }
+#drawing-panel[hidden] { display: none; }
+#drawing-panel > header { padding: 5px 8px; background: #1f2023; border-bottom: 1px solid var(--line); border-radius: 3px 3px 0 0; font-size: 11px; letter-spacing: 0.04em; }
+#drawing-panel .panel-row { grid-template-columns: 96px minmax(0, 1fr); }
+#drawing-panel select { min-width: 0; width: 100%; height: 24px; padding: 0 4px; border: 1px solid #0c0c0d; border-radius: 2px; background: #0f0f11; color: var(--text); font: inherit; }
+#drawing-panel input[type="checkbox"] { justify-self: start; margin: 0; }
+#drawing-panel input[aria-invalid="true"] { color: var(--error, #ff6b6b); }
+#drawing-panel .drawing-scale { display: grid; grid-template-columns: minmax(0, 1fr) 72px; gap: 4px; }
+#drawing-panel .drawing-subhead { padding: 6px 8px 2px; color: var(--muted); font-size: 11px; letter-spacing: 0.03em; text-transform: uppercase; }
+#drawing-panel .drawing-note { margin: 0; padding: 4px 8px; color: var(--muted); font-size: 11px; }
+#drawing-panel .drawing-value { color: var(--text); }
+#drawing-panel .drawing-bodies { display: grid; gap: 2px; max-height: 160px; overflow-y: auto; margin: 0 8px 4px 104px; }
+#drawing-panel .drawing-bodies label { display: flex; align-items: center; gap: 4px; }
+#drawing-panel footer { display: flex; justify-content: flex-end; gap: 6px; padding: 6px 8px 8px; }
+#drawing-panel footer button { min-width: 62px; }
+#drawing-panel .primary:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); }
+@media (max-width: 700px) { #drawing-panel { top: auto; bottom: 46px; left: 8px; right: 8px; width: auto; } }
+
+/* Ribbon and workspace menu. */
+.workspace-button[aria-expanded="true"] { border-color: var(--accent); }
+#workspace-menu, .drawing-menu { position: fixed; z-index: 60; top: 0; left: 0; min-width: 190px; overflow-y: auto; padding: 4px 0; background: #17181a; border: 1px solid var(--line-soft); border-radius: 3px; box-shadow: 0 6px 18px #0008; }
+#workspace-menu[hidden], .drawing-menu[hidden] { display: none; }
+#workspace-menu button, .drawing-menu button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 14px; border: 0; border-radius: 0; background: transparent; text-align: left; }
+#workspace-menu button:disabled, .drawing-menu button:disabled { opacity: 0.4; }
+#workspace-menu button:hover:not(:disabled), .drawing-menu button:hover:not(:disabled) { background: var(--accent-soft); }
+#workspace-menu button[aria-checked="true"]::after { content: '✓'; margin-left: auto; color: var(--accent); }
+.drawing-menu svg { width: 18px; height: 18px; }
+#workspace-menu hr, .drawing-menu hr { margin: 4px 0; border: 0; border-top: 1px solid var(--line-soft); }
+#drawing-ribbon[hidden] { display: none; }
+
+/* In the workspace the model's own controls step aside: its ribbon tab, timeline and Browser rows. */
+body.drawing-mode #solid-tab, body.drawing-mode #sketch-tab { display: none; }
+body.drawing-mode #timeline { display: none; }
+body.drawing-mode #browser .tree > li:not(#browser-root):not(#browser-drawings) { display: none; }
+#browser-drawings[hidden] { display: none; }
+#browser-drawings .drawings-folder .tree-name { color: var(--text); }
+#browser-drawings .drawing-sheet-row[aria-selected="true"] { background: #17314b; box-shadow: inset 2px 0 0 var(--accent); }
+#browser-drawings .drawing-sheet-row[hidden] { display: none; }
+#browser-drawings .drawing-sheet-name { min-width: 0; overflow: hidden; padding: 1px 4px; border: 0; background: transparent; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+#browser-drawings .drawing-sheet-name:hover { color: var(--accent); }
+#browser-drawings .drawing-sheet-count { margin-left: auto; color: var(--muted); font-size: 11px; }
+.drawing-print { position: fixed; right: 0; bottom: 0; width: 1px; height: 1px; border: 0; opacity: 0; pointer-events: none; }
+body.drawing-mode #solid-ribbon { display: none; }

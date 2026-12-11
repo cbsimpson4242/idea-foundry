@@ -117,6 +117,10 @@ import './create.css';
 import { createCreateUI } from './create-ui.js';
 import { isCreateFeature } from './document.js';
 import './move.css';
+import './drawing.css';
+import { createDrawingUI } from './drawing-ui.js';
+import { saveFile } from './file-io.js';
+import { drawingContext } from './drawing-context.js';
 import './parameters.css';
 import { createParametersUI } from './parameters-ui.js';
 import { TAB_HANDLES, componentKey, handleComponents, hasObjects, missingReference, moveFeature, movePrompt, moveTexts, newMoveSession, selectionText as moveSelectionText, sessionFromFeature as moveSessionFromFeature, turnedPose, turnedTexts, usesFreeTransform } from './move-session.js';
@@ -501,9 +505,11 @@ function openWork() {
   if (!draft) return null;
   return draft.type === 'sketch' && sketchUI?.active ? 'sketch' : 'command';
 }
+// The Drawing workspace (drawing-ui.js): sheets of views of the model; while it is shown no modeling command starts.
+let drawingUI;
 function canStartCommand({ skip = [], bodies = 0 } = {}) {
   const state = editor.state;
-  return kernelState === 'ready' && !state.pending && !state.draft && (state.mesh?.bodies.length ?? 0) >= bodies && !runningCommands(skip).length;
+  return kernelState === 'ready' && !state.pending && !state.draft && (state.mesh?.bodies.length ?? 0) >= bodies && !runningCommands(skip).length && !drawingUI?.active;
 }
 // ---- Command flow ---------------------------------------------------------------
 // Fusion's way of moving between commands: starting a Solid command (ribbon, menu, key, palette, radial or Repeat) while another
@@ -2284,7 +2290,7 @@ let documentSerial = 0;
 let switching = false;
 // The camera of a new document: the start-up view.
 let homePose = null;
-const KERNEL_METHODS = ['evaluate', 'inspect', 'faceFeature', 'analyze', 'prepareAnalysis', 'endSession', 'cancelAnalysis', 'dropAnalysis', 'cancel', 'stop', 'restart'];
+const KERNEL_METHODS = ['evaluate', 'inspect', 'faceFeature', 'analyze', 'prepareAnalysis', 'endSession', 'cancelAnalysis', 'dropAnalysis', 'cancel', 'stop', 'restart', 'drawView', 'cancelDrawing', 'releaseDrawing'];
 const kernel = Object.fromEntries(KERNEL_METHODS.map((name) => [name, (...args) => activeDoc.kernel[name](...args)]));
 kernel.dispose = () => { for (const doc of documentList.docs) doc.kernel.dispose(); };
 function createDocument() {
@@ -3260,6 +3266,7 @@ function render(state, { drag: dragging = false } = {}) {
     : profileShown ? `${describeFeature(instant.candidate)} · refining…`
     : assetUI?.active ? assetUI.statusText()
     : libraryUI?.active ? libraryUI.statusText()
+    : drawingUI?.active ? drawingUI.statusText()
     : solidAnalysisUI?.active ? solidAnalysisUI.statusText()
     : planing ? (planeDraft ? `Preview · ${isValid(state.draft) ? describeFeature(state.draft) : 'enter a value'}` : `${planeToolState.state.label} · ${planeToolState.state.prompt}`)
     : rounding ? (isRoundValid(roundSession) ? `${describeFeature(candidateRound())}${roundHeldNote(roundSession)}${instant ? ' · refining…' : ''}` : `${roundSession.kind === 'chamfer' ? 'Chamfer' : 'Fillet'} · drag the handle out for a fillet, in for a chamfer, or type the size · click edges or faces to add or remove them`)
@@ -3400,6 +3407,7 @@ function render(state, { drag: dragging = false } = {}) {
   setData('moveDragView', dragTarget && viewMesh !== mesh ? JSON.stringify({ ids: dragTarget.ids, bounds: bodyBounds(viewMesh, dragTarget.ids) }) : null);
   // The sketch layer changes in a drag only when the drag is a sketch profile Extrude (sketch-ui.js draws its handle).
   if (!dragging || sketchDraft) sketchUI?.render(state);
+  if (!dragging) drawingUI?.render(state);
   // Sketch curves: only shown sketches count; the sketch layer draws what is selected and pre-selected (and the Browser rows).
   if (picking) {
     const curveKeys = new Set((sketchUI?.idleGeometry() ?? []).map((curve) => curve.key));
@@ -5563,6 +5571,14 @@ if (viewport) solidAnalysisUI=createSolidAnalysisUI({
   // One density per body (materials.js): its physical material; a body with none has no density.
   physicalDensity:(body)=>{const found=bodyMaterial(materialsOf(editor.state.metadata),body,ownerChainOf(assemblyOf(editor.state.metadata)));return found?{density:found.material.density,material:found.material}:null;},
 });
+if (viewport) drawingUI = createDrawingUI({
+  editor, kernel, viewport: container, ribbon: $('#ribbon'), browserList: $('#browser .tree'), workspaceButton: $('#ribbon .workspace-button'),
+  resolveFeatures: activeDocument, context: (state) => drawingContext(state, { bodyName }),
+  canEnter: () => canStartCommand() || (kernelState !== 'ready' && !editor.state.draft && !runningCommands().length), ready: () => kernelState === 'ready',
+  cameraPose: () => viewport?.viewPose() ?? null, projectName: () => projectUI?.name ?? '', saveFile,
+  changed: () => render(editor.state), stopOperation: () => stopOperation(),
+  onModeChange: () => { closeMenu(); clearAllSelection(); render(editor.state); },
+});
 if (viewport) assetUI = createAssetUI({
   editor, container, kernel, viewport, resolveDocument: activeDocument,
   getSelection: () => selection, canStart: () => canStartCommand(), notify: (text) => { notice = text; render(editor.state); }, changed: () => render(editor.state),
@@ -5689,7 +5705,9 @@ function showDocument(doc) {
     // Analysis work for the document that is no longer shown is not wanted any more, nor its analysis worker (it is started again,
     // and given the exact bodies, by the next analysis there); its modeling engine is kept warm.
     previous.kernel.releaseAnalysis();
+    previous.kernel.releaseDrawing();
   }
+  if (previous !== doc) drawingUI?.reset();
   if (inspectUI?.active) inspectUI.close();
   if (solidAnalysisUI?.active) solidAnalysisUI.close();
   libraryUI?.closeSimilar({ restoreFocus: false });
@@ -5954,6 +5972,7 @@ const closeMenu = () => {
   assembleMenu.hidden = true;
   assembleMenuButton.setAttribute('aria-expanded', 'false');
   sketchUI?.closeMenus();
+  drawingUI?.closeMenus();
 };
 // Inspect > Measure (ribbon, Inspect menu, I): read-only, so it opens only when nothing else is in progress and there is a
 // solid or a shown finished sketch to measure.
@@ -7195,7 +7214,7 @@ selectMenu.addEventListener('focusout', (event) => {
 // Ribbon menus float under their buttons (position: fixed), and the mouse wheel scrolls the ribbon sideways.
 installRibbon({
   ribbon: $('#ribbon'), close: closeMenu,
-  popups: [[selectMenuButton, selectMenu], [createMenuButton, createMenu], [modifyMenuButton, modifyMenu], [constructMenuButton, constructMenu], [inspectMenuButton, inspectMenu], [insertMenuButton, insertMenu], [assembleMenuButton, assembleMenu]].map(([button, menu]) => ({ button, menu })).concat(sketchUI?.popups ?? []),
+  popups: [[selectMenuButton, selectMenu], [createMenuButton, createMenu], [modifyMenuButton, modifyMenu], [constructMenuButton, constructMenu], [inspectMenuButton, inspectMenu], [insertMenuButton, insertMenu], [assembleMenuButton, assembleMenu]].map(([button, menu]) => ({ button, menu })).concat(sketchUI?.popups ?? [], drawingUI?.popups ?? []),
 });
 // The ribbon can be hidden; its open menu closes with it, and the sketch palette's own Finish / Cancel stand in.
 const ribbonToggle = installRibbonToggle({ root: document.body, button: $('#ribbon-toggle'), storage: window.localStorage, onChange: () => closeMenu() });
@@ -7815,6 +7834,8 @@ window.addEventListener('keydown', (event) => {
       return;
     }
   }
+  // The Drawing workspace takes its own keys (Esc, Enter, Delete, F, Undo / Redo); no modeling key reaches the hidden model.
+  if (drawingUI?.active) { drawingUI.key(event); return; }
   // A sketch takes its own keys. Its profile Extrude is a Solid command like any other: a command key accepts it and starts that command.
   if (sketchUI?.active) { if (!sketchUI.key(event) && !(sketchUI.extrudeOptions && commandKey(event))) displayKey(event); return; }
   const state = editor.state;

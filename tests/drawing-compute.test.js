@@ -1,0 +1,126 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { computeText, createDrawingCompute, hashText } from '../src/drawing-compute.js';
+
+// A fake drawing worker: each draw waits until the test resolves it.
+function fakeWorker() {
+  const calls = [];
+  return {
+    calls,
+    draw: (features, request, { onProgress }) => new Promise((resolve, reject) => calls.push({ request, onProgress, resolve, reject })),
+    finish(index, result = { curves: [], tag: calls[index].request.tag }) { calls[index].resolve(result); },
+  };
+}
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const job = (slot, key) => ({ slot, key, features: [], request: { tag: key } });
+
+test('views are computed one at a time, cached by key, and shown out of date until their new result arrives', async () => {
+  const worker = fakeWorker();
+  let changes = 0;
+  const compute = createDrawingCompute({ draw: worker.draw, onChange: () => changes++ });
+  compute.want([job('s1/v1', 'm1|a'), job('s1/v2', 'm1|b')]);
+  await tick();
+  assert.equal(worker.calls.length, 1, 'one view at a time');
+  assert.equal(compute.entry('s1/v1', 'm1|a').state, 'computing');
+  assert.equal(compute.entry('s1/v2', 'm1|b').state, 'waiting');
+  assert.deepEqual(compute.status(), { busy: true, view: 1, views: 2, slot: 's1/v1', progress: { phase: 'preparing' } });
+  worker.calls[0].onProgress({ phase: 'drawingHide' });
+  assert.match(computeText(compute.status()), /view 1 of 2: removing hidden lines/);
+  worker.finish(0);
+  await tick();
+  assert.equal(compute.entry('s1/v1', 'm1|a').state, 'current');
+  assert.equal(worker.calls.length, 2);
+  worker.finish(1);
+  await tick();
+  assert.equal(compute.entry('s1/v2', 'm1|b').state, 'current');
+  assert.equal(compute.status().busy, false);
+  assert.ok(changes > 3);
+
+  // The model changes: the slot keeps its last result, marked out of date, until the new one arrives.
+  compute.want([job('s1/v1', 'm2|a')]);
+  await tick();
+  const stale = compute.entry('s1/v1', 'm2|a');
+  assert.equal(stale.state, 'computing');
+  assert.equal(stale.result.tag, 'm1|a', 'the old line work is still shown');
+  worker.finish(2);
+  await tick();
+  assert.equal(compute.entry('s1/v1', 'm2|a').result.tag, 'm2|a');
+  // Undo: the earlier model's result is found again without computing.
+  compute.want([job('s1/v1', 'm1|a')]);
+  await tick();
+  assert.equal(worker.calls.length, 3);
+  assert.equal(compute.entry('s1/v1', 'm1|a').state, 'current');
+});
+
+test('waiting views no longer asked for are dropped, the same key is computed once, failures wait for a retry', async () => {
+  const worker = fakeWorker();
+  const compute = createDrawingCompute({ draw: worker.draw });
+  compute.want([job('s1/v1', 'k1'), job('s1/v2', 'k2'), job('s1/v3', 'k2')]);
+  await tick();
+  compute.want([job('s1/v1', 'k1'), job('s1/v3', 'k2')]);
+  worker.finish(0);
+  await tick();
+  assert.equal(worker.calls.length, 2);
+  worker.finish(1);
+  await tick();
+  assert.equal(worker.calls.length, 2, 'two slots showing the same key share one computation');
+  assert.equal(compute.entry('s1/v3', 'k2').state, 'current');
+
+  compute.want([job('s1/v1', 'bad')]);
+  await tick();
+  worker.calls[2].reject(new Error('The model has no exact solid here.'));
+  await tick();
+  assert.deepEqual({ ...compute.entry('s1/v1', 'bad'), result: null }, { state: 'failed', result: null, error: 'The model has no exact solid here.' });
+  compute.want([job('s1/v1', 'bad')]);
+  await tick();
+  assert.equal(worker.calls.length, 3, 'a failed view is not retried by itself');
+  compute.retry(['bad']);
+  compute.want([job('s1/v1', 'bad')]);
+  await tick();
+  assert.equal(worker.calls.length, 4);
+});
+
+test('stop abandons the running view and computes nothing more until asked again; settled waits for the queue', async () => {
+  const worker = fakeWorker();
+  let cancelled = 0;
+  const compute = createDrawingCompute({ draw: worker.draw, cancel: () => cancelled++ });
+  compute.want([job('s1/v1', 'a'), job('s1/v2', 'b')]);
+  await tick();
+  const waiting = compute.settled((resolve) => setTimeout(resolve, 1));
+  compute.stop();
+  assert.equal(cancelled, 1);
+  assert.equal(await waiting, false);
+  worker.finish(0);
+  await tick();
+  // (A result that still arrives is right for its key and kept; the cancelled worker normally rejects instead.)
+  assert.equal(worker.calls.length, 1, 'nothing more is started');
+  assert.equal(compute.entry('s1/v2', 'b').state, 'waiting');
+  compute.want([job('s1/v1', 'a'), job('s1/v2', 'b')]);
+  await tick();
+  assert.equal(worker.calls.length, 2);
+  assert.equal(compute.entry('s1/v1', 'a').state, 'current');
+  const done = compute.settled((resolve) => setTimeout(resolve, 1));
+  worker.finish(1);
+  assert.equal(await done, true);
+});
+
+test('results are limited, least recently used first', async () => {
+  const worker = fakeWorker();
+  const compute = createDrawingCompute({ draw: worker.draw, limit: 2 });
+  for (const [index, key] of ['a', 'b', 'c'].entries()) {
+    compute.want([job(`s/v${key}`, key)]);
+    await tick();
+    worker.finish(index);
+    await tick();
+  }
+  assert.equal(compute.has('a'), false);
+  assert.equal(compute.has('b'), true);
+  assert.equal(compute.has('c'), true);
+});
+
+test('hashText names long texts briefly and distinctly', () => {
+  const token = JSON.stringify(Array.from({ length: 2000 }, (_, i) => ({ id: `f${i}`, length: i })));
+  assert.equal(hashText(token), hashText(`${token}`));
+  assert.notEqual(hashText(token), hashText(token.replace('"length":7}', '"length":8}')));
+  assert.ok(hashText(token).length < 40);
+});

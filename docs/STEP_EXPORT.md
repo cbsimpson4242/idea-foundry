@@ -7,7 +7,7 @@ manufacturer (machining, sheet metal and injection-moulding quotes all start fro
 Code: `src/step-export.js` (pure: the request, names, file name, the message), `src/step-export-kernel.js` (OCCT: the XCAF document
 and the writer), `src/step-export-ui.js` (the dialog and the flow), wired in `src/project-ui.js`; the engine route is
 `kernel.js` `exportMesh` with `{ format: 'step' }`, reached through `editor.exportModel({ step })`. Tests: `tests/step-export.test.js`
-(real OCCT, read back through the app's own STEP import), `tests/step-export-browser.js` (`npm run test:browser:step-export`) and the
+(real OCCT, read back through the app's own STEP import), `tests/step-export-editor.test.js`, `tests/step-export-browser.js` (`npm run test:browser:step-export`) and the
 store scenario in `tests/project-store-browser.js`.
 
 ## What the pinned OCCT build offers
@@ -36,6 +36,18 @@ colours where OCCT expects linear ones); it is not used here because the app nee
   this file only and put back afterwards.
 - **On copies**: every body is copied first (`BRepBuilderAPI_Transform` with copied geometry and no triangulation), so nothing drawn
   or cached is affected; the copy keeps the body's faces in the same order, so face colours apply to the right faces.
+- **Located bodies**: a body can carry a location in the engine (a solid taken from an imported STEP assembly or a library part).
+  XCAF would add such a shape as a reference to an unlocated part, and the name and colours set on the reference would not reach
+  the file. The copy has the location built into its geometry instead, so the body is its own named part with its colours, where
+  the model has it.
+- **Surface bodies** are exported, not left out: their geometry is exact, so they are written as the open surfaces they are
+  (`SHELL_BASED_SURFACE_MODEL` of `OPEN_SHELL`s) with their name and face colours, and the message counts them. Only mesh bodies
+  are left out.
+- **Names in 7-bit ASCII**: a Part 21 file is 7-bit text, but OCCT writes names as raw UTF-8 and breaks a long string into lines
+  at fixed byte counts, even inside a character. Each string that holds such bytes is rewritten: its line breaks (not part of the
+  string) are dropped and every run of non-ASCII characters is escaped as `\X2\…\X0\` (4 hex digits per character) or, outside
+  the Basic Multilingual Plane (an emoji), `\X4\…\X0\` (8 digits). Apostrophes (`''`) and backslashes (`\\`) are escaped by OCCT.
+  Names are cut at 200 characters, never inside one.
 
 ## Structure
 
@@ -80,9 +92,14 @@ afterwards. Insert ▸ Convert Mesh to Solid makes it exportable.
    costs nothing) gives the bodies, their names and colours and what to ask: failed steps (Cancel is then the default), hidden bodies
    in a whole-model export (all, or visible only), a rolled-back timeline, mesh bodies left out. One dialog, only when something
    applies (`export-quality.js` `exportChecks`, shared with STL and 3MF).
+   With the marker rolled back, the engine lists the bodies and their face records from its retained evaluation of the complete
+   document, if it still holds one (`{ format: 'step-bodies' }`: nothing replayed or meshed). If it does not, the complete model
+   is built once, as before, and that build is the one step 3 writes from.
 3. The engine writes the file in the modeling worker from its exact bodies (the retained checkpoint of the complete document, else
    a replay that caches nothing). The editor is pending meanwhile: the status line says "Exporting STEP · writing the exact model…",
-   no command starts, and **Stop** ends the export (the worker is replaced; nothing is written).
+   no command starts, and **Stop** ends the export: the worker is replaced, with its memory and its virtual file system, and
+   nothing is saved. An error part-way through the write (or reading the file back) removes the virtual file, puts OCCT's settings
+   back and frees the XCAF document, so the next export starts clean.
 4. The file is saved to this computer (`<project>.step`, or `<body>.step` for one selected body), or into the project's Exports in
    the store (the store accepts `.step`, sent compressed, served as `model/step`). The status line says what was written: bodies,
    components, colours, the scope, and anything left out.
@@ -92,6 +109,10 @@ afterwards. Insert ▸ Convert Mesh to Solid makes it exportable.
 `tests/step-export.test.js` writes files with the real kernel, reads them back with `readSTEP` and an import step (the app's own
 STEP import), and compares with the exact bodies they came from: body count, volume (to 1e-9 relative), optimal bounding box (to
 1e-7 mm) and face count; and, with a small STEP reader (`tests/step-structure.js`, since the build has no XCAF reader), the schema,
-the unit, the product tree with its names and the colours. Cases: curved faces (cylinder, sphere), several bodies in nested
-components with body and face colours, a selected body, a body moved by a joint, mesh bodies left out and refused, two exports
-giving the same file, and the global OCCT settings restored.
+the unit, the product tree with its names (decoding `\X2\` and `\X4\`) and the colours. Cases: curved faces (cylinder, sphere), several
+bodies in nested components with body and face colours, a selected body, a body moved by a joint, a body that carries a location,
+a surface body, names with accents, CJK, an emoji, apostrophes and backslashes (the file is 7-bit and the names read back the
+same), mesh bodies left out and refused, two exports giving the same file, an interrupted write (no virtual file left, settings
+restored), the body list with the marker rolled back, and the global OCCT settings restored. `tests/step-export-editor.test.js`
+covers Stop during the write and the rolled-back list through the editor (one list request and no rebuild when the complete model
+is retained; one build when it is not).

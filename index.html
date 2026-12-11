@@ -205,6 +205,7 @@
                             <button id="modify-menu-pattern-rect" role="menuitem" type="button" disabled><svg aria-hidden="true"><use href="#i-pattern-rect" /></svg>Rectangular Pattern</button>
               <button id="modify-menu-pattern-circ" role="menuitem" type="button" disabled>Circular Pattern</button>
               <button id="modify-menu-pattern-path" role="menuitem" type="button" disabled>Pattern on Path</button>
+              <button id="modify-menu-pattern-speedup" role="menuitem" type="button" disabled title="Rebuild every Features pattern that applies its instances one by one with one combined Boolean, where that gives exactly the same solids">Speed Up Patterns</button>
               <button id="modify-menu-combine" role="menuitem" type="button" disabled><svg aria-hidden="true"><use href="#i-combine" /></svg>Combine</button>
               <button id="modify-menu-shell" role="menuitem" type="button" disabled><svg aria-hidden="true"><use href="#i-shell" /></svg>Shell</button>
               <button id="modify-menu-draft" role="menuitem" type="button" disabled data-modify="draft" title="Tilt faces by an angle about a neutral plane, for moulding"><svg aria-hidden="true"><use href="#i-draft-face" /></svg>Draft</button>
@@ -870,7 +871,7 @@
           <div class="panel-row"><span class="row-label">Object Type</span>
             <select id="pattern-object-type" aria-label="Pattern object type"><option value="bodies">Bodies</option><option value="features">Features</option></select></div>
           <div class="panel-row" hidden><span class="row-label">Booleans</span>
-            <select id="pattern-booleans" aria-label="Pattern Booleans" title="Combined applies every instance that changes a body in one Boolean: much faster for many instances, the same solid, with its faces numbered differently. Changing it on an existing step can break face references made after it."><option value="per-instance">One per instance</option><option value="combined">Combined</option></select></div>
+            <select id="pattern-booleans" aria-label="Pattern Booleans" title="Combined applies every instance that changes a body in one Boolean: much faster for many instances, the same solid, with its faces numbered differently. New patterns combine. Changing it on an existing step can break face references made after it: Speed Up Pattern (timeline menu) checks that first."><option value="per-instance">One per instance</option><option value="combined">Combined</option></select></div>
           <div class="panel-row"><span class="row-label" id="pattern-objects-label">Objects</span>
             <span class="placement"><button id="pattern-objects" type="button" aria-labelledby="pattern-objects-label pattern-objects" data-active="true">Select</button><button id="pattern-objects-clear" type="button" aria-label="Clear objects" title="Clear objects" hidden>&#215;</button></span></div>
           <div class="panel-row"><span class="row-label">Kind</span>
@@ -1227,6 +1228,7 @@
       <button type="button" role="menuitem" data-action="rename">Rename…</button>
       <button type="button" role="menuitem" data-action="suppress">Suppress</button>
       <button type="button" role="menuitem" data-action="roll">Roll Here</button>
+      <button type="button" role="menuitem" data-action="speedup" hidden>Speed Up Pattern</button>
       <hr>
       <button type="button" role="menuitem" data-action="delete">Delete…</button>
     </div>

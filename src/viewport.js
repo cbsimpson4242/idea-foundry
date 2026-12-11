@@ -11,7 +11,7 @@ import { createReferences, ORIGIN_PIXELS } from './reference-geometry.js';
 import { createReferenceLayers } from './reference-layers.js';
 import { faceKey } from './face-selection.js';
 import { PLANE_NAMES, frameOf, planePoint, samePlane, toPlaneCoordinates } from './frames.js';
-import { HOME_DIRECTION, gridLevel, isFaceDirection, normalizeViewDirection, interpolateDirection } from './view-orientation.js';
+import { HOME_DIRECTION, gridLevel, isFaceDirection, normalizeViewDirection, interpolateDirection, sketchViewPose } from './view-orientation.js';
 import { frameCounters, tally } from './frame-counters.js';
 import { buildScreenIndex, projectPoints, screenTriangles } from './screen-pick.js';
 import { chooseSupport, supportPickOptions } from './support-pick.js';
@@ -379,8 +379,7 @@ export function createViewport(container, onViewChange = () => {}) {
   const rayAt = (clientX, clientY) => {
     const rect = canvasRect();
     camera.updateMatrixWorld();
-    raycaster.setFromCamera(new THREE.Vector2((clientX - rect.left) / rect.width * 2 - 1, 1 - (clientY - rect.top) / rect.height * 2), camera);
-    return raycaster.ray;
+    return camera.castRay(raycaster, new THREE.Vector2((clientX - rect.left) / rect.width * 2 - 1, 1 - (clientY - rect.top) / rect.height * 2));
   };
   // ---- Pick caches. `viewVersion` changes whenever the camera pose or projection or the canvas size differs from the last pick, so
   // projected candidate points and the screen pick index are rebuilt once per view (and per geometry), not once per pointer move.
@@ -1162,13 +1161,14 @@ export function createViewport(container, onViewChange = () => {}) {
     pointVisible:point=>analyses.allows(point),
     viewPose() { return {position:camera.position.toArray(),target:target.toArray(),up:camera.up.toArray(),projection:camera.projection}; },
     restoreView(pose) { stopAnimation(); camera.position.set(...pose.position); target.set(...pose.target); camera.up.set(...pose.up); camera.setProjection(pose.projection); camera.lookAt(target); drawNow(); },
+    // A sketch's view (sketchViewPose): square at its plane and orthographic, keeping the zoom. Orbiting leaves it for perspective.
     squareOn(plane, center = [0, 0]) {
       stopAnimation();
-      const frame = frameOf(plane);
-      const distance = camera.position.distanceTo(target);
-      target.set(...planePoint(plane, center[0], center[1]));
-      camera.up.set(...frame.up);
-      camera.position.copy(target).addScaledVector(new THREE.Vector3(...frame.normal), distance);
+      const pose = sketchViewPose(frameOf(plane), planePoint(plane, center[0], center[1]), camera.position.distanceTo(target));
+      target.set(...pose.target);
+      camera.up.set(...pose.up);
+      camera.position.set(...pose.position);
+      camera.setProjection(pose.projection);
       camera.lookAt(target);
       drawNow();
     },

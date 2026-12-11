@@ -436,7 +436,15 @@ Decals, Sketches and Construction. (There is no Document Settings node: the app 
 
 **Create Sketch** (ribbon or Create menu) accepts an origin/construction plane or any planar face,
 including tilted faces. Preselecting one planar face uses it immediately. The camera
-faces the sketch square-on, with local X right and local Y up; Finish/Cancel restores
+faces the sketch square-on, with local X right and local Y up, in an **orthographic plan view**
+(entering a new sketch or re-entering an existing one): bodies at any depth line up with the
+sketch grid and the sketch geometry drawn over them, wherever the view is panned or zoomed, and
+picking, snapping and dimension drags work on the plane exactly as before. As in every
+orthographic view (the ViewCube faces too), a body standing out of the plane towards the eye
+stays whole however far the view is zoomed in. Orbiting returns to perspective; the ViewCube face
+square to the plane (for a sketch on a world plane) or re-entering the sketch brings the plan view
+back. **Fit** in a sketch frames the model along the current view, so the plan view stays
+(outside a sketch Fit returns to the Home direction). Finish/Cancel restores
 the prior view. DESIGN stays unchanged; entering or reopening a sketch activates the
 contextual **SKETCH** tab and top ribbon, laid out like Fusion's: **CREATE**, **MODIFY** and
 **CONSTRAINTS** groups, each with its most used tools as buttons and the full list in a

@@ -70,6 +70,7 @@ import './insert.css';
 import { combineEqual, defaultSelection, isCombine, pickBody } from './combine.js';
 import { isPattern } from './pattern.js';
 import { createPatternUI } from './pattern-ui.js';
+import { createPatternSpeedupUI } from './pattern-speedup-ui.js';
 import { createSolidAnalysisUI } from './solid-analysis-ui.js';
 import { createInspectUI } from './inspect-ui.js';
 import { analysisFolderModel, analysisMenuCommands, commandForShiftShortcut, commandForShortcut, createAnalysisStore, isViewCommand } from './analysis.js';
@@ -528,6 +529,7 @@ const FLOW_NEEDS = {
   pipe: 'Needs a sketch curve or a body edge as the path', hole: 'Needs a body to drill', mirror: 'Needs a body to mirror', rib: 'Needs a sketch and a body', web: 'Needs a sketch and a body',
   'boundary-fill': 'Needs bodies or planes that enclose a space', thread: 'Needs a body with a cylindrical face', fillet: 'Needs a body with edges', chamfer: 'Needs a body with edges',
   'press-pull': 'Needs a solid body or a sketch', 'pattern-rect': 'Needs a body to pattern', 'pattern-circ': 'Needs a body to pattern', 'pattern-path': 'Needs a body to pattern',
+  'pattern-speedup': 'Needs a Features pattern of Cut or Join steps that applies its instances one by one',
   combine: 'Needs two bodies', shell: 'Needs an exact solid body (not a mesh or surface)', split: 'Needs an exact solid body (not a mesh or surface)', move: 'Needs a body to move', align: 'Needs a body to align',
   draft: 'Needs an exact solid body', scale: 'Needs an exact solid body', 'offset-face': 'Needs an exact solid body', 'replace-face': 'Needs an exact solid body', 'split-face': 'Needs an exact solid body',
   'delete-face': 'Needs an exact solid body', remove: 'Needs a body to remove', appearance: 'Needs a body', material: 'Needs a body', joint: 'Needs bodies in components', 'as-built': 'Needs bodies in components',
@@ -878,6 +880,7 @@ let pressed = null;
 let highlighted;
 let bodiesSignature = '';
 let timelineUI;
+let patternSpeedupUI = null;
 // Idle face selection: keys of selected faces, the face under the pointer, and the left
 // press that may become a selection click (a drag past a few pixels is not a click).
 let selectedKeys = [];
@@ -2302,6 +2305,7 @@ function createDocument() {
       const now = performance.now();
       if (!doc.progress) doc.progressSince = now;
       doc.progress = { ...update, at: now };
+      patternSpeedupUI?.progress(doc, update);
       if (doc === activeDoc) noteProgress(update);
     },
   });
@@ -2318,7 +2322,7 @@ function createDocument() {
 // The shown document draws; any other one only updates its tab and its recovery copy.
 function documentChanged(doc, state) {
   if (doc.closed) return;
-  if (!state.pending) { doc.progress = null; doc.progressSince = 0; }
+  if (!state.pending) { doc.progress = null; doc.progressSince = 0; patternSpeedupUI?.settled(doc, state); }
   // During a handle drag a new preview of the same command is drawn at the next frame, with the drag (drawDragFrame).
   if (doc === activeDoc) { if (dragFrameFits(state)) scheduleDragRender(); else render(state); return; }
   projectUI?.documentChanged(doc);
@@ -3437,6 +3441,7 @@ function render(state, { drag: dragging = false } = {}) {
   }
   container.dataset.selectState = JSON.stringify(nowSelected);
   container.dataset.selectOptions = JSON.stringify(selectOptions());
+  patternSpeedupUI?.render(state);
   renderCommandFlow(state);
 }
 
@@ -5867,8 +5872,10 @@ storePanel.attachParts(partsUI.panelParts);
 projectUI.useStore(storeUI);
 void storeUI.detect().catch(() => {});
 void recoveryUI.start();
+// Speed Up Pattern (pattern-speedup-ui.js): the timeline step menu, Modify ▸ Speed Up Patterns and the slow-pattern hint.
+patternSpeedupUI = createPatternSpeedupUI({ target: () => ({ key: activeDoc, editor: activeDoc.editor, kernel: activeDoc.kernel }), container, menuItem: $('#modify-menu-pattern-speedup'), changed: () => render(editor.state), closeMenus: () => closeMenu() });
 // Edit Feature on a timeline tile opens the same editor the matching tool uses.
-timelineUI = createTimelineUI({ editor, onEdit: (index) => editExisting(index) });
+timelineUI = createTimelineUI({ editor, onEdit: (index) => editExisting(index), stepActions: { speedup: patternSpeedupUI.menuAction } });
 render(editor.state);
 
 // ---- Command lifecycle -------------------------------------------------------

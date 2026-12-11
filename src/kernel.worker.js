@@ -139,6 +139,18 @@ try {
       }
       return;
     }
+    if (kind === 'pattern-speedup') {
+      // Speed Up Pattern (kernel.js patternSpeedup): the document and its candidate built and compared exactly.
+      try {
+        const inspect = evaluator.patternSpeedup(request.baseline, features, request);
+        if (aborted && unusable(null)) return;
+        self.postMessage({ id, inspect });
+      } catch (error) {
+        if (unusable(error)) return;
+        self.postMessage({ id, error: failureMessage(error, { oc, prefix: 'OCCT pattern check failed: ' }), stale: Boolean(error?.stale) });
+      }
+      return;
+    }
     if (kind === 'inspect') {
       // Inspect > Measure: plain exact data about the accepted document; the shared evaluation caches are untouched.
       try {
@@ -174,7 +186,8 @@ try {
       const mesh = options?.inferProfileOperation ? result.mesh : result;
       // A timed evaluation (benchmarks) also measures the hand-over: the reply is stamped as it leaves.
       if (mesh?.timing) { mesh.timing.postedAt = performance.timeOrigin + performance.now(); if (kept) mesh.timing.kept = kept; }
-      self.postMessage({ id, mesh: result }, mesh ? [mesh.vertices.buffer, mesh.normals.buffer, mesh.triangles.buffer] : []);
+      // A STEP export (step-export-kernel.js) answers with the file's bytes instead of a mesh, its body list with no arrays at all.
+      self.postMessage({ id, mesh: result }, mesh?.step ? [mesh.step.bytes.buffer] : mesh?.vertices ? [mesh.vertices.buffer, mesh.normals.buffer, mesh.triangles.buffer] : []);
       if (options?.accepted && options.preview !== true && !options.inferProfileOperation) cache?.noteResult(features);
     } catch (error) {
       if (unusable(error)) return;

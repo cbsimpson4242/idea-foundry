@@ -78,6 +78,7 @@ const SUITES = [
   ['thread', 'tests/thread-browser-runner.js'],
   ['thread-performance', 'tests/thread-performance-browser.js'],
   ['project', 'tests/project-browser-runner.js'],
+  ['step-export', 'tests/step-export-browser-runner.js'],
   ['recovery', 'tests/recovery-browser-runner.js'],
   ['reload', 'tests/reload-browser-runner.js'],
   ['geometry-cache', 'tests/geometry-cache-browser-runner.js'],

@@ -48,6 +48,7 @@
     "test:browser:thread": "node tests/thread-browser-runner.js",
     "test:browser:thread-performance": "node tests/thread-performance-browser.js",
     "test:browser:project": "node tests/project-browser-runner.js",
+    "test:browser:step-export": "node tests/step-export-browser-runner.js",
     "test:browser:recovery": "node tests/recovery-browser-runner.js",
     "test:browser:reload": "node tests/reload-browser-runner.js",
     "test:browser:geometry-cache": "node tests/geometry-cache-browser-runner.js",
@@ -97,6 +98,7 @@
     "bench:interaction-cost": "node tests/interaction-cost-benchmark.js",
     "bench:interaction-browser": "node tests/interaction-cost-browser.js",
     "bench:pattern-speed": "node tests/pattern-speed-benchmark.js",
+    "bench:pattern-speedup": "node tests/pattern-speedup-benchmark.js",
     "bench:pattern-preview": "node tests/pattern-preview-benchmark.js"
   },
   "dependencies": {

@@ -104,6 +104,12 @@ export async function exerciseSketchText(page, mode) {
   await page.getByRole('button', { name: 'Draft Undo', exact: true }).click();
   s = await draft(page);
   assert.equal(s.entities.find((e) => e.kind === 'text').text, 'AB8', 'one draft step per edit');
+  // Constraint tools take a selected text as its baseline: Fix holds its anchor and direction.
+  await page.mouse.click(letter.x, letter.y);
+  assert.equal(await page.locator('#sketch-selection').innerText(), `Selected: ${text.id}`, 'a click selects the text');
+  await page.locator('#sketch-ribbon button.sk-icon[data-constraint="fix"]').click();
+  s = await draft(page);
+  assert.ok(s.constraints.some((c) => c.type === 'fix' && c.entity === text.line), 'Fix on the text fixes its baseline');
   await finish(page);
   console.log(`PASS ${mode}: text edited by double-click and by its context menu; Esc and Draft Undo`);
 

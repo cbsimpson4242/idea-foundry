@@ -468,8 +468,11 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   return nearestEntity(at,['line','arc','circle','ellipse','ellipseArc','spline','point'])??referenceAt(at);
  }
  const pickLabel=id=>id===ORIGIN?'origin':id===X_AXIS?'X axis':id===Y_AXIS?'Y axis':id;
+ // A text is constrained and dimensioned through its baseline (sketch-text.js): picking the text picks that line.
+ const baselineOf=id=>{const e=id&&sketch()?entityOf(sketch(),id):null;return e?.kind==='text'?e.line:id;};
  // One pick for the active Dimension or constraint tool. `id` null is a click on empty space.
  function pickTarget(id,at){
+  id=baselineOf(id);
   const s=sketch();
   if(tool==='dimension'){
    if(id&&picks.length<2&&!picks.some(q=>q.id===id)){picks=[...picks,{id,at}];offer=null;error='';
@@ -669,7 +672,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
    const r=draft.constrain({...c,value});if(!r.ok){offer=r.canDrive?{...c,value,driven:true}:null;say(r.error);}else{offer=null;if(read.expression)draft.adopt({expressions:{...(draft.sketch.expressions??{}),[`dim.${r.constraint}`]:read.expression}});update();}
    return;
   }
-  const r=constraintFor(s,type,selected);
+  const r=constraintFor(s,type,selected.map(baselineOf));
   if(r.spec){applyConstraint(r.spec);return;}
   if(r.error&&selected.length>=CONSTRAINT_PICKS[type]){say(r.error);return;}
   // An incomplete selection is not taken as the first picks: the tool starts picking afresh.
@@ -690,6 +693,8 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   // The Text panel and a text's context menu own their keys; elsewhere Esc cancels the open Text panel and Enter is its OK.
   if(textUI.owns(event.target))return true;
   if(textUI.open&&(event.key==='Escape'||event.key==='Enter')){event.preventDefault();if(event.key==='Escape')textUI.cancel();else if(!event.repeat)textUI.commit();return true;}
+  // Delete waits while the Text panel is open (the selection may be the text it edits).
+  if(textUI.open&&['Delete','Backspace'].includes(event.key)&&!event.target.closest?.('input,select,textarea')){event.preventDefault();return true;}
   if(phase==='draw'&&event.target.closest?.('[data-pattern]')&&['Enter',' '].includes(event.key)){event.preventDefault();openSketchPattern(event.target.closest('[data-pattern]').dataset.pattern);return true;}
   if(drag){if(event.key==='Escape'){event.preventDefault();abortDrag();}else if(event.key==='Enter')event.preventDefault();return true;}
   const plain=!event.ctrlKey&&!event.metaKey&&!event.altKey;

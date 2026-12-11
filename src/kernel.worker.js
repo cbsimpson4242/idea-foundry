@@ -186,7 +186,8 @@ try {
       const mesh = options?.inferProfileOperation ? result.mesh : result;
       // A timed evaluation (benchmarks) also measures the hand-over: the reply is stamped as it leaves.
       if (mesh?.timing) { mesh.timing.postedAt = performance.timeOrigin + performance.now(); if (kept) mesh.timing.kept = kept; }
-      self.postMessage({ id, mesh: result }, mesh ? [mesh.vertices.buffer, mesh.normals.buffer, mesh.triangles.buffer] : []);
+      // A STEP export (step-export-kernel.js) answers with the file's bytes instead of a mesh.
+      self.postMessage({ id, mesh: result }, mesh?.step ? [mesh.step.bytes.buffer] : mesh ? [mesh.vertices.buffer, mesh.normals.buffer, mesh.triangles.buffer] : []);
       if (options?.accepted && options.preview !== true && !options.inferProfileOperation) cache?.noteResult(features);
     } catch (error) {
       if (unusable(error)) return;

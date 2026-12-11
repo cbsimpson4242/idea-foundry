@@ -5,6 +5,7 @@ import { cacheInitScript, exerciseCacheAcrossTabs, exerciseGeometryCache } from 
 import { storeInitScript } from './project-store-browser.js';
 import { browserModes } from './browser-modes.js';
 import { exerciseStoreCache } from './store-cache-browser.js';
+import { exerciseStoreShare } from './store-share-browser.js';
 import { startStoreApp } from './store-app-helpers.js';
 import { removeTempDirs } from './store-helpers.js';
 
@@ -50,6 +51,9 @@ try {
           await storeContext.addInitScript(storeInitScript, { machine: 'Test PC' });
           await storeContext.addInitScript(cacheInitScript);
           await exerciseStoreCache(storeContext, { origin: app.origin, storeOrigin: `http://127.0.0.1:${app.storePort}`, track, log: (text) => console.log(`PASS ${mode} (store): ${text}`) });
+          if (errors.length) throw new Error(errors.join('\n'));
+          // Two computers (two browser profiles) sharing finished shapes through the store (tests/store-share-browser.js).
+          await exerciseStoreShare(browser, { origin: app.origin, storeOrigin: `http://127.0.0.1:${app.storePort}`, track, log: (text) => console.log(`PASS ${mode} (shared): ${text}`) });
           if (errors.length) throw new Error(errors.join('\n'));
         } catch (error) {
           console.error('STORE OUT', app.store.output.out.slice(-2000), app.store.output.err.slice(-4000));

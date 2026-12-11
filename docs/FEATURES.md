@@ -1454,6 +1454,24 @@ and from every edge or point list the viewport is asked to pick from; the docume
    **Intersect** keeps only the part of each body the shape overlaps (bodies it misses
    stay as they are). Join, Cut and Intersect need an existing body and are refused with
    a message when they would change nothing (Intersect: no overlap with any body).
+   On a picked face a negative Height goes into the face's body, which is how a pocket is cut
+   from a face pointing any way (a Cylinder Ø190, Height −20, Cut on a plate's downward underside).
+   A Cut leaves a body the shape only touches as it is: a rod or a fin hanging from the face the
+   cut starts on, or a part lying against it. It needs sound solids for the bodies it reaches
+   into: a body without positive volume, or one OpenCascade's checker finds faults in (a reversed
+   face, an open shell, typical of a bad import or a broken step), is left as it is when the
+   shape only touches it (a plane of one of the shape's flat faces has the whole shape on one
+   side and the body on the other, or the exact distance between them is positive; a shape that
+   is not convex, such as two profiles cut at once or a counterbore Hole, reaches past the planes
+   of some of its own faces, so a body there is never taken as only touched), and a Cut that
+   reaches into it is refused with a message that names the body by the name the Browser shows
+   for it at that moment, also when an earlier step is re-run, and says why ("Cut cannot remove
+   material from Body7: it is not a sound solid, …"; a body the Browser does not list is named
+   after the step that made it). So is a Cut for which OpenCascade returns pieces that cannot be what is
+   left of a body (no or negative volume, more than it had), naming that body; pieces with no
+   volume to speak of are not kept as bodies. Never a message about sizes when the sizes are
+   fine. The same holds for every Cut that removes a tool from the bodies it reaches: Extrude,
+   Revolve, Sweep, Loft, Pipe, Hole, Boundary Fill and Features patterns.
 7. **Selecting faces.** With no command running (the **Select** tool is active),
    faces pre-highlight under the pointer and a left click selects one (flat or
    curved). Ctrl/Shift/Cmd+click adds or removes faces, a click on empty space or

@@ -55,6 +55,8 @@ import { runSolidAnalysis } from './solid-analysis.js';
 import { readExactBodies, writeExactBodies } from './brep-transfer.js';
 import { extrudeNames, historyNames, namedBoolean, namedRecord, namesOf, primitiveNames, sameFaceNames } from './topology-names-kernel.js';
 import { edgeNames, resolveEdge } from './topology-names.js';
+import { faceNameRecords } from './face-names.js';
+import { nameFaceExtrudeSides, refreshStep, reresolveFrom } from './face-names-kernel.js';
 
 // Both the browser worker and Node tests load the same exact CAD kernel.
 export async function initializeKernel(options = {}, initializer = initOpenCascade) {
@@ -601,35 +603,43 @@ function editFaceOfBody(edit, bodies) {
 // (`distance` is signed: negative runs into the body) and then joins it, cuts it or keeps it as a
 // new body, exactly like a primitive of that operation. Every body it changes is marked `moved`,
 // since its faces are no longer where any primitive built them.
-function faceExtrusionTool(feature, bodies, history, face = feature) {
+// `named` (optional): an array the tool's face names are pushed to (its caps, and its sides after the source face's neighbours).
+function faceExtrusionTool(feature, bodies, history, face = feature, named = null) {
   const target = bodies.find((body) => body.id === face.body);
   if (!target) throw failure(feature, `Body ${face.body} no longer exists.`);
   const matches = findFlatFace({ ...feature, plane: face.plane, faceRef: face.faceRef }, target.shape);
   try {
     if (!matches.length) throw failure(feature, 'The face this extrude sits on no longer exists.');
     if (matches.length > 1) throw failure(feature, 'Several separate faces lie in this plane; select a single one.');
-    return extrusionTools(feature, [matches[0]], face.plane, { bodies, history, fail: (what) => failure(feature, what) })[0];
+    const tool = extrusionTools(feature, [matches[0]], face.plane, { bodies, history, fail: (what) => failure(feature, what) })[0];
+    if (named) {
+      let names = extrudeNames(feature.id, tool, face.plane, extrudeSign(feature));
+      try { names = nameFaceExtrudeSides(feature.id, tool, names, matches[0], target, frameOf(face.plane).normal.map((value) => value * extrudeSign(feature))); } catch { /* sides unnamed */ }
+      named.push(names);
+    }
+    return tool;
   } finally { free(matches); }
 }
 // Every selected face's tool solid (the first face first), all built on the bodies before this extrude.
-function faceExtrusionTools(feature, bodies, history) {
+function faceExtrusionTools(feature, bodies, history, named = null) {
   const tools = [];
   try {
-    for (const face of extrudeFaceList(feature)) tools.push(faceExtrusionTool(feature, bodies, history, face));
+    for (const face of extrudeFaceList(feature)) tools.push(faceExtrusionTool(feature, bodies, history, face, named));
     return tools;
   } catch (error) { free(tools); throw error; }
 }
 // Which way an Extrude runs along its profile's normal (+1 or -1), for the names of its caps (topology-names-kernel.js).
 const extrudeSign = (feature) => (feature.extent?.type === 'all' ? (feature.extent.flip ? -1 : 1) : Math.sign(feature.distance || 1));
 function extrudeFace(feature, bodies, history = []) {
-  const capNames = (tools, faces) => tools.map((tool, index) => extrudeNames(feature.id, tool, faces[index].plane, extrudeSign(feature)));
+  // Each tool's face names: its caps, and its side faces after the faces beside its source face (face-names-kernel.js).
+  const named = [];
   // Several faces act like several sketch profiles: one tool per face, then the profile Extrude operations.
   if (feature.extraFaces?.length) {
-    const tools = faceExtrusionTools(feature, bodies, history);
-    return applyProfileTools(feature, tools, bodies, null, capNames(tools, extrudeFaceList(feature)));
+    const tools = faceExtrusionTools(feature, bodies, history, named);
+    return applyProfileTools(feature, tools, bodies, null, named);
   }
-  const tool = faceExtrusionTool(feature, bodies, history);
-  const next = applyOperation(feature, tool, bodies, feature.id, capNames([tool], [feature])[0]);
+  const tool = faceExtrusionTool(feature, bodies, history, feature, named);
+  const next = applyOperation(feature, tool, bodies, feature.id, named[0] ?? null);
   return next.map((body) => (bodies.includes(body) ? body : { ...body, moved: true }));
 }
 
@@ -687,6 +697,31 @@ function projectSketch(feature, bodies, history = []) {
   const result = resolveSketchProjections(feature, bodies, { solve: solveSketch, project: projectCurve, apply: applyProjection, history });
   if (result.error) throw failure(feature, result.error);
   projectedSketches.set(feature.id, { ...result.sketch, plane: feature.plane });
+}
+// Named face references (face-names.js, docs/TOPOLOGY_NAMING.md): the steps whose stored references the current replay brought up
+// to date with the faces they name (id -> the recipe fields that changed; reported as mesh.faceRefresh, which the interface applies
+// to its recipe), and the later steps that no longer resolve once it did (id -> the message their step then fails with).
+let faceRefresh = new Map();
+let refreshFailures = new Map();
+const beginFaceRefresh = () => { faceRefresh = new Map(); refreshFailures = new Map(); };
+const refreshReport = () => Object.fromEntries([...faceRefresh].map(([id, fields]) => [id, structuredClone(fields)]));
+// Before step `index` of `features` (the replay's own list) is replayed on `bodies`: each named face reference of the step is looked
+// for by its name; one found where its stored values no longer say (an earlier step moved or resized the face) moves onto the face,
+// and the steps from `index` on are resolved again from the brought-up-to-date recipe (a sketch on the face, a plane on it, a profile
+// Extrude of the sketch, ...). `onChange(index)` hears that entries from `index` on were replaced. A reference whose name is not
+// found is left to today's guard.
+function refreshNamedFaces(features, index, bodies, onChange = null) {
+  const feature = features[index];
+  if (refreshFailures.has(feature.id)) throw failure(feature, refreshFailures.get(feature.id));
+  const refreshed = refreshStep(feature, bodies, historyBefore(features, index));
+  if (!refreshed) return;
+  const { list, failures } = reresolveFrom(features, index, refreshed.raw, historyBefore(features, index));
+  if (list.length !== features.length) return;
+  features.splice(0, features.length, ...list);
+  for (const [id, message] of failures) refreshFailures.set(id, message);
+  faceRefresh.set(feature.id, { ...(faceRefresh.get(feature.id) ?? {}), ...refreshed.fields });
+  onChange?.(index);
+  if (refreshFailures.has(feature.id)) throw failure(feature, refreshFailures.get(feature.id));
 }
 const projectionReport = () => Object.fromEntries([...projectedSketches].map(([id, sketch]) => [id, { points: sketch.points, entities: sketch.entities, constraints: sketch.constraints, projections: sketch.projections, next: sketch.next }]));
 // The exact tool solids of a profile extrude, one per selected profile, with every Extrude option applied. A Thin Extrude of an
@@ -2071,8 +2106,11 @@ function meshBodies(bodies, features) {
     vertexLength += mesh.vertices.length;
     normalLength += mesh.normals.length;
     triangleLength += mesh.triangles.length;
-    for (const face of structuredClone(display.faces)) {
-      faces.push({
+    // Each face's persistent name (face-names.js), for a reference picked on it to store.
+    const bodyFaceNames = namesOf(body);
+    const faceNameList = bodyFaceNames && display.faces?.[0]?.faceCount === bodyFaceNames.length ? faceNameRecords(display.faces, bodyFaceNames) : null;
+    for (const [at, face] of structuredClone(display.faces).entries()) {
+      faces.push({ ...(faceNameList?.[at] ? { name: faceNameList[at] } : {}),
         body: body.id, start: triangleOffset + face.start, count: face.count, index: face.index,
         surface: face.surface, cylinder: face.cylinder, ...(face.axis ? { axis: face.axis } : {}), ...(face.collapse ? { collapse: face.collapse } : {}), plane: face.plane, normal: face.normal || null, bounds: face.bounds, center: face.center,
         ref: face.plane && !body.moved && !body.source && !body.fastener ? matchFaceRef(face, features) : null,
@@ -2082,8 +2120,7 @@ function meshBodies(bodies, features) {
     }
     // Each roundable edge's persistent name (topology-names.js), for a round picked on it to store: from this body's face names, which
     // are not part of the display record (that belongs to the exact shape alone).
-    const faceNames = namesOf(body);
-    const named = faceNames && display.faces?.[0]?.faceCount === faceNames.length ? edgeNames(display.edges, faceNames) : null;
+    const named = bodyFaceNames && display.faces?.[0]?.faceCount === bodyFaceNames.length ? edgeNames(display.edges, bodyFaceNames) : null;
     const nameOf = new Map(named ? display.edges.flatMap((edge, index) => (named[index] ? [[edge.key, named[index]]] : [])) : []);
     const withName = (edge) => (nameOf.has(edge.key) ? { ...edge, name: structuredClone(nameOf.get(edge.key)) } : edge);
     edges.push(...structuredClone(display.edges).map(withName));
@@ -2187,11 +2224,13 @@ function exportBodies(bodies, quality) {
 
 // Replays the whole feature list (each carrying its resolved `plane`) and returns one
 // merged mesh, or null when the document has no bodies.
-export function evaluateDocument(features) {
-  features.forEach(validateFeature);
-  const bodies = replayBodies(features);
+export function evaluateDocument(input) {
+  input.forEach(validateFeature);
+  const features = [...input];
+  const bodies = replayBodies(features, null, null, features);
   try {
     const mesh = bodies.length ? meshBodies(bodies, features) : null;
+    if (mesh && faceRefresh.size) mesh.faceRefresh = refreshReport();
     if (mesh && projectedSketches.size) mesh.sketchProjections = projectionReport();
     if (mesh && boundaryReports.size) mesh.boundaryCells = Object.fromEntries(boundaryReports);
     return withAssembly(mesh, bodies, features);
@@ -2314,8 +2353,10 @@ const alive = (body) => { try { return !body.shape || Boolean(body.shape.wrapped
 // The exact bodies a document produces; the caller owns and frees them. Nothing is meshed or cached. `from` (a checkpoint whose
 // steps are the document's first ones) resumes after its steps instead of replaying them. `onStep(done, total)` hears of each
 // step as it finishes (Inspect's analysis worker shows it while it rebuilds).
-function replayBodies(features, from = null, onStep = null) {
+// `features` is the replay's own copy of the list, whose steps named face references bring up to date (refreshNamedFaces).
+function replayBodies(input, from = null, onStep = null, features = [...input]) {
   let bodies = from ? cloneBodies(from.bodies) : [];
+  beginFaceRefresh();
   projectedSketches = new Map(from?.projected ?? []);
   boundaryReports = new Map(from?.boundary ?? []);
   jointReports = new Map(from?.joints ?? []);
@@ -2324,6 +2365,7 @@ function replayBodies(features, from = null, onStep = null) {
     for (let index = from?.keys.length ?? 0; index < features.length; index++) {
       const feature = features[index];
       try {
+        refreshNamedFaces(features, index, bodies);
         bodies = replayStep(features, index, bodies, historyBefore(features, index));
       } catch (error) {
         throw stepFailure(feature, error);
@@ -2419,7 +2461,8 @@ function recordProvenance(feature, step, before, input, next, tools, entries, ow
 }
 // The replay itself, from the first step (no checkpoint holds what each step made). Owns and returns the final bodies and every
 // recorded shape (`owned`); the caller frees both (releaseProvenance).
-function provenanceReplay(features) {
+function provenanceReplay(input) {
+  const features = [...input];
   let bodies = [];
   const owned = [];
   const own = (shape) => { owned.push(shape); return shape; };
@@ -2427,9 +2470,11 @@ function provenanceReplay(features) {
   projectedSketches = new Map();
   boundaryReports = new Map();
   jointReports = new Map();
+  beginFaceRefresh();
   try {
     beginFacts(features);
     for (let index = 0; index < features.length; index++) {
+      try { refreshNamedFaces(features, index, bodies); } catch (error) { throw stepFailure(features[index], error); }
       const feature = features[index];
       const history = historyBefore(features, index);
       const input = cloneBodies(bodies);
@@ -2692,9 +2737,12 @@ export function createDocumentEvaluator(limits = {}) {
   };
   return {
     // `onProgress` (evaluation-progress.js) hears of each replayed step as it starts and of the meshing after the last one.
-    evaluate(features, options = {}, onProgress = null) {
-      if (options.export) return this.exportMesh(features, options.export);
-      features.forEach(validateFeature);
+    evaluate(input, options = {}, onProgress = null) {
+      if (options.export) return this.exportMesh(input, options.export);
+      input.forEach(validateFeature);
+      // The evaluation's own list: steps whose named face references this replay brings up to date are replaced in it, and their keys
+      // with them (refreshNamedFaces), so the checkpoints are those of the brought-up-to-date document the interface then holds.
+      const features = [...input];
       const inferIndex = options.inferProfileOperation ? features.findIndex(f => f.id === options.inferProfileOperation && (isProfileExtrude(f) || isForm(f) || isPipe(f))) : -1;
       if (options.inferProfileOperation && inferIndex < 0) throw new Error('Missing profile extrusion to classify.');
       const inference = inferIndex < 0 ? null : {};
@@ -2712,6 +2760,7 @@ export function createDocumentEvaluator(limits = {}) {
       projectedSketches = new Map(cached?.projected ?? []);
       boundaryReports = new Map(cached?.boundary ?? []);
       jointReports = new Map(cached?.joints ?? []);
+      beginFaceRefresh();
       const made = [];
       let prefix = null;
       let complete = null;
@@ -2737,6 +2786,7 @@ export function createDocumentEvaluator(limits = {}) {
           const maps = { projected: new Map(projectedSketches), boundary: new Map(boundaryReports), joints: new Map(jointReports) };
           const stepStarted = now();
           try {
+            refreshNamedFaces(features, index, bodies, (from) => keys.splice(from, keys.length - from, ...keysOf(features.slice(from), true)));
             const history = historyBefore(features, index);
             bodies = index === inferIndex
               ? replayStep(features, index, bodies, history, (step, input) => (isForm(step) ? formBodies : isPipe(step) ? pipeBodies : extrudeProfiles)(step, input, inference, history), false)
@@ -2765,6 +2815,7 @@ export function createDocumentEvaluator(limits = {}) {
         if (bodies.length) onProgress?.({ phase: 'display' });
         const mesh = bodies.length ? meshBodies(bodies, features) : null;
         if (timing) timing.phases.mesh = now() - meshStarted;
+        if (mesh && faceRefresh.size) mesh.faceRefresh = refreshReport();
         if (mesh && projectedSketches.size) mesh.sketchProjections = projectionReport();
         if (mesh && boundaryReports.size) mesh.boundaryCells = Object.fromEntries(boundaryReports);
         withAssembly(mesh, bodies, features);

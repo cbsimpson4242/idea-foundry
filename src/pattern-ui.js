@@ -1,6 +1,6 @@
 // src/pattern-ui.js — Fusion-style solid-body pattern command (Rectangular / Circular / Path on Path).
 // Owned entirely by the frontend; do NOT edit backend modules through this file.
-import { showFailure } from './failure-view.js';
+import { showPanelMessage } from './messages.js';
 import { isPattern, validatePattern, patternKeys, patternEqual, transformPatternPoint, asLineReference } from './pattern.js';
 import { createPatternHandles } from './pattern-handles.js';
 import { expressionRecorder, readField } from './expression-field.js';
@@ -625,7 +625,7 @@ export function createPatternUI({ editor, viewport, container, changed, kernel =
 
     // Error note
     const missing = missingReference();
-    const noteEl = $('pattern-note'); if (noteEl) { let err = state.error && pattering ? state.error : session.notice??'';if(!err&&missing)err=missing.prompt;if(!err&&!isValid()){try{validatePattern(candidate());}catch(e){err=e.message;}} showFailure(noteEl, err, { command: 'pattern' }); }
+    const noteEl = $('pattern-note'); if (noteEl) { let err = state.error && pattering ? state.error : session.notice??'';if(!err&&missing)err=missing.prompt;if(!err&&!isValid()){try{validatePattern(candidate());}catch(e){err=e.message;}} showPanelMessage(noteEl, err, { command: 'pattern' }); }
     // OK stays available when only a reference is missing: pressing it says what to select and arms that field.
     $('pattern-ok').disabled = locked || !(isValid() || missing);
 

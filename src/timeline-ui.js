@@ -192,7 +192,7 @@ export function createTimelineUI({ editor, onEdit }) {
     button.setAttribute('aria-haspopup', 'menu');
     const label = document.createElement('span');
     label.className = 'sr-only';
-    label.textContent = [step.name ? `${step.name}: ${step.description}` : step.description, step.status === 'error' ? `(error: ${step.error || 'cannot be rebuilt'})` : step.suppressed ? '(suppressed)' : step.status === 'future' ? '(after the marker)' : ''].filter(Boolean).join(' ');
+    label.textContent = [step.name ? `${step.name}: ${step.description}` : step.description, step.status === 'error' ? `(error: ${step.message || step.error || 'cannot be rebuilt'})` : step.suppressed ? '(suppressed)' : step.status === 'future' ? '(after the marker)' : ''].filter(Boolean).join(' ');
     button.append(timelineIcon(step.feature), label);
     const owners = options.owners[step.index] ?? [];
     if (owners.length) {

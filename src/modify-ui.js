@@ -2,7 +2,7 @@
 // panel whose rows follow the command. Pure session rules live in modify-session.js, recipes in face-ops.js, the kernel work in
 // face-ops-kernel.js. This module owns the panel, the picking, the Offset Face distance handle and the preview/commit/cancel
 // lifecycle, and talks to main.js only through the callbacks it is given (like split-ui.js). Function declarations on purpose.
-import { showFailure } from './failure-view.js';
+import { showPanelMessage } from './messages.js';
 import { createRemembered } from './remembered.js';
 import { fieldNumber } from './expression-field.js';
 import { describeFaceOp, isFaceOp } from './face-ops.js';
@@ -333,7 +333,7 @@ export function createModifyUI({ editor, viewport, changed, canStart, prepare, k
     el.sketch.disabled = locked || !options.length;
     // A distance that would collapse a selected face says why (and, for a hole, how to close it) without asking the kernel.
     const text = session.notice || collapseReason(session, formatMm) || (state.error && isDraft() ? state.error : '');
-    showFailure(el.note, text, { command: state.draft?.type ?? 'modify' });
+    showPanelMessage(el.note, text, { command: state.draft?.type ?? 'modify' });
     el.ok.disabled = locked || !isValid();
     renderGizmo(locked);
     // Offset Face (Press Pull on a face): the moment its handle shows, its Distance is ready to type, once per session, so a

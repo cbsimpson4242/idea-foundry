@@ -953,12 +953,12 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
     if (draft && !asCopy) entry.adopted = draft.project ? { id, session: draft.session } : null;
     showNotice();
     const steps = project.features.length;
-    const failed = result.failed?.length ? ` · ${plural(result.failed.length, 'step', 'steps')} could not be rebuilt and ${result.failed.length === 1 ? 'is' : 'are'} marked in the timeline` : '';
+    // Steps that could not be rebuilt are named by the canvas notice and marked in the timeline (messages.js), not here.
     if (doc === documents.active && !quiet) {
-      host.notify(asCopy && draft ? `Opened the unsaved work of "${name}" as a copy, "${storeName}" · it is not in the store until you save it${failed}`
-        : asCopy ? `Opened save ${save} of "${name}" as a copy, "${storeName}" · it is not in the store until you save it${failed}`
-          : draft ? `Opened the unsaved work of "${storeName}" · not saved yet${failed}`
-            : `Opened "${storeName}" · save ${got.save} · ${plural(steps, 'step', 'steps')}${keptWords(result)}${got.deleted ? ' · it is in Deleted Projects' : ''}${failed}`);
+      host.notify(asCopy && draft ? `Opened the unsaved work of "${name}" as a copy, "${storeName}" · it is not in the store until you save it`
+        : asCopy ? `Opened save ${save} of "${name}" as a copy, "${storeName}" · it is not in the store until you save it`
+          : draft ? `Opened the unsaved work of "${storeName}" · not saved yet`
+            : `Opened "${storeName}" · save ${got.save} · ${plural(steps, 'step', 'steps')}${keptWords(result)}${got.deleted ? ' · it is in Deleted Projects' : ''}`);
     }
     onOpened?.(doc);
     host.paint();

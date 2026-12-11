@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import { createProjector } from './projection.js';
 import { expectTool, pickPlane, pointerTo } from './box-tool-browser.js';
+import { carriers, nowhere, onlyIn } from './message-places.js';
+import { originPlane } from './origin-pick.js';
+import { planePoint } from '../src/frames.js';
 
 // Failures and progress where the user is looking, and the values they keep retyping, with the real mouse and keyboard against the
-// real kernel: a Fillet radius too large and a Shell thickness too large say so in plain words inside their panels (never "OCCT"),
-// the raw text kept in data-raw-error; a slow operation shows the working state (spinner after a moment) and says what runs; an
-// error outlives a redraw and goes with the next action; clicking a blocked ribbon button says why; a committed Shell thickness is
-// the next default, also after a reload, while a new Fillet always starts at 1 mm; and OK stays reachable in tall panels at
-// 1280 × 720. `shot` takes a screenshot by name.
+// real kernel: a Fillet radius too large and a Shell thickness too large say so in plain words inside their panels only (never
+// "OCCT", never in the status line as well: docs/MESSAGES.md), the raw text kept in data-raw-error; a slow operation shows the
+// working state (spinner after a moment) and says what runs; clicking a blocked ribbon button says why; a committed Shell thickness
+// is the next default, also after a reload, while a new Fillet always starts at 1 mm; and OK stays reachable in tall panels at
+// 1280 × 720. exerciseMessagePlaces: each failure in exactly one place, cleared at the right moment. `shot` takes a screenshot by
+// name.
 // The page runs engineInitScript (engine-recovery-browser.js) so a kernel reply can be held.
 const status = (page) => page.locator('#status');
 const features = async (page) => JSON.parse(await status(page).getAttribute('data-features') || '[]');
@@ -20,10 +24,8 @@ const accepted = (page, count) => page.waitForFunction((expected) => {
   const s = document.querySelector('#status');
   return s.dataset.state === 'ready' && JSON.parse(s.dataset.features || '[]').length === expected;
 }, count, { timeout: 60000 });
-const statusError = (page, pattern) => page.waitForFunction((source) => {
-  const s = document.querySelector('#status');
-  return s.dataset.state === 'error' && new RegExp(source).test(s.textContent);
-}, pattern.source, { timeout: 60000 });
+// data-state="error" says a failure shows somewhere (a panel or the canvas notice); the status line's text never carries it.
+const errorState = (page) => page.waitForFunction(() => document.querySelector('#status').dataset.state === 'error', null, { timeout: 60000 });
 const shownError = (page, selector, pattern) => page.waitForFunction(([css, source]) => {
   const node = document.querySelector(css);
   return Boolean(node) && !node.hidden && new RegExp(source).test(node.textContent);
@@ -85,7 +87,7 @@ export async function exerciseFeedback(page, { shot = async () => {}, reload = a
   await page.mouse.click(700, 500);
   await page.waitForFunction(() => !document.querySelector('#status').dataset.blocked, null, { timeout: 10000 });
 
-  // 2. A Fillet radius too large: a plain sentence in the Fillet panel's own error line, the same one in the status line.
+  // 2. A Fillet radius too large: a plain sentence in the Fillet panel's own error line, under the Radius field, and nowhere else.
   await makeBox(page);
   await clickAt(page, [30, 10, 25], { edge: true });
   await page.locator('#tool-round').click();
@@ -97,22 +99,31 @@ export async function exerciseFeedback(page, { shot = async () => {}, reload = a
   assert.doesNotMatch(roundError, /OCCT/, 'no kernel prefix in the panel');
   assert.equal(await page.locator('#round-error').getAttribute('role'), 'alert');
   assert.match(await page.locator('#round-error').getAttribute('data-raw-error'), /^OCCT round failed: /, 'the raw text stays available');
-  await statusError(page, /radius is too large/);
-  assert.doesNotMatch(await status(page).innerText(), /OCCT/, 'no kernel prefix in the status line');
-  assert.match(await status(page).getAttribute('data-raw-error') ?? '', /OCCT round failed/);
+  await errorState(page);
+  await onlyIn(page, '#round-error', /radius is too large/);
+  assert.doesNotMatch(await status(page).innerText(), /OCCT|too large/, 'not in the status line as well');
+  assert.equal(await status(page).getAttribute('data-raw-error'), null);
+  assert.equal(await page.locator('#round-size').getAttribute('aria-invalid'), 'true', 'the field it concerns is marked');
+  assert.match(await page.locator('#round-size').getAttribute('aria-describedby') ?? '', /\bround-error\b/);
+  assert.ok(await page.evaluate(() => document.querySelector('#round-size').closest('.panel-row').nextElementSibling?.id === 'round-error'), 'the line sits under the Radius row');
+  assert.match(await page.locator('#round-ok').getAttribute('aria-describedby') ?? '', /\bround-error\b/, 'OK says why it cannot apply');
   await shot('fillet-error');
 
-  // 3. While Fillet cannot be applied, the other tools are blocked; clicking one says why, in the status line and the Fillet panel.
+  // 3. While Fillet cannot be applied, the other tools are blocked; clicking one says why, in the Fillet panel (the status line keeps
+  // the reason as its data-blocked hook only).
   assert.equal(await page.locator('#tool-shell').isDisabled(), true);
   await pressAt(page, '#tool-shell');
   await page.waitForFunction(() => /^Fillet can't be applied: The radius is too large/.test(document.querySelector('#status').dataset.blocked ?? ''), null, { timeout: 10000 });
   assert.match(await page.locator('#round-error').innerText(), /^Fillet can't be applied: The radius is too large.*Fix it or press Esc\.$/);
   assert.doesNotMatch(await page.locator('#round-error').innerText(), /OCCT/);
+  await onlyIn(page, '#round-error', /can't be applied/);
   await shot('blocked-cannot-apply');
 
   // 4. The error goes with the next action (a valid size).
   await typeInto(page, '#round-size', '2');
   await page.waitForFunction(() => document.querySelector('#status').dataset.state !== 'error' && document.querySelector('#round-error').hidden, null, { timeout: 60000 });
+  await nowhere(page, /too large|can't be applied/);
+  assert.notEqual(await page.locator('#round-size').getAttribute('aria-invalid'), 'true', 'the field is no longer marked');
   await page.locator('#round-ok').click();
   await accepted(page, 2);
   await idle(page);
@@ -152,33 +163,21 @@ export async function exerciseFeedback(page, { shot = async () => {}, reload = a
   await page.locator('#round-cancel').click();
   await idle(page);
 
-  // 8. An error stays through a redraw for something else, until the next action: here one a module writes into the status line
-  // itself (as the sketch's Extrude start does), and the redraw is the Shell's hover over a face (a full render: data-shell-hover).
+  // 8. Shell opens at the built-in 2 mm, and its preview shows.
   await clickAt(page, [15, 10, 25]);
   await page.locator('#tool-shell').click();
   await page.locator('#shell-panel').waitFor({ state: 'visible' });
   assert.equal(await page.locator('#shell-inside').inputValue(), '2', 'nothing remembered yet: the built-in 2 mm');
-  // The 2 mm preview is on screen first (a newer result is the model moving on, which would rightly end the error).
   await page.waitForFunction(() => { const s = document.querySelector('#status'); return s.dataset.state === 'ready' && Boolean(s.dataset.previewFeature); }, null, { timeout: 60000 });
-  await page.evaluate(() => { const s = document.querySelector('#status'); s.textContent = 'Simulated module error.'; s.dataset.state = 'error'; });
-  const hoverBefore = await status(page).getAttribute('data-shell-hover');
-  const project = await createProjector(page);
-  for (const point of [[30, 10, 12], [15, 0, 12], [0, 10, 12]]) {
-    const at = project(point);
-    await page.mouse.move(at.x, at.y, { steps: 3 });
-  }
-  await page.waitForFunction((before) => (document.querySelector('#status').dataset.shellHover ?? null) !== before, hoverBefore, { timeout: 10000 });
-  assert.match(await status(page).innerText(), /^Simulated module error\./, 'the redraw did not overwrite it');
-  assert.equal(await status(page).getAttribute('data-error-stale'), 'true');
-  assert.equal(await status(page).getAttribute('data-state'), 'error');
 
-  // 9. A Shell thickness too large (typing is the next action: the old error goes): plain words in the Shell panel; then 3 mm is
-  // committed and is the next default.
+  // 9. A Shell thickness too large: plain words in the Shell panel only, under the thickness; then 3 mm is committed and is the
+  // next default.
   await typeInto(page, '#shell-inside', '15');
   await shownError(page, '#shell-note', /Inside Thickness 15 mm leaves no room for the cavity/);
-  assert.doesNotMatch(await status(page).innerText(), /Simulated/, 'the earlier error went with the typing');
   assert.doesNotMatch(await page.locator('#shell-note').innerText(), /OCCT/);
-  await statusError(page, /leaves no room for the cavity/);
+  await errorState(page);
+  await onlyIn(page, '#shell-note', /leaves no room for the cavity/);
+  assert.equal(await page.locator('#shell-inside').getAttribute('aria-invalid'), 'true');
   await typeInto(page, '#shell-inside', '3');
   await page.waitForFunction(() => document.querySelector('#status').dataset.state === 'ready' && document.querySelector('#shell-note').hidden, null, { timeout: 60000 });
   await page.locator('#shell-ok').click();
@@ -260,4 +259,112 @@ export async function exercisePanelReach(page, { shot = async () => {} } = {}) {
   await shot('tall-panel-1280x720');
   await page.locator('#create-cancel').click();
   await idle(page);
+}
+
+// Each failure in exactly one place, cleared at the right moment (docs/MESSAGES.md), with the real mouse, keyboard and kernel:
+// an Extrude with no closed profile says so in its panel; a step that breaks after an upstream edit is marked in the timeline and
+// named by one canvas notice whose Edit opens it (the panel then says it, the notice waits), Dismiss hides it until it changes,
+// Undo clears it; a failed save is the canvas notice (never a dialog, never the status line), and the next save clears it.
+export async function exerciseMessagePlaces(page, { shot = async () => {} } = {}) {
+  await ready(page);
+
+  // 1. An Extrude with no closed profile: a sketch with one open line, then E.
+  await page.getByRole('button', { name: 'Create Sketch', exact: true }).click();
+  await originPlane(page, 'XY').click();
+  await page.locator('#sketch-panel[data-phase="draw"]').waitFor();
+  await page.getByRole('button', { name: 'Line', exact: true }).click();
+  const project = await createProjector(page);
+  for (const uv of [[-60, -40], [-30, -40]]) {
+    const q = project(planePoint('XY', ...uv));
+    await page.keyboard.down('Alt');
+    await page.mouse.move(q.x, q.y, { steps: 2 });
+    await page.mouse.click(q.x, q.y);
+    await page.keyboard.up('Alt');
+  }
+  await page.keyboard.press('e');
+  await page.locator('#extrude-panel[data-pick="none"]').waitFor({ state: 'visible', timeout: 30000 });
+  await onlyIn(page, '#extrude-error', /no closed profile/);
+  assert.match(await status(page).innerText(), /^Extrude · select a closed sketch profile or a flat face · Esc: Cancel/, 'the status line says what Extrude expects, not the problem again');
+  await shot('places-extrude-no-profile');
+  await page.keyboard.press('Escape');
+  await page.locator('#extrude-panel').waitFor({ state: 'hidden' });
+  await nowhere(page, /no closed profile/);
+
+  // 2. A Fillet that an upstream edit breaks: the box gets lower than the fillet's radius.
+  await makeBox(page);
+  await clickAt(page, [30, 10, 25], { edge: true });
+  await page.locator('#tool-round').click();
+  await page.locator('#round-panel').waitFor({ state: 'visible' });
+  await typeInto(page, '#round-size', '8');
+  await page.waitForFunction(() => { const s = document.querySelector('#status'); return s.dataset.state === 'ready' && s.dataset.previewFeature; }, null, { timeout: 60000 });
+  await page.locator('#round-ok').click();
+  await accepted(page, 3);
+  await idle(page);
+  await page.locator('.timeline-feature[data-index="1"]').dblclick();
+  await page.locator('#box-panel').waitFor({ state: 'visible' });
+  await typeInto(page, '#panel-height', '5');
+  await page.waitForFunction(() => { const s = document.querySelector('#status'); return s.dataset.state === 'ready' && JSON.parse(s.dataset.previewFeature || '{}').height === 5; }, null, { timeout: 60000 });
+  await page.locator('#box-ok').click();
+  await page.locator('#box-panel').waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => document.querySelector('.timeline-feature[data-index="2"]')?.dataset.status === 'error', null, { timeout: 60000 });
+  await onlyIn(page, '#canvas-notice', /could not be rebuilt/);
+  const notice = await page.locator('#canvas-notice .canvas-notice-text').innerText();
+  assert.match(notice, /^Round 1 could not be rebuilt\. /, `the notice names the step: ${notice}`);
+  assert.equal(await page.locator('#canvas-notice').getAttribute('data-kind'), 'steps');
+  assert.equal(await page.locator('#canvas-notice').getAttribute('role'), 'alert', 'the one place is the live region');
+  const reason = notice.replace(/^Round 1 could not be rebuilt\. /, '');
+  assert.equal(await page.locator('#canvas-notice button[data-action="edit"]').innerText(), 'Edit Round 1', 'the repair action names it');
+  assert.ok((await page.locator('.timeline-feature[data-index="2"]').getAttribute('title')).endsWith(`Error: ${reason}`), 'the timeline step says the same words on hover');
+  assert.doesNotMatch(await status(page).innerText(), /rebuilt|too large/, 'not in the status line as well');
+  await shot('places-step-notice');
+
+  // Edit (the repair) opens the step: its panel says the failure in the same words, and the notice waits while it is open.
+  await page.locator('#canvas-notice button[data-action="edit"]').click();
+  await page.locator('#round-panel').waitFor({ state: 'visible' });
+  const first = reason.split(/(?<=\.) /)[0];
+  await onlyIn(page, '#round-error', new RegExp(first.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  await page.keyboard.press('Escape');
+  await page.locator('#round-panel').waitFor({ state: 'hidden' });
+  await onlyIn(page, '#canvas-notice', /could not be rebuilt/);
+
+  // Dismiss hides it while the failure is the same; Undo clears the failure; Redo brings it back, and the notice with it.
+  await page.locator('#canvas-notice button[data-action="dismiss"]').click();
+  await nowhere(page, /could not be rebuilt/);
+  assert.equal(await page.locator('.timeline-feature[data-index="2"]').getAttribute('data-status'), 'error', 'the timeline still marks it');
+  await focusCanvas(page);
+  await page.keyboard.press('Control+z');
+  await page.waitForFunction(() => document.querySelector('.timeline-feature[data-index="2"]')?.dataset.status === 'active', null, { timeout: 60000 });
+  await nowhere(page, /could not be rebuilt/);
+  await page.keyboard.press('Control+y');
+  await page.waitForFunction(() => document.querySelector('.timeline-feature[data-index="2"]')?.dataset.status === 'error', null, { timeout: 60000 });
+  await onlyIn(page, '#canvas-notice', /could not be rebuilt/);
+  await page.keyboard.press('Control+z');
+  await nowhere(page, /could not be rebuilt/);
+  await idle(page);
+
+  // 3. A failed save: the canvas notice, never a dialog or the status line; the next save that works clears it.
+  await page.evaluate(() => {
+    window.__diskFull = true;
+    window.showOpenFilePicker = async () => [];
+    window.showSaveFilePicker = async () => ({
+      name: 'part.foundry.json',
+      createWritable: async () => {
+        if (window.__diskFull) throw new Error('The disk is full');
+        return { write: async () => {}, close: async () => {}, abort: async () => {} };
+      },
+    });
+  });
+  await focusCanvas(page);
+  await page.keyboard.press('Control+s');
+  await onlyIn(page, '#canvas-notice', /Could not save the project: The disk is full/);
+  assert.equal(await page.locator('dialog[open]').count(), 0, 'no dialog for a plain error');
+  assert.equal(await page.locator('#canvas-notice').getAttribute('data-kind'), 'project');
+  assert.equal(await page.locator('#canvas-notice button[data-action="edit"]').isVisible(), false, 'nothing to edit');
+  await shot('places-failed-save');
+  await page.evaluate(() => { window.__diskFull = false; });
+  await focusCanvas(page);
+  await page.keyboard.press('Control+s');
+  await page.waitForFunction(() => /^Saved part\.foundry\.json/.test(document.querySelector('#status').textContent), null, { timeout: 30000 });
+  await nowhere(page, /disk is full/);
+  assert.deepEqual(await carriers(page, /^Saved part/), ['status'], 'a finished save is information in the status line');
 }

@@ -8,6 +8,7 @@
 import { PARAMETER_UNITS, formatInUnit } from './expressions.js';
 import { editUserParameters, evaluateParameters, importUserParametersCsv, nameProblem, parametersOf, setModelInput, userParametersCsv, withModelNote } from './parameters.js';
 import { featureName } from './document.js';
+import { stepErrorText } from './messages.js';
 
 const UNIT_LABELS = { '': 'No Units', mm: 'mm', cm: 'cm', m: 'm', in: 'in', ft: 'ft', deg: 'deg', rad: 'rad' };
 
@@ -205,7 +206,7 @@ export function createParametersUI({ editor, changed, canStart = () => true, sel
         const status = current.featureStates?.[index];
         const group = make('tr', { class: 'param-feature', 'data-feature': item.id });
         const cell = make('th', { colspan: '6', scope: 'rowgroup' }, labelOf(features, item.feature));
-        if (status?.status === 'error') { cell.append(make('span', { class: 'param-feature-error', title: status.error }, ` · ${status.error}`)); group.dataset.error = 'true'; }
+        if (status?.status === 'error') { cell.append(make('span', { class: 'param-feature-error', title: status.error }, ` · ${stepErrorText(status.error, item.feature?.type)}`)); group.dataset.error = 'true'; }
         group.append(cell);
         group.addEventListener('click', () => selectFeature(item.id));
         rows.push(group);

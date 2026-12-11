@@ -501,7 +501,8 @@ export function createProjectUI({ documents, kernelReady, canRun, nameBodies, re
     // A document opened in a tab that is not shown (the user moved on while it loaded) says nothing over the shown one: its tab
     // shows it is open.
     if (doc !== active()) return true;
-    notify(`Opened "${record(doc).name}" · ${steps} ${steps === 1 ? 'step' : 'steps'}${keptWords(result)}${result.failed.length ? ` · ${result.failed.length} ${result.failed.length === 1 ? 'step' : 'steps'} could not be rebuilt and ${result.failed.length === 1 ? 'is' : 'are'} marked in the timeline` : ''}`);
+    // Steps that could not be rebuilt are named by the canvas notice and marked in the timeline (messages.js), not here.
+    notify(`Opened "${record(doc).name}" · ${steps} ${steps === 1 ? 'step' : 'steps'}${keptWords(result)}`);
     return true;
   }
 

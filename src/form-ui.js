@@ -7,7 +7,7 @@
 // Picks are made on the model as it was before the step (the editor's input mesh) and on the sketches before it. Releasing a
 // handle drag, a pick or a typed value only previews; OK / Enter commits one timeline step and one Undo step; Cancel / Esc
 // restores the accepted model.
-import { showFailure } from './failure-view.js';
+import { showPanelMessage } from './messages.js';
 import { reachableSpot } from './handle-reach.js';
 import {
   FORM_LABELS, chainPolylines, describeForm, isForm, pathFraction, pointAtFraction, revolveSpan, sectionKey, validateForm,
@@ -771,7 +771,7 @@ export function createFormUI({ editor, viewport, container, changed, canStart, p
     // Until every required pick is made the fields say what is missing; after that a refused recipe says why.
     const missing = kind === 'loft' ? session.sections.length < 2 : !session.profile || (kind === 'revolve' ? !session.axis || (t.extent === 'object' && !session.object) : !session.path.length);
     const text = session.notice || (state.error && isDraft() ? state.error : '') || (!missing ? reason() : '');
-    showFailure(el.note, text, { command: kind });
+    showPanelMessage(el.note, text, { command: kind });
     el.info.title = `${PROMPTS[FIELDS[kind][0]]}. Enter: OK · Esc: Cancel`;
     el.ok.disabled = locked || !isValid() || Boolean(state.error) || Boolean(drag);
     el.panel.dataset.formState = JSON.stringify({ field: session.field, texts: t, operation: session.operation, explicit: session.explicitOperation, sections: session.sections.map((section) => section.value), valid: isValid(), reason: reason() });

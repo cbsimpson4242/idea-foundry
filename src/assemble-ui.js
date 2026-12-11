@@ -4,7 +4,7 @@
 // assemble-session.js; which joint moves what: joint-graph.js; the exact solve: joint-kernel.js (in the CAD worker). Every command
 // previews through the kernel; OK / Enter is one timeline step (or one re-edit) and one Undo; Esc / Cancel leaves the model as it was.
 // main.js routes canvas clicks, pointer moves, Browser rows, Enter / Esc and timeline Edit here while a command is active.
-import { showFailure } from './failure-view.js';
+import { showPanelMessage } from './messages.js';
 import { MOTIONS, MOTION_LABELS, clampToLimits, dofsOf, driveValue, isAssemblyFeature, isJoint, isJointOrigin, motionOptions, restDrive } from './joint-math.js';
 import { drivingJoint, groundPlan, jointSide2, lockedBy } from './joint-graph.js';
 import {
@@ -553,7 +553,7 @@ export function createAssembleUI({
     el.reverse.checked = session.reverse;
     el.ok.disabled = locked || (session.command !== 'component' && !owns(current.draft));
     const text = session.notice || (owns(current.draft) && current.error) || '';
-    showFailure(el.note, text, { command: session.command });
+    showPanelMessage(el.note, text, { command: session.command });
   }
   function markers() {
     if (!session) return [];

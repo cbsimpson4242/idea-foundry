@@ -3,6 +3,7 @@ import {
   isDisplayFeature, planeToPixel, planeWorld, pixelToPlane, validateDisplayFeature,
 } from './display-features.js';
 import { fieldNumber, keepMatchingExpressions } from './expression-field.js';
+import { showPanelMessage } from './messages.js';
 import { withExpression } from './parameters.js';
 import { drawingToSketch, describeCounts, placementMatrix, transformCurve, finishConic, TAU } from './drawing.js';
 import { MAX_SVG_BYTES, describeSkipped, parseSvg } from './svg-import.js';
@@ -567,8 +568,7 @@ export function createInsertUI({ editor, viewport, container, kernelReady, chang
     else if (sess.phase === 'file') summary = 'Choose a file…';
     el.summary.textContent = summary;
     const problem = sess.notice || (st.error && st.draft && isDisplayFeature(st.draft) ? st.error : '');
-    el.note.hidden = !problem;
-    el.note.textContent = problem;
+    showPanelMessage(el.note, problem, { command: st.draft?.type ?? 'insert' });
     el.ok.disabled = st.pending || !(sess.phase === 'edit' && (sess.drawing ? true : Boolean(f)));
     el['calibrate-apply'].disabled = !(sess.calib?.points.length === 2);
     draw();

@@ -4,6 +4,7 @@ import { describeFeature, featureName, isExtrude, isFaceEdit, isMove } from './d
 import { isJoint } from './joint-math.js';
 import { assetNameRequired } from './asset-features.js';
 import { glyphFor } from './timeline-icons.js';
+import { stepErrorText } from './messages.js';
 
 // Pure view-model helpers for the modeling timeline, kept free of the DOM so they can be unit
 // tested. The editor state carries the COMPLETE ordered feature list (`features`), the marker
@@ -95,16 +96,18 @@ export function timelineModel(state, describe = describeFeature) {
     const entry = state.featureStates?.[index];
     const status = STEP_STATUSES.includes(entry?.status) ? entry.status : index < position ? 'active' : 'future';
     const error = typeof entry?.error === 'string' ? entry.error : '';
+    // The failure in the words every place uses (messages.js): the tooltip, Edit Feature and the canvas notice.
+    const message = status === 'error' ? stepErrorText(error, feature.type) : '';
     const nameRequired = assetNameRequired(feature);
     // An asset's own name is its identity, not a custom label: the step shows it as the default name.
     const name = !nameRequired && typeof feature.name === 'string' ? feature.name.trim() : '';
     const defaultName = featureName(features, feature.id);
     const description = describe(feature);
     return {
-      index, id: feature.id, feature, status, error, name, defaultName, description, nameRequired,
+      index, id: feature.id, feature, status, error, message, name, defaultName, description, nameRequired,
       suppressed: feature.timelineSuppressed === true,
       glyph: `${glyphFor(feature)}:${feature.operation ?? ''}`,
-      title: stepTitle({ name, description, status, error, suppressed: feature.timelineSuppressed === true }),
+      title: stepTitle({ name, description, status, error: message, suppressed: feature.timelineSuppressed === true }),
     };
   });
   return { steps, position, count: features.length, rolledBack: position < features.length };

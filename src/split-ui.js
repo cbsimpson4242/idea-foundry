@@ -1,7 +1,7 @@
 // src/split-ui.js - Modify > Split Body (Fusion-style): pick the body, then the splitting tool, on the canvas or in the Browser.
 // Pure session rules live in split-session.js; the kernel work in split-kernel.js. This module owns the panel, the picking and the
 // preview/commit/cancel lifecycle, and talks to main.js only through the callbacks it is given. Function declarations on purpose.
-import { showFailure } from './failure-view.js';
+import { showPanelMessage } from './messages.js';
 import { describeSplit, isSplit, resolveSplit, validateSplit } from './split.js';
 import {
   clearBody, clearTool, effectiveExtend, isCurvedFaceTool, pickBody, pickToolAxis, pickToolBody, pickToolFace, pickToolPlane,
@@ -235,7 +235,7 @@ export function createSplitUI({ editor, viewport, changed, canStart, prepare, ke
     el.extendHint.textContent = !session.tool ? 'Applies to a flat face tool' : flat ? (session.extend ? 'The face is extended to its infinite plane' : 'Only the exact face splits the body')
       : session.tool.kind === 'face' ? 'A curved face is used exactly as picked' : session.tool.kind === 'body' ? 'The whole body boundary splits' : 'A plane always extends';
     const text = session.notice || (state.error && isDraft() ? state.error : '');
-    showFailure(el.note, text, { command: 'split' });
+    showPanelMessage(el.note, text, { command: 'split' });
     el.ok.disabled = locked || !isValid();
   }
   function attachListeners() {

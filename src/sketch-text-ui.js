@@ -16,7 +16,8 @@ import { distance } from './sketch-geometry.js';
 import { screenPath } from './sketch-screen-path.js';
 import { showFailure } from './failure-view.js';
 import { frameOf } from './frames.js';
-import { FONTS, H_ALIGN, V_ALIGN, familyOf, hasStyle, isText, textGeometry, textHeightPath } from './sketch-text.js';
+import { FONTS, H_ALIGN, V_ALIGN, familyOf, fontFile, hasStyle, isText, textGeometry, textHeightPath } from './sketch-text.js';
+import { onFontsChanged, requestFont } from './sketch-text-fonts.js';
 import { TEXT_DEFAULTS, createText, textAngle, updateText } from './sketch-text-edit.js';
 
 const H_LABELS = { left: 'Left', center: 'Center', right: 'Right' };
@@ -170,6 +171,14 @@ export function createSketchTextUI({ container, anchor, host }) {
     return true;
   }
 
+  // A font arrives while the panel waits for it (a preview says "still loading"): the preview is built again.
+  onFontsChanged(() => { if (session) schedule(); });
+  // The Text tool was chosen: its font starts loading before the first click (sketch-text-font-loader.js).
+  function prepare() {
+    const values = { ...TEXT_DEFAULTS, ...lastValues };
+    requestFont(fontFile(values.font, Boolean(values.bold), Boolean(values.italic)));
+  }
+
   for (const input of Object.values(fields)) input.addEventListener(input.type === 'checkbox' || input.tagName === 'SELECT' ? 'change' : 'input', schedule);
   fields.font.addEventListener('change', styles);
   panel.addEventListener('keydown', (event) => {
@@ -251,6 +260,6 @@ export function createSketchTextUI({ container, anchor, host }) {
     owns: (target) => panel.contains(target) || menu.contains(target),
     // Closes the panel without a redraw (the host is ending the tool or the sketch and redraws itself).
     dismiss: close,
-    place, edit, cancel, commit, render, contextMenu, closeMenu, outlinePath, framePath, doublePress,
+    place, edit, cancel, commit, render, contextMenu, closeMenu, outlinePath, framePath, doublePress, prepare,
   };
 }

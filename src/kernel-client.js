@@ -1,5 +1,6 @@
 import { createAnalysisClient } from './analysis-client.js';
 import { dropGeometryCache } from './geometry-cache.js';
+import { answerFontRequest } from './sketch-text-font-provider.js';
 
 // The modeling worker. Its checkpoints (kernel.js createDocumentEvaluator) exist only inside it, so it is replaced only when it
 // is in the way:
@@ -152,6 +153,8 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
         return;
       }
       if (data.type === 'fatal') return lost(current, data.error.replace(/^The geometry engine failed: /, ''));
+      // The engine needs fonts for sketch text: the page sends them (sketch-text-font-provider.js).
+      if (data.type === 'font-request') { answerFontRequest(worker, data.files); return; }
       // What the geometry cache did (geometry-cache.js), kept for benchmarks and tests only.
       if (data.type === 'cache') { if (timed || cacheOptions) (globalThis.__geometryCacheLog ??= []).push({ at: performance.now(), ...data.note }); return; }
       // How far a running evaluation is: it has not finished (an abandoned one is still running), so this answers nothing.

@@ -2,9 +2,10 @@
 // already installed with it; no further dependency) and their glyph outlines read back exactly.
 //
 // Fonts are bundled, never taken from the system or the network: src/fonts/ holds the unmodified files and their licences
-// (THIRD_PARTY.md). The browser entry points register the files' bytes (sketch-text-font-data.js, which Vite inlines into the
-// main and kernel-worker bundles); under Node (tests) a font that was not registered is read from src/fonts/ on first use. Each
-// file is parsed once, on first use, and each glyph's outline once per font.
+// (THIRD_PARTY.md). In the browser a file's bytes are registered when they have been loaded (sketch-text-font-loader.js on the page,
+// sketch-text-font-worker.js in an engine worker); asking for a face whose file is not there yet asks for the file and throws a
+// FontLoading error, which layout reports without caching, so the text is laid out again once the file is in. Under Node (tests) a
+// file is read from src/fonts/ on first use. Each file is parsed once, on first use, and each glyph's outline once per font.
 //
 // Outlines are in font units, y up, exactly as the font stores them: lines and quadratic Beziers (TrueType `glyf`; cubic Beziers
 // are kept too, for CFF fonts). A segment is { kind: 'line', p: [a, b] } | { kind: 'quad', p: [a, q, b] } | { kind: 'cubic',
@@ -20,13 +21,40 @@ const opentype = typeof opentypeModule.parse === 'function' ? opentypeModule : o
 export { FONTS, DEFAULT_FONT, FONT_FILES, familyOf, fontFile, hasStyle, styleKey };
 
 const registered = new Map();
+const failed = new Map();
 const faces = new Map();
+const listeners = new Set();
+let requester = null;
+let serial = 0;
+// Something about the fonts changed (a file arrived or failed): what was drawn while one was loading can be drawn again.
+const changed = () => { serial++; for (const listener of listeners) { try { listener(); } catch (error) { setTimeout(() => { throw error; }); } } };
+// A number that changes whenever a font arrives or fails (part of the keys of cached drawings of text).
+export const fontSerial = () => serial;
+// `listener()` after a font arrived or failed. -> unsubscribe
+export function onFontsChanged(listener) { listeners.add(listener); return () => listeners.delete(listener); }
 
-// The bytes of a bundled file: an ArrayBuffer, a typed array, or a base64 data URL (a Vite `?inline` import).
+// A face whose file has not been loaded yet (see the header): not a property of the text, so never cached as its error.
+export class FontLoading extends Error {
+  constructor(family, file) {
+    super(`The font ${family} is still loading.`);
+    this.fontLoading = file;
+  }
+}
+// The bytes of a bundled file: an ArrayBuffer, a typed array, or a base64 data URL.
 export function registerFontData(file, data) {
   if (!FONT_FILES.includes(file)) throw new Error(`${file} is not a bundled font.`);
   registered.set(file, data);
+  failed.delete(file);
+  changed();
 }
+// A file that could not be loaded: layout says so (and asks again the next time, sketch-text-font-loader.js).
+export const failFont = (file, message) => { failed.set(file, message); changed(); };
+// `request(file)` is called when layout needs a file that is not registered (the browser's font loader).
+export const setFontRequester = (request) => { requester = request; };
+// Asks for a font file ahead of its first use (the Text tool opening), when it is not here yet.
+export const requestFont = (file) => { if (file && !fontAvailable(file)) requester?.(file); };
+// Whether the file's bytes are here (registered, or readable from src/fonts/ under Node).
+export const fontAvailable = (file) => registered.has(file) || faces.has(file) || Boolean(globalThis.process?.getBuiltinModule?.('node:fs'));
 function toArrayBuffer(data) {
   if (data instanceof ArrayBuffer) return data;
   if (ArrayBuffer.isView(data)) return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
@@ -57,7 +85,13 @@ export function fontFace(family, bold = false, italic = false) {
   let face = faces.get(file);
   if (face) return face;
   const data = registered.get(file) ?? nodeBytes(file);
-  if (!data) throw new Error(`The font file ${file} is not loaded.`);
+  if (!data) {
+    // A file that failed is asked for again only explicitly (requestFont: the Text tool opening), not on every redraw.
+    const failure = failed.get(file);
+    if (failure) { const error = new Error(failure); error.fontLoading = file; throw error; }
+    requester?.(file);
+    throw new FontLoading(family, file);
+  }
   const font = opentype.parse(toArrayBuffer(data));
   const hhea = font.tables.hhea, os2 = font.tables.os2;
   face = { file, family, font, unitsPerEm: font.unitsPerEm, ascender: hhea.ascender, descender: hhea.descender, linePitch: hhea.ascender - hhea.descender + (hhea.lineGap ?? 0), glyphs: new Map() };

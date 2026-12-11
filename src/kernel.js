@@ -2663,6 +2663,8 @@ export function createDocumentEvaluator(limits = {}) {
   let accepted = null;
   let session = null;
   let analysisSnapshot = null;
+  // How many steps the latest evaluation took from step recordings (kernel.worker.js checks those against a full replay on request).
+  let lastReused = 0;
   // Pattern > Features face picks: the last asked document and what each of its steps made (faceFeature).
   let provenance = null;
   let clock = 0;
@@ -2827,9 +2829,12 @@ export function createDocumentEvaluator(limits = {}) {
       records?.begin();
       timing = options.timing ? { steps: {}, phases: {}, rebuilt: [], cached: cached?.keys.length ?? 0, reused: 0 } : null;
       const evaluateStarted = timing ? now() : 0;
-      reuse?.begin({ preview: origin === 'preview', session: sessionId });
+      // `stepReuse: false` (step-reuse-setting.js, the user's switch): this evaluation neither reuses nor records step results.
+      const reusing = options.stepReuse === false ? null : reuse;
+      lastReused = 0;
+      reusing?.begin({ preview: origin === 'preview', session: sessionId });
       // What the retained checkpoints leave of the bound for step recordings while this evaluation runs.
-      const recordingRoom = reuse ? Math.max(0, retainedBytesLimit - ((parts) => parts.brep + parts.drawn + parts.meshes)(retainedParts({ steps: false }))) : 0;
+      const recordingRoom = reusing ? Math.max(0, retainedBytesLimit - ((parts) => parts.brep + parts.drawn + parts.meshes)(retainedParts({ steps: false }))) : 0;
       try {
         beginFacts(features, cached?.facts);
         const start = cached?.keys.length ?? 0;
@@ -2849,13 +2854,13 @@ export function createDocumentEvaluator(limits = {}) {
           try {
             const history = historyBefore(features, index);
             if (index === inferIndex) bodies = replayStep(features, index, bodies, history, (step, input) => (isForm(step) ? formBodies : isPipe(step) ? pipeBodies : extrudeProfiles)(step, input, inference, history), false);
-            else if (reuse) {
+            else if (reusing) {
               // The step's recorded result when its own inputs are unchanged; otherwise it runs (and is recorded).
               const input = bodies;
-              const step = reuse.step({ features, index, bodies: input, history, historyIds, key: keys[index], run: () => replayStep(features, index, input, history) });
+              const step = reusing.step({ features, index, bodies: input, history, historyIds, key: keys[index], run: () => replayStep(features, index, input, history) });
               bodies = step.bodies;
-              if (step.reused) reusedMs = step.ms ?? 0;
-              reuse.bound(recordingRoom);
+              if (step.reused) { reusedMs = step.ms ?? 0; lastReused++; }
+              reusing.bound(recordingRoom);
             } else bodies = replayStep(features, index, bodies, history);
           } catch (error) {
             // The failed step's exact input (its reports as they were before it ran) is kept for the retry. Not after a classified
@@ -2901,7 +2906,7 @@ export function createDocumentEvaluator(limits = {}) {
         }
         throw error;
       } finally {
-        reuse?.end();
+        reusing?.end();
         carryDisplays = false;
         recordCache = null;
         timing = null;
@@ -2927,6 +2932,8 @@ export function createDocumentEvaluator(limits = {}) {
       try { return bodies.length ? (quality?.format === 'step' ? writeStepFile(bodies, quality) : exportBodies(bodies, quality)) : null; }
       finally { if (!hit) free(bodies.map((body) => body.shape)); }
     },
+    // How many steps the latest evaluation took from step recordings instead of running them.
+    lastStepReuse() { return lastReused; },
     // The editor ends its edit session (Apply, Cancel): the session's input checkpoint is released.
     endSession(id) {
       if (session && session.id === id) { release(session); session = null; }

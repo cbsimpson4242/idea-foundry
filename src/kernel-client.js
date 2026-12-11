@@ -1,5 +1,6 @@
 import { createAnalysisClient } from './analysis-client.js';
 import { dropGeometryCache } from './geometry-cache.js';
+import { withStepReuse } from './step-reuse-setting.js';
 
 // The modeling worker. Its checkpoints (kernel.js createDocumentEvaluator) exist only inside it, so it is replaced only when it
 // is in the way:
@@ -154,6 +155,13 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
       if (data.type === 'fatal') return lost(current, data.error.replace(/^The geometry engine failed: /, ''));
       // What the geometry cache did (geometry-cache.js), kept for benchmarks and tests only.
       if (data.type === 'cache') { if (timed || cacheOptions) (globalThis.__geometryCacheLog ??= []).push({ at: performance.now(), ...data.note }); return; }
+      // The development self-check of step reuse (step-reuse-setting.js): a difference from a full replay is an error in the console;
+      // every check is kept on the page for tests.
+      if (data.type === 'step-reuse-check') {
+        (globalThis.__stepReuseChecks ??= []).push(data);
+        if (!data.ok) console.error(`Step reuse self-check: the incremental result of ${data.steps} steps (${data.reused} reused) differs from a full replay at ${data.path}${data.error ? ` (${data.error})` : ''}. Turn off Engine > Rebuild Only What Changed to work with plain replays.`);
+        return;
+      }
       // How far a running evaluation is: it has not finished (an abandoned one is still running), so this answers nothing.
       if (data.progress) { requests.get(data.id)?.onProgress?.(data.progress); return; }
       answered(data.id);
@@ -197,6 +205,8 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
       // `?timing` in the page address (benchmarks only) asks the kernel where each evaluation's time went (kernel.js timing).
       if (timed && (ready || queueing)) { options = { ...options, timing: true }; globalThis.__kernelRequests = (globalThis.__kernelRequests ?? 0) + 1; (globalThis.__kernelRequestLog ??= []).push({ at: performance.now(), stack: new Error().stack }); }
       if (onProgress) options = { ...options, progress: true };
+      // The step reuse switch, read now: turning it off needs no rebuild of the app (step-reuse-setting.js).
+      options = withStepReuse(options, Boolean(import.meta.env?.DEV));
       return send({ features, options }, onProgress ? { onProgress } : {});
     },
     // Inspect > Measure: an exact query about `features` (the resolved accepted document). It shares the worker with

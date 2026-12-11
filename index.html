@@ -1196,6 +1196,7 @@
     </div>
     <div id="engine-commands-menu" role="menu" aria-label="Engine" hidden>
       <button id="restart-kernel" type="button" role="menuitem" title="Start the geometry engine again: use it when the engine has stopped or seems stuck, or a reopened model looks wrong. The model on screen is kept; the next change rebuilds it. The shapes kept on this computer are deleted.">Restart Geometry Engine</button>
+      <button id="step-reuse-toggle" type="button" role="menuitemcheckbox" aria-checked="true" title="After an edit, run again only the steps whose inputs changed and reuse the results of the others (exactly what a full rebuild gives). Turn it off to check a result against a plain replay of every step: the geometry engine restarts, and every later change rebuilds every step.">Rebuild Only What Changed</button>
     </div>
     <div id="select-commands-menu" role="menu" aria-label="Select" hidden>
       <button id="select-all-bodies" type="button" role="menuitem" disabled title="Select every visible body">Select All Bodies</button>

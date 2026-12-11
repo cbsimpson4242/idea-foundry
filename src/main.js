@@ -7,6 +7,7 @@ import { createViewport } from './viewport.js';
 import { createEditor } from './editor.js';
 import { expressionRecorder, fieldExpression, fieldNumber, fieldText, installExpressionFields, refreshExpressionFields, updateParameterContext } from './expression-field.js';
 import { CRASHED, createKernelClient } from './kernel-client.js';
+import { setStepReuse, stepReuseEnabled } from './step-reuse-setting.js';
 import { createPrimitiveTool } from './primitive-tool.js';
 import { DEFAULT_HEIGHT, formatMm, rectBetween, rectCorners, snapPoint } from './box-params.js';
 import { SNAP_PIXELS, handlePerPixel, handleSnapStep, snapDrag, snapFrom, snapStep } from './drag-snap.js';
@@ -2557,6 +2558,17 @@ function restartKernel() {
 stopButton.addEventListener('click', () => { stopOperation(); });
 restartButton.addEventListener('click', restartKernel);
 $('#restart-kernel').addEventListener('click', restartKernel);
+// Engine > Rebuild Only What Changed (step-reuse-setting.js): off restarts the engine, so nothing built with step reuse is kept.
+const stepReuseToggle = $('#step-reuse-toggle');
+const showStepReuse = () => stepReuseToggle.setAttribute('aria-checked', String(stepReuseEnabled()));
+showStepReuse();
+stepReuseToggle.addEventListener('click', () => {
+  setStepReuse(!stepReuseEnabled());
+  showStepReuse();
+  restartKernel();
+  notice = stepReuseEnabled() ? 'Rebuild Only What Changed is on.' : 'Rebuild Only What Changed is off: every change now rebuilds every step.';
+  render(editor.state);
+});
 
 // The last safety net: an error that nothing else handled shows one plain message (the app's own messages keep priority) and is
 // logged with its details. Rejections of cancelled or superseded requests are expected and stay quiet; a repeat of the message

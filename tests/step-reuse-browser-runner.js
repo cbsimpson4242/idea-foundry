@@ -2,6 +2,9 @@
 // File > Open, an early step is re-edited from the timeline, previewed, committed, undone and redone, and another early step is
 // suppressed and unsuppressed. Every model shown has exactly the volumes (in all and per body) of a fresh rebuild in Node, and the
 // engine's timing (`?timing`) shows that the preview and the suppress ran only a few steps and reused the other parts.
+// The switch (step-reuse-setting.js): Engine > Rebuild Only What Changed off (from the command palette) restarts the engine and the
+// next preview replays every step, exactly; `?stepReuse=off` does the same from the page address. In development, `?stepReuseCheck`
+// rebuilds every incremental result in full after answering and reports that it matched (production builds never check).
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -26,7 +29,7 @@ const id = (name) => ids.get(name);
 const changed = (list, id, changes) => list.map((feature) => (feature.id === id ? { ...feature, ...changes } : feature));
 const model = (list) => { const mesh = evaluateDocument(resolveFeatures(list)); return { volume: mesh.volume, bodies: mesh.bodies.map(({ id, volume }) => [id, volume]) }; };
 const edited = changed(features, id('c0a'), { diameter: 7 });
-const expected = { original: model(features), edited: model(edited), suppressed: model(edited.filter((feature) => feature.id !== id('c1b'))) };
+const expected = { original: model(features), edited: model(edited), suppressed: model(edited.filter((feature) => feature.id !== id('c1b'))), larger: model(changed(edited, id('c0a'), { diameter: 7.5 })) };
 const directory = await mkdtemp(join(tmpdir(), 'step-reuse-'));
 const path = join(directory, 'Assembly.foundry.json');
 await writeFile(path, serializeProject({ name: 'Assembly', features, metadata: {}, timelinePosition: features.length }));
@@ -39,11 +42,11 @@ const close = (a, b) => Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(b));
 async function shows(page, want, preview = false) {
   await page.waitForFunction(([key, volume]) => {
     const s = document.querySelector('#status');
-    return s.dataset.state === 'ready' && Math.abs(Number(s.dataset[key]) - volume) <= 1e-6 * Math.max(1, volume);
+    return s.dataset.state === 'ready' && (key === 'previewVolume') === Boolean(s.dataset.previewFeature) && Math.abs(Number(s.dataset[key]) - volume) <= 1e-6 * Math.max(1, volume);
   }, [preview ? 'previewVolume' : 'volume', want.volume], { timeout: 180000 });
   const bodies = preview
     ? JSON.parse(await status(page).getAttribute('data-preview-body-volumes'))
-    : (await page.evaluate(() => globalThis.__kernelLastMesh?.bodies ?? [])).map(({ id, volume }) => [id, volume]);
+    : Object.entries(JSON.parse(await status(page).getAttribute('data-body-volumes')));
   assert.deepEqual(bodies.map(([id]) => id), want.bodies.map(([id]) => id), 'the same bodies in the same order');
   bodies.forEach(([id, volume], index) => assert.ok(close(volume, want.bodies[index][1]), `${id}: ${volume} is ${want.bodies[index][1]}`));
 }
@@ -51,7 +54,7 @@ async function shows(page, want, preview = false) {
 const timings = (page, mark) => page.evaluate((from) => (globalThis.__kernelTimings ?? []).slice(from).map((timing) => ({ ran: Object.keys(timing.steps ?? {}).length, reused: timing.reused ?? 0, cached: timing.cached ?? 0 })), mark);
 const mark = (page) => page.evaluate(() => (globalThis.__kernelTimings ?? []).length);
 
-async function exercise(page) {
+async function open(page) {
   await page.evaluate(() => { delete window.showOpenFilePicker; delete window.showSaveFilePicker; });
   await armFileChooser(page);
   const chooser = page.waitForEvent('filechooser');
@@ -61,7 +64,10 @@ async function exercise(page) {
   await (await chooser).setFiles(path);
   await page.waitForFunction((count) => { const s = document.querySelector('#status'); return s.dataset.state === 'ready' && JSON.parse(s.dataset.features || '[]').length === count; }, features.length, { timeout: 180000 });
   await shows(page, expected.original);
+}
 
+async function exercise(page) {
+  await open(page);
   // Re-edit the first part's first hole: the preview runs that part's steps (and the late steps on it), the rest is reused.
   let from = await mark(page);
   await tile(page, 'c0a').dblclick();
@@ -89,6 +95,59 @@ async function exercise(page) {
   await tile(page, 'c1b').click({ button: 'right' });
   await page.locator('#timeline-menu').getByRole('menuitem', { name: 'Unsuppress', exact: true }).click();
   await shows(page, expected.edited);
+
+  // The switch off from the command palette: the engine restarts and the next preview replays every step, exactly.
+  const toggle = async () => {
+    await page.keyboard.press('Control+k');
+    await page.locator('#command-palette-input').fill('Rebuild Only What Changed');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#status[data-state="ready"]', { timeout: 60000 });
+  };
+  await toggle();
+  assert.equal(await page.locator('#step-reuse-toggle').getAttribute('aria-checked'), 'false');
+  assert.equal(await page.evaluate(() => localStorage.getItem('idea-foundry.step-reuse')), 'off');
+  from = await mark(page);
+  await tile(page, 'c0a').dblclick();
+  await page.getByLabel('Diameter', { exact: true }).fill('7.5');
+  await shows(page, expected.larger, true);
+  const plain = (await timings(page, from)).at(-1);
+  assert.ok(plain.reused === 0 && plain.ran === features.length, `with the switch off every step ran: ${JSON.stringify(plain)}`);
+  await page.keyboard.press('Escape');
+  await shows(page, expected.edited);
+  await toggle();
+  assert.equal(await page.locator('#step-reuse-toggle').getAttribute('aria-checked'), 'true');
+  assert.equal(await page.evaluate(() => localStorage.getItem('idea-foundry.step-reuse')), null);
+}
+
+// `?stepReuse=off`: an early preview replays everything. `?stepReuseCheck` (development): incremental results are checked in full.
+async function flags(page, mode, base) {
+  await page.goto(`${base}/?timing&stepReuse=off`);
+  await page.waitForSelector('#status[data-state="ready"]', { timeout: 60000 });
+  await open(page);
+  let from = await mark(page);
+  await tile(page, 'c0a').dblclick();
+  await page.getByLabel('Diameter', { exact: true }).fill('7');
+  await shows(page, expected.edited, true);
+  const plain = (await timings(page, from)).at(-1);
+  assert.ok(plain.reused === 0 && plain.ran === features.length, `?stepReuse=off: every step ran: ${JSON.stringify(plain)}`);
+  assert.equal(await page.locator('#step-reuse-toggle').getAttribute('aria-checked'), 'false');
+  await page.goto(`${base}/?timing&stepReuseCheck`);
+  await page.waitForSelector('#status[data-state="ready"]', { timeout: 60000 });
+  await open(page);
+  from = await mark(page);
+  await tile(page, 'c0a').dblclick();
+  await page.getByLabel('Diameter', { exact: true }).fill('7');
+  await shows(page, expected.edited, true);
+  assert.ok((await timings(page, from)).some((timing) => timing.reused > 0));
+  if (mode === 'development') {
+    await page.waitForFunction(() => (globalThis.__stepReuseChecks ?? []).length > 0, null, { timeout: 180000 });
+    const checks = await page.evaluate(() => globalThis.__stepReuseChecks);
+    assert.ok(checks.every((check) => check.ok && check.reused > 0), `the self-check found every incremental result equal to a full replay: ${JSON.stringify(checks)}`);
+  } else {
+    await page.waitForTimeout(1500);
+    assert.equal(await page.evaluate(() => globalThis.__stepReuseChecks ?? null), null, 'a production build never checks');
+  }
+  await page.keyboard.press('Escape');
 }
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium', chromiumSandbox: true, headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
@@ -103,8 +162,9 @@ try {
       await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?timing`);
       await page.waitForSelector('#status[data-state="ready"]', { timeout: 60000 });
       await exercise(page);
+      await flags(page, mode, `http://127.0.0.1:${server.httpServer.address().port}`);
       assert.deepEqual(errors, []);
-      console.log(`PASS step reuse ${mode}: ${features.length}-step assembly opened; an early hole re-edited (preview reused the other parts, exact), committed, Undo/Redo; an early hole suppressed and unsuppressed (other parts reused), every model exactly a fresh rebuild`);
+      console.log(`PASS step reuse ${mode}: ${features.length}-step assembly opened; an early hole re-edited (preview reused the other parts, exact), committed, Undo/Redo; an early hole suppressed and unsuppressed (other parts reused); Engine > Rebuild Only What Changed off and on from the command palette (off: every step replayed, exact); ?stepReuse=off replays every step; ?stepReuseCheck ${mode === 'development' ? 'checked every incremental result against a full replay' : 'is ignored in a production build'}; every model exactly a fresh rebuild`);
     } catch (error) {
       console.error('STATUS', await page.locator('#status').evaluate((element) => ({ text: element.textContent, data: { ...element.dataset } })).catch(() => null));
       await page.screenshot({ path: `.cache/step-reuse-${mode}-failure.png` }).catch(() => {});

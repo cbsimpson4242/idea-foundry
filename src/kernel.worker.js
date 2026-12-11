@@ -1,6 +1,7 @@
 import wasmUrl from 'replicad-opencascadejs/wasm?url';
 import { getOC } from 'replicad';
-import { initializeKernel, createDocumentEvaluator } from './kernel.js';
+import { initializeKernel, createDocumentEvaluator, evaluateDocument } from './kernel.js';
+import { firstDifference } from './step-reuse-setting.js';
 import { brokenInstance, failureMessage, instanceHealthy } from './kernel-failure.js';
 import { readExactBodies, transferList, writeExactBodies } from './brep-transfer.js';
 import { createGeometryCache, createIndexedGeometryStore, engineKey } from './geometry-cache.js';
@@ -79,6 +80,22 @@ try {
   // Requests are handled one at a time and in order; one that must read the cache first waits for it, and so do those behind it.
   const queue = [];
   let handling = false;
+  // Development self-check (step-reuse-setting.js, `stepReuseCheck`): evaluations that reused step results, rebuilt again in full
+  // once the queue is empty, newest last; a difference is reported to the page (kernel-client.js logs it).
+  const checks = [];
+  const runChecks = () => {
+    while (checks.length && !queue.length && !broken) {
+      const { features, mesh, reused } = checks.shift();
+      const started = performance.now();
+      let path = null, error = '';
+      try {
+        const full = evaluateDocument(features);
+        delete full.timing; delete mesh.timing;
+        path = firstDifference(mesh, full);
+      } catch (cause) { error = cause?.message ?? String(cause); path = '(the full replay failed)'; }
+      self.postMessage({ type: 'step-reuse-check', ok: !path, path, error, steps: features.length, reused, ms: Math.round(performance.now() - started) });
+    }
+  };
   // `readOnly`: an engine of a hidden document (linked parts) reads kept shapes but never writes or evicts any (geometry-cache.js).
   const configure = ({ worthMs, engine: extra = '', readOnly = false } = {}) => {
     if (!modeling) return;
@@ -172,6 +189,12 @@ try {
       // An abort that the modeling code caught and recovered from still leaves the instance unusable: its result is not trusted.
       if (aborted && unusable(null)) return;
       const mesh = options?.inferProfileOperation ? result.mesh : result;
+      // Copied before its buffers are handed over: the self-check compares it with a full replay later.
+      const reused = evaluator.lastStepReuse();
+      if (options?.stepReuseCheck && !options.inferProfileOperation && reused > 0 && mesh && !mesh.step) {
+        checks.push({ features, mesh: structuredClone(mesh), reused });
+        if (checks.length > 4) checks.shift();
+      }
       // A timed evaluation (benchmarks) also measures the hand-over: the reply is stamped as it leaves.
       if (mesh?.timing) { mesh.timing.postedAt = performance.timeOrigin + performance.now(); if (kept) mesh.timing.kept = kept; }
       // A STEP export (step-export-kernel.js) answers with the file's bytes instead of a mesh.
@@ -196,6 +219,7 @@ try {
       // Something no handler caught reaches the page as the worker's own error, as it did before requests were queued.
       setTimeout(() => { throw error; });
     } finally { handling = false; }
+    if (!broken) runChecks();
     if (!broken) cache?.idle();
   };
   self.onmessage = ({ data }) => {

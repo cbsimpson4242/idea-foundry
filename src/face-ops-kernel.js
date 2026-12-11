@@ -1,5 +1,5 @@
 // Exact OCCT work for the face-level Modify commands (see face-ops.js for the recipes): Offset Face, Delete Face, Draft,
-// Split Face, Replace Face, Move Face, Scale and Remove. Nothing is changed unless the whole operation succeeds: the input bodies are returned
+// Split Face, Replace Face, Move Face (on one body or several), Scale and Remove. Nothing is changed unless the whole operation succeeds: the input bodies are returned
 // untouched (and every intermediate shape freed) on any refusal.
 //
 // The replicad OCCT build has no BRepOffset_MakeOffset (per-face offsets) and no BRepAlgoAPI_Defeaturing, so Offset Face and
@@ -17,7 +17,7 @@
 import { cast, getOC, makeBox, makeCompound, measureVolume } from 'replicad';
 import { PRIMITIVES } from './primitives.js';
 import { frameOf, planeFromNormal, samePlane } from './frames.js';
-import { offsetCollapseReason } from './face-ops.js';
+import { moveFaceGroups, offsetCollapseReason } from './face-ops.js';
 
 const free = (items) => items.forEach((item) => { try { item?.delete(); } catch { /* already freed */ } });
 const tuple = (point) => { try { return point.toTuple(); } finally { point.delete(); } };
@@ -585,7 +585,8 @@ export function replaceFaceBodies(feature, bodies, history = []) {
 // meet them, as Fusion's Move of faces does, for flat and curved faces alike. Space around the body is divided by the old
 // faces, the extended neighbours (and coplanar walls) and the extended moved faces; every bounded cell that touches an old or a
 // moved face is material afterwards exactly when it lies on the material side of the nearest moved surface (exact projection
-// onto that surface and its outward normal there), and cells whose state changes are fused or cut. Unlike Offset Face a moved
+// onto that surface and its outward normal there; with several moved faces, the one nearest by distance to the trimmed face),
+// and cells whose state changes are fused or cut. Unlike Offset Face a moved
 // face may cross its old place (a hole moved sideways), which this rule handles: the part both holes cover stays empty.
 function movedCopy(face, feature) {
   let moved = face.clone();
@@ -628,13 +629,58 @@ function interiorPoint(cell) {
   } finally { free(faces); }
   return null;
 }
+// Every group's faces take the same transform; the bodies change together or not at all (each new solid is built before any
+// body is replaced, and freed again when a later body fails). With several bodies a refusal names the body, and the face when
+// one of its references no longer resolves, so the step can be repaired.
 export function moveFaceBodies(feature, bodies, history = []) {
-  const target = targetOf(feature, bodies);
+  return moveFaceGroupsOf(feature, moveFaceGroups(feature), feature, bodies, history);
+}
+// `groups`: [{ body, faces: [faceRef] }]; `transform`: { translation, rotation? }; refusals are reported as `feature`'s.
+function moveFaceGroupsOf(feature, groups, transform, bodies, history) {
+  const several = groups.length > 1;
+  const made = [];
+  try {
+    for (const group of groups) {
+      const target = targetOf({ ...feature, body: group.body }, bodies);
+      try { made.push({ target, solid: movedSolid(transform, target, group.faces, history) }); } catch (cause) {
+        const message = cause instanceof Error ? cause.message : String(cause);
+        throw failure(feature, several || /no longer exists/.test(message) ? `${whichFace(group, target, history, several)}${message}` : message);
+      }
+    }
+  } catch (error) { free(made.map((item) => item.solid)); throw error; }
+  const next = bodies.map((body) => { const item = made.find((entry) => entry.target === body); return item ? { ...body, shape: item.solid, display: undefined, moved: true } : body; });
+  made.forEach((item) => item.target.shape.delete());
+  return next;
+}
+// 'Body f2, face 2 of 3: ' for the first reference of the group that no longer resolves; 'Body f2: ' when they all do.
+function whichFace(group, target, history, several) {
+  const faces = target.shape.faces;
+  try {
+    const at = group.faces.findIndex((reference) => { try { resolveFaceIndices(faces, target, [reference], history); return false; } catch { return true; } });
+    if (at < 0) return several ? `Body ${group.body}: ` : '';
+    return `Body ${group.body}, face ${at + 1} of ${group.faces.length}: `;
+  } finally { free(faces); }
+}
+// Several flat faces of a face edit (face-edit.js `extraFaces`) pushed along their shared normal: one rigid Move Face of all of
+// them, grouped by body. No push changes nothing.
+export function pushFaceEditBodies(edit, bodies, history = []) {
+  if (edit.distance === 0) return bodies;
+  const normal = frameOf(edit.plane).normal;
+  const groups = [];
+  for (const face of [{ body: edit.body, faceRef: edit.faceRef }, ...edit.extraFaces]) {
+    let group = groups.find((item) => item.body === face.body);
+    if (!group) groups.push(group = { body: face.body, faces: [] });
+    group.faces.push({ index: face.faceRef.index, center: [...face.faceRef.center] });
+  }
+  return moveFaceGroupsOf(edit, groups, { translation: normal.map((value) => value * edit.distance) }, bodies, history);
+}
+// The moved solid of one body (the body itself is left as it is).
+function movedSolid(feature, target, references, history) {
   const faces = target.shape.faces;
   const owned = [];
   let cells = [];
   try {
-    const chosenIndices = resolveFaceIndices(faces, target, feature.faces, history, 'A face to move no longer exists. Select the faces again.');
+    const chosenIndices = resolveFaceIndices(faces, target, references, history, 'A face to move no longer exists. Select the faces again.');
     const chosen = chosenIndices.map((index) => faces[index]);
     const [lo, hi] = boundsOf(target.shape);
     const diagonal = Math.hypot(...hi.map((value, axis) => value - lo[axis]));
@@ -665,7 +711,9 @@ export function moveFaceBodies(feature, bodies, history = []) {
       if (!bounded || !liesOnKept(cell, near)) continue;
       const p = interiorPoint(cell);
       if (!p) continue;
-      const sides = moved.map((face) => sideOf(face, p)).filter(Boolean);
+      // With several moved faces the nearest is the nearest trimmed face (its surface alone would claim cells beside other
+      // faces: parallel faces at different heights); the side is still read on its surface.
+      const sides = moved.map((face) => { const side = sideOf(face, p); return side && moved.length > 1 ? { ...side, distance: pointDistance(face, p).value } : side; }).filter(Boolean);
       if (!sides.length) continue;
       const nearest = sides.reduce((best, item) => (item.distance < best.distance ? item : best));
       const material = nearest.side < 0, was = inside(target.shape, p);
@@ -681,9 +729,7 @@ export function moveFaceBodies(feature, bodies, history = []) {
       const probe = facePoints(face, 3).find(Boolean);
       if (probe && pointDistance(solid, probe.p).value > 1e-6 * Math.max(1, diagonal)) { solid.delete(); throw new Error('The neighbouring faces cannot follow a moved face there: move it less, or select its neighbours too.'); }
     }
-    return replaced(bodies, target, solid);
-  } catch (cause) {
-    throw failure(feature, cause instanceof Error ? cause.message : String(cause));
+    return solid;
   } finally { free(owned); free(cells); free(faces); }
 }
 

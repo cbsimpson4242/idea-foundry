@@ -1,0 +1,196 @@
+// Persistent topological names, stage 1 (docs/TOPOLOGY_NAMING.md), against the real OCCT kernel: a fillet or chamfer picked on a
+// box joined to a cylinder stays on the same logical edge when the box or the cylinder is resized; an edit that really removes the
+// edge still reports the repairable error; a round saved without names is found by its coordinates exactly as before; names survive
+// the evaluator's checkpoints, the B-rep hand-over and Save / Open.
+import assert from 'node:assert/strict';
+import { before, test } from 'node:test';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { createDocumentEvaluator, evaluateDocument, initializeKernel } from '../src/kernel.js';
+import { resolveFeatures } from '../src/document.js';
+import { readExactBodies, writeExactBodies } from '../src/brep-transfer.js';
+import { parseProject, serializeProject } from '../src/project.js';
+import { rectangle } from './sketch-fixtures.js';
+
+before(async () => {
+  await initializeKernel({ wasmBinary: await readFile(fileURLToPath(import.meta.resolve('replicad-opencascadejs/wasm'))) });
+});
+
+const XY = { origin: 'XY' };
+// The reported part: a cylinder hub and a box rib joined into it from the side.
+const cylinder = (diameter = 20) => ({ id: 'f1', type: 'cylinder', operation: 'new', placement: XY, u: 0, v: 0, diameter, height: 20 });
+const rib = (change = {}) => ({ id: 'f2', type: 'box', operation: 'join', placement: XY, u: 5, v: -3, length: 25, width: 6, height: 12, ...change });
+const run = (features) => evaluateDocument(resolveFeatures(features));
+const reference = ({ a, m, b, d, name }) => ({ a, m, b, d, ...(name ? { name } : {}) });
+const unnamed = ({ a, m, b, d }) => ({ a, m, b, d });
+const pick = (mesh, test) => {
+  const found = mesh.edges.filter(test);
+  assert.equal(found.length, 1, `expected one edge, found ${found.length}`);
+  return found[0];
+};
+const facesNamed = (...names) => (edge) => JSON.stringify(edge.name?.faces) === JSON.stringify(names);
+// The three picks of the report: the rib's top edge at its far end, the vertical edge where the rib's +v side meets the cylinder,
+// and the cylinder's top rim.
+const ribEdge = (mesh) => pick(mesh, facesNamed(['f2:+n'], ['f2:+u']));
+const junction = (mesh) => pick(mesh, facesNamed(['f1:side'], ['f2:+v']));
+const rim = (mesh) => pick(mesh, facesNamed(['f1:side'], ['f1:top']));
+const blends = (mesh, id) => mesh.faces.filter((face) => face.round === id).map((face) => face.center);
+
+// Rounds picked one after another on the model each one sees, as the interface does.
+function pickedRounds(kinds = { f3: 'fillet', f4: 'fillet', f5: 'fillet' }) {
+  const base = [cylinder(), rib()];
+  const f3 = { id: 'f3', type: 'round', body: 'f1', kind: kinds.f3, size: 1, edges: [reference(ribEdge(run(base)))] };
+  const f4 = { id: 'f4', type: 'round', body: 'f1', kind: kinds.f4, size: 1, edges: [reference(junction(run([...base, f3])))] };
+  const f5 = { id: 'f5', type: 'round', body: 'f1', kind: kinds.f5, size: 1, edges: [reference(rim(run([...base, f3, f4])))] };
+  return [f3, f4, f5];
+}
+// Where each blend must be for a rib of `box` on a cylinder of `diameter` (the blend face's centre of mass is within a size of its
+// edge): the rib's top far edge, the junction on the +v side, the cylinder's top rim.
+function expectBlendsOn(mesh, box, diameter) {
+  const r = diameter / 2, far = box.u + box.length, side = box.v + box.width;
+  const [top] = blends(mesh, 'f3'), [joint] = blends(mesh, 'f4'), [lid] = blends(mesh, 'f5');
+  assert.ok(top && Math.abs(top[0] - far) < 1 && Math.abs(top[2] - box.height) < 1, `rib edge fillet at ${top}`);
+  assert.ok(joint && Math.abs(joint[1] - side) < 1 && Math.abs(Math.hypot(joint[0], joint[1]) - r) < 1.5 && Math.abs(joint[2] - box.height / 2) < 1e-6, `junction fillet at ${joint}`);
+  assert.ok(lid && Math.abs(lid[2] - 20) < 1 && Math.hypot(lid[0], lid[1]) < r, `rim fillet at ${lid}`);
+}
+
+test('face names: a box, a cylinder and their join name every edge by its two faces', () => {
+  const mesh = run([cylinder(), rib()]);
+  assert.ok(mesh.edges.every((edge) => edge.name), 'every roundable edge has a name');
+  // The rib's floor merged with the cylinder's floor: that face carries both names.
+  assert.ok(mesh.edges.some(facesNamed(['f1:bottom', 'f2:-n'], ['f2:+u'])));
+  // The rib's top meets the cylinder in two arcs (the cylinder's seam splits it): told apart by their order along Y.
+  const arcs = mesh.edges.filter(facesNamed(['f1:side'], ['f2:+n']));
+  assert.deepEqual(arcs.map((edge) => [edge.name.index, edge.name.of, edge.name.axis]).sort(), [[0, 2, 1], [1, 2, 1]]);
+});
+
+test('fillets stay on the same logical edges when the rib and the cylinder are resized', () => {
+  const rounds = pickedRounds();
+  for (const change of [{}, { length: 35 }, { length: 15 }, { width: 8 }, { width: 4.5 }, { height: 16 }, { height: 8 }, { v: -5 }]) {
+    for (const diameter of [20, 26, 16]) {
+      const box = rib(change);
+      const mesh = run([cylinder(diameter), box, ...rounds]);
+      expectBlendsOn(mesh, box, diameter);
+    }
+  }
+});
+
+test('a chamfer and a two-set fillet follow the resized rib too', () => {
+  const [f3, f4, f5] = pickedRounds({ f3: 'chamfer', f4: 'fillet', f5: 'fillet' });
+  // One fillet feature with two edge sets: the junction (set 1) and the cylinder rim (set 2), each with its own size.
+  const sets = { ...f4, edges: f4.edges, size: 1, sets: [{ edges: f5.edges, size: 0.5 }] };
+  for (const change of [{}, { length: 40 }, { height: 9 }, { width: 5 }]) {
+    for (const diameter of [20, 24]) {
+      const box = rib(change);
+      const mesh = run([cylinder(diameter), box, f3, sets]);
+      const [chamfer] = blends(mesh, 'f3');
+      assert.ok(chamfer && Math.abs(chamfer[0] - (box.u + box.length)) < 1 && Math.abs(chamfer[2] - box.height) < 1, `chamfer at ${chamfer}`);
+      const made = blends(mesh, 'f4');
+      assert.equal(made.length, 2, 'both sets are rounded');
+      assert.ok(made.some((point) => Math.abs(point[2] - box.height / 2) < 1e-6), 'the junction set');
+      assert.ok(made.some((point) => Math.abs(point[2] - 20) < 1), 'the rim set');
+    }
+  }
+});
+
+test('a fillet on a fillet: the second one is picked on the first one\'s blend and follows it', () => {
+  const [f3] = pickedRounds();
+  const base = [cylinder(), rib(), f3];
+  // The blend of f3 meets the rib's +v side along an arc named after both.
+  const edge = pick(run(base), facesNamed(['f2:+v'], ['f3:blend:0.0']));
+  const f6 = { id: 'f6', type: 'round', body: 'f1', kind: 'fillet', size: 0.3, edges: [reference(edge)] };
+  for (const change of [{ length: 30 }, { length: 40 }, { height: 15 }]) {
+    const box = rib(change);
+    const mesh = run([cylinder(), box, f3, f6]);
+    const [made] = blends(mesh, 'f6');
+    assert.ok(made && Math.abs(made[0] - (box.u + box.length)) < 1.5 && Math.abs(made[1] - (box.v + box.width)) < 1, `second fillet at ${made}`);
+  }
+});
+
+test('an edit that removes the edge still reports the repairable error, never another edge', () => {
+  const rounds = pickedRounds();
+  // A rib widened to y = -3..11 still joins the cylinder (radius 10), but its +v side is clear of it: that junction edge is gone.
+  const clear = rib({ v: -3, width: 14 });
+  assert.throws(() => run([cylinder(), clear, ...rounds]), (error) => error.featureId === 'f4' && /no longer exists/.test(error.message));
+  // Without the junction fillet the others still build on their own edges.
+  const mesh = run([cylinder(), clear, rounds[0], rounds[2]]);
+  assert.equal(blends(mesh, 'f3').length, 1);
+  assert.equal(blends(mesh, 'f5').length, 1);
+});
+
+test('a round saved without names is found by its coordinates exactly as before', () => {
+  const rounds = pickedRounds();
+  const legacy = rounds.map((round) => ({ ...round, edges: round.edges.map(unnamed) }));
+  const named = run([cylinder(), rib(), ...rounds]);
+  const plain = run([cylinder(), rib(), ...legacy]);
+  // Same model, bit for bit.
+  assert.deepEqual([...plain.vertices], [...named.vertices]);
+  assert.deepEqual([...plain.triangles], [...named.triangles]);
+  assert.equal(plain.volume, named.volume);
+  // And, as before names, a coordinate-only round does not survive its edge moving.
+  assert.throws(() => run([cylinder(), rib({ length: 35 }), ...legacy]), (error) => error.featureId === 'f3' && /no longer exists/.test(error.message));
+});
+
+test('an old project with rounds and no names opens and rebuilds exactly as before names existed', async () => {
+  const project = parseProject(await readFile(new URL('./fixtures/legacy-round-face-v1.foundry.json', import.meta.url), 'utf8'));
+  assert.ok(project.features.filter((feature) => feature.type === 'round').every((round) => round.edges.every((edge) => !edge.name)));
+  const mesh = run(project.features);
+  // The values the app gave for this file before names existed.
+  assert.equal(mesh.volume, 26826.371669411543);
+  assert.equal(mesh.faces.length, 8);
+  assert.equal(mesh.edges.length, 16);
+  assert.equal(mesh.vertices.length, 288);
+});
+
+test('the evaluator\'s checkpoints, the B-rep hand-over and Save / Open keep the names', () => {
+  const rounds = pickedRounds();
+  // A checkpoint after every step (rungMs: 0), so the edit below resumes after the cylinder.
+  const evaluator = createDocumentEvaluator({ rungMs: 0 });
+  try {
+    const original = evaluator.evaluate(resolveFeatures([cylinder(), rib(), ...rounds]));
+    assert.ok(original);
+    // An edit of the rib resumes from the checkpoint after the cylinder (a clone of its body) and still finds every edge.
+    const box = rib({ length: 38 });
+    const edited = evaluator.evaluate(resolveFeatures([cylinder(), box, ...rounds]), { timing: true });
+    assert.ok(edited.timing.cached >= 1, 'the edit resumed from a checkpoint');
+    expectBlendsOn(edited, box, 20);
+    // Undo: back to the first document.
+    expectBlendsOn(evaluator.evaluate(resolveFeatures([cylinder(), rib(), ...rounds])), rib(), 20);
+    // The bodies, written and read back as B-rep (the geometry cache and Inspect's hand-over), keep their names.
+    const held = evaluator.exactBodies(resolveFeatures([cylinder(), rib(), ...rounds]));
+    assert.ok(held, 'the evaluator holds the document it just built');
+    const bodies = readExactBodies(held.bodies);
+    try {
+      assert.ok(bodies.every((body) => body.names && body.names.hash === body.shape.hashCode), 'the names are re-keyed to the shape read back');
+      const again = readExactBodies(writeExactBodies(bodies));
+      try { assert.deepEqual(again.map((body) => body.names.faces), bodies.map((body) => body.names.faces)); } finally { again.forEach((body) => body.shape?.delete()); }
+    } finally { bodies.forEach((body) => body.shape?.delete()); }
+  } finally { evaluator.dispose(); }
+  // Save / Open: the names are part of the recipe.
+  const text = serializeProject({ name: 'Ribbed hub', features: [cylinder(), rib(), ...rounds], metadata: {}, timelinePosition: 5 });
+  const opened = parseProject(text);
+  assert.deepEqual(opened.features.slice(2).map((round) => round.edges), JSON.parse(JSON.stringify(rounds.map((round) => round.edges))));
+  assert.ok(opened.features.slice(2).every((round) => round.edges.every((edge) => edge.name)), 'every edge keeps its name');
+  const box = rib({ height: 15 });
+  expectBlendsOn(run([cylinder(), box, ...opened.features.slice(2)]), box, 20);
+});
+
+test('a profile extrude names its caps and its sides after the sketch entities, and a fillet on it follows the sketch', () => {
+  const extrude = (sketch, distance = 10) => ({ id: 'x1', type: 'profile-extrude', sketch: sketch.id, profiles: ['e1+e2+e3+e4'], operation: 'new', distance });
+  const first = rectangle(20, 10, { id: 'sk' });
+  const mesh = run([first, extrude(first)]);
+  const names = mesh.edges.map((edge) => JSON.stringify(edge.name?.faces));
+  for (const side of ['e1', 'e2', 'e3', 'e4']) {
+    assert.ok(names.includes(JSON.stringify([['x1:end'], [`x1:side:${side}`]])) || names.includes(JSON.stringify([[`x1:side:${side}`], ['x1:end']])), `top edge of ${side}`);
+  }
+  // The top edge over the sketch line e2 (whichever way the pair is ordered).
+  const onE2 = (edge) => edge.name && edge.name.faces.some((set) => set.includes('x1:end')) && edge.name.faces.some((set) => set.includes('x1:side:e2'));
+  const fillet = { id: 'r1', type: 'round', body: 'x1', kind: 'fillet', size: 1, edges: [reference(pick(mesh, onE2))] };
+  const before = blends(run([first, extrude(first), fillet]), 'r1')[0];
+  for (const [width, distance] of [[30, 10], [12, 10], [20, 16], [26, 6]]) {
+    const sketch = rectangle(width, 10, { id: 'sk' });
+    const [made] = blends(run([sketch, extrude(sketch, distance), fillet]), 'r1');
+    // e2 is the rectangle's right side (u = width): the blend moves with it and with the extrude's height.
+    assert.ok(made && Math.abs(made[0] - (before[0] + width - 20)) < 1e-6 && Math.abs(made[2] - (before[2] + distance - 10)) < 1e-6, `fillet at ${made}`);
+  }
+});

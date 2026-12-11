@@ -21,7 +21,9 @@ export function createProjectionCamera(focus, { fov = 40, near = 0.1, far = 1000
     if (projection === 'perspective') { updatePerspective.call(camera); return; }
     const top = halfHeight();
     const right = top * camera.aspect;
-    camera.projectionMatrix.makeOrthographic(-right, right, top, -top, camera.near, camera.far);
+    // The eye only sets the zoom of an orthographic view, so its clip volume reaches as far behind the eye as in front of it:
+    // a body that stands out of the focus plane towards (or past) the eye stays whole when zoomed in, as in a plan drawing.
+    camera.projectionMatrix.makeOrthographic(-right, right, top, -top, -camera.far, camera.far);
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
   };
   Object.defineProperties(camera, {
@@ -34,6 +36,13 @@ export function createProjectionCamera(focus, { fov = 40, near = 0.1, far = 1000
     camera.isPerspectiveCamera = next === 'perspective';
     camera.isOrthographicCamera = next === 'orthographic';
     camera.updateProjectionMatrix();
+  };
+  // The pointer ray for normalized device coordinates `coords`: Raycaster.setFromCamera, but in an orthographic view the ray
+  // starts at the back of the clip volume (behind the eye), so picks meet everything that is drawn.
+  camera.castRay = (raycaster, coords) => {
+    raycaster.setFromCamera(coords, camera);
+    if (projection === 'orthographic') raycaster.ray.origin.addScaledVector(raycaster.ray.direction, -camera.far);
+    return raycaster.ray;
   };
   // World units across the canvas height at the focus plane (the same in both projections).
   camera.viewHeight = () => 2 * halfHeight();

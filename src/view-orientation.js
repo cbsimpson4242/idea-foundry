@@ -95,6 +95,13 @@ export function interpolateDirection(from, to, t) {
   return fromSpherical({ theta: a.theta + delta * t, phi: a.phi + (b.phi - a.phi) * t });
 }
 
+// The view a sketch is edited in (viewport squareOn): from `distance` out along the plane's normal (`frame` from frames.js),
+// looking at `target` with the plane's local +v up on screen, and orthographic: a true plan view, as a ViewCube face view is,
+// so bodies at any depth stay lined up with the plane's grid and geometry wherever the view is panned or zoomed.
+export function sketchViewPose(frame, target, distance) {
+  return { position: target.map((value, axis) => value + frame.normal[axis] * distance), target: [...target], up: [...frame.up], projection: 'orthographic' };
+}
+
 // Floor-grid level of detail. `scale` is the finest visible spacing (a power of ten);
 // `fade` runs 0 -> 1 as the camera moves out to the next decade so lines blend, not pop.
 export function gridLevel(distance) {

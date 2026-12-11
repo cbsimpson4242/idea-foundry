@@ -7,7 +7,7 @@ import { createRemembered } from './remembered.js';
 import { fieldNumber } from './expression-field.js';
 import { describeFaceOp, isFaceOp } from './face-ops.js';
 import {
-  MODIFY_COMMANDS, clampedDistance, clearField, collapseReason, faceRecords, featureOfSession, fieldLabel, invalidReason, isSolidBody, newModifySession, pickBody, pickFace,
+  MODIFY_COMMANDS, clampedDistance, clearField, collapseReason, faceGroupLines, faceRecords, facesByBody, featureOfSession, fieldLabel, invalidReason, isSolidBody, newModifySession, pickBody, pickFace,
   pickPoint, pickPull, pickTool, planeRefOfFace, samePicture, seedSession, sessionFromFeature, toolOfFace,
 } from './modify-session.js';
 import { createRoundGizmo } from './round-gizmo.js';
@@ -30,7 +30,7 @@ export function createModifyUI({ editor, viewport, changed, canStart, prepare, k
     distance: $('modify-distance'), angle: $('modify-angle'), angle2: $('modify-angle2'), sides: $('modify-sides'), flip: $('modify-flip'),
     scaleKind: $('modify-scale-kind'), factor: $('modify-factor'), fx: $('modify-fx'), fy: $('modify-fy'), fz: $('modify-fz'),
     extend: $('modify-extend'), sketch: $('modify-sketch'), origin: $('modify-origin'), toolLabel: $('modify-tool-label'),
-    dx: $('modify-dx'), dy: $('modify-dy'), dz: $('modify-dz'), turn: $('modify-turn'), turnAxis: $('modify-turn-axis'),
+    dx: $('modify-dx'), dy: $('modify-dy'), dz: $('modify-dz'), turn: $('modify-turn'), turnAxis: $('modify-turn-axis'), faceGroups: $('modify-face-groups'),
   };
   const fieldButtons = Object.fromEntries(['faces', 'bodies', 'pull', 'tool', 'point'].map((field) => [field, $(`modify-${field}`)]));
   const clearButtons = Object.fromEntries(['faces', 'bodies', 'pull', 'tool', 'point'].map((field) => [field, $(`modify-${field}-clear`)]));
@@ -267,6 +267,12 @@ export function createModifyUI({ editor, viewport, changed, canStart, prepare, k
   }
 
   // ---- Panel ----------------------------------------------------------------------------
+  // The lines of a list element, rebuilt only when they change.
+  function listLines(list, lines) {
+    if (list.dataset.lines === JSON.stringify(lines)) return;
+    list.dataset.lines = JSON.stringify(lines);
+    list.replaceChildren(...lines.map((line) => { const item = document.createElement('li'); item.textContent = line; return item; }));
+  }
   const setValue = (input, text) => { if (document.activeElement !== input && input.value !== text) input.value = text; };
   function render(state, { unavailable = false } = {}) {
     el.panel.hidden = !session;
@@ -284,9 +290,12 @@ export function createModifyUI({ editor, viewport, changed, canStart, prepare, k
       if (shown && row.dataset.when === 'non-uniform') shown = session.scaleKind === 'non-uniform';
       if (shown && row.dataset.when === 'face-tool') shown = session.tool?.kind === 'face';
       if (shown && row.dataset.when === 'turn') shown = session.turnAxis !== 'none';
+      if (shown && row.dataset.when === 'faces') shown = session.faces.length > 0;
       row.hidden = !shown;
     }
     const names = { bodyName: bodyNameOf, nameOf: (id) => displayName(state.features, id) };
+    // Move Face: the picked faces by body, with a count each (faces of several bodies move together).
+    if (el.faceGroups) listLines(el.faceGroups, session.type === 'move-face' ? faceGroupLines(facesByBody(session), bodyNameOf) : []);
     for (const [field, button] of Object.entries(fieldButtons)) {
       if (!button) continue;
       button.textContent = fieldLabel(session, field, names);

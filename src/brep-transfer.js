@@ -1,4 +1,5 @@
 import { cast, getOC } from 'replicad';
+import { shapeFaces } from './edge-table-kernel.js';
 
 // Exact bodies handed from one OCCT engine to another (the modeling worker to the analysis worker, kernel.js exactBodies /
 // analyze): each body's shape as OCCT's binary B-rep (BinTools: every coordinate and parameter bit for bit, sub-shapes in their
@@ -36,7 +37,8 @@ export function readExactBodies(written) {
       try {
         oc.FS.writeFile(file.path, brep);
         if (!oc.BinTools.Read(raw, file.path, range) || raw.IsNull()) throw new Error(`Body ${body.id} could not be read.`);
-        bodies.push({ ...body, shape: cast(raw) });
+        const shape = cast(raw);
+        bodies.push({ ...body, shape, ...(body.names ? { names: rekeyed(body.names, shape) } : {}) });
       } finally { range.delete(); raw.delete(); file.drop(); }
     }
     return bodies;
@@ -44,6 +46,14 @@ export function readExactBodies(written) {
     bodies.forEach((body) => body.shape?.delete());
     throw error;
   }
+}
+
+// A body's face names (topology-names-kernel.js) belong to the hash of the shape they were made for; the shape read back is the same
+// faces in the same order under a new hash, so the names are kept for it (and dropped should the face count differ).
+function rekeyed(names, shape) {
+  const faces = shapeFaces(shape);
+  try { return faces.length === names.faces?.length ? { ...names, hash: shape.hashCode } : undefined; }
+  finally { faces.forEach((face) => face.delete()); }
 }
 
 // The transferable buffers of a written list (postMessage).

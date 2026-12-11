@@ -5,10 +5,10 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { createServer, preview } from 'vite';
-import { exerciseOffsetAndPressPull, exerciseOffsetHoleLimit, exerciseDraftScaleRemove, exerciseSplitFaceDelete, exerciseFilletChamferOptions, exerciseLegacyProject, exerciseMoveFace } from './modify-faces-browser.js';
+import { exerciseOffsetAndPressPull, exerciseOffsetHoleLimit, exerciseDraftScaleRemove, exerciseSplitFaceDelete, exerciseFilletChamferOptions, exerciseLegacyProject, exerciseMoveFace, exerciseMultiBodyFaces } from './modify-faces-browser.js';
 import { browserModes } from './browser-modes.js';
 
-const suites = { exerciseOffsetAndPressPull, exerciseOffsetHoleLimit, exerciseDraftScaleRemove, exerciseSplitFaceDelete, exerciseFilletChamferOptions, exerciseMoveFace, exerciseLegacyProject };
+const suites = { exerciseOffsetAndPressPull, exerciseOffsetHoleLimit, exerciseDraftScaleRemove, exerciseSplitFaceDelete, exerciseFilletChamferOptions, exerciseMoveFace, exerciseMultiBodyFaces, exerciseLegacyProject };
 const only = process.env.MODIFY_FACES_ONLY ? process.env.MODIFY_FACES_ONLY.split(',') : Object.keys(suites);
 const modes = process.env.MODIFY_FACES_DEV_ONLY ? ['development'] : browserModes();
 await mkdir('.cache', { recursive: true });

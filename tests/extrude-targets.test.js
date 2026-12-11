@@ -112,6 +112,24 @@ test('a listed body split or merged upstream still resolves through its lineage'
   assert.deepEqual(volumes(mesh), { c: 2000 + 1500 });
 });
 
+test('a fillet after a targeted Join resolves by name and follows an upstream resize (docs/TOPOLOGY_NAMING.md)', () => {
+  // The edge between B's +u side and the prism's end cap, on the body that keeps B's id; B is then made longer or shorter, which
+  // moves that edge: the fillet can only find it by its names, never by its stored coordinates.
+  const blend = (mesh) => mesh.faces.filter((face) => face.round === 'r1').map((face) => face.center);
+  for (const targets of [['b'], ['b', 'a']]) {
+    const step = extrude({ targets });
+    const mesh = run([A, B, step]);
+    const edges = mesh.edges.filter((edge) => edge.body === 'b' && JSON.stringify(edge.name?.faces) === JSON.stringify([['b:+u'], ['x:end']]));
+    assert.equal(edges.length, 1, `targets ${targets}: the named edge`);
+    const { a, m, b, d, name } = edges[0];
+    const fillet = { id: 'r1', type: 'round', body: 'b', kind: 'fillet', size: 1, edges: [{ a, m, b, d, name }] };
+    for (const length of [10, 14, 8]) {
+      const [made] = blend(run([A, box('b', { u: 10, length }), step, fillet]));
+      assert.ok(made && Math.abs(made[0] - (10 + length)) < 1 && Math.abs(made[2] - 15) < 1, `targets ${targets}, length ${length}: fillet at ${made}`);
+    }
+  }
+});
+
 // ---- Sketch-profile Extrude ---------------------------------------------------------------
 const sketchAt = (z, rect = [10, 10, 5, 0]) => multi([{ rect }], { id: 'sk', placement: { frame: { axis: 'z', sign: 1, offset: z } } });
 const profileOf = (s, rest) => ({ id: 'ex', type: 'profile-extrude', sketch: s.id, profiles: analyzeSketch(s).profiles.map((profile) => profile.key), distance: 5, operation: 'join', ...rest });
@@ -185,21 +203,21 @@ test('documents without targets rebuild as before (body ids and volumes)', async
 });
 
 // ---- File, editor ---------------------------------------------------------------------------
-test('targets need file version 17 and survive Save and Open', () => {
-  assert.ok(PROJECT_VERSION >= 17);
-  assert.ok(projectVersionFor([A, B, extrude()]) < 17, 'a document without lists keeps its older version');
-  // An Import that replaces bodies (asset-features.js) has a `targets` field of its own: it does not need version 17.
+test('targets need file version 18 and survive Save and Open', () => {
+  assert.ok(PROJECT_VERSION >= 18);
+  assert.ok(projectVersionFor([A, B, extrude()]) < 18, 'a document without lists keeps its older version (17 is multi-body Move Face)');
+  // An Import that replaces bodies (asset-features.js) has a `targets` field of its own: it does not need version 18.
   const replacing = { id: 'f2', type: 'import', name: 'Library part', geometry: ['brep'], targets: ['f1'] };
-  assert.ok(projectVersionFor([{ ...A, id: 'f1' }, replacing]) < 17, 'only an Extrude\'s targets raise the version');
+  assert.ok(projectVersionFor([{ ...A, id: 'f1' }, replacing]) < 18, 'only an Extrude\'s targets raise the version');
   const features = [{ ...A, id: 'f1' }, { ...B, id: 'f2' }, extrude({ id: 'f3', body: 'f2', targets: ['f2', 'f1'] })];
-  assert.equal(projectVersionFor(features), 17);
+  assert.equal(projectVersionFor(features), 18);
   const text = serializeProject({ name: 'Objects', features, timelinePosition: features.length });
-  assert.equal(JSON.parse(text).version, 17);
+  assert.equal(JSON.parse(text).version, 18);
   const opened = parseProject(text);
   const reopened = (opened.document ?? opened).features;
   assert.deepEqual(reopened[2].targets, ['f2', 'f1']);
   assert.deepEqual(volumes(run(reopened)), { f2: 3500 });
-  assert.throws(() => parseProject(text.replace('"version":17', '"version":18').replace('"version": 17', '"version": 18')), /newer Idea Foundry/);
+  assert.throws(() => parseProject(text.replace('"version":18', '"version":19').replace('"version": 18', '"version": 19')), /newer Idea Foundry/);
 });
 
 test('Undo, Redo and a timeline re-edit keep targets', async () => {

@@ -13,6 +13,7 @@ import { readExactBodies } from '../src/brep-transfer.js';
 import { bindEdgeTable, computeEdgeTable, createRecordCache, shapeEdges, shapeFaces } from '../src/edge-table-kernel.js';
 import { compareWithReference, referenceEdgeRecords, referenceRoundableEdges, referenceSelectionEdgeRecords } from './edge-table-reference.js';
 import { ventedModel } from './instant-preview-models.js';
+import { validEdgeName } from '../src/topology-names.js';
 
 const NORMAL_MATCH = 1e-8;
 
@@ -106,8 +107,11 @@ test('the kernel\'s display edge and selection records are the earlier ones', ()
           const check = (actual, expected, what) => {
             assert.equal(actual.length, expected.length, `${what} count`);
             actual.forEach((record, index) => {
-              const { d, u, k, ...rest } = record;
+              // The persistent edge name (docs/TOPOLOGY_NAMING.md) is newer than the reference records; bodies made by
+              // features that do not name faces yet have none.
+              const { d, u, k, name, ...rest } = record;
               const { d: d0, u: u0, k: k0, ...rest0 } = expected[index];
+              assert.ok(name === undefined || validEdgeName(name), `${what} ${index} name`);
               assert.equal(rest.key, rest0.key, `${what} ${index} key`);
               closeRecords(rest, rest0, `${what} ${index}`);
               assert.equal(Boolean(d), Boolean(d0), `${what} ${index} has a frame`);

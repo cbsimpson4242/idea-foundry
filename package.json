@@ -27,6 +27,7 @@
     "test:browser:display-style": "node tests/display-style-browser-runner.js",
     "test:browser:sketch-snap": "node tests/sketch-snap-browser-runner.js",
     "test:browser:sketch-typed": "node tests/sketch-typed-browser-runner.js",
+    "test:browser:sketch-ortho": "node tests/sketch-ortho-run.js",
     "test:browser:round": "node tests/round-browser-runner.js",
     "test:browser:sketch": "node tests/sketch-browser-runner.js",
     "test:browser:sketch-tools": "node tests/sketch-tools-browser-runner.js",

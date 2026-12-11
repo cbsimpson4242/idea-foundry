@@ -8,10 +8,11 @@ import { resolveFeatures } from '../src/document.js';
 import { createEditor } from '../src/editor.js';
 import { parseProject, projectVersionFor, serializeProject } from '../src/project.js';
 import {
-  NEW_PATTERN_BOOLEANS, SLOW_PATTERN_MS, appearanceShifts, bodyDifferences, combinedDocument, createStepTimer, reportDifferences,
+  NEW_PATTERN_BOOLEANS, SLOW_PATTERN_MS, appearanceShifts, bodyDifferences, combinedDocument, combinesBooleans, createStepTimer, reportDifferences,
   slowCandidates, speedupCandidates, speedupRefusal, speedupSummary, speedupVerdict,
 } from '../src/pattern-speedup.js';
-import { speedUpPatterns } from '../src/pattern-speedup-session.js';
+import { CHECK_CANCELLED, ENGINE_REPLACED, speedUpPatterns } from '../src/pattern-speedup-session.js';
+import { patternFromSession } from '../src/pattern-ui.js';
 
 before(async () => initializeKernel({ wasmBinary: await readFile(new URL(import.meta.resolve('replicad-opencascadejs/wasm'))) }));
 
@@ -72,6 +73,32 @@ test('a new Features pattern combines its Booleans by default, and gives the sol
   // It is saved as version 15; the same step without the choice is not.
   assert.equal(projectVersionFor([plate, pocket, fresh]), 15);
   assert.ok(projectVersionFor([plate, pocket, pockets]) < 15);
+});
+
+test('a new Features pattern that cannot combine (a Fillet, a new body, mixed Cut and Join) stores no Boolean choice and keeps its file version', () => {
+  const fillet = { id: 'f2', type: 'round', body: 'f1', edges: [{ a: [0, 0, 10], m: [50, 0, 10], b: [100, 0, 10], d: [0, Math.SQRT1_2, -Math.SQRT1_2] }], kind: 'fillet', size: 2 };
+  const boss = box('f4', { operation: 'join', u: 5, v: 5, length: 4, width: 4, height: 3, lift: 10 });
+  const separate = box('f5', { u: 200, length: 5, width: 5, height: 5 });
+  // What the Pattern panel commits for a new Features pattern: the session default, with Combined only where it applies.
+  const committed = (features, objects) => patternFromSession('f9', {
+    kind: 'rectangular', objectType: 'features', objects, suppressed: [], useDir2: false,
+    directions: [{ reference: { origin: 'X' }, count: 3, spacing: 15, mode: 'spacing', distribution: 'one-direction' }],
+    booleans: NEW_PATTERN_BOOLEANS, combines: combinesBooleans(features, objects),
+  });
+  for (const [features, objects] of [[[plate, fillet], ['f2']], [[plate, pocket, boss], ['f2', 'f4']], [[plate, separate], ['f5']]]) {
+    const step = committed(features, objects);
+    assert.equal(step.booleans, undefined, `a pattern of ${objects} stores no Boolean choice`);
+    const version = projectVersionFor([...features, step]);
+    assert.equal(version, projectVersionFor(features), 'the pattern adds nothing the file version must describe');
+    assert.ok(version < 15);
+  }
+  // A pattern of Cut steps does combine, and is saved as version 15.
+  const cut = committed([plate, pocket], ['f2']);
+  assert.equal(cut.booleans, 'combined');
+  assert.equal(projectVersionFor([plate, pocket, cut]), 15);
+  // The pattern that stores no choice builds as it always did.
+  const separated = run([plate, separate, committed([plate, separate], ['f5'])]);
+  assert.ok(close(separated.volume, 100 * 60 * 10 + 3 * 125));
 });
 
 test('old files keep building exactly as before: an absent choice means one Boolean per instance', async () => {
@@ -299,4 +326,73 @@ test('a slow eligible pattern is noticed from the progress of an opening', () =>
   assert.deepEqual(slowCandidates(times, features, states), [{ id: 'f3', index: 2, ms: SLOW_PATTERN_MS + 5 }]);
   assert.deepEqual(slowCandidates({ f3: SLOW_PATTERN_MS - 1 }, features, states), [], 'a quick pattern gives no hint');
   assert.deepEqual(slowCandidates(times, combinedDocument(features, ['f3']), states), [], 'nor does one that already combines');
+});
+
+// A kernel whose checks are held until the test lets them go, as a long check in the worker: `release()` lets the next one answer
+// from the real evaluator; aborting the signal rejects it as kernel-client.js does (Evaluation cancelled.).
+function heldChecks(h) {
+  const queue = [];
+  const real = h.kernel.patternSpeedup.bind(h.kernel);
+  h.kernel.engine = 1;
+  h.kernel.patternSpeedup = (baseline, candidate, request, { signal } = {}) => new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(Object.assign(new Error('Evaluation cancelled.'), { cancelled: true })); return; }
+    const entry = { answer: () => real(baseline, candidate, request).then(resolve, reject), fail: (error) => reject(error) };
+    signal?.addEventListener('abort', () => { queue.splice(queue.indexOf(entry), 1); reject(Object.assign(new Error('Evaluation cancelled.'), { cancelled: true })); }, { once: true });
+    queue.push(entry);
+  });
+  const next = async () => { for (let tries = 0; !queue.length; tries++) { assert.ok(tries < 2000, 'a check was sent'); await new Promise((resolve) => setTimeout(resolve, 5)); } return queue.shift(); };
+  return { release: async () => (await next()).answer(), fail: async (error) => (await next()).fail(error), get waiting() { return queue.length; } };
+}
+// Two plates with a pocket pattern each: two checks.
+const twoPlates = [plate, pocket, pockets, box('f4', { v: 100 }), box('f5', { operation: 'cut', u: 5, v: 105, length: 10, width: 10, height: 6, lift: 5 }), rect('f6', ['f5'], { directions: [{ reference: { origin: 'X' }, count: 6, spacing: 15 }] })];
+
+test('Cancel stops the check: nothing is changed, even after a pattern has passed, and the summary says so', async () => {
+  const h = await opened(twoPlates);
+  const before = h.editor.state;
+  const held = heldChecks(h);
+  const controller = new AbortController();
+  const running = speedUpPatterns({ editor: h.editor, kernel: h.kernel, signal: controller.signal });
+  await held.release(); // the first pattern passes
+  for (let tries = 0; !held.waiting; tries++) { assert.ok(tries < 2000); await new Promise((resolve) => setTimeout(resolve, 5)); }
+  controller.abort(); // during the second
+  const outcome = await running;
+  assert.equal(outcome.cancelled, true);
+  assert.equal(outcome.committed, false);
+  assert.equal(outcome.summary, CHECK_CANCELLED);
+  assert.equal(h.editor.state.features, before.features, 'the document is untouched');
+  assert.equal(h.editor.state.canUndo, false, 'no Undo step');
+  assert.equal(h.calls.check, 1, 'only the first check was answered');
+  // Cancelled before it starts: nothing is asked of the kernel.
+  const early = await speedUpPatterns({ editor: h.editor, kernel: h.kernel, signal: AbortSignal.abort() });
+  assert.equal(early.summary, CHECK_CANCELLED);
+  assert.equal(held.waiting, 0);
+  h.dispose();
+});
+
+test('an engine replaced during the check ends it with a note instead of starting it over on the fresh engine', async () => {
+  // Replaced while a check runs (kernel-client.js rejects it with `replaced`; a crash or a stop the same way).
+  for (const error of [{ replaced: true, message: 'The geometry engine was replaced while it was busy.' }, { crashed: true, message: 'The geometry engine stopped unexpectedly.' }, { cancelled: true, message: 'Evaluation cancelled.' }]) {
+    const h = await opened(twoPlates);
+    const held = heldChecks(h);
+    const running = speedUpPatterns({ editor: h.editor, kernel: h.kernel });
+    await held.release();
+    await held.fail(Object.assign(new Error(error.message), error));
+    const outcome = await running;
+    assert.equal(outcome.summary, ENGINE_REPLACED);
+    assert.equal(outcome.committed, false, 'the pattern that passed is not committed either');
+    assert.equal(held.waiting, 0, 'no check is sent again');
+    assert.equal(h.editor.state.canUndo, false);
+    h.dispose();
+  }
+  // Replaced between two checks: the next one is not started on the fresh engine.
+  const h = await opened(twoPlates);
+  const held = heldChecks(h);
+  // The engine is replaced as the second pattern's check is about to start.
+  const running = speedUpPatterns({ editor: h.editor, kernel: h.kernel, onStep: ({ done }) => { if (done === 1) h.kernel.engine = 2; } });
+  await held.release();
+  const outcome = await running;
+  assert.equal(outcome.summary, ENGINE_REPLACED);
+  assert.equal(held.waiting, 0, 'the second check is never sent');
+  assert.equal(h.editor.state.canUndo, false);
+  h.dispose();
 });

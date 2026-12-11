@@ -28,7 +28,13 @@ export function createPatternSpeedupUI({ target, container, menuItem = null, cha
   close.setAttribute('aria-label', 'Dismiss');
   close.title = 'Dismiss';
   close.textContent = '×';
-  note.append(text, action, close);
+  // While a check runs: it stops the check (the worker's own cancellation, kernel-client.js) and changes nothing.
+  const stop = document.createElement('button');
+  stop.type = 'button';
+  stop.className = 'speedup-cancel';
+  stop.title = 'Stop the check (Esc). Nothing is changed.';
+  stop.textContent = 'Cancel';
+  note.append(text, action, stop, close);
   container.append(note);
 
   // Per document tab: its step timer, the note it shows ({ kind: 'hint'|'checking'|'summary', text, ids }) and the document it holds
@@ -39,6 +45,7 @@ export function createPatternSpeedupUI({ target, container, menuItem = null, cha
   const roots = new WeakMap();
   const hinted = new Set();
   let running = null; // the key of the document being checked
+  let controller = null; // aborts the running check; null once it is being committed (the editor's operation then)
   const timerOf = (key) => { if (!timers.has(key)) timers.set(key, createStepTimer()); return timers.get(key); };
   const nameOf = (features, id) => features.find((feature) => feature.id === id)?.name || featureName(features, id);
 
@@ -58,6 +65,15 @@ export function createPatternSpeedupUI({ target, container, menuItem = null, cha
     action.hidden = shown.kind !== 'hint';
     action.disabled = Boolean(running) || Boolean(editor.state.pending) || Boolean(editor.state.draft);
     close.hidden = shown.kind === 'checking';
+    stop.hidden = shown.kind !== 'checking' || !controller || running !== key;
+  }
+  // Stops the shown document's check (a check of another tab is not on screen, so Esc there leaves it alone).
+  function cancel() {
+    if (!controller || running !== target().key) return false;
+    controller.abort();
+    controller = null;
+    paint();
+    return true;
   }
   function refusalFor(state, ids) {
     if (running) return 'A pattern check is already running.';
@@ -70,22 +86,26 @@ export function createPatternSpeedupUI({ target, container, menuItem = null, cha
     const { key, editor, kernel } = target();
     if (running || editor.state.pending || editor.state.draft) return null;
     running = key;
+    controller = new AbortController();
+    const { signal } = controller;
     const show = (value) => { notes.set(key, value); paint(); changed(); };
     show({ kind: 'checking', text: 'Checking the patterns…', ids: [] });
     let outcome;
     try {
       outcome = await speedUpPatterns({
-        editor, kernel, ids,
+        editor, kernel, ids, signal,
+        onCommit: () => { controller = null; show({ kind: 'checking', text: 'The patterns check out: applying the change…', ids: [] }); },
         onStep: ({ name, done, total }) => show({ kind: 'checking', text: `Checking ${name}${total > 1 ? ` (${done + 1} of ${total})` : ''}: building the document with its Booleans combined…`, ids: [] }),
       });
     } catch (error) {
       outcome = { converted: [], refused: [], committed: false, summary: `The patterns could not be checked: ${error instanceof Error ? error.message : String(error)}` };
-    } finally { running = null; }
+    } finally { running = null; controller = null; }
     show({ kind: 'summary', text: outcome.summary, ids: outcome.converted });
     return outcome;
   }
   action.addEventListener('click', () => { const shown = notes.get(target().key); if (shown?.kind === 'hint') void run(shown.ids); });
   close.addEventListener('click', () => { notes.delete(target().key); paint(); });
+  stop.addEventListener('click', () => { cancel(); });
   menuItem?.addEventListener('click', () => { closeMenus(); void run(null); });
 
   return {
@@ -97,6 +117,8 @@ export function createPatternSpeedupUI({ target, container, menuItem = null, cha
       run: (ids) => run(ids),
     },
     run,
+    // Stop the running check (the note's Cancel, or Esc with no command open). -> whether there was a check to stop.
+    cancel,
     // The editor's progress of a long operation of document `key` (createDocument's onProgress).
     progress(key, update) { timerOf(key).progress(update); },
     // Document `key`'s operation has ended (its state is no longer pending): a slow eligible pattern gives its one hint.

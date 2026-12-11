@@ -69,7 +69,13 @@ switching an existing step would leave references made after it pointing at othe
 stored on the step and never made for it silently: a step without it (every existing one) keeps one Boolean per instance, and the
 Pattern panel's Booleans row (Features only) switches it. A new Features pattern starts at Combined (`NEW_PATTERN_BOOLEANS` in
 `src/pattern-speedup.js`): nothing after it can refer to its faces yet, and the combined path gives the one-by-one solid or falls
-back to it (below). A file using it is version 15, which an older app refuses to open.
+back to it (below). A file using it is version 15, which an older app refuses to open, so Combined is stored only where it applies:
+the row offers it only for a pattern whose selected steps are all Cut or all Join (`combinesBooleans`; a Hole without a thread is
+a Cut), and a pattern of any other step (a Fillet, a new body, mixed Cut and Join) stores no choice and keeps the file version it
+had. For the default the panel also follows the kernel's verdict on the shown preview (`mesh.patternBooleans`, the same reasons as
+`patternBooleanReport`): when the kernel falls back for that candidate (instances that touch, say), the new step stores One per
+instance, until its objects change. A choice made in the row, or an existing step's, is kept as it is. (OK pressed before the first
+preview has answered still stores the default.)
 
 The combined result is used only when it provably equals the one-by-one result apart from that numbering. Otherwise the step
 falls back to one Boolean per instance and gives exactly its usual result or error: when the selected operations are not all Cut
@@ -105,6 +111,17 @@ OCCT bodies (`src/pattern-speedup-kernel.js`), never on a display mesh:
 A candidate that passes is retained by the worker as a result checkpoint, so the commit replays nothing. The steps that pass are
 committed together with `editor.replaceDocument` (one Undo step, marker kept); the others are left as they are and named, with the
 first difference, in the summary. Nothing is committed if the document changed while it was checked.
+
+A check runs two builds in the modeling worker, and the user's own edits wait behind it, so it can be cancelled: the note's
+**Cancel**, or Esc while no command is open, aborts the check's `signal`. The kernel client abandons that request alone (the
+worker's own cancellation: its reply is dropped, the worker is kept, and if an edit is waiting behind it and it is still running
+after the grace period, the worker is replaced and the edit moves to the new one); `cancel()` from an editor session never touches
+it. Nothing is committed, not even a step that already passed. A check is never started over on a fresh engine without the user
+knowing: when the worker is replaced or restarted while a check runs (a crash, Stop, Restart geometry engine, or a grace-period
+replacement), the client rejects it (`replaced`, `crashed` or `cancelled`) instead of sending it again, and between two steps' checks
+the session compares the engine (`kernel.engine`) with the one that answered last; either way the run ends with a short note
+(nothing changed; run it again to check from the start). Once the steps that pass are being committed, the commit is the editor's
+own operation: Cancel goes, and Esc or Stop stops it as any.
 
 A slow pattern is noticed while opening or rebuilding: the editor's progress updates (`{ phase: 'step', featureId }`, one per
 replayed step) time each step (`createStepTimer`); when the operation ends, an offered step that took `SLOW_PATTERN_MS` (3 s) or more

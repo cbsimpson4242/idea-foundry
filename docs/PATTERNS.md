@@ -54,8 +54,10 @@ Limits: the match is coincidence of surfaces within 1e-4 mm, so a later step who
 ## Booleans of a Features pattern and Speed Up Pattern
 
 - [x] A new Features pattern combines its Booleans (one Boolean per changed body); the Booleans row still offers One per instance. Existing steps and files keep one Boolean per instance (an absent choice), building exactly as before.
+- [x] Combined is offered and stored only where it applies (steps all Cut or all Join, and not refused by the kernel on the shown preview): a new pattern of a Fillet or a new body stores no choice and keeps the file version.
 - [x] Speed Up Pattern on a Features pattern's timeline menu, and Speed Up Patterns (Modify menu, command palette) for every eligible step: the document is built with the step combined and compared exactly with the document as it is (bodies, volumes, areas, bounding boxes, centres of mass, faces as a set, validity; every later step building; sketch projections, joints, face appearances). Only steps that pass change, together, as one Undo step; the others are named with the reason.
 - [x] A later step that names a renumbered face by its number refuses the conversion (it would fail, or a body would change); one that finds its face another way (a plane, a primitive face) lets it through.
+- [x] The check can be cancelled (the note's Cancel, or Esc with no command open): nothing changes, and an edit waiting behind it goes first. An engine replaced during a check ends it with a note; it is never started over silently.
 - [x] One quiet, dismissible hint per document per session when opening or rebuilding spends 3 s or more in an eligible pattern.
 - Fusion has no counterpart: its Optimized compute is a different thing (this tool offers Identical only). The name says what the command does. Contract: [PATTERN_CONTRACT.md](PATTERN_CONTRACT.md#speeding-up-existing-patterns).
 

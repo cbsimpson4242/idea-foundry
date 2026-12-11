@@ -7898,6 +7898,8 @@ window.addEventListener('keydown', (event) => {
   // A sketch takes its own keys. Its profile Extrude is a Solid command like any other: a command key accepts it and starts that command.
   if (sketchUI?.active) { if (!sketchUI.key(event) && !(sketchUI.extrudeOptions && commandKey(event))) displayKey(event); return; }
   const state = editor.state;
+  // Esc with no command open stops a Speed Up Pattern check first (pattern-speedup-ui.js): an edit waiting behind it then goes first.
+  if (event.key === 'Escape' && !commandOpen() && patternSpeedupUI?.cancel()) { event.preventDefault(); event.stopPropagation(); return; }
   // Esc stops a long operation that runs with no command open (Undo, a marker move, Delete, Open…): nothing is changed.
   if (event.key === 'Escape' && state.pending && !state.draft && !commandOpen()) {
     event.preventDefault();

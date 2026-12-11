@@ -2,15 +2,19 @@
 // 1. A plate with a pocket patterned one Boolean per instance and a later Extrude on a pocket wall named by its face number: the
 //    command palette's Speed Up Patterns checks it, refuses (the wall is renumbered) and changes nothing; the note says why and
 //    is dismissed. An existing step re-opened in the Pattern panel keeps One per instance.
-// 2. A new Features pattern made in the panel commits Combined (the Booleans row offers both).
-// 3. The generated 100-slot circular cut pattern (tests/pattern-speedup-benchmark.js) opens slowly one by one: one quiet hint. The
-//    timeline step menu's Speed Up Pattern converts it as one Undo step with the same volume; the converted document opens faster.
-//    The times are logged.
+// 2. A new Features pattern made in the panel commits Combined (the Booleans row offers both); a pattern of a step that cannot
+//    combine (a new body) is not offered Combined and stores no choice, so the file keeps its version.
+// 3. The generated 100-slot circular cut pattern (tests/pattern-speedup-benchmark.js) opens slowly one by one: one quiet hint. Its
+//    check is cancelled by the note's Cancel while an edit waits behind it (the edit goes first, nothing else changes), then by Esc;
+//    the status bar's Stop of the waiting edit replaces the engine during a check, which ends it with a note instead of starting it
+//    over. The timeline step menu's Speed Up Pattern converts it as one Undo step with the same volume; the converted document opens
+//    faster. The times are logged.
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { serializeProject } from '../src/project.js';
+import { projectVersionFor, serializeProject } from '../src/project.js';
+import { CHECK_CANCELLED, ENGINE_REPLACED } from '../src/pattern-speedup-session.js';
 import { armFileChooser } from './file-chooser.js';
 import { features, ready, statusData } from './pattern-axis-model.js';
 
@@ -80,21 +84,38 @@ export async function exercisePatternSpeedup(page, mode, evidence) {
     await ready(page);
 
     // 2. A new Features pattern combines by default; the row still offers one per instance.
-    await openProject(page, directory, 'pocket', [plate, pocket]);
+    const separate = box('f3', { u: 200, length: 5, width: 5, height: 5 });
+    await openProject(page, directory, 'pocket', [plate, pocket, separate]);
     await page.locator('#tool-pattern').click();
     await page.locator('#pattern-panel').waitFor({ state: 'visible' });
     await page.locator('#pattern-object-type').selectOption('features');
     assert.equal(await page.locator('#pattern-booleans').isVisible(), true, 'the Booleans row is shown for Features');
-    assert.equal(await page.locator('#pattern-booleans').inputValue(), 'combined');
     assert.deepEqual(await page.locator('#pattern-booleans option').evaluateAll((options) => options.map((option) => option.value)), ['per-instance', 'combined']);
     await page.locator('.timeline-feature[data-id="f2"]').click();
     await page.waitForFunction(() => JSON.parse(document.querySelector('#status').dataset.patternPick ?? 'null')?.objects?.[0] === 'f2');
+    // A Cut step is picked: Combined applies, and is the default.
+    await page.waitForFunction(() => document.querySelector('#pattern-booleans').value === 'combined');
+    assert.equal(await page.locator('#pattern-booleans option[value="combined"]').isDisabled(), false);
     await page.locator('#pattern-ok').click();
     await page.locator('#pattern-panel').waitFor({ state: 'hidden' });
     await ready(page);
     const made = (await features(page)).at(-1);
     assert.deepEqual({ type: made.type, objectType: made.objectType, objects: made.objects, booleans: made.booleans }, { type: 'pattern', objectType: 'features', objects: ['f2'], booleans: 'combined' });
-    assert.ok(Math.abs(Number(await statusData(page, 'volume')) - (100 * 60 * 10 - 3 * 500)) < 1e-6, 'three pockets');
+    assert.ok(Math.abs(Number(await statusData(page, 'volume')) - (100 * 60 * 10 - 3 * 500 + 125)) < 1e-6, 'three pockets');
+    // A pattern of a new body cannot combine: Combined is not offered and nothing is stored.
+    await page.locator('#tool-pattern').click();
+    await page.locator('#pattern-panel').waitFor({ state: 'visible' });
+    await page.locator('#pattern-object-type').selectOption('features');
+    await page.locator('.timeline-feature[data-id="f3"]').click();
+    await page.waitForFunction(() => JSON.parse(document.querySelector('#status').dataset.patternPick ?? 'null')?.objects?.[0] === 'f3');
+    assert.equal(await page.locator('#pattern-booleans').inputValue(), 'per-instance', 'what applies is shown');
+    assert.equal(await page.locator('#pattern-booleans option[value="combined"]').isDisabled(), true, 'Combined is not offered');
+    await page.locator('#pattern-ok').click();
+    await page.locator('#pattern-panel').waitFor({ state: 'hidden' });
+    await ready(page);
+    const all = await features(page);
+    assert.equal(all.at(-1).booleans, undefined, 'the new body pattern stores no choice');
+    assert.equal(projectVersionFor(all.slice(0, -2)), projectVersionFor([...all.slice(0, -2), all.at(-1)]), 'it does not raise the file version');
 
     // 3. The slow pattern: one hint, then the timeline menu converts it.
     const slowOpen = await openProject(page, directory, 'slots', slots);
@@ -103,6 +124,48 @@ export async function exercisePatternSpeedup(page, mode, evidence) {
     assert.match(hint.text, /^Pattern 1 took \d+(\.\d)? s to build, one Boolean per instance\./);
     await page.screenshot({ path: `${evidence}/${mode}-speedup-hint.png` });
     const before = Number(await statusData(page, 'volume'));
+    const original = await features(page);
+    const stepMenu = async (id, action) => {
+      await page.locator(`.timeline-feature[data-id="${id}"]`).click({ button: 'right' });
+      await page.locator(`#timeline-menu [data-action="${action}"]`).click();
+    };
+    const suppressed = (yes) => page.waitForFunction((yes) => { const s = document.querySelector('#status'); return s.dataset.state === 'ready' && Boolean(JSON.parse(s.dataset.features)[3].timelineSuppressed) === yes; }, yes, { timeout: 300000 });
+    // The note's Cancel stops the check; an edit made while it ran (Suppress the bore) waits behind it and then goes first.
+    await page.locator('#pattern-speedup-note .speedup-run').click();
+    await waitNote(page, 'checking');
+    assert.equal(await page.locator('#pattern-speedup-note .speedup-cancel').isVisible(), true, 'the check can be cancelled');
+    assert.equal(await page.locator('#pattern-speedup-note .speedup-close').isVisible(), false);
+    await stepMenu('f4', 'suppress');
+    const cancelled = Date.now();
+    await page.locator('#pattern-speedup-note .speedup-cancel').click();
+    await waitNote(page, 'summary');
+    assert.equal((await note(page)).text, CHECK_CANCELLED);
+    await suppressed(true);
+    const editMs = Date.now() - cancelled;
+    assert.equal((await features(page))[2].booleans, undefined, 'the pattern is unchanged');
+    await page.locator('#undo').click();
+    await suppressed(false);
+    assert.deepEqual(await features(page), original, 'only the edit was made, and undone');
+    assert.equal(await page.locator('#undo').isDisabled(), true);
+    // Esc stops it the same way.
+    await stepMenu('f3', 'speedup');
+    await waitNote(page, 'checking');
+    await page.keyboard.press('Escape');
+    await waitNote(page, 'summary');
+    assert.equal((await note(page)).text, CHECK_CANCELLED);
+    assert.deepEqual(await features(page), original);
+    // Stopping the waiting edit replaces the engine during the check: the check ends with a note and is not started over.
+    await stepMenu('f3', 'speedup');
+    await waitNote(page, 'checking');
+    await stepMenu('f4', 'suppress');
+    await page.locator('#kernel-stop').waitFor({ state: 'visible', timeout: 60000 });
+    await page.locator('#kernel-stop').click();
+    await waitNote(page, 'summary');
+    assert.equal((await note(page)).text, ENGINE_REPLACED);
+    await ready(page);
+    assert.deepEqual(await features(page), original, 'neither the check nor the stopped edit changed anything');
+    assert.equal(await page.locator('#undo').isDisabled(), true);
+    await page.locator('#pattern-speedup-note .speedup-close').click();
     await page.locator('.timeline-feature[data-id="f3"]').click({ button: 'right' });
     const item = page.locator('#timeline-menu [data-action="speedup"]');
     assert.equal(await item.isVisible(), true);
@@ -129,7 +192,7 @@ export async function exercisePatternSpeedup(page, mode, evidence) {
     const fastOpen = await openProject(page, directory, 'slots-combined', converted);
     assert.equal((await note(page)).hidden, true, 'no hint for a combined pattern');
     assert.ok(Math.abs(Number(await statusData(page, 'volume')) - before) <= 1e-9 * before);
-    console.log(`TIMING ${mode}: 100-slot circular cut pattern: open one by one ${slowOpen} ms, Speed Up Pattern ${convertMs} ms, open combined ${fastOpen} ms`);
-    console.log(`PASS ${mode}: Speed Up Pattern refuses a renumbered face reference from the palette, new Features patterns combine, one hint for a slow pattern, timeline menu converts it as one Undo step with the same volume`);
+    console.log(`TIMING ${mode}: 100-slot circular cut pattern: open one by one ${slowOpen} ms, Speed Up Pattern ${convertMs} ms, open combined ${fastOpen} ms; an edit waiting behind a cancelled check done ${editMs} ms after Cancel`);
+    console.log(`PASS ${mode}: Speed Up Pattern refuses a renumbered face reference from the palette, new Features patterns combine only where they can, one hint for a slow pattern, Cancel and Esc stop the check and let a waiting edit go first, an engine replaced mid-check ends it with a note, timeline menu converts it as one Undo step with the same volume`);
   } finally { await rm(directory, { recursive: true, force: true }); }
 }

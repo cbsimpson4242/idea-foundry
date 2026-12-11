@@ -24,6 +24,13 @@ function stepOperation(feature) {
   if (feature.type === 'hole') return feature.thread ? null : 'cut';
   return feature.operation === 'cut' || feature.operation === 'join' ? feature.operation : null;
 }
+// Whether a Features pattern of `objects` (step ids of `features`) can combine its Booleans at all: its steps are all Cut or all Join
+// (a hole without a thread cuts). Only then does the Pattern panel offer Combined and a new pattern store it (pattern-ui.js), so a
+// pattern of, say, a Fillet keeps the file version it had. The kernel may still apply the instances one by one (it reports why).
+export function combinesBooleans(features, objects) {
+  const operations = (objects ?? []).map((id) => stepOperation(features.find((item) => item.id === id)));
+  return operations.length > 0 && operations.every(Boolean) && new Set(operations).size === 1;
+}
 // Why step `index` cannot be sped up, or '' when it can be offered. `states` are the editor's step states (index-aligned). The
 // kernel still decides: the Combined path is used only when it provably gives the same result (kernel.js combinedPatternBodies).
 export function speedupRefusal(features, index, states = []) {
@@ -35,8 +42,7 @@ export function speedupRefusal(features, index, states = []) {
   const status = states[index]?.status ?? 'active';
   if (status === 'error') return 'It does not build; repair it first.';
   if (status !== 'active') return 'It is after the timeline marker.';
-  const operations = feature.objects.map((id) => stepOperation(features.find((item) => item.id === id)));
-  if (operations.some((operation) => !operation) || new Set(operations).size !== 1) return 'Its steps are not all Cut or all Join, which only combine one by one.';
+  if (!combinesBooleans(features, feature.objects)) return 'Its steps are not all Cut or all Join, which only combine one by one.';
   return '';
 }
 // The steps that can be offered (indices, in timeline order).

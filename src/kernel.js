@@ -2767,6 +2767,7 @@ export function createDocumentEvaluator(limits = {}) {
       projectedSketches = new Map(cached?.projected ?? []);
       boundaryReports = new Map(cached?.boundary ?? []);
       jointReports = new Map(cached?.joints ?? []);
+      combinedLog.clear(); // which Features patterns of this evaluation combined their Booleans, or why not (mesh.patternBooleans)
       const made = [];
       let prefix = null;
       let complete = null;
@@ -2822,6 +2823,8 @@ export function createDocumentEvaluator(limits = {}) {
         if (timing) timing.phases.mesh = now() - meshStarted;
         if (mesh && projectedSketches.size) mesh.sketchProjections = projectionReport();
         if (mesh && boundaryReports.size) mesh.boundaryCells = Object.fromEntries(boundaryReports);
+        // A preview's own Features patterns (the Pattern panel's default follows it, pattern-ui.js); a step resumed from a checkpoint has none.
+        if (mesh && options.preview === true && combinedLog.size) mesh.patternBooleans = Object.fromEntries(combinedLog);
         withAssembly(mesh, bodies, features);
         complete = inference ? null : timed('checkpoint', () => snapshot(keys, bodies, { isResult: true }));
         // Publish cache state only after the entire replay and mesh succeed.

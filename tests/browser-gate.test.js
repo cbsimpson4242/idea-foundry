@@ -3,8 +3,8 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
-import { browserModes, parseBrowserModes } from './browser-modes.js';
-import { parseBrowserShard, shardSuites } from './browser-shard.js';
+import { ALL_BROWSER_MODES, browserModes, parseBrowserModes } from './browser-modes.js';
+import { assignShards, loadBrowserTimings, shardSuites } from './browser-shard.js';
 
 const root = new URL('../', import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), 'utf8');
@@ -31,16 +31,16 @@ const NOT_IN_GATE = new Map([
   ['tests/pattern-axis-repro-browser.js', 'diagnostic reproduction of the Circular Pattern axis report; logs, does not assert'],
 ]);
 
-// [name, file] rows of the SUITES table, read from the source so the gate script itself is not run.
+// [name, file, pinned mode or null] rows of the SUITES table, read from the source so the gate script itself is not run.
 function gateSuites() {
   const source = read('tests/browser-all.js');
   const block = source.match(/const SUITES = \[\n([\s\S]*?)\n\];/);
   assert.ok(block, 'tests/browser-all.js has a `const SUITES = [ ... ];` table');
   const rows = block[1].split('\n').map((line) => line.trim()).filter((line) => line && !line.startsWith('//'));
   return rows.map((row) => {
-    const match = row.match(/^\['([\w-]+)', '(tests\/[\w.-]+\.js)'\],?$/);
-    assert.ok(match, `SUITES row has the form ['name', 'tests/file.js'], : ${row}`);
-    return [match[1], match[2]];
+    const match = row.match(/^\['([\w-]+)', '(tests\/[\w.-]+\.js)'(?:, '(\w+)')?\],?$/);
+    assert.ok(match, `SUITES row has the form ['name', 'tests/file.js'], or ['name', 'tests/file.js', 'mode'], : ${row}`);
+    return [match[1], match[2], match[3] ?? null];
   });
 }
 
@@ -54,7 +54,31 @@ test('every SUITES row names an existing file, and names and files are unique', 
   for (const [name, file] of suites) assert.ok(existsSync(new URL(file, root)), `SUITES '${name}' points at a missing file ${file}`);
   const duplicate = (values) => values.filter((value, index) => values.indexOf(value) !== index);
   assert.deepEqual(duplicate(suites.map(([name]) => name)), [], 'duplicate suite names');
-  assert.deepEqual(duplicate(suites.map(([, file]) => file)), [], 'a runner listed twice');
+  // A runner may be listed more than once only as rows pinned to different modes (smoke-dev, smoke-prod).
+  for (const [name, , pinned] of suites) {
+    if (pinned) assert.ok(ALL_BROWSER_MODES.includes(pinned), `SUITES '${name}' is pinned to an unknown mode ${pinned}`);
+  }
+  for (const file of duplicate(suites.map(([, file]) => file))) {
+    const rows = suites.filter(([, other]) => other === file);
+    assert.ok(rows.every(([, , pinned]) => pinned), `${file} is listed twice: each of its rows must be pinned to a mode`);
+    assert.deepEqual(duplicate(rows.map(([, , pinned]) => pinned)), [], `${file} is pinned twice to the same mode`);
+  }
+});
+
+test('the smoke suite runs in both modes by default, as one pinned row per mode', () => {
+  const smoke = gateSuites().filter(([, file]) => file === 'tests/browser-smoke.js');
+  assert.deepEqual(smoke.map(([name, , pinned]) => [name, pinned]), [['smoke-dev', 'development'], ['smoke-prod', 'production']]);
+  assert.equal(scriptTarget(scripts['test:browser']), 'tests/browser-smoke.js', 'npm run test:browser still runs smoke in both modes');
+});
+
+test('tests/browser-timings.json names only gate suites, with non-negative seconds', () => {
+  const names = new Set(gateSuites().map(([name]) => name));
+  const timings = loadBrowserTimings();
+  assert.ok(Object.keys(timings).length > 40, 'the timings file parsed');
+  for (const [name, seconds] of Object.entries(timings)) {
+    assert.ok(names.has(name), `browser-timings.json lists ${name}, which is not in SUITES (npm run browser:timings drops it)`);
+    assert.ok(Number.isFinite(seconds) && seconds >= 0, `browser-timings.json: ${name} has ${seconds} seconds`);
+  }
 });
 
 test('every browser runner file is in the gate or explicitly excluded', () => {
@@ -123,31 +147,16 @@ test('BROWSER_MODES parsing', () => {
   assert.throws(() => browserModes({ BROWSER_MODES: 'installed' }), /BROWSER_MODES/);
 });
 
-test('BROWSER_SHARD parsing', () => {
-  assert.equal(parseBrowserShard(undefined), null);
-  assert.equal(parseBrowserShard(''), null);
-  assert.equal(parseBrowserShard('  '), null);
-  assert.deepEqual(parseBrowserShard('1/6'), { index: 1, count: 6 });
-  assert.deepEqual(parseBrowserShard(' 6 / 6 '), { index: 6, count: 6 });
-  assert.deepEqual(parseBrowserShard('1/1'), { index: 1, count: 1 });
-  for (const bad of ['0/6', '7/6', '1/0', '2', '1/', '/6', 'a/b', '1.5/6', '-1/6', '1/6/2']) {
-    assert.throws(() => parseBrowserShard(bad), /BROWSER_SHARD=.*use i\/n/, bad);
-  }
-});
-
-test('shards split the gate: every suite runs on exactly one shard, round-robin by SUITES index', () => {
+test('the real gate splits into duration-balanced shards that run every suite exactly once', () => {
   const suites = gateSuites();
-  for (const count of [1, 2, 3, 6, 7]) {
-    const shards = Array.from({ length: count }, (_, i) => shardSuites(suites, suites, { index: i + 1, count }));
+  const timings = loadBrowserTimings();
+  for (const count of [1, 2, 6, 10]) {
+    const shards = Array.from({ length: count }, (_, i) => shardSuites(suites, { index: i + 1, count }, timings));
     assert.deepEqual(shards.flat().map(([name]) => name).sort(), suites.map(([name]) => name).sort(), `${count} shards cover every suite once`);
-    const sizes = shards.map((shard) => shard.length);
-    assert.ok(Math.max(...sizes) - Math.min(...sizes) <= 1, `${count} shards are balanced by count: ${sizes}`);
-    shards.forEach((shard, i) => shard.forEach((row) => assert.equal(suites.indexOf(row) % count, i)));
+    shards.forEach((shard) => assert.deepEqual(shard, suites.filter((row) => shard.includes(row)), 'each shard keeps SUITES order'));
   }
-  assert.equal(shardSuites(suites, suites, null), suites, 'no shard keeps every suite');
-  // Name filters apply first; the shard still uses each suite's index in the full table.
-  const filtered = suites.filter(([name]) => name.includes('extrude'));
-  const firstShard = shardSuites(suites, filtered, { index: 1, count: 2 });
-  assert.deepEqual(firstShard, filtered.filter((row) => suites.indexOf(row) % 2 === 0));
-  assert.deepEqual(shardSuites(suites, [], { index: 1, count: 2 }), []);
+  const totals = assignShards(suites, 10, timings).map((shard) => shard.seconds);
+  const ideal = totals.reduce((sum, seconds) => sum + seconds, 0) / 10;
+  const longest = Math.max(...suites.map(([name]) => timings[name] ?? 0));
+  assert.ok(Math.max(...totals) <= Math.max(ideal * 1.1, longest), `10 shards balanced: ${totals.map(Math.round)} vs ideal ${Math.round(ideal)}`);
 });

@@ -18,7 +18,7 @@ import { bindEdgeTable, computeEdgeTable, createRecordCache, shapeFaces } from '
 import { copyBodyId } from './move-refs.js';
 import { describeFace, movedDisplay, patternMaps, transformedDisplay } from './moved-display.js';
 import { chamferTypeOf, edgeKey, edgeMatches, radiusTypeOf, roundSets } from './round.js';
-import { buildEllipticTool, ellipticEnds, ellipticSupport } from './round-elliptic.js';
+import { buildEllipticTool, ellipticEnds, ellipticSupport, reachMessage } from './round-elliptic.js';
 import { filletOpenEnds, sizeLimitMessage } from './round-ends.js';
 import { unit as unit3 } from './round-section.js';
 import { faceEditNormal } from './face-edit.js';
@@ -1015,7 +1015,13 @@ function ellipticRound(feature, target, picked) {
         bodyFaces ??= target.shape.faces;
         ends = ellipticEnds(item.frame, bodyFaces);
       }
-      tools.push(buildEllipticTool(item.frame, feature.size * item.frame.k, feature.size2 * item.frame.k, ends));
+      try {
+        tools.push(buildEllipticTool(item.frame, feature.size * item.frame.k, feature.size2 * item.frame.k, ends));
+      } catch (error) {
+        // A size that runs past its face: say which one, and how large it can be there.
+        if (error?.reach) throw new Error(reachMessage(error.reach, [feature.size, feature.size2], item.frame.k, picked.length === 1 ? 'this edge' : 'one of these edges', error.reason));
+        throw error;
+      }
     }
     for (const { tool, blend, fill } of tools) {
       const cutter = fill ? new oc.BRepAlgoAPI_Fuse(current.wrapped, tool.wrapped) : new oc.BRepAlgoAPI_Cut(current.wrapped, tool.wrapped);
@@ -1066,7 +1072,12 @@ function ellipticRound(feature, target, picked) {
     }
   } catch (error) {
     if (intermediate) current.delete();
-    throw failure(feature, error instanceof Error ? error.message : 'These sizes cannot be built for this edge; use smaller ones.');
+    // Not one solid: the two sizes together do not fit; name them, since only they can be changed.
+    const crowd = picked.length === 1 ? 'this edge' : 'these edges';
+    const mm = (value) => String(Math.round(value * 1000) / 1000);
+    const sizes = `Radius A (${mm(feature.size)} mm) with Radius B (${mm(feature.size2)} mm)`;
+    const text = error instanceof Error ? error.message : '';
+    throw failure(feature, text === 'The sizes are too large for this edge.' ? `${sizes} is too large for ${crowd}: the result would not be one solid. Try a smaller Radius A or Radius B.` : text || 'These sizes cannot be built for this edge; use smaller ones.');
   } finally {
     tools.forEach(({ tool }) => tool.delete());
     if (bodyFaces) free(bodyFaces);

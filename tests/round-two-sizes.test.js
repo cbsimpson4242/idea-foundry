@@ -178,10 +178,13 @@ test('the evaluated document says where each edge faces ran, for re-editing the 
 
 test('sizes that do not fit are refused with a message, not rounded off to something else', () => {
   const base = run([box]);
-  assert.throws(() => run([box, round('fillet', 2, 40, [topEdge(base)])]), /OCCT round failed: The fillet reaches past the face it sits on/);
+  // The message says which size is too large and how large it can be there, and that size does build.
+  assert.throws(() => run([box, round('fillet', 2, 40, [topEdge(base)])]), /OCCT round failed: Radius B \(40 mm\) is too large for this edge: the fillet would run past the face beside it\. Radius B fits up to 10 mm there\.$/);
+  assert.doesNotThrow(() => run([box, round('fillet', 2, 10, [topEdge(base)])]));
   assert.throws(() => run([box, round('chamfer', 2, 40, [topEdge(base)])]), /OCCT round failed: The distance is too large/);
   const cyl = run([cylinder]);
-  assert.throws(() => run([cylinder, round('fillet', 6, 2, [rim(cyl, 10)])]), /reaches the axis|reaches past the face/);
+  assert.throws(() => run([cylinder, round('fillet', 6, 2, [rim(cyl, 10)])]), /OCCT round failed: Radius A \(6 mm\) is too large for this edge: the fillet would reach the axis the edge turns about\. Radius A fits up to 4\.99 mm there\.$/);
+  assert.doesNotThrow(() => run([cylinder, round('fillet', 4.99, 2, [rim(cyl, 10)])]));
 });
 
 test('a two-size fillet works on an inside edge too, and a two-distance chamfer still does', () => {
@@ -448,9 +451,12 @@ test('a two-size fillet on an inside edge that does not fit is refused, not appr
   const base = run(ell);
   const edge = insideOf(base);
   // The wall above the floor is 20 mm high and the floor 20 mm deep.
-  assert.throws(() => run([...ell, inL('f3', 'fillet', 2, 25, [edge])]), /OCCT round failed: The fillet reaches past the face it sits on/);
-  assert.throws(() => run([...ell, inL('f3', 'fillet', 25, 2, [edge])]), /OCCT round failed: The fillet reaches past the face it sits on/);
+  assert.throws(() => run([...ell, inL('f3', 'fillet', 2, 25, [edge])]), /OCCT round failed: Radius B \(25 mm\) is too large for this edge: the fillet would run past the face beside it\. Radius B fits up to 20 mm there\.$/);
+  assert.throws(() => run([...ell, inL('f3', 'fillet', 25, 2, [edge])]), /OCCT round failed: Radius A \(25 mm\) is too large for this edge: the fillet would run past the face beside it\. Radius A fits up to 20 mm there\.$/);
   assert.doesNotThrow(() => run([...ell, inL('f3', 'fillet', 20, 19, [edge])]));
+  // The largest sizes the refusals quote build.
+  assert.doesNotThrow(() => run([...ell, inL('f3', 'fillet', 2, 20, [edge])]));
+  assert.doesNotThrow(() => run([...ell, inL('f3', 'fillet', 20, 2, [edge])]));
   // A rib whose end is rounded: its inside edge runs on into a curved face, where the fill cannot end exactly.
   const rib = { id: 'f2', type: 'box', operation: 'join', placement: { origin: 'XY' }, u: -10, v: -2, length: 20, width: 4, height: 15 };
   const end = { id: 'f3', type: 'cylinder', operation: 'join', placement: { origin: 'XY' }, u: 10, v: 0, diameter: 4, height: 15 };

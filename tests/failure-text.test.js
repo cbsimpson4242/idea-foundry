@@ -16,6 +16,11 @@ const TABLE = [
     'The radius is too large for this edge: a neighbouring face is too small for it, or the rounds would run into each other. Try a smaller radius.'],
   ['OCCT round failed: The radius is too large for these edges.', 'The radius is too large for these edges: the result would not be one solid. Try a smaller radius.'],
   ['OCCT round failed: The sizes are too large for this edge.', 'The sizes are too large for this edge: the result would not be one solid. Try a smaller size.'],
+  // A fillet with two sizes names the size that does not fit and the largest of it that does (round-elliptic.js reachMessage).
+  ['OCCT round failed: Radius B (40 mm) is too large for this edge: the fillet would run past the face beside it. Radius B fits up to 10 mm there.',
+    'Radius B (40 mm) is too large for this edge: the fillet would run past the face beside it. Radius B fits up to 10 mm there.'],
+  ['OCCT round failed: Radius A (84 mm) with Radius B (45 mm) is too large for this edge: the result would not be one solid. Try a smaller Radius A or Radius B.',
+    'Radius A (84 mm) with Radius B (45 mm) is too large for this edge: the result would not be one solid. Try a smaller Radius A or Radius B.'],
   ['OCCT round failed: chain', 'Tangent Chain is off, but an edge continues tangentially into others and the geometry engine always rounds the whole tangent chain. Turn Tangent Chain on, or pick edges that end at a corner.'],
   ['OCCT round failed: not done', 'The geometry engine could not finish this. A neighbouring face is probably too small for this size: try a smaller size, or round fewer edges at once.'],
   ['OCCT round failed: Fillet 2 could not be built with these values (Standard_Failure: BRep_API: command not done). Try other values.',

@@ -54,7 +54,7 @@ import { roundKindSwitch } from './round-drag.js';
 import { nearestOnEdge, roundHandleSpecs, roundShowsPair } from './round-handle.js';
 import { AUTO_FILLET_PREFERENCE, autoFilletEdges, roundSessionKey, selectionKey, splitTypedSign } from './round-auto.js';
 import { heldSize, limitFor, limitSettled, nextLimitProbe, recordLimit } from './round-limit.js';
-import { roundStartSize, roundTexts, smallerRoundStart, startedRoundTexts } from './round-start.js';
+import { changedRoundTexts, roundStartSize, roundTexts, roundTouched, smallerRoundStart, startedRoundTexts } from './round-start.js';
 import { circleReference, cylinderReference, edgeReference, planeAnchor, planeHandle, referenceGeometry, referenceLabel, vertexReference } from './construction.js';
 import { createConstructionTool, methodResult, methodValueSpec } from './construction-tool.js';
 import { isConstruction } from './construction.js';
@@ -2109,9 +2109,10 @@ try {
       }
       if (!roundSession || !editor.state.draft || editor.state.pending) return false;
       letGoGizmoField();
-      roundSession.fieldHandle = id;
-      // The handles shown at the press stay for the whole drag (one handle, or A and B), even when the sizes meet on the way.
+      // The handles shown at the press stay for the whole drag (one handle, or A and B), even when the sizes meet on the way (read
+      // before the field moves to the handle pressed: A and B shown because the field was at B stay shown while A is dragged).
       roundSession.dragPair = roundPairShown(roundSession);
+      roundSession.fieldHandle = id;
       roundSession.drag = id;
       roundSession.limitHandle = id;
       roundSession.dragStart = roundDragStart(roundSession);
@@ -3909,7 +3910,14 @@ function gizmoFieldView() {
     // The one bisector handle's field is the size (both sides of the edge); A and B have one each.
     const pair = roundPairShown(roundSession);
     const key = !pair && roundSession.fieldHandle === 'b' ? 'a' : roundSession.fieldHandle;
-    return { gizmo: roundGizmo, session: roundSession, key, order: ['a', 'b'], live: Boolean(roundSession.drag), choose: (next) => { roundSession.fieldHandle = next; },
+    // Tab to B of a fillet with one size shows A and B (roundPairShown), so B can be typed on its own without A changing.
+    const reveal = (next) => {
+      if (next !== 'b' || roundSession.drag || !roundShowsB(roundSession)) return false;
+      roundSession.fieldHandle = 'b';
+      render(editor.state);
+      return Boolean(roundGizmo.spot('b'));
+    };
+    return { gizmo: roundGizmo, session: roundSession, key, order: ['a', 'b'], live: Boolean(roundSession.drag), reveal, choose: (next) => { roundSession.fieldHandle = next; },
       slots: (next) => { const input = next === 'b' ? roundSize2 : roundSize; return [{ input, text: set.texts[next] ?? '', unit: 'mm', letter: pair ? next.toUpperCase() : '', label: canvasLabel(input), invalid }]; } };
   }
   if (shellSession) {
@@ -4037,7 +4045,8 @@ function tabGizmoField(backwards) {
   const at = view.order.indexOf(view.key);
   const keys = at < 0 ? [view.key] : ringOrder(view.order.length, at, backwards).map((index) => view.order[index]);
   for (const key of keys) {
-    if (!view.gizmo.spot(key)) continue;
+    // A handle not drawn yet may come up for its field (Fillet's B while the two sizes are the same): `reveal` draws it.
+    if (!view.gizmo.spot(key) && !view.reveal?.(key)) continue;
     view.choose(key);
     renderGizmoField();
     if (!gizmoField.shown) return false;
@@ -4110,11 +4119,12 @@ function roundHandles(edges, frames, kind, texts, pair = false, held = null, pla
     return { ...handle, label, held: Boolean(held && handle.id === held.handle) };
   });
 }
-// Are A and B shown (round-handle.js roundShowsPair), for the active set's sizes? A drag keeps what its press showed.
+// Are A and B shown (round-handle.js roundShowsPair), for the active set's sizes? A drag keeps what its press showed. A fillet whose
+// B has been set on its own, or whose typed field is at B (Tab), shows both even while the sizes are equal, so B stays reachable.
 const roundPairShown = (session) => session.dragPair ?? roundShowsPair(session, activeRoundSet(session).texts, (a, b) => {
   const x = toNumber(a), y = toNumber(b);
   return Number.isFinite(x) && Number.isFinite(y) ? Math.abs(x - y) < 1e-9 : String(a ?? '').trim() === String(b ?? '').trim();
-});
+}, activeRoundSet(session).touched?.b === true || session.fieldHandle === 'b');
 // What a handle drag needs to remember from its press to switch Fillet <-> Chamfer through zero and back (switchRoundKind).
 const roundDragStart = (session) => ({
   kind: session.kind, chamferType: session.chamferType,
@@ -4275,8 +4285,9 @@ function beginRound(index, initial, points, frames = null, inputMesh = null, { s
   roundSession = {
     body: initial.body, edges: initial.edges.map((edge) => ({ ...edge })), kind: initial.kind, frames,
     texts: roundTexts(initial, made, setExpressions(initial, '')),
-    // A new round keeps B (and a variable fillet's end radius) equal to A until set on its own; an existing round has them set.
-    touched: { a: made, b: made, end: made }, points, drag: null,
+    // A new round keeps B (and a variable fillet's end radius) equal to A until set on its own; an existing round has them set,
+    // except B of a plain round (one size), which follows A as in a new one (round-start.js roundTouched).
+    touched: roundTouched(initial, made), points, drag: null,
     // A new round's size is the start size until it is typed or dragged (`auto`); one opened with no size never takes the start.
     auto: fresh && start,
     // A chamfer opened as one (Chamfer command, or an existing equal chamfer) starts as Equal Distance; a fillet switched to a chamfer
@@ -4284,7 +4295,7 @@ function beginRound(index, initial, points, frames = null, inputMesh = null, { s
     chamferType: initial.chamferType === 'angle' ? 'angle' : initial.kind === 'chamfer' && chamferTypeOf(initial) === 'equal' ? 'equal' : 'two',
     radiusType: initial.kind === 'fillet' ? radiusTypeOf(initial) : 'constant',
     chain: initial.chain === false ? false : true,
-    extra: (initial.sets ?? []).map((set, i) => ({ edges: set.edges.map((edge) => ({ ...edge })), frames: set.edges.map(() => null), points: lines(set.edges), texts: roundTexts(set, true, setExpressions(initial, `sets.${i}.`)), touched: { a: true, b: true, end: true }, auto: false })),
+    extra: (initial.sets ?? []).map((set, i) => ({ edges: set.edges.map((edge) => ({ ...edge })), frames: set.edges.map(() => null), points: lines(set.edges), texts: roundTexts(set, true, setExpressions(initial, `sets.${i}.`)), touched: roundTouched(set, true), auto: false })),
     active: 0, inputMesh: inputMesh ?? (index === null ? editor.state.mesh : null), armed, place,
   };
   // A new round opens at the start size for its edges (round-start.js), never at the size of an earlier round.
@@ -4395,6 +4406,7 @@ function roundFollow(mode) {
   }
   // One size for both sides: B follows A again (a Two Distances chamfer becomes Equal Distance; a Distance and Angle one keeps its angle).
   for (const item of roundSetsOf(roundSession)) { item.texts.b = item.texts.a; item.touched.b = false; }
+  roundSession.fieldHandle = 'a';
   if (mode === 'chamfer') Object.assign(roundSession, { kind: 'chamfer', chamferType: roundSession.chamferType === 'angle' ? 'angle' : 'equal' });
   else roundSession.kind = 'fillet';
   render(editor.state);
@@ -4444,18 +4456,14 @@ function refreshRound() {
   if (isRoundValid(roundSession)) roundExact();
   else { editor.discardPreview(); render(editor.state); }
 }
-// One size changed by hand or by its handle. The other follows until it has been set on its own.
+// One size changed by hand or by its handle. B follows A until it has been set on its own; A never follows B.
 // `both`: the one bisector handle was dragged, which sets both sides of the edge.
 function setRoundSize(id, text, { live = false, both = false } = {}) {
   if (!roundSession || !editor.state.draft || editor.state.pending) return;
   const set = activeRoundSet(roundSession);
-  const other = id === 'a' ? 'b' : 'a';
-  set.texts[id] = text;
-  set.touched[id] = true;
+  // B follows A until set on its own; A keeps its size when B is set (round-start.js changedRoundTexts).
+  Object.assign(set, changedRoundTexts(set.texts, set.touched, id, text, { both: both || !roundShowsB(roundSession), valid: (value) => Number.isFinite(toNumber(value)) }));
   if (id !== 'angle') set.auto = false;
-  if (!set.touched[other] && Number.isFinite(toNumber(text)) && (id === 'a' || id === 'b')) set.texts[other] = text;
-  if (id === 'a' && set.touched.end === false && Number.isFinite(toNumber(text))) set.texts.end = text;
-  if ((!roundShowsB(roundSession) || both) && id === 'a') set.texts.b = text;
   // A typed size is the user's: it is never held (a refused one shows the kernel's error).
   if (!live) { roundSession.held = null; roundSession.wanted = null; }
   if (live && !isRoundValid(roundSession)) { roundPacer.cancel(); editor.discardPreview(); return; }

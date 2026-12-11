@@ -88,6 +88,29 @@ export function roundTexts(set, made, expressions = {}) {
   };
 }
 
+// Which sizes of a made round (a re-edit, or a stored further edge set) count as set on their own when its session opens: A and the
+// end radius always; B only when it differs from A (`size2` stored), so B of a plain round still follows A as in a new one.
+export function roundTouched(set, made) {
+  return { a: made, b: made && set.size2 !== undefined && set.size2 !== set.size, end: made };
+}
+
+// One size of an edge set changed, typed or by its handle: `id` ('a', 'b', 'end' or 'angle') is now `text`. -> { texts, touched }.
+// B and the end radius follow A until they are set on their own (`touched`). A never follows B: setting B is how a fillet gets
+// two different sizes, so A keeps its size (only an A that has no size yet, as in an armed Fillet, takes B's so the round can
+// preview). `both`: the change sets both sides of the edge (the one bisector handle, or a round that has no B), so B takes A.
+// `same(a, b)` and `valid(text)`: the caller's parser (is it one size, is it a size).
+export function changedRoundTexts(texts, touched, id, text, { both = false, valid = (value) => Number.isFinite(Number(value)) && String(value).trim() !== '' } = {}) {
+  const next = { ...texts, [id]: text };
+  const marks = { ...touched, [id]: true };
+  if (id === 'a' && valid(text)) {
+    if (!touched?.b) next.b = text;
+    if (touched?.end === false) next.end = text;
+  }
+  if (id === 'a' && both) next.b = text;
+  if (id === 'b' && !touched?.a && valid(text) && !valid(texts?.a)) next.a = text;
+  return { texts: next, touched: marks };
+}
+
 // `texts` with A at the start `size`, and B and the end radius too while they follow A (not `touched`: set on their own).
 export function startedRoundTexts(texts, touched, size) {
   const text = formatMm(size);

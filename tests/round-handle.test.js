@@ -35,6 +35,12 @@ test('A and B only for two different sizes or a Two Distances chamfer', () => {
   assert.equal(roundShowsPair({ kind: 'chamfer', chamferType: 'two', radiusType: 'constant' }, { a: '2', b: '2' }), true, 'Two Distances needs two values');
   assert.equal(roundShowsPair({ kind: 'chamfer', chamferType: 'equal', radiusType: 'constant' }, { a: '2', b: '3' }), false);
   assert.equal(roundShowsPair({ kind: 'chamfer', chamferType: 'angle', radiusType: 'constant' }, { a: '2', b: '3' }), false);
+  // B being set on its own (or its typed field opened with Tab) shows A and B on a Constant fillet even while the sizes are equal,
+  // so B can be reached; it changes nothing for the other types.
+  const same = (a, b) => Number(a) === Number(b);
+  assert.equal(roundShowsPair(fillet, { a: '2', b: '2' }, same, true), true, 'B split off: A and B while still equal');
+  assert.equal(roundShowsPair({ ...fillet, radiusType: 'variable' }, { a: '2', b: '2' }, same, true), false);
+  assert.equal(roundShowsPair({ kind: 'chamfer', chamferType: 'equal', radiusType: 'constant' }, { a: '2', b: '2' }, same, true), false);
 });
 
 test('handle specs: one bisector handle with the signed size, or A and B along each face', () => {

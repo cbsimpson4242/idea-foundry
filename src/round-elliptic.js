@@ -143,6 +143,34 @@ function fillTool(frame, conic, size, ends) {
   return tool;
 }
 
+// The largest setback in [0, `setback`] for which `fits(value)` holds, by bisection (the faces' own edges are where it stops failing:
+// a straight walk along a face leaves it once and stays off). 0 when even a tiny one does not fit.
+export function reachRoom(fits, setback, steps = 40) {
+  let low = 0, high = setback;
+  for (let i = 0; i < steps && high - low > 1e-5 * Math.max(1, setback); i++) {
+    const middle = (low + high) / 2;
+    if (fits(middle)) low = middle; else high = middle;
+  }
+  return low;
+}
+// The error for setbacks that run past the face they sit on: `over` lists each side that does ({ side: 0 for A or 1 for B, setback,
+// room: the largest setback along that face that stays on it }). The kernel turns it into the sizes' own words (kernel.js).
+export function reachRefusal(over, reason = 'face') {
+  const text = reason === 'axis' ? 'The fillet reaches the axis of the round edge; use smaller sizes.' : 'The fillet reaches past the face it sits on; use smaller sizes.';
+  return Object.assign(new Error(text), { reach: over, reason });
+}
+
+// The words for a reachRefusal (`reason`: 'face' or 'axis') of a fillet whose sizes are `sizes` ([A, B] in mm, as typed) on an edge whose setback is `k` mm per mm
+// of size: which size is too large and the largest of it that stays on its face (rounded down to 0.01 mm, so it does fit there).
+export function reachMessage(over, sizes, k = 1, crowd = 'this edge', reason = 'face') {
+  const mm = (value) => `${String(Math.round(value * 1000) / 1000)} mm`;
+  const named = over.map(({ side, room }) => ({ name: `Radius ${side ? 'B' : 'A'}`, size: sizes[side], most: Math.floor((room / k) * 100 + 1e-6) / 100 }));
+  const subject = named.map(({ name, size }) => `${name} (${mm(size)})`).join(' and ');
+  const room = named.map(({ name, most }, index) => (most > 0 ? `${index ? `${name} up to` : `${name} fits up to`} ${mm(most)}` : `${index ? `${name} not at all` : `${name} does not fit at all`}`)).join(' and ');
+  const why = reason === 'axis' ? 'the fillet would reach the axis the edge turns about' : `the fillet would run past the face${named.length > 1 ? 's' : ''} beside it`;
+  return `${subject} ${named.length > 1 ? 'are' : 'is'} too large for ${crowd}: ${why}. ${room} there.`;
+}
+
 // frame: { kind, middle, tangent, a, b, faces: [A, B], u: [uA, uB], n: [nA, nB], convex, circle: { centre, axis, radius, closed, sweep } }
 // s1, s2: the setbacks along face A and face B; `ends`: ellipticEnds(frame, ...) for an inside edge.
 // -> { tool, blend, area, conic, fill }: `fill` is true for an inside edge (fuse the tool) and false for an outside
@@ -150,45 +178,52 @@ function fillTool(frame, conic, size, ends) {
 export function buildEllipticTool(frame, s1, s2, ends = []) {
   const [u1, u2] = frame.u;
   const conic = sectionConic(u1, u2, s1, s2);
-  // Where the blend touches each face must lie on that face: a size that runs off the face is refused.
+  // Where the blend touches each face must lie on that face: a size that runs off the face is refused, saying which side (0: A along
+  // face A, 1: B along face B) and the largest setback along it that stays on the face (reachRefusal).
   // At a slanted end of an inside edge the fill stops on the end plane, so the touch point is slid along the edge onto it.
-  const reach = (vectors, point, end = null) => {
-    const [first, second] = vectors;
-    const onEnd = (offset) => (end ? add(offset, scale(frame.tangent, -dot(offset, end.normal) / dot(frame.tangent, end.normal))) : offset);
-    const checks = [[frame.faces[0], add(point, onEnd(scale(first, s1)))], [frame.faces[1], add(point, onEnd(scale(second, s2)))]];
-    for (const [face, target] of checks) {
-      if (distanceToFace(face, target) > REACH_TOLERANCE * Math.max(1, s1, s2)) {
-        throw new Error('The fillet reaches past the face it sits on; use smaller sizes.');
-      }
-    }
-  };
   // ...everywhere along the edge: at both ends and the middle of a straight edge or an arc, and (by symmetry) once on a full circle.
+  const samples = [];
   if (frame.kind === 'LINE') {
     const slanted = (index) => (!frame.convex && ends[index] && !ends[index].square ? ends[index] : null);
-    reach(frame.u, frame.a, slanted(0));
-    reach(frame.u, frame.middle);
-    reach(frame.u, frame.b, slanted(1));
+    samples.push([frame.u, frame.a, slanted(0)], [frame.u, frame.middle, null], [frame.u, frame.b, slanted(1)]);
   } else {
     const { centre, axis, closed, sweep } = frame.circle;
-    reach(frame.u, frame.middle);
+    samples.push([frame.u, frame.middle, null]);
     if (!closed) {
       for (const sign of [-1, 1]) {
         const angle = sign * sweep / 2;
-        reach(frame.u.map((vector) => rotate(vector, axis, angle)), add(centre, rotate(sub(frame.middle, centre), axis, angle)));
+        samples.push([frame.u.map((vector) => rotate(vector, axis, angle)), add(centre, rotate(sub(frame.middle, centre), axis, angle)), null]);
       }
     }
   }
+  const tolerance = REACH_TOLERANCE * Math.max(1, s1, s2);
+  const touches = (side, setback) => samples.every(([vectors, point, end]) => {
+    const offset = scale(vectors[side], setback);
+    const slid = end ? add(offset, scale(frame.tangent, -dot(offset, end.normal) / dot(frame.tangent, end.normal))) : offset;
+    return distanceToFace(frame.faces[side], add(point, slid)) <= tolerance;
+  });
+  const over = [s1, s2].map((setback, side) => (touches(side, setback) ? null : { side, setback, room: reachRoom((value) => touches(side, value), setback) })).filter(Boolean);
+  if (over.length) throw reachRefusal(over);
 
   const size = Math.max(s1, s2);
-  // A revolved section must stay on the near side of the axis it turns about.
+  // A revolved section must stay on the near side of the axis it turns about. Refused, it says which setback reaches the axis and
+  // how large it can be with the other one as it is.
   if (frame.kind === 'CIRCLE') {
     const { centre, radius } = frame.circle;
     const radial = unit(sub(frame.middle, centre));
     const across = (vector) => dot(add(sub(frame.middle, centre), vector), radial);
-    const samples = [conic.t1, conic.t2];
-    for (let step = 0; step <= 16; step++) samples.push(conicPoint(conic, conic.start + (conic.end - conic.start) * step / 16));
-    if (samples.some((vector) => across(vector) < 1e-6 * radius)) {
-      throw new Error('The fillet reaches the axis of the round edge; use smaller sizes.');
+    const clear = (first, second) => {
+      const section = sectionConic(u1, u2, first, second);
+      const points = [section.t1, section.t2];
+      for (let step = 0; step <= 16; step++) points.push(conicPoint(section, section.start + (section.end - section.start) * step / 16));
+      return points.every((vector) => across(vector) >= 1e-6 * radius);
+    };
+    if (!clear(s1, s2)) {
+      // The side whose own setback runs towards the axis: the one that, made small, clears it.
+      const over = [];
+      if (clear(1e-6 * s1, s2)) over.push({ side: 0, setback: s1, room: reachRoom((value) => clear(value, s2), s1) });
+      if (clear(s1, 1e-6 * s2)) over.push({ side: 1, setback: s2, room: reachRoom((value) => clear(s1, value), s2) });
+      throw over.length ? reachRefusal(over, 'axis') : new Error('The fillet reaches the axis of the round edge; use smaller sizes.');
     }
   }
   const nearest = (tool, probe) => {

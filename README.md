@@ -90,6 +90,8 @@ or preview servers, so nothing needs to be running first.
 - `npm run test:browser:all` runs every suite one after another (they are CPU-heavy and must not run in
   parallel), writes one log per suite under `.cache/browser-all/`, and prints a summary. Pass words to run a
   subset: `npm run test:browser:all -- shell sketch`.
+  In the gate the smoke suite is two rows, `smoke-dev` and `smoke-prod`, so it still runs in both modes by default
+  while every other suite runs against the production build.
 - `tests/browser-gate.test.js` (part of `npm test`) fails when a browser runner is not registered in
   `tests/browser-all.js`.
 

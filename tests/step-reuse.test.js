@@ -88,6 +88,47 @@ test('a Cut with no listed target: a body apart from the tool may change freely,
   } finally { evaluator.dispose(); }
 });
 
+// The pieces of a split body share their parent's reach box (kernel.js cut): every piece is tested, not only the first.
+const slab = (id, u) => box(id, u, -1, 1, 12, 12, { operation: 'cut', placement: { origin: 'XY', offset: -1 } });
+test('split pieces: a Move inserted before a later Cut carries the second piece into it, and the Cut cuts it', () => {
+  const evaluator = kernel.createDocumentEvaluator();
+  const A = box('a', 0, 0, 20, 10, 10), C = box('c', 100, 0, 10, 10, 10);
+  const later = cylinder('k', 'cut', 105, 5, 4, 30);
+  const document = [A, C, slab('s', 9), later];
+  const move = (t) => ({ id: 'm', type: 'move', bodies: ['a.2'], t, r: [0, 0, 0], pivot: [0, 0, 0] });
+  try {
+    check(evaluator, document, 'first');
+    assert.deepEqual(fresh(document).mesh.bodies.map((body) => body.id), ['a', 'a.2', 'c']);
+    let result = check(evaluator, [A, C, slab('s', 9), move([90, 0, 0]), later], 'a Move inserted carries a.2 into the Cut');
+    assert.ok(result.ran.has('k'), 'the Cut that now reaches a.2 runs again');
+    result = check(evaluator, [A, C, slab('s', 9), move([30, 0, 0]), later], 'the Move edited: a.2 apart from the Cut again');
+    assert.ok(!result.ran.has('k'), 'a.2 is apart from the tool box it was tested against: the Cut is reused');
+    check(evaluator, [A, C, slab('s', 9), move([95, 0, 0]), later], 'the Move edited back into the Cut');
+    check(evaluator, document, 'the Move deleted');
+  } finally { evaluator.dispose(); }
+});
+
+test('split pieces: a step inserted before a Bodies pattern makes a piece coincident with a copy, and the pattern fails as cold', () => {
+  const evaluator = kernel.createDocumentEvaluator();
+  const C = box('c', 0, 0, 10, 10, 10), A = box('a', 110, 0, 20, 10, 10);
+  const base = fresh([C, A, slab('s', 119)]).mesh;
+  // The top edge at x of a body, along y.
+  const edgeAt = (body, x) => {
+    const edge = base.edges.find((item) => item.body === body && [item.a, item.b].every((point) => Math.abs(point[0] - x) < 1e-6 && Math.abs(point[2] - 10) < 1e-6));
+    return { a: edge.a, m: edge.m, b: edge.b, d: edge.d };
+  };
+  const roundC = { id: 'rc', type: 'round', body: 'c', edges: [edgeAt('c', 0)], kind: 'fillet', size: 2 };
+  const roundA = { id: 'ra', type: 'round', body: 'a.2', edges: [edgeAt('a.2', 130)], kind: 'fillet', size: 2 };
+  // The one copy of C lands exactly where a.2 is; once a.2 has C's fillet the two are the same solid.
+  const pattern = { id: 'q', type: 'pattern', kind: 'circular', objectType: 'bodies', objects: ['c'], compute: 'identical', suppressed: [], axis: { vector: [0, 0, 1], point: [65, 5, 0] }, count: 2, angle: 360 };
+  try {
+    check(evaluator, [C, roundC, A, slab('s', 119), pattern], 'first');
+    const failed = check(evaluator, [C, roundC, A, slab('s', 119), roundA, pattern], 'a fillet inserted on a.2');
+    assert.match(failed.error.message, /coincident/);
+    check(evaluator, [C, roundC, A, slab('s', 119), pattern], 'the fillet deleted');
+  } finally { evaluator.dispose(); }
+});
+
 test('a body the Cut reached but left whole is read: changing it replays the Cut', () => {
   const evaluator = kernel.createDocumentEvaluator();
   // The cutter's reach box overlaps A's but the cutter misses A's material; it cuts the corner of B.

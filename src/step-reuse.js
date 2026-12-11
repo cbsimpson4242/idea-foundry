@@ -260,50 +260,59 @@ export function createStepReuse(access, limits = {}) {
 
   // ---- Recording ----
   // Watches a 'box' step's reach tests (kernel.js reachBox, apart and the pattern coincidence test) on its input bodies.
+  // Several inputs may share one object the watcher goes by: the pieces of a split body share their parent's reach box array
+  // (kernel.js cut), and bodies may hold handles on one shape. So every map here goes to ALL the positions that share the key, and a
+  // test is counted for each of them. Any input whose box was taken but never tested apart is read.
   function watcher(bodies, held) {
-    const owners = new Map(); // input shape object -> position
+    const add = (map, key, at) => { const list = map.get(key); if (!list) map.set(key, [at]); else if (!list.includes(at)) list.push(at); };
+    const owners = new Map(); // input shape object -> positions
     const byHash = new Map(); // shape hash -> positions
     bodies.forEach((body, at) => {
       if (!body.shape) return;
-      owners.set(body.shape, at);
+      add(owners, body.shape, at);
       let hash;
       try { hash = body.shape.hashCode; } catch { return; }
-      byHash.set(hash, [...(byHash.get(hash) ?? []), at]);
+      add(byHash, hash, at);
     });
-    const boxOwners = new Map(); // reach box (corners array) -> position
+    const boxOwners = new Map(); // reach box (corners array) -> positions
+    const boxed = new Set(); // positions whose box was taken
     const near = new Set();
     const tests = new Map(); // position -> boxes it was found apart from
-    // The input a shape is (the same object, or a new handle on the same shape: a pattern's working copy), once per shape.
+    // The inputs a shape is (the same object, or a new handle on the same shape: a pattern's working copy), once per shape.
     const known = new Map();
-    const ownerOf = (shape) => {
-      if (!shape) return undefined;
-      if (owners.has(shape)) return owners.get(shape);
+    const none = [];
+    const ownersOf = (shape) => {
+      if (!shape) return none;
       if (known.has(shape)) return known.get(shape);
-      let found;
+      const found = [...(owners.get(shape) ?? none)];
       try {
         const hash = shape.hashCode;
-        found = (byHash.get(hash) ?? []).find((at) => held[at] && shape.isSame(held[at]));
-      } catch { found = undefined; }
+        for (const at of byHash.get(hash) ?? none) if (!found.includes(at) && held[at] && shape.isSame(held[at])) found.push(at);
+      } catch { /* not a live shape: no input */ }
       known.set(shape, found);
       return found;
     };
     return {
       near, tests,
       box(shape, corners) {
-        const at = ownerOf(shape);
-        if (at === undefined) return;
-        if (!corners) near.add(at); else if (!boxOwners.has(corners)) boxOwners.set(corners, at);
-      },
-      apart(a, b, result) {
-        const atA = a ? boxOwners.get(a) : undefined, atB = b ? boxOwners.get(b) : undefined;
-        if (atA !== undefined && atB !== undefined) { near.add(atA); near.add(atB); return; }
-        for (const [at, other] of [[atA, b], [atB, a]]) {
-          if (at === undefined) continue;
-          if (!result || !other) near.add(at);
-          else { if (!tests.has(at)) tests.set(at, []); tests.get(at).push(other); }
+        for (const at of ownersOf(shape)) {
+          boxed.add(at);
+          if (!corners) near.add(at); else add(boxOwners, corners, at);
         }
       },
-      read(shape) { const at = ownerOf(shape); if (at !== undefined) near.add(at); },
+      apart(a, b, result) {
+        const atA = (a && boxOwners.get(a)) || none, atB = (b && boxOwners.get(b)) || none;
+        // Two inputs tested against each other: both read.
+        if (atA.length && atB.length) { atA.forEach((at) => near.add(at)); atB.forEach((at) => near.add(at)); return; }
+        for (const [list, other] of [[atA, b], [atB, a]]) {
+          for (const at of list) {
+            if (!result || !other) near.add(at);
+            else { if (!tests.has(at)) tests.set(at, []); tests.get(at).push(other); }
+          }
+        }
+      },
+      // After the step: an input whose box was taken but that no apart test covered counts as read.
+      settle() { for (const at of boxed) if (!tests.has(at)) near.add(at); },
     };
   }
 
@@ -320,6 +329,7 @@ export function createStepReuse(access, limits = {}) {
     try {
       access.watch(watch);
       try { next = run(); } finally { access.watch(null); }
+      watch?.settle();
       const ms = access.now() - started;
       let entry;
       // The recording is only ever refused, never wrong: anything unexpected in it leaves the step to run every time.
@@ -327,6 +337,8 @@ export function createStepReuse(access, limits = {}) {
       return { next, entry };
       function analyse() {
         const refuse = () => { stats.refused++; return null; };
+        // Positions are told apart by record and by id: inputs that share either are not recorded.
+        if (new Set(bodies).size !== bodies.length || new Set(bodies.map((body) => body.id)).size !== bodies.length) return refuse();
         // Report writes: only a step that reads everything may write one (and then it is replayed with the result).
         const writes = [];
         for (const map of ['projected', 'boundary', 'joints']) {

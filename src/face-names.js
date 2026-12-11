@@ -27,7 +27,6 @@ const isId = (value) => typeof value === 'string' && value.length > 0;
 const isNameSet = (value) => Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === 'string' && item.length > 0 && item.length <= 200);
 const isVector = (value) => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
 const sameSet = (x, y) => x.length === y.length && x.every((value, index) => value === y[index]);
-const meets = (x, y) => x.some((value) => y.includes(value));
 const sorted = (names) => [...new Set(names)].sort();
 
 // A stored face name, checked. `body`: whether it must name its body (true), must not (false), or may (undefined).
@@ -78,37 +77,63 @@ export function faceNameRecords(records, faceSets) {
   return out;
 }
 
-// Which faces of a body a stored name may be. `faceSets`: the body's face name sets by face index; `centreOf(index)`: a face's
-// exact centre (asked only to order faces of the same names). -> { faces: [face indices], exact } or null (no face has the name).
-//   1. The faces whose name set is the stored one. One: that face. Several, and as many as when it was picked: the stored one of
-//      them in order along the stored axis. Several otherwise: all of them (the caller tells them apart, or sees they are one plane).
-//   2. Else the faces whose names meet the stored ones (a merged face split again, or two faces merged since).
-export function faceCandidates(name, faceSets, centreOf) {
-  if (!name || !faceSets) return null;
-  const exact = [], meeting = [];
-  faceSets.forEach((set, index) => {
-    if (!set) return;
-    if (sameSet(set, name.faces)) exact.push(index);
-    else if (meets(set, name.faces)) meeting.push(index);
-  });
-  if (exact.length > 1 && name.of === exact.length) {
-    const ordered = along(exact.map((index) => ({ index, c: centreOf(index) })), name.axis);
-    return { faces: [ordered[name.index].index], exact: true };
-  }
-  if (exact.length) return { faces: exact, exact: true };
-  return meeting.length ? { faces: meeting, exact: false } : null;
+// A body's face name sets indexed by name, built once per body shape (face-names-kernel.js keeps one per shape) so that a lookup
+// does not walk every face. `sets`: the body's face name sets by face index (null entries for unnamed faces).
+export function faceNameIndex(sets) {
+  const byName = new Map();
+  sets.forEach((set, index) => { for (const name of set ?? []) (byName.get(name) ?? byName.set(name, []).get(name)).push(index); });
+  return { sets, byName };
 }
 
-// Of several candidate faces ([{ index, center }]), the one a stored guard (`index`, `center`) still names exactly, else the one
-// whose centre is clearly the nearest to the stored centre (less than half as far as the next); null when none can be told.
-export function pickCandidate(candidates, stored) {
-  if (candidates.length === 1) return candidates[0];
-  const close = (p, q) => p.every((value, axis) => Math.abs(value - q[axis]) <= 1e-5);
-  const exactly = candidates.filter((item) => item.index === stored.index && isVector(stored.center) && close(item.center, stored.center));
+// Which faces of a body a stored name may be. `index`: the body's faceNameIndex (or its face name sets); `centreOf(index)`: a face's
+// exact centre (asked only to order faces of the same names). -> { faces: [face indices], exact, guarded? } or null (no face has the
+// name).
+//   1. The faces whose name set is the stored one. When the name was stored with its order among `of` faces of the same names: as
+//      many faces now give the stored one of them in order along the stored axis; another count (one of them removed, or one more
+//      split off) gives them all with `guarded`: the caller then takes one only where today's geometric guard finds it (its exact
+//      centre where it was stored), never whichever is left. Without an order: all of them (one, or the pieces of a face split since,
+//      which the caller tells apart by the reference's stored point, or sees are one plane).
+//   2. Else the faces whose names meet the stored ones (a merged face split again, or two faces merged since), `guarded` as above
+//      when the name was stored with an order.
+export function faceCandidates(name, index, centreOf) {
+  if (!name || !index) return null;
+  const { sets, byName } = Array.isArray(index) ? faceNameIndex(index) : index;
+  const touched = new Set();
+  for (const value of name.faces) for (const at of byName.get(value) ?? []) touched.add(at);
+  const exact = [], meeting = [];
+  [...touched].sort((a, b) => a - b).forEach((at) => (sameSet(sets[at], name.faces) ? exact : meeting).push(at));
+  const ordered = name.of !== undefined;
+  if (ordered && exact.length === name.of) {
+    const sequence = along(exact.map((at) => ({ index: at, c: centreOf(at) })), name.axis);
+    return { faces: [sequence[name.index].index], exact: true };
+  }
+  const faces = exact.length ? exact : meeting;
+  if (!faces.length) return null;
+  return { faces, exact: Boolean(exact.length), ...(ordered ? { guarded: true } : {}) };
+}
+
+// Of the candidate faces of a name on the reference's own body ([{ index, center, ... }]), the one the reference means, or null when
+// it cannot be told (the caller then leaves the reference to today's guard, which gives the repairable error where the face is gone).
+// `stored`: { index, center, point? } (index only on the reference's own body; `point`: where on the face it was placed, else its
+// stored centre). `guarded`: from faceCandidates. `contains(candidate, point)`: whether the point (taken onto the face's plane) lies
+// on that face.
+//   - A face still exactly where it was stored (its index and exact centre) is the one.
+//   - Guarded: only a face whose exact centre is the stored one.
+//   - One candidate: that face (it moved or changed size with an earlier step).
+//   - Several (the face was split since it was picked): only the piece on which the stored point lies; never the nearest.
+export function pickCandidate(candidates, stored = {}, { guarded = false, contains = null } = {}) {
+  const at = (item) => isVector(stored.center) && closeTo(item.center, stored.center);
+  const exactly = candidates.filter((item) => item.index === stored.index && at(item));
   if (exactly.length === 1) return exactly[0];
-  if (!isVector(stored.center)) return null;
-  const ranked = candidates.map((item) => ({ item, d: Math.hypot(...item.center.map((value, axis) => value - stored.center[axis])) })).sort((x, y) => x.d - y.d);
-  return ranked[0].d < 0.5 * ranked[1].d ? ranked[0].item : null;
+  if (guarded) {
+    const placed = candidates.filter(at);
+    return placed.length === 1 ? placed[0] : null;
+  }
+  if (candidates.length === 1) return candidates[0];
+  const point = isVector(stored.point) ? stored.point : stored.center;
+  if (!isVector(point) || !contains) return null;
+  const on = candidates.filter((item) => contains(item, point));
+  return on.length === 1 ? on[0] : null;
 }
 
 // ---- Planes --------------------------------------------------------------------------------------------------------------
@@ -132,9 +157,10 @@ const closeTo = (p, q) => isVector(p) && isVector(q) && p.every((value, axis) =>
 // Each named face reference of a (resolved or recipe) step, as
 //   { kind: 'plane', body, name, ref }                    a plane reference: the kernel compares the face's plane with the plane `ref`
 //                                                         resolves to (`slot`: the construction slot, or null for the placement)
-//   { kind: 'face', body, name, stored: { index, center }, flat? }
+//   { kind: 'face', body, name, stored: { index, center, point? }, flat?, position? }
 //                                                         a face reference: compared with its stored index and centre (`flat`: the
-//                                                         face must be flat, a face Extrude's)
+//                                                         face must be flat, a face Extrude's, whose `position` in [step,
+//                                                         ...extraFaces] it is; `point`: a Hole's placed point)
 // and `patch(feature, found)` -> the step with this reference brought up to date with the found face
 // (`found`: { body, index, center, plane }).
 export function namedReferences(feature) {
@@ -156,7 +182,7 @@ export function namedReferences(feature) {
     const faces = [feature, ...(feature.extraFaces ?? [])];
     faces.forEach((face, at) => {
       if (!face?.faceRef?.name) return;
-      out.push({ kind: 'face', body: face.body, name: face.faceRef.name, stored: { index: face.faceRef.index, center: face.faceRef.center }, flat: true,
+      out.push({ kind: 'face', body: face.body, name: face.faceRef.name, stored: { index: face.faceRef.index, center: face.faceRef.center }, flat: true, position: at,
         patch: (step, found) => {
           const moved = movedFace(at ? step.extraFaces[at - 1] : step, found);
           if (!at) return { ...step, ...moved };
@@ -177,10 +203,30 @@ export function namedReferences(feature) {
   for (const path of objects) {
     const object = path.reduce((value, key) => value?.[key], feature);
     if (object?.kind !== 'face' || !object.name) continue;
-    out.push({ kind: 'face', body: object.body, name: object.name, stored: { index: object.index, center: object.center },
+    // A Hole placed on a face: where on the face it was placed (its stored point) tells the pieces of a face split since apart.
+    const point = feature.type === 'hole' && path[0] === 'face' && isVector(feature.point) ? { point: feature.point } : {};
+    out.push({ kind: 'face', body: object.body, name: object.name, stored: { index: object.index, center: object.center, ...point },
       patch: (step, found) => setPath(step, path, { ...path.reduce((value, key) => value[key], step), body: found.body, index: found.index, center: [...found.center] }) });
   }
   return out;
+}
+// A face Extrude's faces of one name brought onto the faces that carry the name now. `assigned`: Map(position in [step,
+// ...extraFaces] -> the face found for it); positions of the group not in it are dropped (a piece merged back), and `added` faces
+// become more extra faces with the same name (the pieces of a face split since: the user chose that face, so every piece of it is
+// extruded). The step's own face (position 0) is always assigned when it is in the group. -> the step brought up to date.
+export function extrudeOnFaces(step, positions, assigned, added) {
+  const faces = [step, ...(step.extraFaces ?? [])];
+  const name = faces[positions[0]].faceRef.name;
+  const extras = [];
+  faces.forEach((face, position) => {
+    if (!position) return;
+    if (!positions.includes(position)) extras.push(face);
+    else if (assigned.has(position)) extras.push({ ...face, ...movedFace(face, assigned.get(position)) });
+  });
+  for (const found of added) extras.push({ body: found.body, plane: found.plane, pivot: [...found.center], faceRef: { index: found.index, center: [...found.center], name: structuredClone(name) } });
+  const next = assigned.has(0) ? { ...step, ...movedFace(step, assigned.get(0)) } : { ...step };
+  if (extras.length) next.extraFaces = extras; else delete next.extraFaces;
+  return next;
 }
 // A face Extrude face moved onto the face found: its exact index, centre and plane, and the gizmo pivot carried with the centre and
 // put on the plane.

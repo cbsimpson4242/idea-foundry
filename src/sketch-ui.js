@@ -17,7 +17,9 @@ import { CLICKS, OPEN_ENDED, polygonSides } from './sketch-create.js';
 import { constraintStatus, fixedPoints, NAMES } from './sketch-solver.js';
 import { CONSTRAINT_PICKS, constraintFor, dimensionFor, dimensionGeometry, dimensionText, GLYPHS, glyphAnchors, labelPoint } from './sketch-dimension.js';
 import { breakSketch, chamferGeometry, chamferSketch, extendSketch, filletGeometry, filletSketch, mirrorSketch, moveSketch, offsetGeometry, offsetSide, offsetSketch, selectionCentre, trimPreview, trimSketch } from './sketch-modify.js';
-import { analyzeSketchCached, sketchAnalysisKey } from './sketch-profiles.js';
+import { analyzeSketchCached, pickProfiles, profilePicked, sketchAnalysisKey } from './sketch-profiles.js';
+import { profileTargets, textGeometry } from './sketch-text.js';
+import { createSketchTextUI } from './sketch-text-ui.js';
 import { screenPath } from './sketch-screen-path.js';
 import { drawingStyle, mergeChunks, profileTriangles, sketchChunk } from './sketch-drawing.js';
 import { ShapeUtils, Vector2 } from 'three';
@@ -90,7 +92,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  let startSignature='',hint='';
  const resetMod=()=>{mod={objects:[],line:null,field:'objects',picks:[],chain:[],side:{left:1,outward:1},base:null,hover:null,typed:false};};resetMod();
  // Mirror and Move/Copy start from an explicit Select-tool selection (not from what was just drawn).
- const setTool=next=>{const explicit=tool==='select';tool=next;hint='';positions=[];tangentStart=null;sweep=null;resetMod();resetTyping();picks=[];closeDimEdit();if((next==='mirror'||next==='move')&&explicit){mod.objects=selectedEntities();if(next==='mirror'&&mod.objects.length)mod.field='line';}if(next!=='select')selected=[];};
+ const setTool=next=>{if(textUI.open)textUI.dismiss();const explicit=tool==='select';tool=next;hint='';positions=[];tangentStart=null;sweep=null;resetMod();resetTyping();picks=[];closeDimEdit();if((next==='mirror'||next==='move')&&explicit){mod.objects=selectedEntities();if(next==='mirror'&&mod.objects.length)mod.field='line';}if(next!=='select')selected=[];};
  // Selected entity ids; a selected stand-alone point counts as its point entity.
  const selectedEntities=()=>{const s=sketch();if(!s)return [];return [...new Set(selected.flatMap(id=>entityOf(s,id)?[id]:s.entities.filter(e=>e.kind==='point'&&e.p===id).map(e=>e.id)))];};
  let profileSelection=null,extrusion=null,extrusionIndex=null,hidden=new Set(),treeSignature='',lastState=null,serial=0;
@@ -99,10 +101,13 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  // Idle selection of sketch curves (keys `sketchId|entityId`) is owned by the editor's selection model; this layer only draws it.
  let idleSel=new Set(),idlePre=null,idleEnabled=true,idleCache=null,idleSignature='';
  const active=()=>Boolean(phase);
- const sketch=()=>phase==='spat'&&skPatPreview?.ok?skPatPreview.sketch:draft?.sketch;
+ // While the Text panel is open the sketch shown is its preview (sketch-text-ui.js).
+ const sketch=()=>phase==='spat'&&skPatPreview?.ok?skPatPreview.sketch:textUI.open?structuredClone(textUI.shown):draft?.sketch;
  const say=message=>{error=message;refresh();};
  const update=()=>{error='';hint='';serial++;refresh();};
  const doc=()=>editor.state.features;
+ const textUI=createSketchTextUI({container,anchor:panel,host:{sketch:()=>draft.sketch,draft:()=>draft,plane:()=>plane,construction:()=>construction,project:p=>viewport.project(p),pending:()=>Boolean(editor.state.pending),redraw:()=>refresh(),
+  committed(id){selected=[id];tool='select';note='';update();},remove(id){const r=draft.remove([id]);if(r?.ok===false){say(r.error);return;}selected=[];update();}}});
  // Geometry (sketches to draw, extrude, pick) comes only from what is in the shown model: nothing after the marker, suppressed or broken.
  const geo=()=>geometryFeatures(editor.state).map(f=>live(f));
  const supportPlane=s=>typeof s==='string'?{placement:{origin:s},plane:s}:s;
@@ -138,7 +143,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   serial++;extrudeGizmo.release();extrudeGizmo2.release();extrudeOptions.stopPicking();
   if(drag){viewport.setNavigationEnabled(true);drag=null;}
   if(discardDialog?.open)discardDialog.close('cancelled');
-  patternHandles.end();skPatState=null;skPatPreview=null;phase=null;draft=null;extrusion=null;positions=[];error='';hint='';editor.cancel();if(savedView){viewport.restoreView(savedView);savedView=null;}changed();refresh();return true;
+  textUI.dismiss();patternHandles.end();skPatState=null;skPatPreview=null;phase=null;draft=null;extrusion=null;positions=[];error='';hint='';editor.cancel();if(savedView){viewport.restoreView(savedView);savedView=null;}changed();refresh();return true;
  }
  // A cancel the user asked for (a button, or Esc in a phase that is an ordinary command): the next key goes to the viewport
  // and the global shortcuts, not to a hidden control or a timeline step.
@@ -161,6 +166,8 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   extrudeGizmo.release();extrudeGizmo2.release();
   if(phase==='plane')return;
   if(editor.state.pending)return;
+  // An open Text panel is OK'd first (it keeps the sketch open when its text cannot be placed).
+  if(textUI.open&&!textUI.commit())return;
   if(phase==='extrude'){
    const token=serial;
    const okay=await extrudePreview;if(!okay || token!==serial || phase!=='extrude')return;
@@ -226,7 +233,8 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   let source;try{source=resolveFeatures(featuresBefore(editor.state,index??Infinity)).find(f=>f.id===feature.sketch);}catch{source=null;}
   if(!source)return false;
   extrudeFrame=frameOf(source.plane);
-  const profiles=analyzeSketchCached(source).profiles.filter(p=>feature.profiles.includes(p.key));
+  // A text's key (`text:<id>`) stands for all its letters (sketch-text.js).
+  const profiles=pickProfiles(analyzeSketchCached(source).profiles,feature.profiles).profiles;
   // What the instant preview sweeps: the sketch plane and the chosen profiles' loops (open curves alone have none).
   extrudeSource=feature.curves?.length?null:{plane:source.plane,profiles};
   let centre=profiles.reduce((sum,p)=>sum.map((v,i)=>v+p.centroid[i]/profiles.length),[0,0]);
@@ -378,6 +386,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  // `info`: what the click snapped to and inferred (drawPoint), kept as constraints when the entity is placed.
  function take(p,merge=true,info=null){
   if(tool==='select'||editor.state.pending)return;
+  if(tool==='text'){textUI.place(p,info?.snap??null);return;}
   if(MODIFY.includes(tool)){modifyAt(p);return;}
   if(PICKING.includes(tool)){pickTarget(referenceAt(p),p);return;}
   if(OPEN_ENDED.has(tool)){
@@ -549,11 +558,11 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   const info=pick&&distance(pick.p,r.point)<1e-9?pick:null;
   blurTyped();take(r.point,true,info);
  }
- const LABELS={dimension:'Sketch Dimension',project:'Project',spline:'Fit Point Spline',...NAMES,select:'Select',line:'Line',rectangle:'2-Point Rectangle',rectangle3:'3-Point Rectangle',centerRectangle:'Center Rectangle',circle:'Center Circle',circle2:'2-Point Circle',circle3:'3-Point Circle',arc:'3-Point Arc',arcCenter:'Center Point Arc',arcTangent:'Tangent Arc',polygon:'Polygon',polygonEdge:'Edge Polygon',slot:'Center to Center Slot',slotOverall:'Overall Slot',slotCenter:'Center Point Slot',point:'Point',ellipse:'Ellipse',trim:'Trim',extend:'Extend',break:'Break',fillet:'Fillet',chamfer:'Chamfer',offset:'Offset',mirror:'Mirror',move:'Move/Copy'};
+ const LABELS={dimension:'Sketch Dimension',project:'Project',spline:'Fit Point Spline',...NAMES,select:'Select',line:'Line',rectangle:'2-Point Rectangle',rectangle3:'3-Point Rectangle',centerRectangle:'Center Rectangle',circle:'Center Circle',circle2:'2-Point Circle',circle3:'3-Point Circle',arc:'3-Point Arc',arcCenter:'Center Point Arc',arcTangent:'Tangent Arc',polygon:'Polygon',polygonEdge:'Edge Polygon',slot:'Center to Center Slot',slotOverall:'Overall Slot',slotCenter:'Center Point Slot',point:'Point',ellipse:'Ellipse',text:'Text',trim:'Trim',extend:'Extend',break:'Break',fillet:'Fillet',chamfer:'Chamfer',offset:'Offset',mirror:'Mirror',move:'Move/Copy'};
  const toolLabel=()=>tool==='polygon'?(polygonMode==='circumscribed'?'Circumscribed Polygon':'Inscribed Polygon'):LABELS[tool];
  const PROMPTS={dimension:'Sketch Dimension: pick a line, circle, arc, ellipse or point (or two), then click where the dimension goes',project:'Project: click a body edge, face or vertex',spline:'Spline: click fit points; Enter or double-click ends, click the first point to close',
   coincident:'Coincident: two points, or a point and a curve',collinear:'Collinear: two lines',concentric:'Concentric: two circles, arcs or ellipses',midpoint:'Midpoint: a point and a line or arc',fix:'Fix/Unfix: a point or curve',parallel:'Parallel: two lines',perpendicular:'Perpendicular: two lines',horizontal:'Horizontal: a line or two points',vertical:'Vertical: a line or two points',tangent:'Tangent: a line, circle or arc and a circle or arc',equal:'Equal: two lines, or two circles / arcs',symmetric:'Symmetry: two points or curves, then the line of symmetry',
-  line:'Line chain: start → end',rectangle:'Rectangle: opposite corners',rectangle3:'3-Point Rectangle: edge start → edge end → height',centerRectangle:'Center Rectangle: centre → corner',circle:'Circle: centre → radius',circle2:'2-Point Circle: diameter start → end',circle3:'3-Point Circle: three points on it',arc:'Arc: start → through → end',arcCenter:'Center Point Arc: centre → start → end (sweep follows the pointer)',arcTangent:'Tangent Arc: end of a line or arc → arc end',polygon:'Polygon: centre → vertex (circumscribed: edge midpoint)',polygonEdge:'Edge Polygon: edge start → edge end → side',slot:'Slot: centre → centre → width',slotOverall:'Overall Slot: end → end → width',slotCenter:'Center Point Slot: centre → arc centre → width',point:'Point: click to place',ellipse:'Ellipse: centre → first axis end → second radius',
+  line:'Line chain: start → end',rectangle:'Rectangle: opposite corners',rectangle3:'3-Point Rectangle: edge start → edge end → height',centerRectangle:'Center Rectangle: centre → corner',circle:'Circle: centre → radius',circle2:'2-Point Circle: diameter start → end',circle3:'3-Point Circle: three points on it',arc:'Arc: start → through → end',arcCenter:'Center Point Arc: centre → start → end (sweep follows the pointer)',arcTangent:'Tangent Arc: end of a line or arc → arc end',polygon:'Polygon: centre → vertex (circumscribed: edge midpoint)',polygonEdge:'Edge Polygon: edge start → edge end → side',slot:'Slot: centre → centre → width',slotOverall:'Overall Slot: end → end → width',slotCenter:'Center Point Slot: centre → arc centre → width',point:'Point: click to place',ellipse:'Ellipse: centre → first axis end → second radius',text:'Text: click where the text goes (its anchor), then type it in the Text panel',
   trim:'Trim: click the part of a curve to remove (red preview)',extend:'Extend: click near the free end of a line or arc',break:'Break: click a curve between intersections',fillet:'Fillet: pick two curves or their shared corner, set Radius, Enter',chamfer:'Chamfer: pick two lines or their corner, set Distance, Enter',offset:'Offset: pick a curve (its chain), move to the side, click or type Distance',mirror:'Mirror: pick objects, then Mirror line, Enter',move:'Move/Copy: pick objects, then base point → target (or type ΔX/ΔY/Angle, Enter)',select:'Select entities or drag points'};
  const raw=event=>viewport.pointOnPlane(event.clientX,event.clientY,plane);
  const reachAt=p=>viewport.unitsPerPixel(planePoint(plane,...p))*10;
@@ -671,13 +680,16 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   const c=sketch()?.constraints.find(c=>c.id===id);if(c&&isDimension(c))$('#sketch-dimension').value=String(c.value);
   tool='select';positions=[];refresh();
  }
- function undo(redo=false){if(!draft||phase!=='draw')return;draft[redo?'redo':'undo']();positions=[];selected=[];tangentStart=null;sweep=null;resetMod();resetTyping();note='';update();}
+ function undo(redo=false){if(!draft||phase!=='draw')return;textUI.dismiss();draft[redo?'redo':'undo']();positions=[];selected=[];tangentStart=null;sweep=null;resetMod();resetTyping();note='';update();}
  // Returns true for the keys a sketch uses (main.js then does nothing more with them). Any other key is left to main.js, which
  // lets through only the view keys and the radial menu key: a Solid shortcut must not start a second command from a sketch.
  function key(event){
   if(!active())return false;
   // The inline dimension editor owns its keys (Enter applies, Esc closes); nothing else may act on them.
   if(dimEdit&&event.target===dimEdit.input)return true;
+  // The Text panel and a text's context menu own their keys; elsewhere Esc cancels the open Text panel and Enter is its OK.
+  if(textUI.owns(event.target))return true;
+  if(textUI.open&&(event.key==='Escape'||event.key==='Enter')){event.preventDefault();if(event.key==='Escape')textUI.cancel();else if(!event.repeat)textUI.commit();return true;}
   if(phase==='draw'&&event.target.closest?.('[data-pattern]')&&['Enter',' '].includes(event.key)){event.preventDefault();openSketchPattern(event.target.closest('[data-pattern]').dataset.pattern);return true;}
   if(drag){if(event.key==='Escape'){event.preventDefault();abortDrag();}else if(event.key==='Enter')event.preventDefault();return true;}
   const plain=!event.ctrlKey&&!event.metaKey&&!event.altKey;
@@ -753,7 +765,9 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   else constrain('dimension');
  }
  const svgPath=(points,close=false)=>points.map((p,i)=>{const q=viewport.project(planePoint(plane,...p));return `${i?'L':'M'}${q.x.toFixed(2)},${q.y.toFixed(2)}`;}).join(' ')+(close?' Z':'');
- function profilePath(profile){return [profile.outer,...profile.holes].map(loop=>svgPath(loop.polygon,true)).join(' ');}
+ // Re-projected only when the view (or the plane) changed: a text's profiles have many points and the draft redraws on every move.
+ const profilePaths=new WeakMap();
+ function profilePath(profile){const known=profilePaths.get(profile);if(known&&known.view===lastView&&known.plane===plane)return known.d;const d=[profile.outer,...profile.holes].map(loop=>svgPath(loop.polygon,true)).join(' ');profilePaths.set(profile,{view:lastView,plane,d});return d;}
  function curvePath(s,e){const curve=curveOf(s,e);return curve?svgPath(curveSamples(curve,96),e.kind==='circle'||e.kind==='ellipse'):'';}
  // Finished (not drafted) sketches are drawn by the GPU from a cache, so that a camera change costs no JavaScript per curve:
  // `shownCache` holds the shown sketches of one model state (resolved once per state, visibility and draft), and `sketchGroups` one
@@ -844,33 +858,38 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   const frame=frameOf(s.plane),entry={group:el('g',{'data-sketch':s.id,'data-draft':'false'}),paths:[],marks:[],view:null,chunk:null};
   const {group}=entry,drawing=[];
   if(gpuSketches)group.setAttribute('data-gpu','');
-  for(const profile of analysis.profiles){
-   const selectedProfile=mode.profiles.includes(profile.key);
-   const path=el('path',{class:`sk-profile${selectedProfile?' selected':''}`,'fill-rule':'evenodd','data-profile':profile.key});
+  // One pointer target per profile, except a text's letters: one target picks the whole text (`text:<id>`), as in Fusion, and Alt
+  // picks the one letter region under the pointer (sketch-text.js profileTargets).
+  for(const {key,members,text} of profileTargets(analysis.profiles)){
+   const selectedProfile=mode.profiles.includes(key);
+   const keyAt=event=>{if(!event.altKey||members.length<2)return key;const p=viewport.pointOnPlane(event.clientX,event.clientY,s.plane);return (p&&members.find(m=>m.contains(p))?.key)??key;};
+   const path=el('path',{class:`sk-profile${selectedProfile?' selected':''}`,'fill-rule':'evenodd','data-profile':key});
    path.style.pointerEvents=mode.idle||mode.waiting||mode.extruding?'fill':'none';
    if(mode.waiting)path.addEventListener('pointerdown',event=>{
     if(event.button!==0)return;
     event.preventDefault();event.stopPropagation();
-    extrudePick(s.id,profile.key);
+    extrudePick(s.id,keyAt(event));
    });
    else if(mode.extruding)path.addEventListener('pointerdown',event=>{
     if(event.button!==0)return;
     event.preventDefault();event.stopPropagation();
-    toggleExtrusionProfile(profile.key);
+    toggleExtrusionProfile(keyAt(event));
    });
    else if(!mode.active)path.addEventListener('pointerdown',event=>{
     if(event.button!==0||!canStart())return;
     event.preventDefault();event.stopPropagation();
-    const additive=event.ctrlKey||event.metaKey||event.shiftKey;
+    // A double-click on a text opens its sketch with the Text panel on it.
+    if(text!==undefined&&textUI.doublePress(key)){edit((lastState||editor.state).features.findIndex(f=>f.id===s.id));if(phase==='draw')textUI.edit(text);return;}
+    const additive=event.ctrlKey||event.metaKey||event.shiftKey,picked=keyAt(event);
     const old=profileSelection?.sketch===s.id?profileSelection.keys:[];
-    profileSelection={sketch:s.id,keys:additive?(old.includes(profile.key)?old.filter(k=>k!==profile.key):[...old,profile.key]):[profile.key]};
+    profileSelection={sketch:s.id,keys:additive?(old.includes(picked)?old.filter(k=>k!==picked):[...old,picked]):[picked]};
     // A profile picked by hand (even picked off again) ends the after-Finish rule: E then extrudes what is selected, or opens empty.
     justFinished=null;
     error='';changed();refresh();
    });
-   entry.paths.push({node:path,d:null,loops:[profile.outer,...profile.holes].map(loop=>({points:worldPoints(frame,loop.polygon),close:true}))});
+   entry.paths.push({node:path,d:null,loops:members.flatMap(profile=>[profile.outer,...profile.holes]).map(loop=>({points:worldPoints(frame,loop.polygon),close:true}))});
    group.append(path);
-   if(gpuSketches){const fill=styleOf('path',path.getAttribute('class')).fill,hover=selectedProfile?fill:styleOf('path','sk-profile selected').fill;if(fill||hover){const t=profileTriangles([profile.outer,...profile.holes].map(loop=>loop.polygon),triangulate);drawing.push({kind:'fill',profile:profile.key,points:worldPoints(frame,t.points),triangles:t.triangles,color:fill,hover});}}
+   if(gpuSketches)for(const profile of members){const picked=selectedProfile||mode.profiles.includes(profile.key),fill=styleOf('path',`sk-profile${picked?' selected':''}`).fill,hover=picked?fill:styleOf('path','sk-profile selected').fill;if(fill||hover){const t=profileTriangles([profile.outer,...profile.holes].map(loop=>loop.polygon),triangulate);drawing.push({kind:'fill',profile:key,points:worldPoints(frame,t.points),triangles:t.triangles,color:fill,hover});}}
   }
   for(const e of s.entities){
    if(e.kind==='point'){
@@ -885,9 +904,12 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
    else if(mode.active||!mode.canStart)path.style.pointerEvents='none';
    path.addEventListener('dblclick',()=>edit((lastState||editor.state).features.findIndex(f=>f.id===s.id)));
    const curve=curveOf(s,e);
-   entry.paths.push({node:path,d:null,loops:curve?[{points:worldPoints(frame,curveSamples(curve,96)),close:e.kind==='circle'||e.kind==='ellipse'}]:[]});
+   // A text is its glyph outlines (one closed line each); it is picked through its profiles.
+   const loops=e.kind==='text'?textGeometry(s,e).contours.map(c=>({points:worldPoints(frame,c.polygon),close:true})):curve?[{points:worldPoints(frame,curveSamples(curve,96)),close:e.kind==='circle'||e.kind==='ellipse'}]:[];
+   if(e.kind==='text')path.style.pointerEvents='none';
+   entry.paths.push({node:path,d:null,loops});
    group.append(path);
-   if(gpuSketches&&curve){const style=styleOf('path',path.getAttribute('class')),loop=entry.paths.at(-1).loops[0];drawing.push({kind:'line',points:loop.points,close:loop.close,color:style.stroke,width:style.width,dash:style.dash});}
+   if(gpuSketches&&loops.length){const style=styleOf('path',path.getAttribute('class'));for(const loop of loops)drawing.push({kind:'line',points:loop.points,close:loop.close,color:style.stroke,width:style.width,dash:style.dash});}
   }
   entry.drawing=drawing;entry.hover=undefined;
   return entry;
@@ -942,7 +964,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
    if(!drag)status=constraintStatus(s);
    const done=status?status.entities:new Set(),donePoints=status?status.points:new Set();
    for(const profile of analysis.profiles){
-    const selectedProfile=Boolean(profileSelection&&profileSelection.sketch===s.id&&profileSelection.keys.includes(profile.key));
+    const selectedProfile=Boolean(profileSelection&&profileSelection.sketch===s.id&&profilePicked(profileSelection.keys,profile));
     const path=el('path',{d:profilePath(profile),class:`sk-profile${selectedProfile?' selected':''}`,'fill-rule':'evenodd','data-profile':profile.key});
     path.style.pointerEvents='none';
     group.append(path);
@@ -951,15 +973,19 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
     // Draft points are drawn (and picked) as point handles below.
     if(e.kind==='point')continue;
     const picked=mod.picks.some(q=>q.id===e.id)||mod.chain.includes(e.id)||mod.objects.includes(e.id)||mod.line===e.id||picks.some(q=>q.id===e.id);
-    const path=el('path',{d:curvePath(s,e),class:`sk-entity${e.construction?' construction':''}${e.projected!==undefined?' projected':''}${done.has(e.id)?' constrained':''}${selected.includes(e.id)?' selected':''}${picked?' modify-pick':''}${mod.hover?.id===e.id?' hover':''}`,'data-entity':e.id});
-    path.addEventListener('pointerdown',event=>{
+    // A text is drawn as its outlines and picked by its frame (sketch-text-ui.js); a double-press or its context menu edits it.
+    const isTextEntity=e.kind==='text';
+    const path=el('path',{d:isTextEntity?textUI.outlinePath(s,e,view):curvePath(s,e),class:`sk-entity${isTextEntity?' sk-text':''}${e.construction?' construction':''}${e.projected!==undefined?' projected':''}${done.has(e.id)?' constrained':''}${selected.includes(e.id)?' selected':''}${picked?' modify-pick':''}${mod.hover?.id===e.id?' hover':''}`,'data-entity':e.id});
+    const target=isTextEntity?el('path',{d:textUI.framePath(s,e),class:`sk-text-frame${selected.includes(e.id)||picked?' selected':''}`,'data-text':e.id}):path;
+    if(isTextEntity){group.append(target);target.addEventListener('pointerdown',event=>{if(event.button===2&&phase==='draw'&&!textUI.open)textUI.contextMenu(event,e.id);});}
+    target.addEventListener('pointerdown',event=>{
      if(event.button!==0)return;
      event.preventDefault();event.stopPropagation();
      if(phase==='spat'){pickSketchPatternEntity(e.id);return;}
      if(tool==='project'){projectAt(event);return;}
      if(PICKING.includes(tool)){const p=raw(event);if(p)pickTarget(e.id,p);return;}
      if(MODIFY.includes(tool)){const p=raw(event);if(p)modifyPick(e.id,p);}
-     else if(tool!=='select'){const d=drawPoint(event);if(d)take(d.p,!event.altKey,d);}else select(e.id,event);
+     else if(tool!=='select'){const d=drawPoint(event);if(d)take(d.p,!event.altKey,d);}else{select(e.id,event);if(isTextEntity&&!event.shiftKey&&!event.ctrlKey&&!event.metaKey&&textUI.doublePress(e.id))textUI.edit(e.id);}
     });
     group.append(path);
    }
@@ -1278,7 +1304,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   const contextual=['plane','draw','spat'].includes(phase);
   ribbon.hidden=!contextual;$('#sketch-tab').hidden=!contextual;$('#sketch-tab').setAttribute('aria-pressed',String(contextual));
   $('#solid-tab').setAttribute('aria-pressed',String(!contextual));$('#solid-tab').disabled=contextual;$('#solid-ribbon').hidden=contextual;
-  panel.hidden=!phase||phase==='extrude'||phase==='spat';
+  panel.hidden=!phase||phase==='extrude'||phase==='spat'||textUI.open;textUI.render();
   if(skPatPanel){skPatPanel.hidden=phase!=='spat';skPatPanel.dataset.kind=skPatState?.kind??'rectangular';}
   panel.dataset.phase=phase||'';
   for(const node of document.querySelectorAll('#sketch-panel [data-drawing],#sketch-ribbon [data-drawing]'))node.hidden=phase!=='draw';
@@ -1391,7 +1417,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  const glyphs={select:'M4 3v17l5-5 4 8 3-2-4-7h7Z',line:'M4 20L20 4 M3 19h3v3H3Z M18 3h3v3h-3Z',rectangle:'M3 5h18v14H3Z',circle:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M9 12h6 M12 9v6',arc:'M3 18Q12-8 21 18 M2 17h3v3H2Z M19 17h3v3h-3Z',
   rectangle3:'M3 9l12-6 6 12-12 6Z',centerRectangle:'M3 5h18v14H3Z M10 12h4 M12 10v4',circle2:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M3 12h18',circle3:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M3 11h2v2H3Z M19 11h2v2h-2Z M11 2h2v2h-2Z',
   arcCenter:'M4 18a8 8 0 0 1 16 0 M11 17h2v2h-2Z',arcTangent:'M2 18h8 M10 18a7 7 0 0 0 12-6',polygon:'M12 3l8 5v8l-8 5-8-5V8Z',polygonEdge:'M12 3l8 5v8l-8 5-8-5V8Z M4 16l8 5',slot:'M8 7h8a5 5 0 0 1 0 10H8A5 5 0 0 1 8 7Z',slotOverall:'M8 7h8a5 5 0 0 1 0 10H8A5 5 0 0 1 8 7Z M3 12h18',slotCenter:'M8 7h8a5 5 0 0 1 0 10H8A5 5 0 0 1 8 7Z M11 11h2v2h-2Z',
-  point:'M10 10h4v4h-4Z M12 3v4 M12 17v4 M3 12h4 M17 12h4',ellipse:'M21 12c0 3.3-4 6-9 6s-9-2.7-9-6 4-6 9-6 9 2.7 9 6Z',
+  point:'M10 10h4v4h-4Z M12 3v4 M12 17v4 M3 12h4 M17 12h4',text:'M5 6V4h14v2 M12 4v16 M9 20h6',ellipse:'M21 12c0 3.3-4 6-9 6s-9-2.7-9-6 4-6 9-6 9 2.7 9 6Z',
   fillet:'M4 20V12a8 8 0 0 1 8-8h8',chamfer:'M4 20V10l6-6h10',trim:'M4 4l16 16 M20 4L13 11 M7 16l-3 4 M8 20l-4-4',extend:'M3 12h12 M15 12h6 M18 9l3 3-3 3 M21 4v16',break:'M3 12h7 M14 12h7 M12 6v12',
   spline:'M3 18c4-14 8 6 12-6s4-4 6-6 M2 17h3v3H2Z M10 9h3v3h-3Z M19 4h3v3h-3Z',project:'M4 4h16v6H4Z M12 10v10 M8 16l4 4 4-4',dimension:'M3 8v8 M21 8v8 M3 12h18 M6 10l-3 2 3 2 M18 10l3 2-3 2',
   offset:'M4 20V9a5 5 0 0 1 5-5h11 M8 20v-9a3 3 0 0 1 3-3h9',mirror:'M12 2v20 M9 6L3 18h6Z M15 6l6 12h-6Z',move:'M12 2v20 M2 12h20 M12 2l-3 3h6Z M12 22l-3-3h6Z M2 12l3-3v6Z M22 12l-3-3v6Z'};

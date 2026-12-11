@@ -1,7 +1,8 @@
-// Browser coverage of the sketch Create/Modify tools in development and production (vite preview: run `npm run build` first).
+// Browser coverage of the sketch Create/Modify tools and sketch text in development and production (vite preview: run `npm run build` first).
 import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
 import { exerciseSketchTools } from './sketch-tools-browser.js';
+import { exerciseSketchText } from './sketch-text-browser.js';
 import { browserModes } from './browser-modes.js';
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium', chromiumSandbox: true, headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 await mkdir('.cache', { recursive: true });
@@ -15,6 +16,7 @@ try {
     try {
       await page.goto(`http://127.0.0.1:${server.httpServer.address().port}`); await page.waitForSelector('#status[data-state="ready"]', { timeout: 60000 });
       await exerciseSketchTools(page, mode);
+      await exerciseSketchText(page, mode);
       if (errors.length) throw new Error(errors.join('\n'));
     } catch (e) {
       console.error('STATE', await page.locator('#status').innerText()); console.error('DRAFT', await page.locator('#viewport').getAttribute('data-sketch-draft'));

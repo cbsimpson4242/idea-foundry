@@ -296,3 +296,16 @@ export function pickProfiles(available, keys) {
 }
 // Whether `profile` is among those `keys` pick.
 export const profilePicked = (keys, profile) => keys.includes(profile.key) || (profile.ink === true && keys.includes(textKey(profile.text)));
+
+// The pointer targets of a sketch's profiles: each profile on its own, except a text's ink regions, which make one target keyed
+// `text:<id>` (a click picks the whole text, as in Fusion; sketch-ui.js lets Alt pick one region of it). [{ key, members, text? }]
+export function profileTargets(profiles) {
+  const out = [], texts = new Map();
+  for (const profile of profiles) {
+    if (profile.ink !== true) { out.push({ key: profile.key, members: [profile] }); continue; }
+    let target = texts.get(profile.text);
+    if (!target) { target = { key: textKey(profile.text), text: profile.text, members: [] }; texts.set(profile.text, target); out.push(target); }
+    target.members.push(profile);
+  }
+  return out;
+}

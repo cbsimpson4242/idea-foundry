@@ -18,7 +18,7 @@ import { publishedMarks } from './construction-picks.js';
 import { axisCandidateLabel, axisSegment, patternAxisReference, pickAxisCandidate } from './axis-pick.js';
 import { edgeLineRef } from './move-pick.js';
 import { asLineReference, isParametricBodyReference } from './pattern.js';
-import { analyzeSketch } from './sketch-profiles.js';
+import { analyzeSketch, pickProfiles, profilePicked } from './sketch-profiles.js';
 import { curveOf } from './sketch-model.js';
 import { curveSamples } from './sketch-geometry.js';
 import { frameOf, planePoint } from './frames.js';
@@ -462,7 +462,7 @@ export function createFormUI({ editor, viewport, container, changed, canStart, p
     if (profile.face) return profile.face.center;
     const sketch = sketches().find((item) => item.id === profile.sketch);
     if (!sketch) return null;
-    const regions = analyzeSketch(sketch).profiles.filter((item) => profile.profiles.includes(item.key));
+    const regions = pickProfiles(analyzeSketch(sketch).profiles, profile.profiles).profiles;
     if (!regions.length) return null;
     const [u, v] = regions.reduce((sum, item) => [sum[0] + item.centroid[0] / regions.length, sum[1] + item.centroid[1] / regions.length], [0, 0]);
     return planePoint(sketch.plane, u, v, 0);
@@ -498,7 +498,7 @@ export function createFormUI({ editor, viewport, container, changed, canStart, p
       let analysis = { profiles: [] };
       try { analysis = analyzeSketch(sketch); } catch { /* the sketch reports its own problem */ }
       for (const profile of analysis.profiles) {
-        const selected = selectedKeys.includes(profile.key);
+        const selected = profilePicked(selectedKeys, profile);
         if (!pickProfiles && !selected) continue;
         const d = [profile.outer, ...profile.holes].map((loop) => pathOf(loop.polygon.map(world), true)).join(' ');
         const path = svg('path', { d, class: 'form-profile', 'fill-rule': 'evenodd', 'data-profile': profile.key, 'data-state': selected ? 'selected' : 'normal' });

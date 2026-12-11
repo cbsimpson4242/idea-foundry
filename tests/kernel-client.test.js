@@ -369,3 +369,74 @@ test('a hidden document\'s engine gets a read-only geometry cache before any req
   } finally { delete globalThis.__geometryCacheOptions; }
   hidden.dispose(); tab.dispose();
 });
+
+test('a Speed Up Pattern check is cancelled by its own signal only: cancel() leaves it running, and an edit waiting behind it goes first once it is abandoned', async () => {
+  const { client, worker } = quick();
+  const controller = new AbortController();
+  const check = settle(client.patternSpeedup([{ id: 'base' }], [{ id: 'cand' }], { patterns: ['p'] }, { signal: controller.signal }));
+  const preview = settle(client.evaluate([{ id: 'preview' }], { preview: true }));
+  client.cancel();
+  assert.equal((await preview).error.cancelled, true, 'the editor\'s cancel abandons its own preview');
+  const edit = client.evaluate([{ id: 'edit' }]);
+  await wait(60);
+  assert.equal(worker.terminated, false, 'the worker is busy with the check, which is still wanted: no replacement');
+  controller.abort();
+  const cancelled = (await check).error;
+  assert.equal(cancelled.cancelled, true);
+  assert.equal(cancelled.replaced, undefined);
+  await wait(10);
+  assert.equal(worker.terminated, false, 'within the grace period the check may still finish');
+  await wait(60);
+  assert.equal(worker.terminated, true, 'the abandoned check outlived the grace period while an edit waited: the worker is replaced');
+  const fresh = FakeWorker.all[1];
+  fresh.reply({ type: 'ready', execution: 'parallel-cpu' });
+  assert.deepEqual(fresh.sent.map((message) => message.kind ?? message.features[0].id), ['edit'], 'only the edit moves to the new worker; the check is not started again');
+  fresh.reply({ id: fresh.sent[0].id, mesh: { volume: 6 } });
+  assert.deepEqual(await edit, { volume: 6 });
+  client.dispose();
+});
+
+test('a check that finishes within the grace period after its Cancel keeps the worker, and its late answer is dropped', async () => {
+  const { client, worker } = quick();
+  const controller = new AbortController();
+  const check = settle(client.patternSpeedup([], [], {}, { signal: controller.signal }));
+  const edit = client.evaluate([{ id: 'edit' }]);
+  controller.abort();
+  assert.equal((await check).error.cancelled, true);
+  worker.reply({ id: worker.sent[0].id, inspect: { ok: true } });
+  worker.reply({ id: worker.sent[1].id, mesh: { volume: 7 } });
+  assert.deepEqual(await edit, { volume: 7 });
+  await wait(60);
+  assert.equal(worker.terminated, false);
+  const refused = await settle(client.patternSpeedup([], [], {}, { signal: controller.signal }));
+  assert.equal(refused.error.cancelled, true, 'an already aborted signal sends nothing');
+  assert.equal(worker.sent.length, 2);
+  client.dispose();
+});
+
+test('a worker replaced while it runs a check rejects the check as replaced instead of starting it over on the new worker', async () => {
+  const { client, worker } = quick();
+  const before = client.engine;
+  void settle(client.evaluate([{ id: 'stuck' }]));
+  client.cancel();
+  const check = settle(client.patternSpeedup([], [], {}, { signal: new AbortController().signal }));
+  const edit = client.evaluate([{ id: 'edit' }]);
+  await wait(60);
+  assert.equal(worker.terminated, true, 'the abandoned evaluation ahead of both outlived the grace period');
+  const replaced = (await check).error;
+  assert.equal(replaced.replaced, true);
+  assert.notEqual(client.engine, before, 'the engine identity changed');
+  const fresh = FakeWorker.all[1];
+  fresh.reply({ type: 'ready', execution: 'parallel-cpu' });
+  assert.deepEqual(fresh.sent.map((message) => message.kind ?? message.features[0].id), ['edit']);
+  fresh.reply({ id: fresh.sent[0].id, mesh: { volume: 8 } });
+  assert.deepEqual(await edit, { volume: 8 });
+  // A check sent while a replacement starts has not run anywhere yet: it waits for the new worker like any request.
+  client.stop();
+  const queued = client.patternSpeedup([], [], {}, { signal: new AbortController().signal });
+  const third = FakeWorker.all[2];
+  third.reply({ type: 'ready', execution: 'parallel-cpu' });
+  third.reply({ id: third.sent[0].id, inspect: { ok: true } });
+  assert.deepEqual(await queued, { ok: true });
+  client.dispose();
+});

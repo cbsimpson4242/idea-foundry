@@ -22,7 +22,9 @@ import { scrollSideways } from './wheel-scroll.js';
 // the edit as Esc does (`options.endEdit('cancel')`) and then goes on. An edit with unapplied changes is never dropped
 // silently: the user is asked first (Apply / Discard / Keep Editing). The Delete dialog is itself that question, so it only says
 // the edit will be cancelled. The marker and the transport buttons wait for the edit (they would change what it previews).
-export function createTimelineUI({ editor, onEdit }) {
+// `stepActions` adds commands of other modules to the step menu, by the menu item's `data-action` ({ speedup: { shown(ids),
+// refusal(ids), run(ids) } }): the item is hidden unless shown, disabled with the refusal as its tooltip, and runs on the steps.
+export function createTimelineUI({ editor, onEdit, stepActions = {} }) {
   const $ = (selector) => document.querySelector(selector);
   const root = $('#timeline');
   const strip = $('#timeline-features');
@@ -437,13 +439,20 @@ export function createTimelineUI({ editor, onEdit }) {
       item.disabled = !actions[key];
       item.title = actions.reasons?.[key] ?? '';
       item.textContent = key === 'suppress' ? actions.suppressLabel : key === 'delete' ? actions.deleteLabel : menuLabels.get(item);
+      const extra = stepActions[key];
+      if (extra) {
+        item.hidden = !extra.shown(menuIds);
+        const refusal = item.hidden ? '' : hardLocked() ? 'Finish the current command first.' : extra.refusal(menuIds);
+        item.disabled = item.hidden || Boolean(refusal);
+        item.title = refusal;
+      }
     }
     menu.hidden = false;
     const box = menu.getBoundingClientRect();
     menu.style.left = `${Math.max(4, Math.min(at.x, window.innerWidth - box.width - 4))}px`;
     // The timeline sits at the bottom of the window: open upward when there is no room below.
     menu.style.top = `${Math.max(4, at.y + box.height + 8 > window.innerHeight ? at.y - box.height - 4 : at.y + 4)}px`;
-    (menuItems.find((item) => !item.disabled) ?? menuItems[0]).focus();
+    (menuItems.find((item) => !item.disabled && !item.hidden) ?? menuItems[0]).focus();
   }
   function closeMenu({ restore = false } = {}) {
     if (menu.hidden) return;
@@ -461,9 +470,10 @@ export function createTimelineUI({ editor, onEdit }) {
     else if (action === 'suppress') void suppress(ids);
     else if (action === 'delete') void openDelete(ids, { returnFocus: true });
     else if (action === 'roll') void rollHere(ids);
+    else if (stepActions[action]) void stepActions[action].run(ids);
   }));
   menu.addEventListener('keydown', (event) => {
-    const enabled = menuItems.filter((item) => !item.disabled);
+    const enabled = menuItems.filter((item) => !item.disabled && !item.hidden);
     const at = enabled.indexOf(document.activeElement);
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeMenu({ restore: true }); }
     else if (event.key === 'Tab') closeMenu({ restore: true });

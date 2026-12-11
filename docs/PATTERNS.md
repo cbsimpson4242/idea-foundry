@@ -51,6 +51,16 @@ Limits: the match is coincidence of surfaces within 1e-4 mm, so a later step who
 - [x] Axis selector (reported cup-and-pin case, `tests/pattern-axis-browser.js`): a cylindrical, conical or toroidal face of any body, a circular or arc edge, a straight edge, a sketch line/circle/arc, a construction axis and the origin axes. The Axis field stays armed until another field is clicked (clicking its Select button never disarms it), so clicks on a body pick the axis and never add the body to Objects; hover highlights the face or edge and draws the axis it gives; the chip names the pick with a clear (×); OK without an axis says what to select and arms the field.
 - [x] Face and edge axes are parametric (stored as the face centre / edge coordinates plus the guarded topology of the `face-axis` / `edge` LineRefs of `src/move-refs.js`, resolved by `src/move-kernel.js` for Pattern, Revolve, Move and joints): the pattern follows the referenced body through resize and move (primitive position or a Move before the pattern), Undo/Redo, timeline re-edit and Save/Open; a face that disappears is a repairable timeline error. 25 copies about the cup wall preview in about 1 s (Bodies; Features as new bodies) and 3.5 s (Features joined into the cup) in the development browser.
 
+## Booleans of a Features pattern and Speed Up Pattern
+
+- [x] A new Features pattern combines its Booleans (one Boolean per changed body); the Booleans row still offers One per instance. Existing steps and files keep one Boolean per instance (an absent choice), building exactly as before.
+- [x] Combined is offered and stored only where it applies (steps all Cut or all Join, and not refused by the kernel on the shown preview): a new pattern of a Fillet or a new body stores no choice and keeps the file version.
+- [x] Speed Up Pattern on a Features pattern's timeline menu, and Speed Up Patterns (Modify menu, command palette) for every eligible step: the document is built with the step combined and compared exactly with the document as it is (bodies, volumes, areas, bounding boxes, centres of mass, faces as a set, validity; every later step building; sketch projections, joints, face appearances). Only steps that pass change, together, as one Undo step; the others are named with the reason.
+- [x] A later step that names a renumbered face by its number refuses the conversion (it would fail, or a body would change); one that finds its face another way (a plane, a primitive face) lets it through.
+- [x] The check can be cancelled (the note's Cancel, or Esc with no command open): nothing changes, and an edit waiting behind it goes first. An engine replaced during a check ends it with a note; it is never started over silently.
+- [x] One quiet, dismissible hint per document per session when opening or rebuilding spends 3 s or more in an eligible pattern.
+- Fusion has no counterpart: its Optimized compute is a different thing (this tool offers Identical only). The name says what the command does. Contract: [PATTERN_CONTRACT.md](PATTERN_CONTRACT.md#speeding-up-existing-patterns).
+
 ## Solid Pattern on Path
 
 - [x] Select existing sketch or body-edge geometry; connected line/arc/circle paths use real arc length, not index-based sampled point spacing.

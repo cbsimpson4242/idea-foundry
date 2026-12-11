@@ -139,6 +139,18 @@ try {
       }
       return;
     }
+    if (kind === 'pattern-speedup') {
+      // Speed Up Pattern (kernel.js patternSpeedup): the document and its candidate built and compared exactly.
+      try {
+        const inspect = evaluator.patternSpeedup(request.baseline, features, request);
+        if (aborted && unusable(null)) return;
+        self.postMessage({ id, inspect });
+      } catch (error) {
+        if (unusable(error)) return;
+        self.postMessage({ id, error: failureMessage(error, { oc, prefix: 'OCCT pattern check failed: ' }), stale: Boolean(error?.stale) });
+      }
+      return;
+    }
     if (kind === 'inspect') {
       // Inspect > Measure: plain exact data about the accepted document; the shared evaluation caches are untouched.
       try {

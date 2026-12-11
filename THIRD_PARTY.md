@@ -28,6 +28,20 @@ using [OpenCascade.js](https://github.com/donalffons/opencascade.js) and
 Replicad also depends on OpenType.js (MIT) and Flatbush (ISC); all resolved
 transitive dependencies are recorded in `package-lock.json`. Their original
 license texts are installed alongside the packages in `node_modules/`.
+Sketch text (`src/sketch-text-fonts.js`) uses that pinned OpenType.js 2.0.0
+directly to read the bundled fonts below; it adds no package.
+
+## Bundled fonts
+
+The sketch Text tool reads only these fonts, shipped unmodified in `src/fonts/`
+with their licence notices. The SIL Open Font License 1.1 allows bundling and
+redistribution with software; the fonts are not sold on their own and keep their
+names and copyright notices. No system font or network font is used.
+
+| Font | Files | License | Copyright notice | Source |
+| --- | --- | --- | --- | --- |
+| Cantarell (Regular, Bold, Italic, Bold Italic) | `Cantarell-*.ttf` | SIL OFL 1.1 (`src/fonts/Cantarell-OFL.txt`) | Copyright 2009 The Cantarell Project Authors | https://github.com/google/fonts/tree/main/ofl/cantarell |
+| B612 Mono (Regular) | `B612Mono-Regular.ttf` | SIL OFL 1.1 (`src/fonts/B612Mono-OFL.txt`) | Copyright 2012 The B612 Project Authors | https://github.com/google/fonts/tree/main/ofl/b612mono |
 
 ## Development-only tooling
 

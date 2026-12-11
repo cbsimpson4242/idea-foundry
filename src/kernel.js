@@ -23,7 +23,7 @@ import { filletOpenEnds, sizeLimitMessage } from './round-ends.js';
 import { unit as unit3 } from './round-section.js';
 import { faceEditNormal } from './face-edit.js';
 import { extrudeBodies, extrudeFaceList, isExtrude } from './extrude.js';
-import { extrusionTools, openThinWall, resolveObject } from './extrude-kernel.js';
+import { distance, extrusionTools, openThinWall, resolveObject } from './extrude-kernel.js';
 import { chainSegments } from './thin-chain.js';
 import { isRibOrWeb } from './rib.js';
 import { ribTool } from './rib-kernel.js';
@@ -210,9 +210,56 @@ function reachBox(shape) {
 // Two boxes with a gap between them on some axis: the shapes they enclose cannot share any material.
 const apart = (a, b) => Boolean(a && b) && [0, 1, 2].some((axis) => a[1][axis] < b[0][axis] || b[1][axis] < a[0][axis]);
 
+// The names the Browser gives the bodies of the step being applied (`Body<n>` by position, then an imported part's own name), so
+// that a refusal names the body the user sees (set by applyFeatureGeometry).
+let stepBodyNames = null;
+const bodyLabel = (body) => stepBodyNames?.get(body.id) ?? `Body ${body.id}`;
+// Why a body is not a sound solid a Boolean can be trusted with, or '' when it is. A solid without positive volume (empty or inside
+// out), or one OpenCascade's checker finds faults in (BRepCheck_Analyzer: a reversed face, faces that do not close it up), gives a
+// Cut undefined results: a piece of no or negative volume, a body that vanishes, a wrong volume. Kept per shape.
+const soundness = new WeakMap();
+function unsoundReason(shape, volume) {
+  if (soundness.has(shape)) return soundness.get(shape);
+  const reason = !Number.isFinite(volume) || volume <= EMPTY_VOLUME ? 'its faces enclose no volume (it is empty or inside out)'
+    : !isValidShape(shape) ? 'OpenCascade finds faults in its faces or edges (for example a reversed face, or faces that do not close it up)' : '';
+  soundness.set(shape, reason);
+  return reason;
+}
+// The least value of `direction` · point over a shape, from its exact bounding box (turned so the direction is +Z when it is not a
+// world axis).
+function lowestAlong(shape, direction) {
+  const axis = direction.findIndex((component) => Math.abs(Math.abs(component) - 1) < 1e-12);
+  if (axis >= 0) {
+    const [min, max] = exactBounds(shape);
+    return direction[axis] > 0 ? min[axis] : -max[axis];
+  }
+  const turn = [direction[1], -direction[0], 0]; // direction × Z
+  const turned = shape.clone().rotate(Math.atan2(Math.hypot(...turn), direction[2]) * 180 / Math.PI, [0, 0, 0], turn);
+  try { return exactBounds(turned)[0][2]; } finally { turned.delete(); }
+}
+// Whether the tool can share no material with a shape, decided without a Boolean (which cannot be trusted with an unsound body): the
+// shape lies wholly beyond the plane of one of the tool's flat faces (it at most touches that face, as a rod hanging from the face a
+// cut starts on does), or the exact distance between them is positive.
+const TOUCH = 1e-6;
+function cannotShareMaterial(tool, shape) {
+  const faces = tool.faces;
+  try {
+    for (const face of faces) {
+      if (face.geomType !== 'PLANE') continue;
+      const normal = (() => { const vector = face.normalAt(); try { return vector.toTuple(); } finally { vector.delete(); } })();
+      const point = (() => { const vector = face.center; try { return vector.toTuple(); } finally { vector.delete(); } })();
+      if (lowestAlong(shape, normal) >= dot3(normal, point) - TOUCH) return true;
+    }
+  } finally { free(faces); }
+  return distance(tool, shape) > TOUCH;
+}
+
 // Cut removes the tool from every body it reaches and leaves the rest alone. A body
 // fully consumed disappears; one split in two becomes two bodies. A body whose box is apart from the tool's is left as it is without
-// a Boolean (one would remove nothing from it).
+// a Boolean (one would remove nothing from it). Pieces with no volume to speak of (EMPTY_VOLUME) are not bodies and are dropped. A
+// body that is not a sound solid (unsoundReason) is left as it is when the tool can only touch it; when the tool reaches into it the
+// Cut is refused, naming the body and why, as it is when OpenCascade returns pieces that cannot be the rest of a body (no or
+// negative volume, more than the body had).
 function cut(feature, tool, bodies, allIds = bodies.map(body => body.id)) {
   const next = [];
   const used = new Set(allIds);
@@ -222,27 +269,50 @@ function cut(feature, tool, bodies, allIds = bodies.map(body => body.id)) {
       if (!used.has(id)) { used.add(id); return id; }
     }
   };
-  let changed = false;
+  // The bodies the cut changes keep their shapes until every body has been cut, so that a refusal leaves the step's input whole.
+  const replaced = [];
+  const made = [];
   const toolBox = reachBox(tool);
-  for (const body of bodies) {
-    const bodyBox = reachBox(body.shape);
-    if (apart(toolBox, bodyBox)) { next.push(body); continue; }
-    const before = measureVolume(body.shape);
-    const solids = solidsOf(body.shape.cut(tool));
-    const after = solids.reduce((sum, solid) => sum + measureVolume(solid), 0);
-    if (Math.abs(before - after) <= SAME_VOLUME * Math.max(1, before)) {
-      free(solids);
-      next.push(body);
-      continue;
+  try {
+    for (const body of bodies) {
+      const bodyBox = reachBox(body.shape);
+      if (apart(toolBox, bodyBox)) { next.push(body); continue; }
+      const before = measureVolume(body.shape);
+      const unsound = unsoundReason(body.shape, before);
+      if (unsound) {
+        if (cannotShareMaterial(tool, body.shape)) { next.push(body); continue; }
+        throw failure(feature, `Cut cannot remove material from ${bodyLabel(body)}: it is not a sound solid, because ${unsound}. Repair or replace that body, or change the cut so it does not reach into it.`);
+      }
+      const solids = solidsOf(body.shape.cut(tool));
+      const volumes = solids.map((solid) => measureVolume(solid));
+      const after = volumes.reduce((sum, volume) => sum + volume, 0);
+      if (volumes.some((volume) => !Number.isFinite(volume) || volume < -EMPTY_VOLUME) || !(after <= before + Math.max(EMPTY_VOLUME, SAME_VOLUME * before))) {
+        free(solids);
+        throw failure(feature, `Cut could not be computed for ${bodyLabel(body)}: OpenCascade returned pieces that cannot be what is left of it (no or negative volume, or more than the body had). Try a slightly different size or position.`);
+      }
+      if (Math.abs(before - after) <= SAME_VOLUME * Math.max(1, before)) {
+        free(solids);
+        next.push(body);
+        continue;
+      }
+      replaced.push(body);
+      const pieces = solids.filter((solid, index) => {
+        if (volumes[index] > EMPTY_VOLUME) return true;
+        solid.delete();
+        return false;
+      });
+      pieces.forEach((solid, index) => {
+        const shape = simplified(solid);
+        made.push(shape);
+        // What a sound body leaves after a Boolean with a sound tool, with sane volumes, is sound: a run of cuts checks it once.
+        soundness.set(shape, '');
+        if (bodyBox) reachBoxes.set(shape, bodyBox);
+        next.push({ id: index ? splitId(body.id) : body.id, shape, moved: body.moved, marks: body.marks, lineage: [...new Set([...(body.lineage ?? []), body.id])] });
+      });
     }
-    changed = true;
-    body.shape.delete();
-    solids.forEach((solid, index) => {
-      const shape = simplified(solid);
-      if (bodyBox) reachBoxes.set(shape, bodyBox);
-      next.push({ id: index ? splitId(body.id) : body.id, shape, moved: body.moved, marks: body.marks, lineage: [...new Set([...(body.lineage ?? []), body.id])] });
-    });
-  }
+  } catch (error) { free(made); throw error; }
+  const changed = replaced.length > 0;
+  replaced.forEach((body) => body.shape.delete());
   if (!changed) throw failure(feature, 'Cut does not remove material from any body.');
   return next;
 }
@@ -1843,9 +1913,13 @@ function applyFeatureGeometry(feature, bodies, history = []) {
   // Assemble: a joint carries whole components (any kind of body) rigidly; joint origins, rigid groups and motion links change no body.
   if (isAssemblyFeature(feature)) return assemblyBodies(feature, bodies, history);
   const exact=bodies.filter(isSolidBody),other=bodies.filter(body=>!isSolidBody(body));
+  const names=stepBodyNames;
+  stepBodyNames=new Map(bodies.map((body,index)=>[body.id,`Body${index+1}${typeof body.name==='string'&&body.name.trim()?` (${body.name.trim()})`:''}`]));
+  try{
   const targetIds=feature.type==='thread'?feature.faces.map(f=>f.body):(feature.type==='pattern'||feature.type==='mirror')&&feature.objectType==='bodies'?feature.objects:feature.type==='mirror'||feature.type==='hole'||feature.type==='pipe'?[]:isExtrude(feature)?extrudeBodies(feature):feature.bodies??[feature.body,feature.target,...(feature.tools??[])].filter(Boolean);
   if(targetIds.some(id=>other.some(body=>body.id===id)))throw new Error('This operation requires exact solid bodies; mesh and open surface bodies cannot be used.');
   return [...applySolidFeatureGeometry(feature,exact,history),...other];
+  }finally{stepBodyNames=names;}
 }
 function applySolidFeatureGeometry(feature, bodies, history = []) {
   if (feature.type === 'thread') return threadBodies(feature, bodies);

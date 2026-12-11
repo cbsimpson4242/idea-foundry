@@ -242,9 +242,17 @@ export async function exerciseParameters(page) {
   // ---- Refusals: a value that breaks a downstream feature, a circular reference, deleting a parameter in use --------------------------
   await setExpression(page, 'n', '0');
   await noteSays(page, /Pattern 1: .*quantity must be 1–100.*Nothing was changed/);
-  // A longer box moves the edge the fillet was made on: the fillet would fail, so the change is refused.
+  // A longer box moves the edge the fillet was made on: the fillet finds it again by name (docs/TOPOLOGY_NAMING.md) and follows it,
+  // so the change is accepted: the box 60 × 40 × 20, the extrude 30 × 10 × 6, the two holes and the R2.4 fillet now 60 long. Undo
+  // puts the accepted state back. (No parameter of this model removes that edge, so there is no refusal for the fillet.)
   await setExpression(page, 'w', '60');
-  await noteSays(page, /Round 1: .*no longer exists.*Nothing was changed/);
+  await noteSays(page, /^w = 60\./);
+  await volume(page, 60 * 40 * 20 + 30 * 10 * 6 - hole(2, 12) - FILLET * 2.4 * 2.4 * 60, 0.1);
+  assert.equal((await features(page))[0].length, 60);
+  assert.equal(await page.locator('.timeline-feature[data-status="error"]').count(), 0, 'the fillet still builds');
+  await page.locator('#undo').click();
+  await volume(page, twelve, 0.1);
+  assert.equal(JSON.stringify(await features(page)), accepted, 'Undo restores the accepted state');
   await setExpression(page, 'w', 'd1 / 2');
   await noteSays(page, /Circular reference: w → d1 → w/);
   await page.getByRole('button', { name: 'Delete h', exact: true }).click();

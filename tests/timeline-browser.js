@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { expectTool, pointerTo } from './box-tool-browser.js';
 import { box as boxAt } from './component-inspect-helpers.js';
 import { createProjector } from './projection.js';
+import { originPlane } from './origin-pick.js';
 
 // The modeling timeline: select / edit tiles, roll the marker back and forward (buttons, keyboard,
 // drag), insert while rolled back, suppress, rename, delete with dependents, and the locks while a
@@ -40,7 +41,7 @@ const transport = (page) => ({ start: page.locator('#timeline-start'), back: pag
 async function makeBox(page, a, b) {
   await page.getByRole('button', { name: 'Create Box', exact: true }).click();
   await expectTool(page, 'plane');
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await expectTool(page, 'corner');
   const first = await pointerTo(page, 'XY', a);
   await page.mouse.move(first.x, first.y);

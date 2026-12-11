@@ -6,9 +6,8 @@
 //   Material = { id, name, category, density (g/cm³), appearance (appearance id) }
 //
 // One source of truth for a body's density (`bodyDensity`): the physical material of the body itself (or of the body it was split,
-// copied, mirrored or patterned from), else of its component or the nearest ancestor component that has one; only when no physical
-// material applies anywhere does the density of the body's Plastic Rule (Document Settings > Plastic Rules, which predates
-// physical materials) count, and the result says so. Mass is the exact OCCT volume times that density. Pure data, no DOM.
+// copied, mirrored or patterned from), else of its component or the nearest ancestor component that has one. A body with no physical
+// material has no density (and so no mass). Mass is the exact OCCT volume times that density. Pure data, no DOM.
 import { bodyLineage, findAppearance } from './appearance.js';
 
 export const MATERIAL_CATEGORIES = ['Plastic', 'Metal'];
@@ -129,14 +128,10 @@ export function bodyMaterial(data, bodyId, ownerChain = () => []) {
   }
   return null;
 }
-// The one density of a body (see the header). `plasticRuleDensity(bodyId)` -> { density, rule } | null for the legacy fallback.
-// -> { density, source: 'material' | 'plastic-rule', material?, rule?, from? } | { density: null, problem }
-export function bodyDensity(data, bodyId, { ownerChain = () => [], plasticRuleDensity = () => null } = {}) {
+// The one density of a body (see the header). -> { density, source: 'material', material, from } | { density: null, problem }
+export function bodyDensity(data, bodyId, { ownerChain = () => [] } = {}) {
   const assigned = bodyMaterial(data, bodyId, ownerChain);
   if (assigned) return { density: assigned.material.density, source: 'material', material: assigned.material, from: assigned.source };
-  let legacy = null;
-  try { legacy = plasticRuleDensity(bodyId); } catch { legacy = null; }
-  if (legacy && Number.isFinite(legacy.density) && legacy.density > 0) return { density: legacy.density, source: 'plastic-rule', rule: legacy.rule };
   return { density: null, problem: 'No physical material is assigned. Choose Modify > Physical Material.' };
 }
 // Mass in grams of `volume` mm³ at `density` g/cm³ (1 cm³ = 1000 mm³).

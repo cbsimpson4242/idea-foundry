@@ -28,7 +28,7 @@ export function componentRows(assembly, bodyIds = []) {
     const directBodies = bodies.filter((body) => componentForBody(assembly, body).id === component.id);
     rows.push({
       id: component.id, name: component.name, depth, parent: component.parent, hidden: component.hidden, effectiveHidden: hidden,
-      color: component.color, swatch: componentColor(assembly, component.id), plasticRule: component.plasticRule,
+      color: component.color, swatch: componentColor(assembly, component.id),
       directBodies, bodies, shown: bodies.filter((body) => visible.has(body)).length,
     });
     for (const child of children.get(component.id) ?? []) visit(child, depth + 1, hidden);

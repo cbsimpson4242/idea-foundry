@@ -1,6 +1,6 @@
 
 import test from 'node:test';import assert from 'node:assert/strict';
-import {emptyAssembly,validateAssembly,applyAssemblyAction,componentForBody,componentBodies,visibleBodyIds,componentColor,effectivePlasticRule,isBodyHidden} from '../src/components.js';
+import {emptyAssembly,validateAssembly,applyAssemblyAction,componentForBody,componentBodies,visibleBodyIds,componentColor,isBodyHidden} from '../src/components.js';
 const bodies=['a','b','c'],act=(s,a)=>applyAssemblyAction(s,a,{bodyIds:bodies});
 test('nested components own original bodies exactly once and retain absent references',()=>{
  let s=act(emptyAssembly(),{type:'create',id:'part',name:'Part'});s=act(s,{type:'create',id:'insert',parent:'part',name:'Insert'});
@@ -27,11 +27,14 @@ test('removing an assembly node reparents live bodies and children without delet
  const next=act(s,{type:'remove',component:'part'});assert.equal(componentForBody(next,'a').id,'root');assert.equal(next.components.find(c=>c.id==='insert').parent,'root');assert.equal(componentForBody(s,'a').id,'part');
  assert.throws(()=>act(s,{type:'remove',component:'root'}),/root/);
 });
-test('nearest explicit Plastic Rule wins and a missing assignment cannot silently use the default',()=>{
- let s=act(emptyAssembly(),{type:'create',id:'part',name:'Part'});s=act(s,{type:'create',id:'insert',parent:'part',name:'Insert'});s=act(s,{type:'plasticRule',component:'part',rule:'material'});
- const rules={get:id=>id==='material'?{id,density:1.1}:null,resolve:()=>({id:'default'})};
- assert.equal(effectivePlasticRule(s,'insert',rules).id,'material');assert.equal(effectivePlasticRule(s,'root',rules).id,'default');
- s=act(s,{type:'plasticRule',component:'insert',rule:'gone'});assert.throws(()=>effectivePlasticRule(s,'insert',rules),/missing/);
+test('a plasticRule saved by an older version is ignored, and the action is gone',()=>{
+ const old={version:1,components:[{id:'root',name:'Root',parent:null,hidden:false,color:null,plasticRule:'plastic-rule-1'},{id:'part',name:'Part',parent:'root',hidden:false,color:null,plasticRule:'plastic-rule-2'}],owners:[{body:'a',component:'part'}]};
+ const read=validateAssembly(old);
+ assert.ok(read.components.every(c=>!Object.hasOwn(c,'plasticRule')),'the field is dropped');
+ assert.equal(componentForBody(read,'a').id,'part');
+ assert.ok(validateAssembly({...old,components:old.components.map(c=>({...c,plasticRule:42}))}),'whatever it held');
+ assert.ok(!Object.hasOwn(emptyAssembly().components[0],'plasticRule'));
+ assert.throws(()=>act(emptyAssembly(),{type:'plasticRule',component:'root',rule:'x'}),/Unknown component action/);
 });
 test('bodies hide and show themselves independently of their component, and an empty list leaves the document as before',()=>{
  let s=act(emptyAssembly(),{type:'create',id:'part',name:'Part'});s=act(s,{type:'assign',component:'part',bodies:['b']});

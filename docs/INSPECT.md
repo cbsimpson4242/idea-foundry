@@ -2,7 +2,7 @@
 
 The Inspect menu implements **Measure**, **Section Analysis**, **Interference**, **Center of Mass**, **Curvature Comb Analysis**, **Curvature Map Analysis**, **Environment Map Analysis**, **Isocurve Analysis**, **Zebra Analysis**, **Draft Analysis**, **Accessibility Analysis**, **Minimum Radius Analysis** and **Design Advice**. All query accepted OCCT geometry without editing model history. Analyses are session-only, like the rest of this application.
 
-See [SOLID_ANALYSIS.md](SOLID_ANALYSIS.md) for the core analyses' contract and limits. Surface tools are documented in [SURFACE_ANALYSIS.md](SURFACE_ANALYSIS.md). Manufacturing tools and Plastic Rules are documented in [MANUFACTURING_ANALYSIS.md](MANUFACTURING_ANALYSIS.md).
+See [SOLID_ANALYSIS.md](SOLID_ANALYSIS.md) for the core analyses' contract and limits. Surface tools are documented in [SURFACE_ANALYSIS.md](SURFACE_ANALYSIS.md). Manufacturing tools and the Design Advice thresholds are documented in [MANUFACTURING_ANALYSIS.md](MANUFACTURING_ANALYSIS.md).
 
 Sources (Autodesk Fusion help, read when this was written):
 - <https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-MEASURE.htm>
@@ -24,8 +24,8 @@ Sources (Autodesk Fusion help, read when this was written):
     geometry back makes the item `current` again without re-picking** (unit-tested).
   - **Latest-only results**: `begin(id)` -> token, `complete(token, result)` applies only if no newer `begin`, `edit`, `reconcile`,
     `cancelRequests` / `cancelAll` or `remove` has happened since.
-- **Browser > Analysis folder** is always shown. With no retained items it says: *"No saved analyses. Measure, Interference and Design Advice results are temporary and are not saved."* It lists retained items (eye, name, delete, stale/ambiguous state) via `analysisFolderModel`; **Section, Center of Mass, the five surface tools and the three manufacturing maps retain session items; Measure, Interference and Design Advice are transient.**
-- **Command-start guard**: `runningCommands()` / `canStartCommand({ skip, bodies })` in `main.js` tracks commands that own the canvas, including Measure and the shared Inspect coordinator. Measure, Plane, Combine, Pattern and Move starts use it with their existing exclusions. An active shared Inspect dialog or Plastic Rules modal blocks conflicting starts. Passive Design Advice review releases that ownership, so modeling can continue; Reanalyze is available when a command can safely start.
+- **Browser > Analysis folder** is always shown. With no retained items it is empty: no rows, no text and no caret. It lists retained items (eye, name, delete, stale/ambiguous state) via `analysisFolderModel`; **Section, Center of Mass, the five surface tools and the three manufacturing maps retain session items; Measure, Interference and Design Advice are transient.**
+- **Command-start guard**: `runningCommands()` / `canStartCommand({ skip, bodies })` in `main.js` tracks commands that own the canvas, including Measure and the shared Inspect coordinator. Measure, Plane, Combine, Pattern and Move starts use it with their existing exclusions. An active shared Inspect dialog blocks conflicting starts. Passive Design Advice review releases that ownership, so modeling can continue; Reanalyze is available when a command can safely start.
 
 ## Using Measure
 
@@ -146,7 +146,7 @@ is applied - including the topology request. Kernel loss or a pending model edit
 npm test                              # all unit + exact-OCCT tests (includes tests/inspect.test.js and tests/analysis.test.js)
 npm run test:browser:inspect          # Measure on its own (dev + production); INSPECT_DEV_ONLY=1 for dev only
 npm run test:browser:surface          # surface tools, development and production
-npm run test:browser:manufacturing    # manufacturing tools + Plastic Rules, both modes
+npm run test:browser:manufacturing    # manufacturing tools + Design Advice thresholds, both modes
 npm run test:browser:analysis         # core solid analyses, development and production
 npm run test:browser:section-wait     # Section on a model that takes a while to build: hand-over, progress, Cancel, Offset, OK
 npm run test:browser:section-live     # Section follows the pointer: instant plane and fill, whole-mm drags, bursts, OK, Cancel
@@ -155,7 +155,7 @@ npm run test:browser:all -- inspect   # the same Measure suite through the regre
 
 ## Limits
 
-- Remaining Inspect stages include Validate and assembly/mesh/component-dependent tools. Components, joints, physical mass/inertia and document persistence remain absent. Plastic Rules density is optional library metadata only. Measure, Interference and Design Advice are transient; other implemented analyses retain session items.
+- Remaining Inspect stages include Validate and assembly/mesh/component-dependent tools. Components, joints, physical mass/inertia and document persistence remain absent. Measure, Interference and Design Advice are transient; other implemented analyses retain session items.
 - Origin planes and construction planes are not measurable; only the world origin point is.
 - Cone and torus faces show type, area and Loop Length only (no radius); a sphere shows radius and centre.
 - Circular measurements need two circular edges or two circular planar disks; **Maximum Distance needs two complete circles** (arcs report

@@ -2,13 +2,14 @@ import {capturePattern} from './pattern-browser-helpers.js';
 import assert from 'node:assert/strict';
 import {createProjector} from './projection.js';
 import {planePoint} from '../src/frames.js';
+import { originPlane } from './origin-pick.js';
 const ready=page=>page.waitForFunction(()=>document.querySelector('#status').dataset.state==='ready',null,{timeout:60000});
 const doc=async page=>JSON.parse(await page.locator('#status').getAttribute('data-features')||'[]');
 const draft=async page=>JSON.parse(await page.locator('#viewport').getAttribute('data-sketch-draft')||'null');
 async function point(page,p){const q=(await createProjector(page))(p);await page.keyboard.down('Alt');await page.mouse.click(q.x,q.y);await page.keyboard.up('Alt');}
-async function newSketch(page){await page.locator('#create-sketch').click();await page.locator('.plane-row[data-plane="XY"]').click();}
+async function newSketch(page){await page.locator('#create-sketch').click();await originPlane(page, 'XY').click();}
 async function draw(page,kind,points){await page.locator(`button[data-sketch-tool="${kind}"]`).click();for(const p of points)await point(page,[...p,0]);}
-async function simpleBox(page,a=[-10,0],b=[-6,4]){await page.locator('#create-box').click();await page.locator('.plane-row[data-plane="XY"]').click();await point(page,[...a,0]);await point(page,[...b,0]);await page.getByLabel('Height',{exact:true}).fill('5');await ready(page);await page.keyboard.press('Enter');await ready(page);}
+async function simpleBox(page,a=[-10,0],b=[-6,4]){await page.locator('#create-box').click();await originPlane(page, 'XY').click();await point(page,[...a,0]);await point(page,[...b,0]);await page.getByLabel('Height',{exact:true}).fill('5');await ready(page);await page.keyboard.press('Enter');await ready(page);}
 async function pattern(page,kind='rectangular'){await page.locator('#tool-pattern').click();if(kind!=='rectangular')await page.locator(`[data-pattern-kind="${kind}"]`).click();await page.locator('#pattern-objects').click();await page.locator('.body-row').first().click();}
 async function accept(page){await page.locator('#pattern-ok').click();await page.locator('#pattern-panel').waitFor({state:'hidden'});await ready(page);}
 export async function exercisePatternsExtended(page,mode,evidence){
@@ -28,7 +29,7 @@ export async function exercisePatternsExtended(page,mode,evidence){
  let pf=JSON.parse(await page.locator('#status').getAttribute('data-preview-feature'));assert.equal(pf.path.length,2);assert.equal(await page.locator('#status').getAttribute('data-preview-bodies'),'3');await capturePattern(page,`${evidence}/${mode}-connected-path.png`);await accept(page);
  console.log(`PASS ${mode}: connected line/arc path actual picks, symmetric start50%, reverse, exact preview and one-feature commit`);
  // Existing body circular rim must infer its off-origin centerline without moving or consuming the reference.
- await page.reload();await ready(page);await page.locator('#create-cylinder').click();await page.locator('.plane-row[data-plane="XY"]').click();await point(page,[10,5,0]);await point(page,[20,5,0]);await page.getByLabel('Height',{exact:true}).fill('10');await ready(page);await page.keyboard.press('Enter');await ready(page);await simpleBox(page,[35,5],[39,9]);
+ await page.reload();await ready(page);await page.locator('#create-cylinder').click();await originPlane(page, 'XY').click();await point(page,[10,5,0]);await point(page,[20,5,0]);await page.getByLabel('Height',{exact:true}).fill('10');await ready(page);await page.keyboard.press('Enter');await ready(page);await simpleBox(page,[35,5],[39,9]);
  await page.locator('#tool-pattern').click();await page.locator('[data-pattern-kind="circular"]').click();await page.locator('#pattern-objects').click();await page.locator('.body-row').last().click();await page.locator('#pattern-axis-ref').click();const camera=JSON.parse(await page.locator('canvas').getAttribute('data-camera'))[0],dx=camera[0]-10,dy=camera[1]-5,len=Math.hypot(dx,dy);await point(page,[10+10*dx/len,5+10*dy/len,5]);await page.locator('#pattern-circ-count').fill('3');await ready(page);let wall=JSON.parse(await page.locator('#status').getAttribute('data-preview-feature'));assert.ok(wall.axis.face,'wall supplies its exact cylindrical face center');assert.equal(await page.locator('#status').getAttribute('data-preview-bodies'),'4');await page.locator('#pattern-axis-ref').click();await point(page,[20,5,10]);await ready(page);
  pf=JSON.parse(await page.locator('#status').getAttribute('data-preview-feature'));assert.ok(pf.axis.edge,'rim is an exact edge reference');assert.equal(pf.axis.body,(await doc(page))[0].id);assert.equal(await page.locator('#status').getAttribute('data-preview-bodies'),'4');await accept(page);
  console.log(`PASS ${mode}: off-origin cylindrical wall and rim axis actual picks preserve reference cylinder and source objects`);

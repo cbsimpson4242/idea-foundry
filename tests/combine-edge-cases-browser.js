@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createProjector } from './projection.js';
 import { expectTool, pointerTo } from './box-tool-browser.js';
+import { originPlane } from './origin-pick.js';
 
 // Selection must refer to the input bodies, not the fused preview, and a valid empty
 // Cut must be drawn as empty rather than falling back to the accepted input mesh.
@@ -14,7 +15,7 @@ export async function exerciseCombineEdgeCases(page, mode = 'development') {
   };
   const create = async (a, b, height = 25) => {
     await page.getByRole('button', { name: 'Create Box', exact: true }).click();
-    await page.locator('.plane-row[data-plane="XY"]').click();
+    await originPlane(page, 'XY').click();
     const first = await pointerTo(page, 'XY', a);
     await page.mouse.click(first.x, first.y);
     await expectTool(page, 'size');

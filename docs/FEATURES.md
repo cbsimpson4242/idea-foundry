@@ -244,12 +244,12 @@ centre and maximum distances where supported. Hover a result to highlight it, or
 The panel remembers precision and secondary display units. Measure never adds a modeling-history
 step, and closing it restores the editor selection.
 
-The Inspect menu also provides **Section Analysis**, **Interference**, **Center of Mass**, **Curvature Comb**, **Curvature Map**, **Environment Map**, **Isocurve**, **Zebra**, **Draft Analysis**, **Accessibility Analysis**, **Minimum Radius Analysis** and **Design Advice**. Section, Center of Mass, surface analyses and manufacturing maps retain Browser items with visibility, Edit and Delete; Interference and Design Advice are transient. Plastic Rules uses explicit material/process thresholds and remembers its library separately from model history. A finished Design Advice review stays open during modeling and requires explicit Reanalyze after changes. Center of Mass is volume-weighted (uniform density, no mass) or, when chosen, mass-weighted by each component's plastic-rule density. These analyses run in their own worker, which takes the modeling engine's exact bodies instead of rebuilding the model. Opening a panel starts that preparation. While it waits, the panel says which of three steps it is on (start the engine, prepare the exact model, compute) and how far it has got. Offset, Angle, Flip and OK reuse the prepared model, and Cancel computation stops the work. Section cuts only the bodies that are shown. See [INSPECT.md](INSPECT.md), [SURFACE_ANALYSIS.md](SURFACE_ANALYSIS.md) and [MANUFACTURING_ANALYSIS.md](MANUFACTURING_ANALYSIS.md) for controls, geometry contracts, display composition and limits.
+The Inspect menu also provides **Section Analysis**, **Interference**, **Center of Mass**, **Curvature Comb**, **Curvature Map**, **Environment Map**, **Isocurve**, **Zebra**, **Draft Analysis**, **Accessibility Analysis**, **Minimum Radius Analysis** and **Design Advice**. Section, Center of Mass, surface analyses and manufacturing maps retain Browser items with visibility, Edit and Delete; Interference and Design Advice are transient. Design Advice takes its thresholds (wall thickness, variation, draft, knife-edge gap) from fields in its panel, prefilled with editable starting values and then with the last values used in this browser. A finished Design Advice review stays open during modeling and requires explicit Reanalyze after changes. Center of Mass is volume-weighted (uniform density, no mass) or, when chosen, mass-weighted by each body's physical-material density (a body with none is named and refused). These analyses run in their own worker, which takes the modeling engine's exact bodies instead of rebuilding the model. Opening a panel starts that preparation. While it waits, the panel says which of three steps it is on (start the engine, prepare the exact model, compute) and how far it has got. Offset, Angle, Flip and OK reuse the prepared model, and Cancel computation stops the work. Section cuts only the bodies that are shown. See [INSPECT.md](INSPECT.md), [SURFACE_ANALYSIS.md](SURFACE_ANALYSIS.md) and [MANUFACTURING_ANALYSIS.md](MANUFACTURING_ANALYSIS.md) for controls, geometry contracts, display composition and limits.
 
 ## Components, imports, hardware and the local library
 
 The Inspect catalog is complete (seventeen commands) with real prerequisites: Browser > **Components** (nested components, visibility, colors,
-Move, plastic-rule assignment; **Shift+N** colors the canvas by component), **Insert** > Import Mesh (STL) / Import STEP / Generate Mesh Face
+Move; **Shift+N** colors the canvas by component), **Insert** > Import Mesh (STL) / Import STEP / Generate Mesh Face
 Groups (**Shift+F** colors face groups) / Custom Bolt, Nut and Washer / Component Library, contextual **Inspect > Validate Imported Body**,
 **Fastener Stack Analysis** and **Find Similar Components** over a browser-local component library (IndexedDB; no cloud). Details, rules and
 limits: [COMPONENT_INSPECT.md](COMPONENT_INSPECT.md).
@@ -393,8 +393,28 @@ Validation: `npm test`, `npm run build`, then `npm run test:browser:mesh-solid` 
 
 ## The Browser panel
 
-The Browser on the left lists the document: Origin, Analysis, Joints, Bodies, components, Canvases and Decals, Sketches and
-Construction.
+The Browser on the left lists the document: the document row, then Origin, Analysis, Joints, Bodies, components, Canvases and
+Decals, Sketches and Construction. (There is no Document Settings node: the app works in millimetres only.)
+
+- **Origin** is a single row. Its eye shows or hides the origin (three amber plane patches, the red/green/blue axes and a point
+  at world zero) in the model view; it has no rows under it. The origin planes are picked in the model view: a command that asks
+  for a plane (Box and the other primitives, Create Sketch, construction planes, axes and points, Split, Face edits, Mirror,
+  Section Analysis, Insert, ...) enlarges them and highlights the one under the pointer. With the eye off, the origin still
+  appears while a command waits for a plane, and hides again when the plane is picked or the command ends. A click takes the
+  nearest of a flat face and a plane patch under the pointer; a body sitting on the origin corner covers the patches, so **hold
+  Shift** to put the origin (and construction) plane patches first and pick the plane through the body (Section Analysis already
+  puts the patches first, and there Shift picks faces only). An XY / XZ / YZ plane seen edge-on cannot be clicked: orbit a
+  little first. Origin visibility is a view setting, not saved in the project.
+- **Origin size.** The origin keeps a constant size on screen, like the origin triad in other CAD tools: each plane patch is
+  64 px along its edges (the axes 80 px), whatever the zoom and however large or small the model. 64 px is about the ViewCube's
+  size: large enough to read the three planes and colours at a glance, small enough not to cover a small part near world zero.
+  While a command waits for a plane the patches are larger and follow the zoom (15% of the camera distance, at least 6 mm and
+  never smaller than the compact origin), so they stay easy to click. (canvas `data-origin-extent` gives the patch edge in mm,
+  `data-origin-drawn` whether the origin is drawn now.)
+- **Carets.** Folders that hold rows (Bodies, components and their Bodies, Analysis with saved analyses, Joints, Canvases,
+  Decals, Construction, Sketches) have a chevron at their left: down when open, right when folded; click it (a 16 x 20 px target
+  that lights up under the pointer) to fold or unfold the folder. Origin, an empty Analysis folder and the document row have
+  none.
 
 - **Width.** Drag the thin handle on its right edge to make it wider or narrower; the model view resizes as you drag and keeps
   its camera. It stays between 150 px and 640 px, and never leaves the model view less than 360 px. Double-click the handle to
@@ -809,7 +829,7 @@ command panel's note) and leave the accepted model untouched.
   become the exact ones).
 - **Mirror**: *Type* Bodies (*Objects*: bodies on the canvas or in the Browser; Operation New Body, or Join with the bodies the
   image touches) or Features (*Objects*: timeline tiles before the step, or a face such a feature made; *Compute Option*
-  Identical); *Mirror Plane* an origin or construction plane (canvas or Browser row) or a flat face. A mirrored body follows its
+  Identical); *Mirror Plane* an origin or construction plane (canvas, or a construction plane's Browser row) or a flat face. A mirrored body follows its
   source when it changes; mirrored features replay their exact tools (as Solid Pattern does), and a mirrored tapped hole's thread
   becomes left-handed, as a mirror image does.
 
@@ -1341,8 +1361,7 @@ and from every edge or point list the viewport is asked to pick from; the docume
    panel (Placement, dimensions, Operation, OK / Cancel) and prompts
    "Select a plane or face". Origin planes enlarge and highlight under the pointer, and
    so does any flat face of an existing body (box sides and ends, cylinder end caps;
-   curved walls are not selectable); click one, or click an origin-plane row in the
-   Browser tree. Create stays available, so any number of bodies can be made.
+   curved walls are not selectable); click one. Create stays available, so any number of bodies can be made.
 2. **Click the first corner** (a cylinder's centre; snaps to the grid, hold Alt to
    disable snapping), then **size the footprint** (a cylinder's diameter follows the
    pointer): move and click, press-drag-release, or just type a
@@ -1469,9 +1488,9 @@ A curved face is never offset through zero. Positive is out of the body, so a po
 
 **Scale** (`{ type: 'scale', bodies, point, kind, factor | factors }`). Bodies (canvas or Browser), a point (a vertex, or the origin with ⌖; stored as fixed coordinates), Scale Type **Uniform** (one exact similarity: analytic faces stay analytic). **Non Uniform** X/Y/Z factors are refused unless they are equal: OCCT does an affinity with `BRepBuilderAPI_GTransform` (which turns analytic surfaces into B-splines), and the replicad OpenCascade build used here does not include GTransform, `BRepBuilderAPI_NurbsConvert` or `Geom_RectangularTrimmedSurface`, so it cannot be done exactly. Sketches and components are not scaled. Every scaled body is checked for validity and for the exact scaled volume.
 
-**Split Face** (`{ type: 'split-face', body, faces, tool, extend }`). Divides faces of a solid into several selectable faces without changing the body or its volume: by an origin or construction plane (Browser row or canvas), by a flat or curved face of any body (Extend Splitting Tool grows it past its edges), or by all curves of a sketch projected along the sketch normal (the Sketch Curves list). Each face is divided by the exact section of the tool with it. Refused when the tool misses a face, only touches it, or ends inside it. Closest-point projection of sketch curves is not offered. Split lines survive this group's later steps; a later Join, Cut or Combine on the body still merges faces that lie on one surface (replicad's Boolean clean-up), as it always has.
+**Split Face** (`{ type: 'split-face', body, faces, tool, extend }`). Divides faces of a solid into several selectable faces without changing the body or its volume: by an origin or construction plane (canvas, or a construction plane's Browser row), by a flat or curved face of any body (Extend Splitting Tool grows it past its edges), or by all curves of a sketch projected along the sketch normal (the Sketch Curves list). Each face is divided by the exact section of the tool with it. Refused when the tool misses a face, only touches it, or ends inside it. Closest-point projection of sketch curves is not offered. Split lines survive this group's later steps; a later Join, Cut or Combine on the body still merges faces that lie on one surface (replicad's Boolean clean-up), as it always has.
 
-**Replace Face** (`{ type: 'replace-face', body, faces, tool }`). Replaces faces of a solid by a target, an origin or construction plane (Browser row or canvas) or a face of any body (extended past its edges), and extends or trims the neighbouring faces to meet it: material between the faces and the target is added where it lies outside the body and removed where it lies inside. Refused when the neighbours never reach the target (for example a plane parallel to the side walls). Built with the same exact method as Offset Face (below).
+**Replace Face** (`{ type: 'replace-face', body, faces, tool }`). Replaces faces of a solid by a target, an origin or construction plane (canvas, or a construction plane's Browser row) or a face of any body (extended past its edges), and extends or trims the neighbouring faces to meet it: material between the faces and the target is added where it lies outside the body and removed where it lies inside. Refused when the neighbours never reach the target (for example a plane parallel to the side walls). Built with the same exact method as Offset Face (below).
 
 **Delete** (`{ type: 'delete-face', body, faces }`). Deletes faces of a solid and heals the gap by extending their neighbours (defeaturing): a fillet or chamfer (the sharp edge comes back exactly), a hole, a boss (select all its faces). This is how a hole is closed (a through, counterbored, countersunk or blind hole leaves the solid block exactly); Offset Face cannot close one, as it stops before the wall's radius reaches zero. Refused when the neighbours cannot close the gap (for example a box's top face alone, or a counterbore's two walls without the step between them).
 
@@ -1733,9 +1752,7 @@ density, exact OCCT volume and mass; Inspect ▸ Measure body and component rows
 density.
 
 **One source of truth for density** (`bodyDensity` in `src/materials.js`): the body's own physical material (or that of the body it
-was split, copied, mirrored or patterned from), else its component's or the nearest ancestor component's. Only when no physical
-material applies anywhere does the density of the body's Plastic Rule count (Plastic Rules predate physical materials and live in
-the browser's local library); Properties says when that fallback is used. Mass is the exact volume times that density.
+was split, copied, mirrored or patterned from), else its component's or the nearest ancestor component's. A body with no physical material has no density and no mass. Mass is the exact volume times that density.
 
 The document is an ordered list of features
 `{ id, type, operation, placement, u, v, ...parameters }`. A box has

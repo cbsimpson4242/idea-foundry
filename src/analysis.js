@@ -34,7 +34,7 @@ export const ANALYSIS_COMMANDS = Object.freeze([
     ['draft','Draft Analysis','retained','Inspect signed draft relative to a chosen pull direction.'],
     ['accessibility','Accessibility Analysis','retained','Inspect actual solid occlusion along one or both access directions.'],
     ['minimumRadius','Minimum Radius Analysis','retained','Inspect concave radii and identified sharp concave edges.'],
-    ['designAdvice','Design Advice','transient','Review sampled plastic-rule thickness, undercut, draft and knife-gap checks.'],
+    ['designAdvice','Design Advice','transient','Review sampled wall thickness, undercut, draft and knife-gap checks against thresholds typed in its panel.'],
   ].map(([id,label,retention,description])=>Object.freeze({id,label,retention,description,menu:'inspect',icon:({section:'i-section',interference:'i-interference',centerOfMass:'i-center-of-mass',curvatureComb:'i-curvature-comb',curvatureMap:'i-curvature-map',environmentMap:'i-environment-map',isocurve:'i-isocurve',zebra:'i-zebra',draft:'i-draft',accessibility:'i-accessibility',minimumRadius:'i-minimum-radius',designAdvice:'i-design-advice'})[id]})),
   Object.freeze({ id: 'componentColors', label: 'Display Component Colors', shortcut: 'n', modifier: 'shift', menu: 'inspect', icon: 'i-component-colors', retention: RETENTION.view,
     description: 'Color every body by its owning component on the canvas, Browser and Timeline. A view setting; it is not saved in history.' }),
@@ -193,13 +193,12 @@ export function createAnalysisStore({ commands = ANALYSIS_COMMANDS } = {}) {
   };
 }
 
-// The Browser > Analysis folder as plain data, so the DOM code only draws it. With no retained items the folder
-// says so; it never invents a result or lists a tool that does not exist.
-export const ANALYSIS_EMPTY_TEXT = 'No saved analyses. Measure, Interference and Design Advice results are temporary and are not saved.';
+// The Browser > Analysis folder as plain data, so the DOM code only draws it. With no retained items the folder is
+// empty (no caret, no rows, no text); it never invents a result or lists a tool that does not exist.
 export function analysisFolderModel(items) {
-  if (!items.length) return { empty: true, message: ANALYSIS_EMPTY_TEXT, rows: [] };
+  if (!items.length) return { empty: true, rows: [] };
   return {
-    empty: false, message: '',
+    empty: false,
     rows: items.map((item) => ({
       id: item.id, name: item.name, visible: item.visible, status: item.status, statusText: STATUS_TEXT[item.status] ?? '',
       editable: true,

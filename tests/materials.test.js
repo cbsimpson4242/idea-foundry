@@ -22,14 +22,13 @@ test('mass is exact volume times density (mm³ × g/cm³ / 1000 = g)', () => {
   assert.equal(formatMass(2500), '2.500 kg');
 });
 
-test('one density per body: its own material, then its component chain, and only then the legacy plastic rule', () => {
+test('one density per body: its own material, then its component chain, and nothing else', () => {
   const chain = () => ['component-2', 'component-1', 'root'];
   let data = emptyMaterials();
   assert.deepEqual(bodyDensity(data, 'f1', { ownerChain: chain }), { density: null, problem: 'No physical material is assigned. Choose Modify > Physical Material.' });
-  const rule = { id: 'plastic-rule-1', name: 'Shell', density: 1.05 };
-  assert.deepEqual(bodyDensity(data, 'f1', { ownerChain: chain, plasticRuleDensity: () => ({ density: 1.05, rule }) }), { density: 1.05, source: 'plastic-rule', rule }, 'legacy fallback');
+  assert.equal(bodyDensity(data, 'f1', { ownerChain: chain, plasticRuleDensity: () => ({ density: 1.05 }) }).density, null, 'no plastic-rule fallback any more');
   data = assignMaterial(data, { kind: 'component', id: 'component-1' }, 'petg');
-  assert.equal(bodyDensity(data, 'f1', { ownerChain: chain, plasticRuleDensity: () => ({ density: 1.05, rule }) }).density, 1.27, 'a physical material on an ancestor component beats the plastic rule');
+  assert.equal(bodyDensity(data, 'f1', { ownerChain: chain }).density, 1.27, 'a physical material on an ancestor component');
   data = assignMaterial(data, { kind: 'component', id: 'component-2' }, 'abs');
   assert.equal(bodyDensity(data, 'f1', { ownerChain: chain }).density, 1.04, 'the nearest component wins');
   data = assignMaterial(data, { kind: 'body', id: 'f1' }, 'steel');

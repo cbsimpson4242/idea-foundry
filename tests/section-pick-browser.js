@@ -6,10 +6,12 @@ import assert from 'node:assert/strict';
 import {box} from './solid-analysis-browser.js';
 import {expectTool} from './box-tool-browser.js';
 import {createProjector} from './projection.js';
+import { originPlane } from './origin-pick.js';
 const ready=page=>page.waitForSelector('#status[data-state="ready"]',{timeout:60000});
 const snapshot=page=>page.locator('#viewport').evaluate(e=>JSON.parse(e.dataset.solidAnalysis||'null'));
 // The viewport sets data-plane-picking at once but applies the origin size when it next draws (a requestAnimationFrame), so
 // read after two frames: a read right after picking turns on or off can otherwise see the previous size on a slow host.
+const compactOrigin=page=>page.evaluate(()=>{const c=document.querySelector('canvas'),[p,t]=JSON.parse(c.dataset.camera),e=Number(c.dataset.originExtent);return e>0&&e<.15*Math.hypot(...p.map((v,i)=>v-t[i]))*.75;});
 const canvasData=page=>page.locator('canvas').evaluate(async c=>{await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return {picking:c.dataset.planePicking,extent:Number(c.dataset.originExtent),plane:c.dataset.planeHighlight??'',face:c.dataset.faceHighlight??''};});
 const distance=async page=>{const [p,t]=JSON.parse(await page.locator('canvas').getAttribute('data-camera'));return Math.hypot(...p.map((v,i)=>v-t[i]));};
 const open=async page=>{await page.locator('#inspect-menu-button').click();await page.locator('#inspect-menu-section').click();};
@@ -31,7 +33,7 @@ const view=async(page,face,key)=>{
 // A cylinder of diameter 20 and height 25 centred on the origin.
 async function centredCylinder(page){
  await page.getByRole('button',{name:'Create Cylinder',exact:true}).click();await expectTool(page,'plane');
- await page.locator('.plane-row[data-plane=XY]').click();await expectTool(page,'corner');
+ await originPlane(page, 'XY').click();await expectTool(page,'corner');
  const project=await createProjector(page),a=project([0,0,0]),b=project([10,0,0]);
  await page.mouse.click(a.x,a.y);await expectTool(page,'size');
  await page.mouse.move(b.x,b.y,{steps:3});await page.mouse.click(b.x,b.y);await expectTool(page,'edit');
@@ -86,7 +88,7 @@ async function at(page,point){const p=(await createProjector(page))(point);await
 export async function exerciseSectionPick(page,mode='development'){
  await page.reload();await ready(page);
  await box(page,0,20,1);
- let c=await canvasData(page);assert.equal(c.extent,6,'outside picking the origin is its compact size');
+ let c=await canvasData(page);assert.ok(await compactOrigin(page),'outside picking the origin is its compact size: '+c.extent);
  // 1. A new Section Analysis waits for a plane straight away: no panel control has to be touched first.
  await open(page);await picking(page,true);
  assert.equal((await snapshot(page)).refs.length,0);
@@ -128,7 +130,8 @@ export async function exerciseSectionPick(page,mode='development'){
  await picking(page,false);
  let s=await snapshot(page);assert.deepEqual(s.refs,[{kind:'origin',name:'XY'}]);assert.equal(s.hover,null);
  assert.equal(await page.locator('#section-support').inputValue(),'origin:XY');
- await page.waitForFunction(()=>Number(document.querySelector('canvas').dataset.originExtent)===6&&!document.querySelector('canvas').dataset.planeHighlight&&!document.querySelector('canvas').dataset.faceHighlight);
+ // Compact again: the 64 px origin is well under the picking size (15% of the camera distance).
+ await page.waitForFunction(()=>{const c=document.querySelector('canvas'),[p,t]=JSON.parse(c.dataset.camera),e=Number(c.dataset.originExtent);return e>0&&e<.15*Math.hypot(...p.map((v,i)=>v-t[i]))*.75&&!c.dataset.planeHighlight&&!c.dataset.faceHighlight;});
  assert.notEqual(await page.locator('canvas').evaluate(e=>getComputedStyle(e).cursor),'crosshair');
  await page.locator('#section-offset').fill('12');await page.locator('#section-offset').blur();await complete(page);
  s=await snapshot(page);assert.equal(s.section.length,1);assert.ok(Math.abs(s.section[0].area-400)<1e-5,'the 20 x 20 box is cut at z = 12');
@@ -155,24 +158,29 @@ export async function exerciseSectionPick(page,mode='development'){
  // 4. Edit opens with its plane chosen and not picking.
  await page.locator('.analysis-row .analysis-name').first().click();
  await page.waitForFunction(()=>JSON.parse(document.querySelector('#viewport').dataset.solidAnalysis||'null')?.picking===false);
- await complete(page);c=await canvasData(page);assert.equal(c.picking,'false');assert.equal(c.extent,6);
+ await complete(page);c=await canvasData(page);assert.equal(c.picking,'false');assert.ok(await compactOrigin(page),'the origin is compact again: '+c.extent);
  assert.equal(await page.locator('#section-pick').getAttribute('aria-pressed'),'false');
  // 5. Esc while picking turns picking and every highlight off.
  await page.locator('#section-pick').click();await picking(page,true);
  await at(page,[30,10,0]);await hover(page,'origin:XY');
  await page.keyboard.press('Escape');await picking(page,false);
- c=await canvasData(page);assert.equal(c.extent,6);assert.equal(c.plane,'');assert.equal(c.face,'');
+ c=await canvasData(page);assert.ok(await compactOrigin(page),'the origin is compact again: '+c.extent);assert.equal(c.plane,'');assert.equal(c.face,'');
  assert.equal(await page.locator('#solid-analysis-panel').isVisible(),false);
  assert.match(await page.locator('#status').textContent(),/^(?!Section Analysis)/);
- // 6. A hidden origin cannot be picked; the prompt still offers flat faces.
+ // 6. With the origin hidden from its Browser row, picking still shows it (the prompt offers it) and a click chooses it; then it
+ // hides again.
  await page.locator('#toggle-origin').click();
+ await page.waitForFunction(()=>document.querySelector('canvas').dataset.originDrawn==='false');
  await open(page);await picking(page,true);
- assert.match(await page.locator('#section-prompt').textContent(),/Click a flat face of a body \(the origin is hidden\)/);
- const hidden=await at(page,[30,10,0]);await page.waitForTimeout(150);assert.equal((await snapshot(page)).hover,null);
- await page.mouse.click(hidden.x,hidden.y);await page.waitForTimeout(150);
- assert.equal((await snapshot(page)).refs.length,0,'a hidden origin plane is not picked');
- await page.locator('#toggle-origin').click();
+ assert.equal(await page.locator('canvas').getAttribute('data-origin-drawn'),'true','a hidden origin shows for the pick');
  assert.match(await page.locator('#section-prompt').textContent(),/Click an origin plane or a flat face of a body/);
+ const hidden=await at(page,[30,10,0]);await hover(page,'origin:XY');
+ await page.mouse.click(hidden.x,hidden.y);await picking(page,false);
+ assert.deepEqual((await snapshot(page)).refs,[{kind:'origin',name:'XY'}],'the hidden origin plane is picked while it shows');
+ await page.waitForFunction(()=>document.querySelector('canvas').dataset.originDrawn==='false');
+ assert.equal(await page.locator('#toggle-origin').getAttribute('aria-pressed'),'false','the eye stays off');
+ await page.locator('#toggle-origin').click();
+ await page.waitForFunction(()=>document.querySelector('canvas').dataset.originDrawn==='true');
  await page.locator('#solid-analysis-cancel').click();await picking(page,false);
  assert.equal(await page.locator('.analysis-row').count(),1,'Cancel saves nothing');
  await throughBodies(page);

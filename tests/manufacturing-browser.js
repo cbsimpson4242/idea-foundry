@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {createProjector} from './projection.js';
 import {expectTool} from './box-tool-browser.js';
+import { originPlane } from './origin-pick.js';
 const ready=p=>p.waitForSelector('#status[data-state=ready]',{timeout:60000});
 const data=p=>p.locator('#viewport').evaluate(e=>JSON.parse(e.dataset.solidAnalysis||'null'));
 const done=p=>p.waitForFunction(()=>{const s=JSON.parse(document.querySelector('#viewport').dataset.solidAnalysis||'null');return s&&!s.busy&&!s.error&&!document.querySelector('#solid-analysis-ok').disabled;},null,{timeout:120000});
@@ -8,7 +9,7 @@ const open=async(p,id)=>{await p.locator('#inspect-menu-button').click();await p
 const set=async(p,id,v)=>{await p.locator('#manufacturing-'+id).fill(String(v));await p.locator('#manufacturing-'+id).blur();await done(p);};
 const featureCount=(p,n)=>p.waitForFunction(n=>{const s=document.querySelector('#status');return s.dataset.state==='ready'&&s.dataset.editing==='false'&&JSON.parse(s.dataset.features||'[]').length===n;},n,{timeout:60000});
 async function box(p,{x=0,y=0,z=0,l=20,w=20,h=10,op='new',count}){
- await p.getByRole('button',{name:'Create Box',exact:true}).click();await expectTool(p,'plane');await p.locator('.plane-row[data-plane=XY]').click();await expectTool(p,'corner');
+ await p.getByRole('button',{name:'Create Box',exact:true}).click();await expectTool(p,'plane');await originPlane(p, 'XY').click();await expectTool(p,'corner');
  const rect=await p.locator('canvas').boundingBox();let seed=null;
  for(const fx of [.48,.55,.62,.4])for(const fy of [.7,.6,.5,.8]){
   const a={x:rect.x+rect.width*fx,y:rect.y+rect.height*fy},b={x:a.x+55,y:a.y-35};
@@ -20,18 +21,17 @@ async function box(p,{x=0,y=0,z=0,l=20,w=20,h=10,op='new',count}){
  await p.locator('#panel-operation').selectOption(op);await ready(p);await p.locator('#box-ok').click();await featureCount(p,count);await p.mouse.move(8,8);
 }
 async function hole(p,count){
- await p.getByRole('button',{name:'Create Cylinder',exact:true}).click();await expectTool(p,'plane');await p.locator('.plane-row[data-plane=XY]').click();await expectTool(p,'corner');
+ await p.getByRole('button',{name:'Create Cylinder',exact:true}).click();await expectTool(p,'plane');await originPlane(p, 'XY').click();await expectTool(p,'corner');
  const project=await createProjector(p),a=project([-15,0,0]),b=project([-10,0,0]);await p.mouse.click(a.x,a.y);await expectTool(p,'size');await p.mouse.move(b.x,b.y,{steps:3});await p.mouse.click(b.x,b.y);await expectTool(p,'edit');
  for(const[id,v]of[['panel-x',5],['panel-y',5],['panel-z',0],['panel-length',4],['panel-height',15]]){await p.locator('#'+id).fill(String(v));await p.locator('#'+id).blur();await ready(p);}
  await p.locator('#panel-operation').selectOption('cut');await ready(p);await p.locator('#box-ok').click();await featureCount(p,count);await p.mouse.move(8,8);
 }
-async function makeRule(p,name){
- await p.locator('#plastic-new').click();
- for(const [key,value]of Object.entries({name,material:'Explicit test plastic',nominalThickness:13,minThickness:12,maxThickness:15,maxVariationPct:10,minDraft:2,knifeGap:5,density:1.1}))await p.locator('#plastic-'+key).fill(String(value));
- await p.locator('#plastic-save').click();
-}
+// Design Advice thresholds as typed in its panel (design-advice-thresholds.js); remembered in this browser.
+const THRESHOLDS={nominalThickness:13,minThickness:12,maxThickness:15,maxVariationPct:10,minDraft:3,knifeGap:5};
+const STARTING={nominalThickness:2,minThickness:1,maxThickness:3,maxVariationPct:25,minDraft:1,knifeGap:.5};
+const thresholdValues=p=>p.evaluate(keys=>Object.fromEntries(keys.map(k=>[k,Number(document.querySelector('#manufacturing-'+k).value)])),Object.keys(STARTING));
 export async function exerciseManufacturingAnalysis(page,mode='development'){
- await page.evaluate(()=>localStorage.removeItem('idea-foundry.plastic-rules.v1'));await page.reload();await ready(page);
+ await page.evaluate(()=>localStorage.removeItem('idea-foundry.last-values'));await page.reload();await ready(page);
  await box(page,{count:1});
  await page.setViewportSize({width:420,height:520});await page.locator('#inspect-menu-button').focus();await page.keyboard.press('ArrowDown');await page.keyboard.press('End');
  assert.equal(await page.evaluate(()=>document.activeElement.id),'inspect-menu-findSimilar');const last=await page.locator('#inspect-menu-findSimilar').boundingBox();assert.ok(last.y>=0&&last.y+last.height<=520,'all thirteen menu items are reachable in a compact viewport');await page.keyboard.press('Escape');await page.setViewportSize({width:1200,height:800});
@@ -72,25 +72,21 @@ export async function exerciseManufacturingAnalysis(page,mode='development'){
  await page.locator('.analysis-row .eye-button').first().click();await page.waitForFunction(()=>!JSON.parse(document.querySelector('canvas').dataset.analysis).manufacturing.length);
  await page.locator('.analysis-row .eye-button').first().click();await page.locator('.analysis-row .analysis-name').first().click();await done(page);await set(page,'maximumToolRadius',8);await page.keyboard.press('Escape');
  assert.equal(await page.locator('.analysis-row').count(),1);
- console.log('manufacturing',mode,'rules');
- await open(page,'designAdvice');await page.locator('input[data-body=f1]').check();assert.equal(await page.locator('#solid-analysis-compute').isDisabled(),true);
- await page.locator('#advice-manage-rules').click();await makeRule(page,'Process A');await makeRule(page,'Process B');
- const ids=await page.locator('.plastic-rule-row').evaluateAll(rows=>rows.map(r=>r.dataset.rule));assert.equal(ids.length,2);
- await page.locator('#plastic-default').selectOption(ids[1]);await page.locator('#plastic-root').selectOption(ids[0]);await page.locator('#plastic-export').click();
- const exported=JSON.parse(await page.locator('#plastic-library-json').inputValue());assert.deepEqual(exported.assignments,[['root',ids[0]]]);
- const stored=await page.evaluate(()=>localStorage.getItem('idea-foundry.plastic-rules.v1'));
- await page.locator('#plastic-library-json').fill(JSON.stringify({...exported,defaultId:'missing'}));await page.locator('#plastic-import').click();assert.match(await page.locator('#plastic-message').innerText(),/unchanged/);
- assert.equal(await page.evaluate(()=>localStorage.getItem('idea-foundry.plastic-rules.v1')),stored,'invalid import is atomic');
- const wrongDensity={...exported,rules:exported.rules.map((r,i)=>i===0?{...r,density:true}:r)};await page.locator('#plastic-library-json').fill(JSON.stringify(wrongDensity));await page.locator('#plastic-import').click();assert.match(await page.locator('#plastic-message').innerText(),/unchanged/);assert.equal(await page.evaluate(()=>localStorage.getItem('idea-foundry.plastic-rules.v1')),stored,'boolean density cannot mutate the library');
- await page.locator('[data-edit-rule="'+ids[1]+'"]').click();await page.locator('#plastic-name').fill('Process B revised');await page.locator('#plastic-minDraft').fill('3');await page.locator('#plastic-save').click();
- await page.locator('[data-delete-rule="'+ids[0]+'"]').click();assert.equal(await page.locator('.plastic-rule-row').count(),1);
- assert.equal(await page.locator('#plastic-root').inputValue(),'','deleting assigned rule restores actual design-default fallback');
- await page.locator('#plastic-root').selectOption(ids[1]);await page.locator('#plastic-export').click();const valid=await page.locator('#plastic-library-json').inputValue();await page.locator('#plastic-import').click();assert.match(await page.locator('#plastic-message').innerText(),/imported/);
- await page.locator('#plastic-done').click();assert.match(await page.locator('#advice-assigned-rule').innerText(),/Process B revised/);
+ console.log('manufacturing',mode,'thresholds');
+ await open(page,'designAdvice');await page.locator('input[data-body=f1]').check();
+ assert.equal(await page.locator('#advice-manage-rules').count(),0,'no Plastic Rules');
+ assert.deepEqual(await thresholdValues(page),STARTING,'the first time: generic starting values');
+ assert.match(await page.locator('#advice-thresholds-note').innerText(),/Editable starting values/);
+ assert.equal(await page.locator('#solid-analysis-compute').isDisabled(),false,'the starting values are enough to Analyze');
+ // A value outside the range is refused, naming the problem; then the thresholds for this part.
+ await page.locator('#manufacturing-minThickness').fill('4');await page.locator('#manufacturing-minThickness').blur();
+ await page.waitForFunction(()=>/within the thickness range/.test(document.querySelector('#solid-analysis-message').textContent));
+ for(const [key,value] of [['maxThickness',15],['nominalThickness',13],['minThickness',12],['maxVariationPct',10],['minDraft',3],['knifeGap',5]]){await page.locator('#manufacturing-'+key).fill(String(value));await page.locator('#manufacturing-'+key).blur();}
+ assert.deepEqual(await thresholdValues(page),THRESHOLDS);
  console.log('manufacturing',mode,'advice');
  await page.locator('#solid-analysis-compute').click();await page.waitForSelector('#design-advice-review:not([hidden])',{timeout:120000});
  await page.waitForFunction(()=>!document.querySelector('#viewport').dataset.solidAnalysis);
- let review=JSON.parse(await page.locator('#design-advice-review').getAttribute('data-review'));assert.equal(review.rule.name,'Process B revised');assert.ok(review.summary.thickness>0);assert.ok(review.sampling.classifiedThicknessSamples>0);assert.ok(review.sampling.minimumThickness>0);
+ let review=JSON.parse(await page.locator('#design-advice-review').getAttribute('data-review'));assert.deepEqual(review.thresholds,THRESHOLDS,'Advice judged the body by the panel thresholds');assert.ok(review.summary.thickness>0);assert.ok(review.sampling.classifiedThicknessSamples>0);assert.ok(review.sampling.minimumThickness>0);
  assert.equal(await page.locator('#status').getAttribute('data-features'),before,'Advice never edits model/history');
  assert.equal(await page.getByRole('button',{name:'Create Box',exact:true}).isEnabled(),true,'passive review releases modeling command ownership');
  await page.locator('#advice-thickness-display').selectOption('alerts');await page.locator('[data-advice-filter=variation]').uncheck();
@@ -114,6 +110,9 @@ export async function exerciseManufacturingAnalysis(page,mode='development'){
  await page.locator('#advice-reanalyze').click();await page.locator('#manufacturing-highQuality').check();await page.locator('#solid-analysis-compute').click();await page.locator('#solid-analysis-cancel').click();await page.waitForFunction(()=>!document.querySelector('#viewport').dataset.solidAnalysis);
  assert.equal(JSON.parse(await page.locator('#status').getAttribute('data-features')).length,4,'Cancel never loses modeling edits');
  await page.locator('#advice-review-close').click();while(await page.locator('.analysis-row').count())await page.locator('.analysis-row [aria-label^=Delete]').first().click();
- await page.locator('#plastic-rules-button').click();await page.locator('#plastic-export').click();assert.equal(await page.locator('#plastic-library-json').inputValue(),valid);await page.locator('#plastic-done').click();
- console.log('PASS '+mode+': Draft, Accessibility, Minimum Radius, Design Advice and Plastic Rules');
+ // The thresholds last used are remembered in this browser: a reloaded page starts Design Advice with them.
+ await page.reload();await ready(page);await box(page,{count:1});await open(page,'designAdvice');
+ assert.deepEqual(await thresholdValues(page),THRESHOLDS,'the last thresholds used prefill the next Design Advice');
+ await page.keyboard.press('Escape');
+ console.log('PASS '+mode+': Draft, Accessibility, Minimum Radius, and Design Advice with panel thresholds');
 }

@@ -3,6 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { box, ready } from './component-inspect-helpers.js';
 import { expectTool, field as labelled, startToEdit } from './box-tool-browser.js';
 import { createProjector } from './projection.js';
+import { originPlane } from './origin-pick.js';
 
 // Typed handles (gizmo-field.js): the pill beside the Move gizmo handle being dragged, then the field at that handle, with real
 // pointer and keyboard input. The field is a view of the Move/Copy panel's fields (and of a new primitive's Position fields):
@@ -296,7 +297,7 @@ export async function exerciseTypedHandles(page, { shots = false } = {}) {
   await page.mouse.move(8, 8);
   await page.getByRole('button', { name: 'Create Box', exact: true }).click();
   await expectTool(page, 'plane');
-  await page.locator('.plane-row[data-plane=XY]').click();
+  await originPlane(page, 'XY').click();
   await expectTool(page, 'corner');
   const rect = await page.locator('canvas').boundingBox();
   await page.mouse.click(rect.x + rect.width * 0.3, rect.y + rect.height * 0.75);

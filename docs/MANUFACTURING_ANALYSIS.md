@@ -1,6 +1,6 @@
 # Manufacturing Inspect
 
-This checkpoint adds Draft Analysis, Accessibility Analysis, Minimum Radius Analysis and Design Advice to the nine existing Inspect commands. Plastic Rules supplies explicit process thresholds for Advice. All geometry is queried from accepted OCCT bodies without adding model features.
+This checkpoint adds Draft Analysis, Accessibility Analysis, Minimum Radius Analysis and Design Advice to the nine existing Inspect commands. Design Advice takes its process thresholds from fields in its own panel. All geometry is queried from accepted OCCT bodies without adding model features.
 
 ## Retained analyses
 
@@ -12,17 +12,15 @@ Open the tool from Inspect, select bodies, adjust its parameters, then choose OK
 
 A chosen edge or face direction retains the original document reference. An edit that changes that document makes it stale rather than silently choosing a replacement. Undo can restore the original reference. Origin and construction directions resolve symbolically. Bodies retain stable IDs.
 
-## Plastic Rules
+## Design Advice thresholds
 
-Open Document Settings > Plastic Rules or Manage Plastic Rules in Design Advice. Create a named material/process rule with explicit nominal, minimum and maximum thickness (mm), maximum thickness variation (%), minimum draft (degrees) and knife-gap threshold (mm). There are no invented material or safe-process defaults. Optional density is explicitly g/cm³; it is library metadata and does not change Center of Mass or provide physical mass.
+Design Advice judges the body against one set of thresholds for the whole analysis, typed in its own panel: nominal, minimum and maximum wall thickness (mm), maximum thickness variation (% of nominal), minimum draft (degrees) and knife-edge gap (mm; 0 skips the check). The first time they hold generic starting values (nominal 2 mm, minimum 1 mm, maximum 3 mm, variation 25%, draft 1°, knife gap 0.5 mm), and the panel says they are editable starting values, not a material standard. The values used for an Analyze are remembered in this browser (browser storage, `idea-foundry.last-values`, never in the project) and prefill the next Design Advice. Invalid values (not positive, a nominal outside the range, a draft over 90°) are refused with a message naming the field. `src/design-advice-thresholds.js` holds the defaults and validation; the worker validates them again.
 
-Choose a design default and optionally assign another rule to the implicit root component, ID `root`. All current solids belong to that root. Removing its assigned rule restores the design-default fallback. There is no component hierarchy in this checkpoint.
-
-The library is remembered separately from model history in browser localStorage key `idea-foundry.plastic-rules.v1`. JSON export includes rules, default and assignments; both textarea and file imports validate the complete library before changing it. Duplicate IDs, missing defaults, dangling assignments, invalid thresholds, empty fields and malformed density types are rejected atomically. Density must be absent/null or a finite positive number. Storage failures are shown in the manager. The geometry document itself remains session-only.
+(Plastic Rules, the earlier per-component rule library, were removed. A project saved with `plasticRule` assignments still opens; the field is ignored. A rule library left in browser storage is no longer read.)
 
 ## Design Advice
 
-Select exactly one solid, an origin pull axis and optional Flip/High Quality. Analyze requires an assigned root rule or a design default. It runs explicitly and then opens a passive review panel. The panel releases command ownership so the existing modeling tools can be used while review stays open. A model edit clears obsolete Advice geometry and marks the review stale; choose Reanalyze explicitly. Rule changes also require Reanalyze. Cancel during a pending request discards that analysis request and preserves model edits.
+Select exactly one solid, an origin pull axis and optional Flip/High Quality. Set the thresholds (see above). Analyze runs explicitly and then opens a passive review panel. The panel releases command ownership so the existing modeling tools can be used while review stays open. A model edit clears obsolete Advice geometry and marks the review stale; choose Reanalyze explicitly. Changed thresholds also require Reanalyze. Cancel during a pending request discards that analysis request and preserves model edits.
 
 Summary cards and tabs show Thickness, Undercuts, Minimum Draft and Knife Edges. Select an alert to highlight its affected sample region and read its concrete recommendation. Ignore/Restore affects the review only. Isolate shows the affected region, hides other bodies and analysis skins, and restricts viewport hit/depth/snap tests to the visible region. Show all or closing review restores drawing and picking. The canonical B-rep records are preserved.
 

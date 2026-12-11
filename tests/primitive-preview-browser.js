@@ -4,6 +4,7 @@ import { chromium } from 'playwright';
 import { createServer } from 'vite';
 import { expectTool, pointerTo, previewVolume } from './box-tool-browser.js';
 import { createProjector } from './projection.js';
+import { originPlane } from './origin-pick.js';
 await mkdir('.cache', { recursive: true });
 const server = await createServer({ optimizeDeps: { include: ['replicad', 'replicad-opencascadejs'] }, server: { host: '127.0.0.1', port: 0, hmr: false } });
 await server.listen();
@@ -48,7 +49,7 @@ try {
   await page.waitForSelector('#status[data-state="ready"]', { timeout: 60000 });
   async function cylinder({ diameter, height, operation = 'new', u = 0, v = 0, commit = true }) {
     await page.getByRole('button', { name: 'Create Cylinder', exact: true }).click();
-    await page.locator('.plane-row[data-plane="XY"]').click();
+    await originPlane(page, 'XY').click();
     const a = await pointerTo(page, 'XY', [u, v]);
     const b = await pointerTo(page, 'XY', [u + 8, v]);
     await page.mouse.click(a.x, a.y);

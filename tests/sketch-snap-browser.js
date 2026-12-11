@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { createProjector } from './projection.js';
 import { planePoint } from '../src/frames.js';
+import { originPlane } from './origin-pick.js';
 
 const draft = (page) => page.locator('#viewport').getAttribute('data-sketch-draft').then(JSON.parse);
 const snap = (page) => page.locator('#viewport').getAttribute('data-sketch-snap').then((v) => (v ? JSON.parse(v) : null));
@@ -17,7 +18,7 @@ const closeTo = (actual, expected, t = 1e-3) => assert.ok(actual.every((v, i) =>
 
 export async function exerciseSketchSnaps(page) {
   await page.getByRole('button', { name: 'Create Sketch', exact: true }).click();
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await page.locator('#sketch-panel[data-phase="draw"]').waitFor();
   const mark = page.locator('#sketch-snap');
   // The marker's root is a zero-size anchor on the snap point; its glyph is what shows.

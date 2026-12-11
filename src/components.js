@@ -3,7 +3,7 @@ const ROOT='root';
 const PALETTE=['#6ca7db','#e3ae61','#88bd83','#ca8bbb','#e27d75','#a49cdb','#63b6ad','#d2bd66','#91abbb','#bd9c86'];
 const clone=value=>structuredClone(value);
 const id=value=>typeof value==='string'&&value.length>0&&value.length<=160;
-const root=()=>({id:ROOT,name:'Root',parent:null,hidden:false,color:null,plasticRule:null});
+const root=()=>({id:ROOT,name:'Root',parent:null,hidden:false,color:null});
 export function emptyAssembly(){return {version:1,components:[root()],owners:[]};}
 export function validateAssembly(input){
  if(!input||input.version!==1||!Array.isArray(input.components)||!Array.isArray(input.owners))throw new Error('Choose a version 1 component document.');
@@ -13,11 +13,11 @@ export function validateAssembly(input){
   if(c.parent!==null&&!id(c.parent))throw new Error('Choose a valid parent component.');
   if(c.hidden!==undefined&&typeof c.hidden!=='boolean')throw new Error('Component visibility must be a boolean.');
   if(c.color!=null&&!/^#[0-9a-f]{6}$/i.test(c.color))throw new Error('Choose a six-digit component color.');
-  if(c.plasticRule!=null&&!id(c.plasticRule))throw new Error('Choose a valid plastic rule identifier.');
   if(c.grounded!==undefined&&typeof c.grounded!=='boolean')throw new Error('Component grounding must be a boolean.');
   if(c.grounded&&c.id===ROOT)throw new Error('The root component is always fixed; it cannot be grounded.');
   // Grounded (Assemble, version 12): joints and dragging never move the component. Absent unless true, so older documents are unchanged.
-  return {id:c.id,name:c.name.trim(),parent:c.parent,hidden:Boolean(c.hidden),color:c.color??null,plasticRule:c.plasticRule??null,...(c.grounded?{grounded:true}:{})};
+  // A `plasticRule` from files saved before Plastic Rules were removed is ignored (dropped), whatever it holds.
+  return {id:c.id,name:c.name.trim(),parent:c.parent,hidden:Boolean(c.hidden),color:c.color??null,...(c.grounded?{grounded:true}:{})};
  });
  const byId=new Map(components.map(c=>[c.id,c]));
  if(byId.size!==components.length||!byId.has(ROOT)||byId.get(ROOT).parent!==null||components.some(c=>c.id!==ROOT&&c.parent===null))throw new Error('The component tree needs one unique root.');
@@ -52,12 +52,6 @@ export function componentColor(assembly,component){
  if(c.color)return c.color;
  let hash=2166136261;for(const letter of component){hash^=letter.codePointAt(0);hash=Math.imul(hash,16777619);}
  return PALETTE[(hash>>>0)%PALETTE.length];
-}
-export function effectivePlasticRule(assembly,component,rules){
- const byId=new Map(assembly.components.map(c=>[c.id,c]));let c=byId.get(component);
- if(!c)throw new Error('That component is missing.');
- while(c){if(c.plasticRule){const rule=rules.get(c.plasticRule);if(!rule)throw new Error('The assigned plastic rule is missing.');return rule;}c=byId.get(c.parent);}
- return rules.resolve(ROOT);
 }
 export function applyAssemblyAction(original,action,{bodyIds=[]}={}){
  const assembly=validateAssembly(original),byId=new Map(assembly.components.map(c=>[c.id,c]));
@@ -102,7 +96,6 @@ export function applyAssemblyAction(original,action,{bodyIds=[]}={}){
   c.color=candidates.find(color=>!used.has(color))??candidates[0];break;
  }
  case 'color':need(action.component).color=action.color;break;
- case 'plasticRule':need(action.component).plasticRule=action.rule;break;
  case 'ground':{const c=need(action.component);if(c.id===ROOT)throw new Error('The root component is always fixed; it cannot be grounded.');if(action.grounded)c.grounded=true;else delete c.grounded;break;}
  default:throw new Error('Unknown component action.');
  }

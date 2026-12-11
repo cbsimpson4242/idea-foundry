@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { originPlane } from './origin-pick.js';
 export async function exerciseProfileDiagnostics(page,mode){
  await page.reload();await page.waitForSelector('#status[data-state="ready"]');
- await page.locator('#create-sketch').click();await page.locator('.plane-row[data-plane="XY"]').click();
+ await page.locator('#create-sketch').click();await originPlane(page, 'XY').click();
  for(let i=0;i<2;i++){
   await page.locator('button[data-sketch-tool="circle"]').click();
   await page.locator('#sketch-u').fill('0');await page.locator('#sketch-v').fill('0');await page.locator('#sketch-enter').click();

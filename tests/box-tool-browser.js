@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { planePoint } from '../src/box-params.js';
 import { createProjector } from './projection.js';
+import { originPlane } from './origin-pick.js';
 
 // Real pointer/keyboard input. DOM reads observe provisional (data-preview-*) versus
 // accepted (data-features / data-volume) state; no test hook changes application state.
@@ -51,9 +52,9 @@ export async function pointerTo(page, plane, [u, v], offset = 0) {
 }
 export async function pickPlane(page, plane, uv = [27, 27]) {
   const at = await pointerTo(page, 'XY', uv);
-  if (plane !== 'XY') throw new Error('Pointer plane picking is exercised on XY; use the Browser tree for other planes.');
+  if (plane !== 'XY') throw new Error('Pointer plane picking is exercised on XY here; use originPlane (origin-pick.js) for the others.');
   await page.mouse.move(at.x, at.y);
-  assert.equal(await page.locator('.plane-row[data-hover="true"]').getAttribute('data-plane'), plane, 'hover highlights the plane under the pointer');
+  assert.equal(await page.locator('canvas').getAttribute('data-plane-highlight'), plane, 'hover highlights the plane under the pointer');
   await page.mouse.click(at.x, at.y);
   await expectTool(page, 'corner');
 }
@@ -62,7 +63,7 @@ export async function startToEdit(page, { a = [0, 0], b = [30, 20], plane = 'XY'
   await createButton(page).click();
   await expectTool(page, 'plane');
   if (plane === 'XY') await pickPlane(page, 'XY');
-  else { await page.locator(`.plane-row[data-plane="${plane}"]`).click(); await expectTool(page, 'corner'); }
+  else { await originPlane(page, plane).click(); await expectTool(page, 'corner'); }
   const first = await pointerTo(page, plane, a);
   await page.mouse.move(first.x, first.y);
   await page.mouse.click(first.x, first.y);
@@ -113,7 +114,8 @@ export async function exerciseBoxTool(page, emptyCanvas, screenshots) {
   assert.equal(await page.locator('#box-panel').isVisible(), true);
   assert.equal(await page.locator('#placement-chip').innerText(), 'Select');
   assert.equal(await page.locator('#box-ok').isDisabled(), true, 'OK waits for a rectangle');
-  assert.equal(await page.locator('.plane-row:enabled').count(), 3, 'origin planes are pickable from the Browser');
+  assert.equal(await page.locator('canvas').getAttribute('data-plane-picking'), 'true', 'origin planes are pickable in the viewport');
+  assert.equal(await page.locator('.plane-row[data-plane]').count(), 0, 'the Browser has no XY / XZ / YZ rows');
   await press('Escape');
   await expectTool(page, 'idle');
   await expectEmpty(page);
@@ -121,7 +123,7 @@ export async function exerciseBoxTool(page, emptyCanvas, screenshots) {
 
   // 2. Browser-tree placement, and the Placement × returning to plane selection.
   await createButton(page).click();
-  await page.locator('.plane-row[data-plane="XZ"]').click();
+  await originPlane(page, 'XZ').click();
   await expectTool(page, 'corner');
   assert.equal(await page.locator('#placement-chip').innerText(), 'XZ plane');
   await page.getByRole('button', { name: 'Clear placement' }).click();

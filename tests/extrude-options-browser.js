@@ -6,6 +6,7 @@ import { createProjector } from './projection.js';
 import { planePoint } from '../src/frames.js';
 
 import { armFileChooser } from './file-chooser.js';
+import { originPlane } from './origin-pick.js';
 const status = (page, name) => page.locator('#status').getAttribute(`data-${name}`);
 const features = async (page) => JSON.parse(await status(page, 'features') || '[]');
 const ready = (page) => page.waitForFunction(() => document.querySelector('#status').dataset.state === 'ready', null, { timeout: 60000 });
@@ -28,7 +29,7 @@ async function refused(page, pattern, panelError = '#extrude-error') {
 }
 async function sketchRectangle(page, a, b) {
   await page.getByRole('button', { name: 'Create Sketch', exact: true }).click();
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await page.locator('#sketch-panel[data-phase="draw"]').waitFor();
   await page.getByRole('button', { name: 'Rectangle', exact: true }).click();
   await click(page, planePoint('XY', ...a)); await click(page, planePoint('XY', ...b));
@@ -37,7 +38,7 @@ async function sketchRectangle(page, a, b) {
 }
 async function sketchCircle(page, centre, radius) {
   await page.getByRole('button', { name: 'Create Sketch', exact: true }).click();
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await page.locator('#sketch-panel[data-phase="draw"]').waitFor();
   await page.locator('button[data-sketch-tool="circle"]').click();
   await click(page, planePoint('XY', ...centre)); await click(page, planePoint('XY', centre[0] + radius, centre[1]));
@@ -212,7 +213,7 @@ export async function exerciseExtrudeOptions(page, mode) {
   assert.ok(legacy.every((feature) => feature.taper === undefined && feature.direction === undefined && feature.extent === undefined));
   // Box Intersect (no longer a disabled option): a 10 × 10 box keeps only that part of the 40 × 30 × 7 plate; the other body stays.
   await page.locator('#create-box').click();
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await click(page, [0, 0, 0]); await click(page, [10, 10, 0]);
   await page.waitForFunction(() => document.querySelector('#status').dataset.editing === 'true');
   assert.equal(await page.locator('#panel-operation option[value="intersect"]').isDisabled(), false);
@@ -255,7 +256,7 @@ export async function exerciseThinExtrude(page, mode) {
 
   // An open line drawn from (30, 0) to (50, 0), picked as a sketch curve: E starts a Thin Extrude of it (Center, 1 mm by default).
   await page.getByRole('button', { name: 'Create Sketch', exact: true }).click();
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await page.locator('#sketch-panel[data-phase="draw"]').waitFor();
   await page.getByRole('button', { name: 'Line', exact: true }).click();
   await click(page, planePoint('XY', 30, 0)); await click(page, planePoint('XY', 50, 0));

@@ -12,6 +12,7 @@ import { analyzeSketch } from '../src/sketch-profiles.js';
 
 import { armFileChooser } from './file-chooser.js';
 import { handleBox } from './handle-box.js';
+import { originPlane } from './origin-pick.js';
 const PI = Math.PI;
 const status = (page) => page.locator('#status');
 const read = async (page, key) => JSON.parse((await status(page).getAttribute(`data-${key}`)) ?? 'null');
@@ -157,7 +158,7 @@ export async function exerciseRevolve(page) {
   await page.locator('#form-panel').waitFor({ state: 'visible' });
   await page.locator('#form-extent').selectOption('object');
   assert.equal(await field(page), 'object', 'choosing To Object arms its pick');
-  await page.locator('.plane-row[data-plane="XZ"]').click();
+  await originPlane(page, 'XZ').click();
   await refused(page, 'touches or crosses the profile');
   // A plane through the axis works: the construction line is parallel to Y at x = 2, so YZ does not contain it either.
   await page.keyboard.press('Escape');

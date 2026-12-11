@@ -2,6 +2,7 @@
 // built with real pointer and panel input. Shared by the Circular Pattern axis browser tests and the reproduction.
 import { field, pointerTo, expectTool } from './box-tool-browser.js';
 import { createProjector } from './projection.js';
+import { originPlane } from './origin-pick.js';
 
 export const CUP = { radius: 20, height: 50, wall: 2 };
 export const PIN = { x: 21.4, y: 0, diameter: 3, height: 50 };
@@ -18,7 +19,7 @@ export async function cylinder(page, center, diameter, height, operation = 'new'
   const [position] = JSON.parse(await page.locator('canvas').getAttribute('data-camera'));
   const toward = Math.atan2(position[1], position[0]);
   const spot = [36 * Math.cos(toward), 36 * Math.sin(toward)];
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await expectTool(page, 'corner');
   const first = await pointerTo(page, 'XY', spot);
   await page.mouse.click(first.x, first.y);

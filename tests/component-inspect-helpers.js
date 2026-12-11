@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { expectTool } from './box-tool-browser.js';
 import { createProjector } from './projection.js';
 import { decodePng } from './screenshot-assertions.js';
+import { originPlane } from './origin-pick.js';
 
 // Real pointer, keyboard, menu and file-chooser input only. Reads observe published data-* attributes; nothing here mutates app state.
 export const ready = (page) => page.waitForSelector('#status[data-state=ready]', { timeout: 90000 });
@@ -24,7 +25,7 @@ export const openMenu = async (page, menu, item) => { await page.locator('#' + m
 export async function box(page, { x = 0, y = 0, z = 0, l = 20, w = 20, h = 10, op = 'new', count }) {
   await page.getByRole('button', { name: 'Create Box', exact: true }).click();
   await expectTool(page, 'plane');
-  await page.locator('.plane-row[data-plane=XY]').click();
+  await originPlane(page, 'XY').click();
   await expectTool(page, 'corner');
   const rect = await page.locator('canvas').boundingBox();
   let seed = null;
@@ -54,7 +55,7 @@ export async function box(page, { x = 0, y = 0, z = 0, l = 20, w = 20, h = 10, o
 export async function cylinder(page, { x = 0, y = 0, z = 0, d = 4, h = 15, op = 'new', count }) {
   await page.getByRole('button', { name: 'Create Cylinder', exact: true }).click();
   await expectTool(page, 'plane');
-  await page.locator('.plane-row[data-plane=XY]').click();
+  await originPlane(page, 'XY').click();
   await expectTool(page, 'corner');
   const project = await createProjector(page);
   const a = project([-15, 0, 0]), b = project([-10, 0, 0]);

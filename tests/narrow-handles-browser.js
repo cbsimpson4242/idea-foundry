@@ -11,6 +11,7 @@ import { createProjector } from './projection.js';
 import { armFileChooser } from './file-chooser.js';
 import { handleBox } from './handle-box.js';
 import { boxFeature, circleSketch, rectParts, sketchOf } from './sketch-fixtures.js';
+import { originPlane } from './origin-pick.js';
 
 const WIDTHS = [[598, 1030], [420, 900]];
 const status = (page) => page.locator('#status');
@@ -184,7 +185,7 @@ export async function exerciseNarrowHandles(page) {
     await page.getByRole('button', { name: /^CREATE/ }).click();
     await page.locator(`#create-menu-${type}`).click();
     await page.waitForFunction(() => document.querySelector('#status').dataset.tool === 'plane', null, { timeout: 30000 });
-    await page.locator('.plane-row[data-plane="XY"]').click();
+    await originPlane(page, 'XY').click();
     await page.waitForFunction(() => document.querySelector('#status').dataset.tool === 'corner', null, { timeout: 30000 });
     await clickWorld(page, [32, 0, 0]);
     await page.waitForFunction(() => document.querySelector('#status').dataset.tool === 'size', null, { timeout: 30000 });

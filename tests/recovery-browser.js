@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { startToEdit } from './box-tool-browser.js';
+import { originPlane } from './origin-pick.js';
 
 // Recovery copies through the real page: a change then a reload offers the work back, Recover restores the steps and leaves the
 // project unsaved, Discard removes the offer for good, a saved project leaves nothing to offer, an open sketch comes back as a
@@ -109,7 +110,7 @@ export async function exerciseRecovery(context, page) {
 
   // ---- 6. An open sketch is kept and comes back as a finished sketch step ---------------------------------------------------------
   await page.getByRole('button', { name: 'Create Sketch', exact: true }).click();
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await page.locator('#sketch-panel[data-phase="draw"]').waitFor();
   await page.getByRole('button', { name: 'Circle', exact: true }).click();
   await page.getByLabel('Sketch local X', { exact: true }).fill('10');

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {startToEdit,expectTool} from './box-tool-browser.js';
 import {createProjector} from './projection.js';
+import { originPlane } from './origin-pick.js';
 const snapshot=page=>page.locator('#viewport').evaluate(e=>JSON.parse(e.dataset.solidAnalysis||'null'));
 const ready=page=>page.waitForSelector('#status[data-state="ready"]',{timeout:60000});
 const complete=page=>page.waitForFunction(()=>{
@@ -10,7 +11,7 @@ const complete=page=>page.waitForFunction(()=>{
 const open=async(page,id)=>{await page.locator('#inspect-menu-button').click();await page.locator('#inspect-menu-'+id).click();};
 export async function box(page,u,length,count){
  await page.getByRole('button',{name:'Create Box',exact:true}).click();await expectTool(page,'plane');
- await page.locator('.plane-row[data-plane=XY]').click();await expectTool(page,'corner');
+ await originPlane(page, 'XY').click();await expectTool(page,'corner');
  const project=await createProjector(page),a=project([0,0,0]),b=project([20,20,0]);
  await page.mouse.click(a.x,a.y);await expectTool(page,'size');
  await page.mouse.move(b.x,b.y,{steps:3});await page.mouse.click(b.x,b.y);await expectTool(page,'edit');

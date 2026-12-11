@@ -3,19 +3,20 @@ import assert from 'node:assert/strict';
 import {createProjector} from './projection.js';
 import {planePoint} from '../src/frames.js';
 import {field,pickPlane,pointerTo,expectTool} from './box-tool-browser.js';
+import { originPlane } from './origin-pick.js';
 const ready=page=>page.waitForFunction(()=>document.querySelector('#status').dataset.state==='ready',null,{timeout:60000});
 const doc=async page=>JSON.parse(await page.locator('#status').getAttribute('data-features')||'[]');
 const dataset=async(page,key)=>Number(await page.locator('#status').getAttribute('data-'+key));
 async function fresh(page){await page.reload();await ready(page);}
 async function point(page,world){const q=(await createProjector(page))(world);await page.keyboard.down('Alt');await page.mouse.click(q.x,q.y);await page.keyboard.up('Alt');}
 async function box(page,a=[0,0],b=[10,10],h=10,operation='new'){
- await page.locator('#create-box').click();await page.locator('.plane-row[data-plane="XY"]').click();for(const p of [a,[a[0]+5,a[1]+5]]){const q=await pointerTo(page,'XY',p);await page.keyboard.down('Alt');await page.mouse.click(q.x,q.y);await page.keyboard.up('Alt');}await expectTool(page,'edit');await field(page,'Length').fill(String(b[0]-a[0]));await field(page,'Width').fill(String(b[1]-a[1]));await field(page,'Height').fill(String(h));await page.locator('#panel-operation').selectOption(operation);await ready(page);await page.keyboard.press('Enter');await ready(page);
+ await page.locator('#create-box').click();await originPlane(page, 'XY').click();for(const p of [a,[a[0]+5,a[1]+5]]){const q=await pointerTo(page,'XY',p);await page.keyboard.down('Alt');await page.mouse.click(q.x,q.y);await page.keyboard.up('Alt');}await expectTool(page,'edit');await field(page,'Length').fill(String(b[0]-a[0]));await field(page,'Width').fill(String(b[1]-a[1]));await field(page,'Height').fill(String(h));await page.locator('#panel-operation').selectOption(operation);await ready(page);await page.keyboard.press('Enter');await ready(page);
 }
 async function start(page,kind='rectangular',objectType='bodies'){
  await page.locator('#tool-pattern').click();await page.locator('#pattern-panel').waitFor({state:'visible'});if(kind!=='rectangular')await page.locator(`[data-pattern-kind="${kind}"]`).click();if(objectType!=='bodies')await page.locator('#pattern-object-type').selectOption(objectType);
 }
 async function sketchEntity(page,kind,points,plane='XY'){
- await page.locator('#create-sketch').click();await page.locator('.plane-row[data-plane="XY"]').click();await page.locator(`button[data-sketch-tool="${kind}"]`).click();for(const p of points)await point(page,planePoint(plane,...p));
+ await page.locator('#create-sketch').click();await originPlane(page, 'XY').click();await page.locator(`button[data-sketch-tool="${kind}"]`).click();for(const p of points)await point(page,planePoint(plane,...p));
  await page.locator('#sketch-finish').click();await page.waitForFunction(()=>!document.querySelector('#viewport').dataset.sketchPhase);await ready(page);return (await doc(page)).at(-1);
 }
 async function finishPattern(page){await page.locator('#pattern-ok').click();await page.locator('#pattern-panel').waitFor({state:'hidden'});await ready(page);}
@@ -65,7 +66,7 @@ export async function exercisePatterns(page,mode,evidence){
  }
  // Linked sketch recipes, preview-only nested session and exact downstream profiles.
  for(const kind of ['rectangular','circular']){
-  await fresh(page);await page.locator('#create-sketch').click();await page.locator('.plane-row[data-plane="XY"]').click();
+  await fresh(page);await page.locator('#create-sketch').click();await originPlane(page, 'XY').click();
   await page.locator('button[data-sketch-tool="circle"]').click();await point(page,[20,0,0]);await point(page,[23,0,0]);await page.locator('#sketch-pattern').click();await page.locator('#sketch-pattern-panel').waitFor({state:'visible'});
   if(kind==='circular')await page.locator('[data-sketch-repeat-kind="circular"]').click();
   if(kind==='rectangular'){await page.locator('#sketch-repeat-count1').fill('3');await page.locator('#sketch-repeat-dist1').fill('15');}

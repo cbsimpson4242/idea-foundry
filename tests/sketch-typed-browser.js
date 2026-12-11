@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { createProjector } from './projection.js';
 import { planePoint } from '../src/frames.js';
+import { originPlane } from './origin-pick.js';
 
 const draft = (page) => page.locator('#viewport').getAttribute('data-sketch-draft').then((v) => (v ? JSON.parse(v) : null));
 const dataset = (page, name) => page.locator('#viewport').evaluate((node, key) => node.dataset[key] ?? '', name);
@@ -32,7 +33,7 @@ const radialOpen = (page) => page.evaluate(() => !document.querySelector('#radia
 export async function exerciseSketchTyped(page, mode) {
   const shot = (n, name) => page.screenshot({ path: `.cache/sketch-typed-${mode}-${n}-${name}.png` });
   await page.getByRole('button', { name: 'Create Sketch', exact: true }).click();
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await page.locator('#sketch-panel[data-phase="draw"]').waitFor();
   const field = page.locator('#sketch-typed');
 
@@ -207,8 +208,11 @@ export async function exerciseSketchTyped(page, mode) {
   console.log(`PASS ${mode}: numpad view keys and the radial menu key in a sketch and during Pattern`);
 
   // ---- After Finish, Extrude with nothing selected takes the only profile of the sketch just finished ---------------------
+  // The view still looks along X, where the XY plane is edge-on and cannot be clicked: back to the Home view first.
+  await page.getByRole('button', { name: 'Home view', exact: true }).click();
+  await page.waitForTimeout(500);
   await page.getByRole('button', { name: 'Create Sketch', exact: true }).click();
-  await page.locator('.plane-row[data-plane="XY"]').click();
+  await originPlane(page, 'XY').click();
   await page.locator('#sketch-panel[data-phase="draw"]').waitFor();
   await tool(page, 'Circle');
   await click(page, [20, 15], { alt: true });

@@ -1,0 +1,269 @@
+// Persistent topological names, stage 2 (docs/TOPOLOGY_NAMING.md), against the real OCCT kernel: a sketch on a face, a face
+// Extrude, a Hole on a face, an Extrude To Object face and a construction plane on a face, each picked on the model it sees, stay on
+// the same logical face when an earlier step changes its size or position; a face that is really gone still gives the repairable
+// error; references saved without names rebuild exactly as before; the kernel reports what it brought up to date, and the recipe it
+// reports rebuilds the same model from the evaluator's checkpoints.
+import assert from 'node:assert/strict';
+import { before, test } from 'node:test';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { createDocumentEvaluator, evaluateDocument, initializeKernel } from '../src/kernel.js';
+import { resolveFeatures, validateFeature } from '../src/document.js';
+import { analyzeSketch } from '../src/sketch-profiles.js';
+import { faceObject } from '../src/extrude-options.js';
+import { exactFaceReference } from '../src/face-reference.js';
+import { applyFaceRefresh, faceCandidates, faceNameRecords, storedFaceName, validFaceName } from '../src/face-names.js';
+import { parseProject, projectVersionFor, serializeProject } from '../src/project.js';
+import { circleSketch, rectangle } from './sketch-fixtures.js';
+
+before(async () => {
+  await initializeKernel({ wasmBinary: await readFile(fileURLToPath(import.meta.resolve('replicad-opencascadejs/wasm'))) });
+});
+
+const run = (features) => evaluateDocument(resolveFeatures(features));
+const profiles = (sketch) => analyzeSketch(sketch).profiles.map((profile) => profile.key);
+// The base part: a 20 x 10 rectangle (sketch f1, its right side is e2) extruded `distance` (f2).
+const base = ({ width = 20, distance = 10 } = {}) => {
+  const sketch = rectangle(width, 10, { id: 'f1' });
+  return [sketch, { id: 'f2', type: 'profile-extrude', sketch: 'f1', profiles: profiles(sketch), operation: 'new', distance }];
+};
+const extrude = (sketch, id, distance, operation = 'join', rest = {}) => ({ id, type: 'profile-extrude', sketch: sketch.id, profiles: profiles(sketch), operation, distance, ...rest });
+const faceNamed = (mesh, name, body = null) => {
+  const found = mesh.faces.filter((face) => JSON.stringify(face.name?.faces) === JSON.stringify([name]) && (!body || face.body === body));
+  assert.equal(found.length, 1, `expected one face named ${name}, found ${found.length}`);
+  return found[0];
+};
+const boundsOf = (mesh, body) => {
+  const faces = mesh.faces.filter((face) => face.body === body);
+  return { min: [0, 1, 2].map((axis) => Math.min(...faces.map((face) => face.bounds.min[axis]))), max: [0, 1, 2].map((axis) => Math.max(...faces.map((face) => face.bounds.max[axis]))) };
+};
+const near = (actual, expected, what, tolerance = 1e-4) => assert.ok(Math.abs(actual - expected) <= tolerance * Math.max(1, Math.abs(expected)), `${what}: ${actual} vs ${expected}`);
+// A sketch on a face record of the mesh, as the interface places it (main.js supportFromPick).
+const placementOn = (face) => ({ ...(face.ref ? { face: face.ref } : { frame: face.plane }), ...(face.name ? { name: storedFaceName(face.name, face.body) } : {}) });
+const unnamedPlacement = (face) => (face.ref ? { face: face.ref } : { frame: face.plane });
+
+test('every face of a named body has a name, and faces of the same names are told apart by their order', () => {
+  const mesh = run(base());
+  assert.ok(mesh.faces.every((face) => face.name), 'every face is named');
+  assert.deepEqual(mesh.faces.map((face) => face.name.faces[0]).sort(), ['f2:end', 'f2:side:e1', 'f2:side:e2', 'f2:side:e3', 'f2:side:e4', 'f2:start']);
+  // Two faces of one name (a face cut in two): ordered along the axis their centres spread on.
+  const records = faceNameRecords([{ index: 0, center: [0, 5, 0] }, { index: 1, center: [0, -5, 0] }, { index: 2, center: [9, 9, 9] }], [['a:x'], ['a:x'], ['b:y']]);
+  assert.deepEqual(records, [{ faces: ['a:x'], index: 1, of: 2, axis: 1 }, { faces: ['a:x'], index: 0, of: 2, axis: 1 }, { faces: ['b:y'] }]);
+  assert.deepEqual(faceCandidates(records[0], [['a:x'], ['a:x'], ['b:y']], (index) => [[0, 5, 0], [0, -5, 0]][index]), { faces: [0], exact: true });
+  assert.deepEqual(faceCandidates({ faces: ['b:y', 'c:z'] }, [['a:x'], ['b:y'], null], () => [0, 0, 0]), { faces: [1], exact: false });
+  assert.equal(faceCandidates({ faces: ['d:w'] }, [['a:x'], ['b:y']], () => [0, 0, 0]), null);
+  assert.ok(validFaceName({ faces: ['a:x'], body: 'f2' }, { body: true }));
+  assert.ok(!validFaceName({ faces: ['b', 'a'] }), 'a name set is sorted');
+  assert.ok(!validFaceName({ faces: ['a:x'], index: 0 }), 'an order needs its count and axis');
+  assert.throws(() => validateFeature({ ...rectangle(5, 5, { id: 'f9' }), placement: { frame: { axis: 'z', sign: 1, offset: 1 }, name: { faces: [] } } }), /name is not valid/);
+});
+
+test('a sketch on an extruded face follows the face when the extrusion, or the sketch that made it, changes', () => {
+  const mesh = run(base());
+  const top = faceNamed(mesh, 'f2:end');
+  const right = faceNamed(mesh, 'f2:side:e2');
+  assert.equal(top.ref, null, 'a profile Extrude face has no primitive reference: before names it was a fixed plane');
+  const boss = { ...circleSketch(3, [10, 5], { id: 'f3' }), placement: placementOn(top) };
+  // The right side's sketch plane runs +y right, +z up (frames.js): a circle at (5, 5) on it.
+  const lug = { ...circleSketch(2, [5, 5], { id: 'f5' }), placement: placementOn(right) };
+  const steps = (options) => [...base(options), boss, extrude(boss, 'f4', 5), lug, extrude(lug, 'f6', 4)];
+  for (const [distance, width] of [[10, 20], [20, 20], [4, 20], [10, 30], [16, 12]]) {
+    const result = run(steps({ distance, width }));
+    const box = boundsOf(result, 'f2');
+    near(box.max[2], distance + 5, `the boss stands on the top at ${distance}`);
+    near(box.max[0], width + 4, `the lug stands on the right side at ${width}`);
+    near(result.volume, width * 10 * distance + Math.PI * 9 * 5 + Math.PI * 4 * 4, 'the volume', 1e-6);
+    // The kernel reports the placements it brought up to date (the interface stores them).
+    if (distance === 10 && width === 20) assert.equal(result.faceRefresh, undefined, 'nothing to bring up to date');
+    else assert.ok(result.faceRefresh?.f3 || result.faceRefresh?.f5, 'brought up to date');
+  }
+  // Without names (a file saved before them) the sketch stays on its fixed plane, exactly as before.
+  const legacy = [...base({ distance: 20 }), { ...boss, placement: unnamedPlacement(top) }, extrude(boss, 'f4', 5)];
+  near(boundsOf(run(legacy), 'f2').max[2], 20, 'an unnamed boss is buried at the old height');
+});
+
+test('the brought-up-to-date recipe the kernel reports builds the same model, from the evaluator\'s checkpoints too', () => {
+  const top = faceNamed(run(base()), 'f2:end');
+  const boss = { ...circleSketch(3, [10, 5], { id: 'f3' }), placement: placementOn(top) };
+  const evaluator = createDocumentEvaluator({ rungMs: 0 });
+  try {
+    const first = [...base(), boss, extrude(boss, 'f4', 5)];
+    evaluator.evaluate(resolveFeatures(first));
+    const edited = [...base({ distance: 14 }), boss, extrude(boss, 'f4', 5)];
+    const result = evaluator.evaluate(resolveFeatures(edited));
+    assert.deepEqual(result.faceRefresh, { f3: { placement: { frame: { axis: 'z', sign: 1, offset: 14 }, name: { body: 'f2', faces: ['f2:end'] } } } });
+    const stored = applyFaceRefresh(edited, result.faceRefresh);
+    assert.notEqual(stored, edited);
+    assert.equal(stored[0], edited[0], 'steps not brought up to date are the same objects');
+    // The stored recipe is consistent: nothing more to bring up to date, the same model, and its checkpoints were already made.
+    const again = evaluator.evaluate(resolveFeatures(stored), { timing: true });
+    assert.equal(again.faceRefresh, undefined);
+    assert.equal(again.volume, result.volume);
+    assert.equal(again.timing.cached, stored.length, 'the whole brought-up-to-date document was already built');
+    // An app that does not know names reads the stored frame: the same model.
+    const plain = run(stored.map((feature) => (feature.id === 'f3' ? { ...feature, placement: { frame: feature.placement.frame } } : feature)));
+    assert.equal(plain.volume, result.volume);
+  } finally { evaluator.dispose(); }
+});
+
+test('a sketch on the face of a moved body follows the Move when it is edited', () => {
+  const move = (t) => ({ id: 'f3', type: 'move', bodies: ['f2'], t, r: [0, 0, 0], pivot: [0, 0, 0] });
+  const mesh = run([...base(), move([0, 0, 7])]);
+  const top = faceNamed(mesh, 'f2:end');
+  assert.equal(top.plane.offset, 17);
+  const boss = { ...circleSketch(3, [10, 5], { id: 'f4' }), placement: placementOn(top) };
+  for (const t of [[0, 0, 7], [0, 0, 12], [5, 0, -3]]) {
+    const result = run([...base(), move(t), boss, extrude(boss, 'f5', 5)]);
+    near(boundsOf(result, 'f2').max[2], 10 + t[2] + 5, `the boss on the moved top at ${t}`);
+    near(result.volume, 2000 + Math.PI * 9 * 5, 'the boss is joined', 1e-6);
+  }
+});
+
+test('a face Extrude follows its face, and names its sides after the faces beside it', () => {
+  const mesh = run(base());
+  const top = faceNamed(mesh, 'f2:end');
+  const push = (extra = {}) => ({ id: 'f3', type: 'extrude', body: 'f2', plane: top.plane, pivot: [10, 5, 10], faceRef: exactFaceReference(top, { named: true }), distance: 5, operation: 'join', ...extra });
+  assert.deepEqual(push().faceRef.name, { faces: ['f2:end'] });
+  const pushed = run([...base(), push()]);
+  // The prism's sides merge with the walls below them; each carries the name of the wall it was swept beside.
+  for (const side of ['e1', 'e2', 'e3', 'e4']) assert.ok(pushed.faces.some((face) => face.name?.faces.includes(`f3:side:f2:side:${side}`)), `side beside ${side}`);
+  // New Body keeps the prism apart: its sides are its own faces.
+  const apart = run([...base(), push({ operation: 'new' })]);
+  assert.deepEqual(faceNamed(apart, 'f3:side:f2:side:e2').bounds.min[0], 20);
+  for (const [distance, width] of [[10, 20], [22, 20], [3, 26]]) {
+    const result = run([...base({ distance, width }), push()]);
+    near(boundsOf(result, 'f2').max[2], distance + 5, `pushed from the top at ${distance}`);
+    near(result.volume, width * 10 * (distance + 5), 'the volume', 1e-6);
+    if (distance !== 10) {
+      const fields = result.faceRefresh?.f3;
+      assert.ok(fields?.faceRef && fields.plane && fields.pivot, 'the face reference, plane and pivot are brought up to date');
+      near(fields.plane.offset, distance, 'the stored plane');
+      near(fields.pivot[2], distance, 'the pivot on the face');
+    }
+  }
+  // A sketch on a side of the New Body prism follows it when the base grows wider.
+  const side = faceNamed(apart, 'f3:side:f2:side:e2');
+  const tab = { ...circleSketch(2, [5, 12], { id: 'f4' }), placement: placementOn(side) };
+  const result = run([...base({ width: 25 }), push({ operation: 'new' }), tab, extrude(tab, 'f5', 3)]);
+  near(boundsOf(result, 'f3').max[0], 28, 'the tab stands on the prism side at the new width');
+  // Before names: the stored face no longer matches, the repairable error.
+  const legacy = { ...push(), faceRef: exactFaceReference(top) };
+  assert.throws(() => run([...base({ distance: 22 }), legacy]), (error) => error.featureId === 'f3' && /no longer matches/.test(error.message));
+});
+
+test('a Hole on a face and an Extrude To Object face follow their faces', () => {
+  const mesh = run(base());
+  const top = faceNamed(mesh, 'f2:end');
+  const hole = { id: 'f3', type: 'hole', placement: 'point', face: faceObject(top), point: [10, 5, 10], holeType: 'simple', tap: 'simple', diameter: 6, extent: 'distance', depth: 4, drillPoint: 'flat' };
+  assert.deepEqual(hole.face.name, { faces: ['f2:end'] });
+  // A post beside the part, extruded up to the part's top face.
+  const post = circleSketch(2, [40, 5], { id: 'f4' });
+  const toTop = extrude(post, 'f5', 1, 'new', { extent: { type: 'object', object: faceObject(top) } });
+  for (const distance of [10, 18, 6]) {
+    const result = run([...base({ distance }), hole, post, toTop]);
+    near(result.bodies.find((body) => body.id === 'f2').volume, 200 * distance - Math.PI * 9 * 4, `the hole is cut from the top at ${distance}`, 1e-6);
+    near(boundsOf(result, 'f2').max[2], distance, 'the part');
+    const postBox = boundsOf(result, 'f5');
+    near(postBox.max[2], distance, `the post ends on the top at ${distance}`);
+    if (distance !== 10) assert.ok(result.faceRefresh?.f3?.face && result.faceRefresh?.f5?.extent, 'both references are brought up to date');
+  }
+  // Before names: the picked face no longer exists where it was, the repairable error.
+  const legacy = { ...hole, face: faceObject({ ...top, name: undefined }) };
+  assert.throws(() => run([...base({ distance: 18 }), legacy]), (error) => error.featureId === 'f3' && /no longer exists/.test(error.message));
+});
+
+test('a construction plane offset from a face follows the face, and what sits on the plane follows it', () => {
+  const mesh = run(base());
+  const top = faceNamed(mesh, 'f2:end');
+  const plane = { id: 'f3', type: 'plane', method: 'offset', support: { frame: top.plane }, faceNames: { support: storedFaceName(top.name, top.body) }, distance: 5 };
+  validateFeature(plane);
+  const lid = { ...rectangle(20, 10, { id: 'f4' }), placement: { construction: 'f3' } };
+  for (const distance of [10, 15, 2]) {
+    const result = run([...base({ distance }), plane, lid, extrude(lid, 'f5', 2, 'new')]);
+    const box = boundsOf(result, 'f5');
+    near(box.min[2], distance + 5, `the lid on the plane at ${distance}`);
+    if (distance !== 10) assert.deepEqual(result.faceRefresh?.f3, { support: { frame: { axis: 'z', sign: 1, offset: distance } } });
+  }
+  // The names live beside the slot references, which keep their strict shapes; a name for an empty slot is refused.
+  assert.throws(() => validateFeature({ ...plane, faceNames: { a: storedFaceName(top.name, top.body) } }), /face names/);
+});
+
+test('a reference whose face is really gone is never moved onto another face', () => {
+  // A Cut that takes the whole top slab off: the top face (f2:end) is gone, the cut's floor is the new top.
+  const slab = (height) => ({ id: 'f9', type: 'box', operation: 'cut', placement: { origin: 'XY' }, u: -5, v: -5, length: 30, width: 20, height, lift: 10 - height });
+  const mesh = run([...base(), slab(0.5)]);
+  const top = mesh.faces.find((face) => face.body === 'f2' && face.name?.faces.includes('f9:-n') && face.plane?.axis === 'z');
+  assert.ok(top, 'the slab is cut from the top: the top is the cut floor');
+  const named = run(base());
+  const original = faceNamed(named, 'f2:end');
+  const push = { id: 'f3', type: 'extrude', body: 'f2', plane: original.plane, pivot: [10, 5, 10], faceRef: exactFaceReference(original, { named: true }), distance: 5, operation: 'join' };
+  assert.throws(() => run([...base(), slab(0.5), push]), (error) => error.featureId === 'f3' && /no longer|exists/.test(error.message));
+});
+
+test('references saved without names rebuild exactly as before, and names need no new file version', async () => {
+  const project = parseProject(await readFile(new URL('./fixtures/legacy-face-refs-v6.foundry.json', import.meta.url), 'utf8'));
+  const text = JSON.stringify(project.features);
+  assert.ok(!text.includes('"name"') && !text.includes('faceNames'), 'the fixture has no names');
+  const mesh = run(project.features);
+  // The values the app gave for this file before names existed.
+  assert.equal(mesh.faceRefresh, undefined);
+  assert.equal(mesh.volume, 2188.495559215388);
+  assert.deepEqual(mesh.bodies.map((body) => body.id), ['f2', 'f9']);
+  assert.equal(mesh.faces.length, 13);
+  assert.equal(mesh.vertices.length, 2358);
+  // The same picks with names (each the name of the face the reference stores, on the model its step sees) give the same model and
+  // are written with the same version.
+  const nameAt = (index, body, faceIndex) => run(project.features.slice(0, index)).faces.find((face) => face.body === body && face.index === faceIndex).name;
+  const withNames = project.features.map((feature, index) => {
+    if (feature.type === 'extrude') return { ...feature, faceRef: { ...feature.faceRef, name: storedFaceName(nameAt(index, feature.body, feature.faceRef.index)) } };
+    if (feature.type === 'hole') return { ...feature, face: { ...feature.face, name: storedFaceName(nameAt(index, feature.face.body, feature.face.index)) } };
+    if (feature.id === 'f5') return { ...feature, placement: { ...feature.placement, name: { body: 'f2', faces: ['f2:end'] } } }; // the boss sketch on the top
+    if (feature.extent?.object?.kind === 'face') return { ...feature, extent: { ...feature.extent, object: { ...feature.extent.object, name: storedFaceName(nameAt(index, feature.extent.object.body, feature.extent.object.index)) } } };
+    return feature;
+  });
+  assert.deepEqual(withNames.flatMap((feature) => [feature.faceRef?.name, feature.face?.name, feature.extent?.object?.name].filter(Boolean)), [{ faces: ['f2:end'] }, { faces: ['f6:end'] }, { faces: ['f7:end'] }]);
+  const again = run(withNames);
+  assert.equal(again.volume, mesh.volume);
+  assert.deepEqual([...again.vertices], [...mesh.vertices]);
+  assert.equal(projectVersionFor(withNames), projectVersionFor(project.features));
+  const reopened = parseProject(serializeProject({ name: 'Named', features: withNames, metadata: {}, timelinePosition: withNames.length }));
+  assert.deepEqual(reopened.features, JSON.parse(JSON.stringify(withNames)));
+});
+
+test('the editor stores what the kernel brought up to date: in the commit of an upstream edit, and when a file opens', async () => {
+  const { createEditor } = await import('../src/editor.js');
+  const editor = createEditor({ evaluate: async (resolved) => evaluateDocument(resolved), cancel() {} });
+  const top = faceNamed(run(base()), 'f2:end');
+  const boss = { ...circleSketch(3, [10, 5], { id: 'f3' }), placement: placementOn(top) };
+  // A file whose sketch was saved on the top before the extrude was made taller (by an app that kept no frame up to date).
+  const opened = await editor.load({ features: [...base({ distance: 12 }), boss, extrude(boss, 'f4', 5)], metadata: {} });
+  assert.equal(opened.ok, true);
+  assert.deepEqual(editor.state.features[2].placement.frame, { axis: 'z', sign: 1, offset: 12 });
+  // Edit the extrude under the sketch: the commit stores the sketch on the top where it now is, as one Undo step.
+  assert.equal(editor.begin(null, 1), true);
+  assert.equal(await editor.apply({ ...editor.state.draft, distance: 20 }), true);
+  assert.deepEqual(editor.state.features[2].placement, { frame: { axis: 'z', sign: 1, offset: 20 }, name: { body: 'f2', faces: ['f2:end'] } });
+  near(editor.state.mesh.volume, 4000 + Math.PI * 9 * 5, 'the boss on the taller top', 1e-6);
+  // The pure resolver (sketch display, picking) now agrees with the kernel.
+  assert.deepEqual(resolveFeatures(editor.state.features)[2].plane, { axis: 'z', sign: 1, offset: 20 });
+  await editor.undo();
+  assert.deepEqual(editor.state.features[2].placement.frame, { axis: 'z', sign: 1, offset: 12 });
+  assert.equal(editor.state.features[1].distance, 12);
+});
+
+test('the Construct tool keeps the names of faces picked for plane slots, and loads them back', async () => {
+  const { createConstructionTool } = await import('../src/construction-tool.js');
+  const tool = createConstructionTool();
+  tool.start('midplane');
+  const name = { body: 'f2', faces: ['f2:end'] };
+  assert.equal(tool.pick('plane', { frame: { axis: 'z', sign: 1, offset: 10 } }, name), true);
+  assert.equal(tool.pick('plane', { origin: 'XY' }), true);
+  const feature = tool.toFeature('f3');
+  assert.deepEqual(feature.faceNames, { a: name });
+  validateFeature(feature);
+  tool.load(feature, 2);
+  assert.deepEqual(tool.toFeature().faceNames, { a: name });
+  tool.clear(0);
+  tool.pick('plane', { origin: 'YZ' });
+  assert.equal(tool.toFeature().faceNames, undefined, 'a slot picked again without a face drops its name');
+});

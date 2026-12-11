@@ -4,8 +4,9 @@ A detailed description of what each command does and how it behaves. See the [RE
 
 ## Projects and export (File menu)
 
-The **File** menu saves and reopens projects and exports printable meshes
-(`src/project-ui.js`, `src/project.js`, `src/threemf.js`, `src/stl-transfer.js`, `src/export-quality.js`, `src/export-mesh.js`).
+The **File** menu saves and reopens projects, exports printable meshes and exports exact STEP files
+(`src/project-ui.js`, `src/project.js`, `src/threemf.js`, `src/stl-transfer.js`, `src/export-quality.js`, `src/export-mesh.js`,
+`src/step-export*.js`).
 Where the app is served with a project store (see *Projects in the project store* below), the store is every project's home and
 files become import and export; everything in this list then works as described there. Without a store the File menu works with
 local files exactly as follows:
@@ -88,6 +89,17 @@ local files exactly as follows:
   of the selected bodies or the whole model, in a chosen unit. Both export the complete model
   (every step, whatever the timeline marker shows), reached from the File menu or the command
   palette (the ribbon can be hidden).
+- **Export STEP…** writes the selected bodies or the whole model as a STEP file for other CAD programs and manufacturers: STEP
+  AP242 in millimetres, written by OCCT from the exact solids in the geometry engine (never from a mesh, so there is no quality
+  or unit to choose), on copies so nothing drawn or cached changes. Scope, hidden bodies, failed steps, the rolled-back timeline
+  and the store's Exports work exactly as for Export STL, with the same check before saving; the status line shows the export
+  and **Stop** ends it. **Kept:** one part (product) per body with its Browser name, components as assemblies with their names
+  (nested as in the Browser, empty ones left out) under a top product named after the project, body colours (the Appearance, or
+  the component colour, as 3MF writes them) and face appearances as face colours. Joints and moves are already in the geometry,
+  so every body is where the model has it. Surface bodies are written as the exact open surfaces they are. **Not kept:** the
+  timeline and its parameters, sketches, construction geometry, joints and their motion, physical materials, and mesh bodies:
+  an imported STL that is not converted to a solid has no exact geometry, so it is left out by name (the check before saving
+  lists it; Insert ▸ Convert Mesh to Solid first to include it). See [STEP_EXPORT.md](STEP_EXPORT.md).
 - **Mesh quality.** Exports do not write the screen mesh: the kernel meshes the exact solids
   again for the file (`src/kernel.js` `exportBodies`, on a copy, so what is drawn and cached is
   untouched). Both export dialogs offer **Fine** (the default: 0.01 mm chord, 0.1 rad),
@@ -174,7 +186,7 @@ copies everything to a second folder by itself (the backup copy); the app only t
   Projects panel under **Unsaved work**, to open or discard. A save removes its own draft; closing a tab with **Don't Save** removes it
   too; closing the browser keeps it, on purpose. The recovery copies in this browser are kept exactly as before, and work recovered
   from them after a crash (**Recover** in the bar over the canvas) is linked to its store project again and keeps its draft.
-- **Exports.** For a project in the store, **Export STL…** and **Export 3MF…** save the file into the project's Exports in the store
+- **Exports.** For a project in the store, **Export STL…**, **Export 3MF…** and **Export STEP…** save the file into the project's Exports in the store
   by default (a file of the same name is replaced), or to a file on this computer as before; the result says where it went, and
   the Projects panel lists a project's exports with download links. A document that is not in the store exports to a file, with a
   hint that saving it first keeps its exports with it. **Cancel** on an export into the store cancels it: nothing is written to a file

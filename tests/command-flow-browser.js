@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createProjector } from './projection.js';
 import { expectTool, pickPlane, pointerTo } from './box-tool-browser.js';
-import { nowhere, onlyIn } from './message-places.js';
+import { exactlyOne, nowhere, onlyIn } from './message-places.js';
 
 // Moving between Solid commands the way Fusion does, with the real mouse and keyboard: starting a command while another is open
 // accepts the open one first (one timeline step each), a command with nothing to commit is cancelled quietly, one whose inputs fail
@@ -269,4 +269,70 @@ export async function exerciseCommandFlow(page, { shot = async () => {} } = {}) 
   assert.equal((await features(page)).at(-1).type, 'remove');
   await page.keyboard.press('Control+z');
   await accepted(page, steps);
+}
+
+// A blocked command's reason lands in exactly one visible place, whatever command is open: the open panel's line when it has one,
+// else the status line, never nowhere (docs/MESSAGES.md). Walks every command that opens on a plain box, clicks the unavailable
+// Thread button in each (it needs a cylindrical face) and checks the place and the one live region. Returns the places seen.
+const COMMANDS = [
+  { name: 'Box', button: '#create-box' },
+  { name: 'Extrude', button: '#tool-extrude' },
+  { name: 'Revolve', button: '#tool-revolve' }, { name: 'Sweep', button: '#tool-sweep' }, { name: 'Loft', button: '#tool-loft' },
+  { name: 'Hole', button: '#tool-hole' }, { name: 'Mirror', button: '#tool-mirror' },
+  { name: 'Press Pull', button: '#tool-press-pull' },
+  { name: 'Fillet', button: '#tool-round' }, { name: 'Chamfer', button: '#tool-chamfer' },
+  { name: 'Pattern', button: '#tool-pattern' }, { name: 'Shell', button: '#tool-shell' }, { name: 'Split Body', button: '#tool-split' },
+  { name: 'Move', button: '#tool-move' }, { name: 'Offset Plane', button: '#tool-plane' }, { name: 'Measure', button: '#tool-measure' },
+  { name: 'Sketch', button: '#create-sketch' },
+  { name: 'Draft', menu: '#modify-menu-button', button: '#modify-menu-draft' }, { name: 'Scale', menu: '#modify-menu-button', button: '#modify-menu-scale' },
+  { name: 'Offset Face', menu: '#modify-menu-button', button: '#modify-menu-offset-face' },
+  { name: 'Replace Face', menu: '#modify-menu-button', button: '#modify-menu-replace-face' },
+  { name: 'Split Face', menu: '#modify-menu-button', button: '#modify-menu-split-face' },
+  { name: 'Delete Face', menu: '#modify-menu-button', button: '#modify-menu-delete-face' },
+  { name: 'Align', menu: '#modify-menu-button', button: '#modify-menu-align' },
+  { name: 'Appearance', menu: '#modify-menu-button', button: '#modify-menu-appearance' },
+  { name: 'Physical Material', menu: '#modify-menu-button', button: '#modify-menu-material' },
+  { name: 'Section Analysis', menu: '#inspect-menu-button', item: 'Section Analysis' },
+];
+const openKind = (page) => page.locator('#status').getAttribute('data-open-command');
+async function closeAll(page) {
+  for (let attempt = 0; attempt < 4 && await openKind(page); attempt++) {
+    await focusCanvas(page);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(150);
+    // A command Esc does not end here (an analysis): its panel's Close or Cancel.
+    if (attempt >= 2) {
+      const close = page.locator('section:not([hidden]) button').filter({ hasText: /^(Close|Cancel)$/ }).first();
+      if (await close.count()) await close.click().catch(() => {});
+    }
+  }
+  await page.waitForFunction(() => !document.querySelector('#status').dataset.openCommand, null, { timeout: 15000 });
+}
+export async function exerciseBlockedPanels(page) {
+  await makeBox(page);
+  const thread = page.locator('#tool-thread');
+  const seen = [];
+  for (const command of COMMANDS) {
+    await closeAll(page);
+    await page.mouse.move(8, 8);
+    if (command.menu) { await page.locator(command.menu).click(); }
+    const button = command.item ? page.locator('[role="menuitem"]').filter({ hasText: new RegExp(`^${command.item}$`) }).first() : page.locator(command.button);
+    await button.waitFor({ state: 'visible', timeout: 10000 });
+    if (await button.isDisabled()) { if (command.menu) await page.keyboard.press('Escape'); seen.push(`${command.name}: unavailable`); continue; }
+    await button.click();
+    await page.waitForFunction(() => Boolean(document.querySelector('#status').dataset.openCommand), null, { timeout: 15000 }).catch(() => {});
+    const kind = await openKind(page);
+    // A sketch shows its own ribbon instead of the Solid one: no Solid button to click (the routing is unit-tested for it).
+    if (!await thread.isVisible()) { seen.push(`${command.name} (${kind ?? '-'}): Solid ribbon hidden`); continue; }
+    assert.equal(await thread.isDisabled(), true, `${command.name}: Thread is unavailable on a plain box`);
+    const box = await thread.boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await page.waitForFunction(() => Boolean(document.querySelector('#status').dataset.blocked), null, { timeout: 10000 });
+    const reason = await page.locator('#status').getAttribute('data-blocked');
+    const pattern = new RegExp(reason.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const place = await exactlyOne(page, pattern, `${command.name} (${kind ?? 'nothing open'}): "${reason}"`);
+    seen.push(`${command.name} (${kind ?? '-'}): ${place}`);
+  }
+  await closeAll(page);
+  return seen;
 }

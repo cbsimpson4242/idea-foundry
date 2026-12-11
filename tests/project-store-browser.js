@@ -47,8 +47,6 @@ const waitStatus = (page, pattern, timeout = 60000) => page.waitForFunction((sou
 const noticeText = async (page) => ((await page.locator('#canvas-notice').isVisible()) ? (await page.locator('#canvas-notice .canvas-notice-text').innerText()).trim() : '');
 const waitCanvasNotice = (page, pattern, timeout = 60000) => page.waitForFunction((source) => { const n = document.querySelector('#canvas-notice'); return Boolean(n) && !n.hidden && new RegExp(source).test(n.textContent); }, pattern.source, { timeout })
   .catch(async () => { throw new Error(`the canvas notice never matched ${pattern}: "${await noticeText(page)}" (status: ${await statusText(page)})`); });
-// Information in the status line, or a failure in the notice (where an outcome can be either).
-const waitMessage = (page, pattern, timeout = 60000) => page.waitForFunction((source) => ['#status', '#canvas-notice'].some((css) => { const n = document.querySelector(css); return Boolean(n) && !n.hidden && new RegExp(source).test(n.textContent); }), pattern.source, { timeout });
 const idle = (page, count) => page.waitForFunction((expected) => {
   const s = document.querySelector('#status');
   return s.dataset.state !== 'working' && s.dataset.state !== 'loading' && s.dataset.tool === 'idle' && (expected === null || JSON.parse(s.dataset.features || '[]').length === expected);
@@ -995,7 +993,16 @@ export async function exerciseStoreRobustness({ app, mode, open, evidence }) {
   await save(c);
   await waitFor(() => committed, 'the store has the save');
   await c.locator('#store-activity-cancel').click();
-  await waitMessage(c, /The save of "Motor mount" was stopped after it was sent: it may not have been saved|The save of "Motor mount" had reached the store/);
+  // Each in the one place the rules give it (docs/MESSAGES.md): the doubt is a failure (the canvas notice), and the store's answer,
+  // which can replace it at once, is information (the status line). Neither ever shows in the other place.
+  const doubtText = /The save of "Motor mount" was stopped after it was sent: it may not have been saved/;
+  const reachedText = /The save of "Motor mount" had reached the store/;
+  await c.waitForFunction(([doubt, reached]) => {
+    const notice = document.querySelector('#canvas-notice'), statusLine = document.querySelector('#status');
+    return (!notice.hidden && new RegExp(doubt).test(notice.textContent)) || new RegExp(reached).test(statusLine.textContent);
+  }, [doubtText.source, reachedText.source], { timeout: 60000 });
+  assert.doesNotMatch(await c.locator('#status').innerText(), doubtText);
+  assert.doesNotMatch(await c.locator('#canvas-notice').innerText().catch(() => ''), reachedText);
   await waitStatus(c, /The save of "Motor mount" had reached the store · save 4/);
   await waitState(c, SAVED, 'linked to the save the store kept');
   await c.unroute(projectPath);

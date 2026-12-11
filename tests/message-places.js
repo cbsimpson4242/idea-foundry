@@ -41,3 +41,33 @@ export async function nowhere(page, pattern, { timeout = 60000 } = {}) {
   }
   assert.fail(`${pattern} should be gone, but shows in [${last.join(', ')}]`);
 }
+
+// The live regions (role="alert", role="status", aria-live) that would announce `pattern` now: each visible carrier's own region, once.
+export function liveRegions(page, pattern) {
+  return page.evaluate(([selector, source, flags]) => {
+    const test = new RegExp(source, flags);
+    const visible = (node) => !node.hidden && !node.closest('[hidden]') && node.getClientRects().length > 0 && getComputedStyle(node).visibility !== 'hidden';
+    const live = '[role="alert"], [role="status"], [role="log"], [aria-live]:not([aria-live="off"])';
+    const regions = new Set();
+    for (const node of document.querySelectorAll(selector)) {
+      if (!visible(node) || !test.test(node.textContent)) continue;
+      const region = node.closest(live);
+      if (region) regions.add(region);
+    }
+    return [...regions].map((node) => node.id || node.getAttribute('class') || node.tagName.toLowerCase());
+  }, [`${PLACES}, [aria-live]`, pattern.source, pattern.flags]);
+}
+
+// Exactly one visible element carries `pattern`, and one live region announces it: returns that element's id.
+export async function exactlyOne(page, pattern, what = String(pattern), { timeout = 10000 } = {}) {
+  const deadline = Date.now() + timeout;
+  let shown = [];
+  let regions = [];
+  while (Date.now() < deadline) {
+    shown = await carriers(page, pattern);
+    regions = await liveRegions(page, pattern);
+    if (shown.length === 1 && regions.length === 1) return shown[0];
+    await page.waitForTimeout(100);
+  }
+  assert.fail(`${what}: should show in exactly one place and one live region, but shows in [${shown.join(', ')}], announced by [${regions.join(', ')}]`);
+}

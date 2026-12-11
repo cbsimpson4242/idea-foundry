@@ -287,13 +287,16 @@ export async function exerciseLinkedPartsLater({ a, b, storeOrigin, shot, seeded
   await componentMenu(a, 'Bracket', 'part:latest');
   await waitNotice(a, 'failed');
   const failedText = await partNotice(a).innerText();
-  assert.match(failedText, /These steps of this project now fail because they used faces or edges of the part: Cap\. Undo restores the previous version\./);
+  // The failed step is named once, by the canvas notice (below); this message says how many and keeps the way back (Undo).
+  assert.match(failedText, /1 step of this project now fails: Undo restores the previous version\./);
+  assert.doesNotMatch(failedText, /Cap/);
   const states = await featureStates(a);
   const names = (await features(a)).map((f) => f.name);
   assert.equal(states[names.indexOf('Cap')].status, 'error', 'Cap failed');
   if (shot) await shot(a, 'get-latest-failed-step');
-  // The canvas notice names the failed step too; it sits above this notice, never over its buttons.
-  await waitCanvasNotice(a, /Cap could not be rebuilt/);
+  // The canvas notice names the failed step (one place, one wording); it sits above this notice, never over its buttons.
+  await waitCanvasNotice(a, /^Cap could not be rebuilt\. /);
+  assert.equal((await a.locator('#canvas-notice button[data-action="edit"]').innerText()).trim(), 'Edit Cap');
   const [noticeBox, partsBox] = [await a.locator('#canvas-notice').boundingBox(), await partNotice(a).boundingBox()];
   assert.ok(noticeBox.y + noticeBox.height <= partsBox.y + 0.5, `the canvas notice is above the parts notice: ${JSON.stringify([noticeBox, partsBox])}`);
   // Another edit: the notice's Undo would undo that edit, not the update, so it is not offered; an Undo of the edit brings it back.

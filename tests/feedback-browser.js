@@ -331,6 +331,31 @@ export async function exerciseMessagePlaces(page, { shot = async () => {} } = {}
   await page.locator('#canvas-notice button[data-action="dismiss"]').click();
   await nowhere(page, /could not be rebuilt/);
   assert.equal(await page.locator('.timeline-feature[data-index="2"]').getAttribute('data-status'), 'error', 'the timeline still marks it');
+  // The dismissal holds while the same failure lasts: through a command opened and cancelled (Box, Measure) and through a change
+  // committed and undone elsewhere in the model (a second box).
+  const openCommand = () => page.locator('#status').getAttribute('data-open-command');
+  for (const button of ['#create-box', '#tool-measure']) {
+    await page.mouse.move(8, 8);
+    await page.locator(button).click();
+    await page.waitForFunction(() => Boolean(document.querySelector('#status').dataset.openCommand), null, { timeout: 10000 });
+    await focusCanvas(page);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('#status').dataset.openCommand, null, { timeout: 10000 });
+    await idle(page);
+    await page.waitForTimeout(300);
+    assert.deepEqual(await carriers(page, /could not be rebuilt/), [], `still dismissed after ${button} closes`);
+    assert.equal(await openCommand(), null);
+  }
+  await makeBox(page, { a: [60, 0], b: [80, 20] });
+  await idle(page);
+  await page.waitForTimeout(300);
+  assert.deepEqual(await carriers(page, /could not be rebuilt/), [], 'still dismissed after another change');
+  await focusCanvas(page);
+  await page.keyboard.press('Control+z');
+  await accepted(page, 3);
+  await idle(page);
+  await page.waitForTimeout(300);
+  assert.deepEqual(await carriers(page, /could not be rebuilt/), [], 'still dismissed after that change is undone');
   await focusCanvas(page);
   await page.keyboard.press('Control+z');
   await page.waitForFunction(() => document.querySelector('.timeline-feature[data-index="2"]')?.dataset.status === 'active', null, { timeout: 60000 });

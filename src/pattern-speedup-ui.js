@@ -31,10 +31,13 @@ export function createPatternSpeedupUI({ target, container, menuItem = null, cha
   note.append(text, action, close);
   container.append(note);
 
-  // Per document: its step timer, whether it has had its hint, and the note it shows ({ kind: 'hint'|'checking'|'summary', text, ids }).
+  // Per document tab: its step timer, the note it shows ({ kind: 'hint'|'checking'|'summary', text, ids }) and the document it holds
+  // (`roots`: the entry id of the state its history started from, a new or opened document: a state with nothing to undo or redo
+  // outside any command). A document has its hint once (`hinted`, by that entry id; a tab's first document counts as its own).
   const timers = new WeakMap();
-  const hinted = new WeakSet();
   const notes = new WeakMap();
+  const roots = new WeakMap();
+  const hinted = new Set();
   let running = null; // the key of the document being checked
   const timerOf = (key) => { if (!timers.has(key)) timers.set(key, createStepTimer()); return timers.get(key); };
   const nameOf = (features, id) => features.find((feature) => feature.id === id)?.name || featureName(features, id);
@@ -99,10 +102,16 @@ export function createPatternSpeedupUI({ target, container, menuItem = null, cha
     // Document `key`'s operation has ended (its state is no longer pending): a slow eligible pattern gives its one hint.
     settled(key, state) {
       const times = timerOf(key).finish();
-      if (hinted.has(key) || running === key || !Object.keys(times).length) return;
+      if (!state.draft && !state.canUndo && !state.canRedo && roots.get(key) !== state.documentId) {
+        // Another document opened in this tab: what was noted about the one before does not apply to it.
+        if (roots.has(key) && notes.get(key)?.kind === 'hint') notes.delete(key);
+        roots.set(key, state.documentId);
+      }
+      const document = roots.get(key) ?? key;
+      if (hinted.has(document) || running === key || !Object.keys(times).length) return;
       const slow = slowCandidates(times, state.features, state.featureStates);
       if (!slow.length) return;
-      hinted.add(key);
+      hinted.add(document);
       const seconds = Math.round(slow[0].ms / 100) / 10;
       const name = nameOf(state.features, slow[0].id);
       const others = slow.length > 1 ? ` (and ${slow.length - 1} more pattern${slow.length > 2 ? 's' : ''})` : '';

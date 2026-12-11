@@ -1,6 +1,6 @@
 /* Speed Up Pattern's quiet note (pattern-speedup-ui.js): the slow-pattern hint, the progress of a check and its summary. It sits at
-   the bottom of the viewport, above the timeline, never over a command panel's buttons, and takes no keyboard focus by itself. */
-#pattern-speedup-note { position: absolute; bottom: 10px; left: 50%; z-index: 2; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; max-width: min(640px, calc(100% - 24px)); padding: 4px 4px 4px 12px; border: 1px solid var(--line-soft); border-radius: 3px; background: #151618e8; color: var(--text); font-size: 12px; }
+   the bottom of the viewport, just above the navigation bar (#nav-bar, never over it), and takes no keyboard focus by itself. */
+#pattern-speedup-note { position: absolute; bottom: 44px; left: 50%; z-index: 2; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; max-width: min(640px, calc(100% - 24px)); padding: 4px 4px 4px 12px; border: 1px solid var(--line-soft); border-radius: 3px; background: #151618e8; color: var(--text); font-size: 12px; }
 #pattern-speedup-note[hidden], #pattern-speedup-note button[hidden] { display: none; }
 #pattern-speedup-note .speedup-text { min-width: 0; }
 #pattern-speedup-note[data-kind="checking"] .speedup-text { color: var(--muted); }

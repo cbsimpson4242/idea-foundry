@@ -24,6 +24,7 @@ Running
                       required. Without it a mirror that fails them counts as unreachable.
     --port N          0 picks a free port. The chosen address is printed on stdout.
     --allow-host NAME a host name the app is also reached at (the HTTPS proxy's name). Repeatable.
+    --geometry-cache-mb MB  room for shared geometry cache entries (default 4096; 0: none kept).
 
 Folders (identical under --data and --mirror)
     Projects/<Folder>/<Folder>.foundry.json            the latest save, byte-identical to the upload
@@ -183,6 +184,22 @@ Cache-Control: no-store and never any CORS header)
        too old: list again. wait (0..25 s) holds the answer until a change arrives. With 32 long
        polls already waiting, the answer comes at once with retryAfter: 2 and Retry-After: 2: ask
        again after that many seconds.
+  Shared geometry cache entries (EntryCache; the app's side is src/geometry-share.js)
+    GET    projects/<id>/geometry-cache[?engine=&cacheFormat=&codec=]  {id, entries: [{key, engine, cacheFormat, codec,
+                                    kind, steps, seal, size, costMs, bytes, sha256, savedAt, usedAt, machine}]}, most
+                                    recently used first ({entries: [], off: true} with --geometry-cache-mb 0).
+    PUT    projects/<id>/geometry-cache/<hash16>.<steps>  opaque bytes (no Content-Encoding: kept as sent; at most 256 MB)
+                                    with X-Foundry-Entry (percent-encoded JSON {engine, cacheFormat, codec, kind, steps,
+                                    seal, size, costMs}) -> 201 record; 200 unchanged (same bytes); 409 conflict (other
+                                    bytes: the first one kept wins) unless X-Foundry-Replace-Entry: 1; 410 deleted; 507
+                                    under GEOMETRY_RESERVE free or off.
+    GET    projects/<id>/geometry-cache/<key>  the bytes (octet-stream, Content-Length, ETag "<sha256>", X-Foundry-Entry);
+                                    404 {entry: false} when none. A read counts as a use.
+    DELETE projects/<id>/geometry-cache/<key>  [If-Match: "<sha256>": only while it holds those bytes, else 412].
+    Kept in .store/geometry-cache/<id>/<key>.entry (a 4096-byte JSON header, then the bytes), written via .store/tmp and
+    renamed; at most 4 per project and --geometry-cache-mb in all, least recently used out (file times keep the order
+    across restarts). Derived data under its own leaf lock: never in project.json or the feed, never mirrored, never
+    taken by a save.
   POST mirror/reconcile  {deep?: bool} -> 202 {queued: true}; result in status.mirror.lastReconcile.
   Limits: project, draft and export bodies 400 MB (413); JSON requests 64 KB; display names 400
   characters; machine labels 100, notes 1000; 20 drafts per project, 50 unsaved drafts, 500
@@ -292,6 +309,7 @@ import errno
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -328,6 +346,18 @@ FREE_RESERVE = 256 * 1024 * 1024
 # A part's geometry is derived data: its upload is refused (507) while less than this would be left, so that after any geometry
 # write a save of the largest size still fits above FREE_RESERVE. A cache can never make the store refuse a save.
 GEOMETRY_RESERVE = FREE_RESERVE + MAX_BODY
+# Shared geometry cache entries (EntryCache; derived data, like a part's geometry kept under GEOMETRY_RESERVE).
+CACHE_DIR = "geometry-cache"  # --data/.store/geometry-cache/<project id>/<hash>.<steps>.entry
+MAX_CACHE_ENTRY = 256 * 1024 * 1024  # Bytes of one entry as sent (compressed).
+CACHE_ENTRIES_PER_PROJECT = 4
+CACHE_LIMIT = 4 * 1024 * 1024 * 1024  # Bytes of every entry together (--geometry-cache-mb).
+CACHE_HEADER = 4096  # Each entry file starts with its record as JSON, padded to this many bytes.
+MAX_ENGINE = 512
+ENTRY_RECORD_FORMAT = "idea-foundry-geometry-entry"
+ENTRY_KEY_RE = re.compile(r"\A[0-9a-f]{16}\.[1-9][0-9]{0,6}\Z")
+ENTRY_FILE_RE = re.compile(r"\A([0-9a-f]{16}\.[1-9][0-9]{0,6})\.entry\Z")
+SEAL_RE = re.compile(r"\A[0-9a-f]{16}\Z")
+MAX_ENTRY_HEADER = 2048  # Characters of X-Foundry-Entry, percent-encoded.
 MAX_USES_HEADER = 48 * 1024  # Characters of X-Foundry-Uses, percent-encoded (500 pairs need at most about 42 KB).
 SPACE_CHECK_EVERY = 8 * 1024 * 1024  # Free space is checked again after each 8 MB an upload writes.
 DRAFT_MAX_AGE = 30 * 86400
@@ -1223,6 +1253,7 @@ class Store:
         self.displaced_files = 0  # What .store/displaced/ holds (status data.displaced).
         self.displaced_bytes = 0
         self.geometry_tally = None  # (monotonic time, {files, bytes}) of kept geometry (status data.geometry), or None
+        self.entry_cache = EntryCache(self, CACHE_LIMIT)  # Shared geometry cache entries; indexed by open()
 
     # Problems -----------------------------------------------------------------------------
     def problem(self, kind, detail, project=None, folder=None, tag=None):
@@ -1365,6 +1396,7 @@ class Store:
         self._scan()
         self._load_drafts()
         self._count_displaced()
+        self.entry_cache.open()
 
     def _clear_tmp(self):
         for name in os.listdir(self.tmp):
@@ -2450,6 +2482,253 @@ class Store:
                     "saves": {entry["save"]: entry["sha256"] for entry in record["saves"]}, "save": latest["save"]}
 
 
+# --- Shared geometry cache entries (derived data) -------------------------------------------
+class EntryCache:
+    """The app's geometry cache entries, kept so that a project one computer has built opens on another without a rebuild
+    (src/geometry-share.js). An entry is opaque bytes (the app's gzip-compressed encoding) plus its index key: the engine build,
+    the cache format and the encoding version, and the step-key hash and step count (its address, <hash>.<steps>). The store never
+    looks inside the bytes and never trusts them more than the app does: the app checks every entry it fetches as it checks one of
+    its own.
+
+    Kept in --data/.store/geometry-cache/<project id>/<hash>.<steps>.entry: a CACHE_HEADER-byte header (the entry's record as
+    JSON, padded with spaces) and the bytes. One file per entry, written to .store/tmp and renamed into place, so an entry is
+    either whole or absent. Derived data: never in project.json or the change feed, never copied to the mirror, and the one
+    other place the service deletes (least recently used out, beyond CACHE_ENTRIES_PER_PROJECT per project or `limit` bytes in
+    all). Its own lock (a leaf) and folder: a save never waits for it, and an upload is refused (507) while less than
+    GEOMETRY_RESERVE would be left, so it can never make the store refuse a save. `limit` 0 turns it off."""
+
+    def __init__(self, store, limit):
+        self.store = store
+        self.limit = limit
+        self.lock = threading.Lock()  # A leaf: nothing else is acquired under it.
+        self.entries = {}  # (project id, key) -> record (with "used": epoch seconds); replaced whole, never mutated
+        self.total = 0
+
+    def folder(self, pid=None):
+        return self.store.path(".store", CACHE_DIR, *([pid] if pid else []))
+
+    def open(self):
+        """Index what is kept. A file of the service's own name whose header does not hold, or whose size is not its record's,
+        is removed (derived data); temp files are removed; anything else is left alone. Never stops start-up."""
+        try:
+            root = self.store.ensure_dir(".store", CACHE_DIR)
+            for pid in sorted(os.listdir(root)):
+                folder = os.path.join(root, pid)
+                if not ID_RE.match(pid) or not stat.S_ISDIR(os.lstat(folder).st_mode):
+                    continue
+                for name in sorted(os.listdir(folder)):
+                    path = os.path.join(folder, name)
+                    try:
+                        if is_tmp(name):
+                            os.unlink(path)
+                            continue
+                        match = ENTRY_FILE_RE.match(name)
+                        if not match or not stat.S_ISREG(os.lstat(path).st_mode):
+                            continue
+                        with open_entry_file(path) as source:
+                            record = self._read_header(source, pid, match.group(1))
+                            used = os.fstat(source.fileno()).st_mtime
+                        if record is None:
+                            log(f"geometry cache: {pid}/{name} is not whole; removed")
+                            os.unlink(path)
+                            continue
+                        self.entries[(pid, record["key"])] = dict(record, used=used)
+                        self.total += record["bytes"]
+                    except (OSError, Unsafe) as error:
+                        log(f"geometry cache: could not read {pid}/{name}: {error}")
+        except (OSError, Unsafe) as error:
+            log(f"geometry cache: could not index {CACHE_DIR}: {error}")
+        self._evict(None, 0)
+
+    @staticmethod
+    def _read_header(source, pid, key):
+        """The record in an entry file's header if it is whole (its own address, its size), else None."""
+        head = source.read(CACHE_HEADER)
+        size = os.fstat(source.fileno()).st_size
+        try:
+            record = loads(head.rstrip(b" \n"))
+        except ValueError:
+            return None
+        if not isinstance(record, dict) or record.get("format") != ENTRY_RECORD_FORMAT or record.get("project") != pid \
+                or record.get("key") != key or len(head) != CACHE_HEADER:
+            return None
+        try:
+            fields = entry_fields(record)
+        except StoreError:
+            return None
+        if not (isinstance(record.get("bytes"), int) and size == CACHE_HEADER + record["bytes"] and isinstance(record.get("sha256"), str)
+                and SHA_RE.match(record["sha256"]) and is_iso(record.get("savedAt"))):
+            return None
+        return dict(fields, format=ENTRY_RECORD_FORMAT, project=pid, key=key, bytes=record["bytes"], sha256=record["sha256"],
+                    savedAt=record["savedAt"], machine=record.get("machine") if isinstance(record.get("machine"), str) else "")
+
+    def list(self, pid, engine=None, cache_format=None, codec=None):
+        """The project's entries (public records), most recently used first; only those of `engine` and the formats when given."""
+        with self.lock:
+            found = [record for (owner, _), record in self.entries.items() if owner == pid
+                     and (engine is None or record["engine"] == engine) and (cache_format is None or record["cacheFormat"] == cache_format)
+                     and (codec is None or record["codec"] == codec)]
+        return [public_entry(record) for record in sorted(found, key=lambda record: -record["used"])]
+
+    def receive(self, handler, pid, key, fields, machine):
+        """Stream the body (kept exactly as sent: it must not carry a Content-Encoding) to a temp file behind a placeholder header,
+        with the size cap and the free-space margin; then write the header. -> (temp path, record)."""
+        length = handler.content_length()
+        if (handler.headers.get("Content-Encoding") or "identity").strip().lower() != "identity":
+            raise StoreError(415, "a geometry entry is kept exactly as sent: send it without Content-Encoding")
+        cap = min(MAX_CACHE_ENTRY, self.limit)
+        if length > cap:
+            raise StoreError(413, f"a geometry entry may have at most {cap // (1024 * 1024)} MB")
+        self.store.check_space(length, reserve=GEOMETRY_RESERVE)
+        path = self.store.new_temp()
+        digest, size, next_check = hashlib.sha256(), 0, SPACE_CHECK_EVERY
+        try:
+            with open(path, "xb") as out:
+                out.write(b" " * CACHE_HEADER)
+                while handler.body_left > 0:
+                    chunk = handler.rfile.read(min(CHUNK, handler.body_left))
+                    if not chunk:
+                        raise StoreError(400, "the body ended early")
+                    handler.body_left -= len(chunk)
+                    size += len(chunk)
+                    digest.update(chunk)
+                    out.write(chunk)
+                    if size >= next_check:
+                        next_check += SPACE_CHECK_EVERY
+                        out.flush()
+                        self.store.check_space(0, written=size, reserve=GEOMETRY_RESERVE)
+                test_hook("entry:received")
+                record = dict(fields, format=ENTRY_RECORD_FORMAT, project=pid, key=key, bytes=size, sha256=digest.hexdigest(),
+                              savedAt=iso(utc_now()), machine=machine)
+                head = json.dumps(record, ensure_ascii=True).encode("ascii")
+                if len(head) > CACHE_HEADER - 1:
+                    raise StoreError(400, "the geometry entry's record is too long")
+                out.seek(0)
+                out.write(head.ljust(CACHE_HEADER - 1) + b"\n")
+                out.flush()
+                os.fsync(out.fileno())
+        except BaseException:
+            remove_quietly(path)
+            raise
+        return path, record
+
+    def put(self, pid, key, path, record, replace=False):
+        """Keep the received entry: (status, body). 201 when none is kept at this address; 200 unchanged when the same bytes are;
+        409 conflict when other bytes are (the first one kept wins: both were made from the same steps on the same engine
+        build), unless `replace` (the app proved the kept one bad). Least recently used entries go first to make room."""
+        try:
+            with self.lock:
+                old = self.entries.get((pid, key))
+                if old is not None and not replace:
+                    if old["sha256"] == record["sha256"]:
+                        return 200, dict(public_entry(old), unchanged=True)
+                    raise StoreError(409, "another entry is already kept at this address; the first one kept wins (send "
+                                     "X-Foundry-Replace-Entry: 1 to replace an entry proved bad)", conflict=True)
+                self._evict(pid, record["bytes"], keep=key)
+                folder = self.store.ensure_dir(".store", CACHE_DIR, pid)
+                os.replace(path, self.store.path(".store", CACHE_DIR, pid, f"{key}.entry"))
+                fsync_dir(folder)
+                if old is not None:
+                    self.total -= old["bytes"]
+                self.entries[(pid, key)] = dict(record, used=time.time())
+                self.total += record["bytes"]
+                return (200 if old is not None else 201), public_entry(record)
+        finally:
+            remove_quietly(path)
+
+    def _evict(self, pid, incoming, keep=None):
+        """Under the lock: remove least recently used entries until `pid` has room for one more (unless it replaces `keep`) and
+        `incoming` bytes fit in the limit. A file that cannot be removed is logged and forgotten (start-up indexes it again)."""
+        def drop(item):
+            owner, key = item
+            record = self.entries.pop(item)
+            self.total -= record["bytes"]
+            try:
+                os.unlink(self.store.path(".store", CACHE_DIR, owner, f"{key}.entry"))
+            except FileNotFoundError:
+                pass
+            except (OSError, Unsafe) as error:
+                log(f"geometry cache: could not remove {owner}/{key}: {error}")
+
+        if pid is not None:
+            own = sorted((item for item in self.entries if item[0] == pid and item[1] != keep), key=lambda item: self.entries[item]["used"])
+            while len(own) + 1 > CACHE_ENTRIES_PER_PROJECT:
+                drop(own.pop(0))
+        others = sorted((item for item in self.entries if item != (pid, keep)), key=lambda item: self.entries[item]["used"])
+        replaced = self.entries[(pid, keep)]["bytes"] if (pid, keep) in self.entries else 0
+        while others and self.total - replaced + incoming > self.limit:
+            drop(others.pop(0))
+
+    def open_entry(self, pid, key):
+        """(file object positioned at the bytes, record) of a kept entry, which now counts as just used; 404 {entry: false} when
+        none is kept (or its file is not whole any more: then it is forgotten)."""
+        with self.lock:
+            record = self.entries.get((pid, key))
+            if record is None:
+                raise StoreError(404, "no geometry entry is kept at this address", entry=False)
+            path = self.store.path(".store", CACHE_DIR, pid, f"{key}.entry")
+            try:
+                source = open_entry_file(path)
+            except FileNotFoundError:
+                self.entries.pop((pid, key))
+                self.total -= record["bytes"]
+                raise StoreError(404, "no geometry entry is kept at this address", entry=False) from None
+            if self._read_header(source, pid, key) != {k: v for k, v in record.items() if k != "used"}:
+                source.close()
+                raise StoreError(404, "the geometry entry kept at this address is not whole", entry=False)
+            self.entries[(pid, key)] = dict(record, used=time.time())
+            try:
+                os.utime(path)  # Least recently used survives a restart: start-up reads the file time.
+            except OSError:
+                pass
+            return source, record
+
+    def delete(self, pid, key, sha=None):
+        """Remove an entry the app proved bad (only if it still holds `sha`, when given): 412 when it holds other bytes."""
+        with self.lock:
+            record = self.entries.get((pid, key))
+            if record is None:
+                raise StoreError(404, "no geometry entry is kept at this address", entry=False)
+            if sha is not None and sha != record["sha256"]:
+                raise StoreError(412, "the geometry entry at this address has other bytes now")
+            self.entries.pop((pid, key))
+            self.total -= record["bytes"]
+            remove_quietly(self.store.path(".store", CACHE_DIR, pid, f"{key}.entry"))
+
+    def totals(self):
+        with self.lock:
+            return {"entries": len(self.entries), "bytes": self.total, "limit": self.limit}
+
+
+def open_entry_file(path):
+    """Open a kept geometry entry for reading, refusing a symlink as the last component (FileNotFoundError when it is gone)."""
+    return os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb")
+
+
+def entry_fields(value):
+    """The index fields of an entry record (X-Foundry-Entry, or a kept header), checked: 400 on anything else."""
+    if not isinstance(value, dict):
+        raise StoreError(400, "X-Foundry-Entry must be a JSON object")
+    engine, kind, seal = value.get("engine"), value.get("kind"), value.get("seal")
+    numbers = [value.get(name) for name in ("cacheFormat", "codec", "steps", "size")]
+    cost = value.get("costMs")
+    if not (isinstance(engine, str) and 0 < len(engine) <= MAX_ENGINE and engine.isprintable()):
+        raise StoreError(400, f"the entry's engine must be printable text of 1 to {MAX_ENGINE} characters")
+    if kind not in ("result", "failure") or not (isinstance(seal, str) and SEAL_RE.match(seal)):
+        raise StoreError(400, "the entry's kind must be result or failure, and its seal 16 hex digits")
+    if not all(type(number) is int and 0 < number < 2 ** 40 for number in numbers):
+        raise StoreError(400, "the entry's cacheFormat, codec, steps and size must be whole numbers above 0")
+    if not (type(cost) in (int, float) and math.isfinite(cost) and 0 <= cost < 1e10):
+        raise StoreError(400, "the entry's costMs must be a number of 0 or more")
+    return {"engine": engine, "cacheFormat": numbers[0], "codec": numbers[1], "steps": numbers[2], "size": numbers[3], "kind": kind,
+            "seal": seal, "costMs": cost}
+
+
+def public_entry(record):
+    return {key: record[key] for key in ("key", "engine", "cacheFormat", "codec", "kind", "steps", "seal", "size", "costMs", "bytes",
+                                         "sha256", "savedAt", "machine")} | {"usedAt": iso(datetime.fromtimestamp(record.get("used", 0), timezone.utc)) if record.get("used") else record["savedAt"]}
+
+
 def public_draft(meta, full=True):
     keys = ("session", "machine", "name", "savedAt", "baseSave", "bytes") if full else ("session", "machine", "name", "savedAt", "baseSave")
     return {key: meta.get(key, "" if key == "name" else None) for key in keys}
@@ -3486,6 +3765,10 @@ ROUTES = [
     ("GET", ("projects", "{id}", "saves", "{n}", "geometry"), "get_geometry"),
     ("PUT", ("projects", "{id}", "saves", "{n}", "geometry"), "put_geometry"),
     ("GET", ("projects", "{id}", "used-in"), "used_in"),
+    ("GET", ("projects", "{id}", "geometry-cache"), "list_entries"),
+    ("GET", ("projects", "{id}", "geometry-cache", "{key}"), "get_entry"),
+    ("PUT", ("projects", "{id}", "geometry-cache", "{key}"), "put_entry"),
+    ("DELETE", ("projects", "{id}", "geometry-cache", "{key}"), "delete_entry"),
     ("POST", ("projects", "{id}", "rename"), "rename"),
     ("POST", ("projects", "{id}", "duplicate"), "duplicate"),
     ("GET", ("projects", "{id}", "drafts"), "list_drafts"),
@@ -3538,6 +3821,8 @@ def check_params(params):
         params["n"] = int(params["n"])
     if "file" in params:
         params["file"] = export_name(params["file"])
+    if "key" in params and not ENTRY_KEY_RE.match(params["key"]):
+        raise StoreError(400, "bad geometry entry address (<16 hex digits>.<steps>)")
     return params
 
 
@@ -3887,7 +4172,7 @@ class Handler(BaseHTTPRequestHandler):
             body = {"api": API_VERSION, "mirror": mirror,
                     "data": {"freeBytes": self.store.free_bytes(),
                              "displaced": {"files": self.store.displaced_files, "bytes": self.store.displaced_bytes},
-                             "geometry": self.store.geometry_totals()},
+                             "geometry": self.store.geometry_totals(), "geometryCache": self.store.entry_cache.totals()},
                     "problems": problems[:PROBLEMS_SHOWN], "problemCount": len(problems) + dropped, "time": iso(utc_now())}
             if test_fault("status-encode") is not None:
                 body["problems"].append({"kind": "test", "project": None, "folder": "\udcff\ud800", "detail": "TEST ONLY"})
@@ -4004,6 +4289,84 @@ class Handler(BaseHTTPRequestHandler):
         self.send_body(source, info.st_size, "application/json", f'"{id}-{n}-geometry-{info.st_size}-{info.st_mtime_ns}"', headers,
                        compressible=True)
 
+    # Shared geometry cache entries (EntryCache) -----------------------------------------------
+    def entry_query(self, name, number=False):
+        values = self.query.get(name)
+        if not values:
+            return None
+        if len(values) != 1 or (number and not re.fullmatch(r"[1-9][0-9]{0,8}", values[0])):
+            raise StoreError(400, f"bad {name}")
+        return int(values[0]) if number else values[0]
+
+    def route_list_entries(self, id):
+        self.store.record(id, live=False, stuck_ok=True)
+        cache = self.store.entry_cache
+        entries = cache.list(id, self.entry_query("engine"), self.entry_query("cacheFormat", True), self.entry_query("codec", True)) if cache.limit else []
+        self.send_json(200, {"id": id, "entries": entries, **({} if cache.limit else {"off": True})})
+
+    def route_get_entry(self, id, key):
+        self.store.record(id, live=False, stuck_ok=True)
+        source, record = self.store.entry_cache.open_entry(id, key)
+        with source:
+            etag = f'"{record["sha256"]}"'
+            if none_match(self.headers.get("If-None-Match", ""), etag):
+                self.send_response(304)
+                self.send_header("ETag", etag)
+                self.end_headers()
+                self.responded = True
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(record["bytes"]))
+            self.send_header("ETag", etag)
+            self.send_header("X-Foundry-Entry", quote(json.dumps(public_entry(record), ensure_ascii=True), safe=""))
+            self.end_headers()
+            self.responded = True
+            if self.command == "HEAD":
+                return
+            left = record["bytes"]
+            while left > 0:
+                chunk = source.read(min(CHUNK, left))
+                if not chunk:
+                    self.close_connection = True  # Cut short on disk: the client sees a short body.
+                    return
+                left -= len(chunk)
+                self.wfile.write(chunk)
+
+    def route_put_entry(self, id, key):
+        self.store.record(id, stuck_ok=True)
+        cache = self.store.entry_cache
+        if not cache.limit:
+            raise StoreError(507, "this store keeps no geometry entries (--geometry-cache-mb 0)", off=True)
+        raw = self.headers.get("X-Foundry-Entry")
+        if raw is None or len(raw) > MAX_ENTRY_HEADER:
+            raise StoreError(400, f"X-Foundry-Entry (the entry's record, percent-encoded JSON of at most {MAX_ENTRY_HEADER} characters) is required")
+        try:
+            fields = entry_fields(loads(unquote(raw, errors="strict")))
+        except (ValueError, UnicodeDecodeError):
+            raise StoreError(400, "X-Foundry-Entry is not percent-encoded JSON") from None
+        if fields["steps"] != int(key.split(".")[1]):
+            raise StoreError(400, "the entry's steps are not those of its address")
+        replace = self.headers.get("X-Foundry-Replace-Entry")
+        if replace not in (None, "1"):
+            raise StoreError(400, "X-Foundry-Replace-Entry must be 1")
+        machine = header_text(self, "X-Foundry-Machine", MAX_LABEL, "machine label")
+        path, record = cache.receive(self, id, key, fields, machine)
+        status, body = cache.put(id, key, path, record, replace=replace == "1")
+        self.send_json(status, body)
+
+    def route_delete_entry(self, id, key):
+        self.store.record(id, live=False, stuck_ok=True)
+        match = self.headers.get("If-Match")
+        sha = None
+        if match is not None:
+            found = re.fullmatch(r'\s*"([0-9a-f]{64})"\s*', match)
+            if not found:
+                raise StoreError(400, 'If-Match must be the entry\'s ETag ("<sha256>")')
+            sha = found.group(1)
+        self.store.entry_cache.delete(id, key, sha)
+        self.send_json(200, {"deleted": True})
+
     def route_restore(self, id):
         record = self.store.restore(id)
         self.send_json(200, {"id": id, "name": record["name"], "folder": record["folder"]})
@@ -4107,8 +4470,13 @@ def main():
     parser.add_argument("--mirror-fs-type", action="append", default=[], metavar="NAME",
                         help="another file system type that counts as a network drive for --mirror (as /proc/self/mountinfo "
                              f"names it; the default set is {', '.join(sorted(NETWORK_FS_TYPES))})")
+    parser.add_argument("--geometry-cache-mb", type=int, default=CACHE_LIMIT // (1024 * 1024), metavar="MB",
+                        help="room for the shared geometry cache entries (derived data, least recently used out); 0 turns it off")
     args = parser.parse_args()
+    if args.geometry_cache_mb < 0:
+        raise SystemExit("store: --geometry-cache-mb must be 0 or more")
     store = Store(args.data, args.allow_host)
+    store.entry_cache.limit = args.geometry_cache_mb * 1024 * 1024
     add_root(store.data, "the --data folder")
     if args.mirror:
         mirror = os.path.abspath(args.mirror)

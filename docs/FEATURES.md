@@ -1846,3 +1846,32 @@ version 11 is written only when a document has user parameters or a stored expre
 as before (version 10 is Thin Extrude, Rib, Web, Boundary Fill and the other Solid tab additions). An older app refuses a version 11 file instead of dropping the
 expressions on its next save.
 
+
+## Drawings (2D drawing sheets, stage 1)
+
+Design choices, line work rules and file formats are in [DRAWINGS.md](DRAWINGS.md).
+
+- **Workspace**: the switcher at the left of the ribbon (DESIGN ▾ / DRAWING ▾) offers Design, Drawing, **New Drawing** and **Open
+  Drawing**; the command palette finds them and every Drawing command, so the workspace works with the ribbon hidden. The sheet is
+  drawn as paper over the canvas: drag the paper (or the middle or right button) to pan, the wheel zooms, F or Fit fits the sheet.
+  The modeling ribbon, timeline and model Browser rows step aside; **Finish Drawing** (or Design) returns to the model. Undo and
+  Redo work in the workspace and share the model's history.
+- **Sheets** are stored in the project (version 20; a project without sheets is written as before) and listed in the Browser under
+  **Drawings** (click to open). A4–A0 and ANSI A–D, landscape or portrait, first- or third-angle projection with the symbol in the
+  title block; title block fields Title, Part number, Material (automatic from Physical Material), Scale (automatic from the first
+  base view), Date, Drawn by and Sheet n of m. New Sheet, Sheet Settings, Rename, Duplicate and Delete Sheet; each change is one
+  Undo step, never a timeline step.
+- **Views**: Base View (front, back, top, bottom, left, right, isometric corners or the current model orientation; standard or
+  typed scale, the first scale chosen to fit; all visible bodies, chosen bodies or a component), Projected View (click or drag out
+  from a view: beside, above or below gives an aligned orthographic view in the sheet's projection angle, a corner an isometric
+  view; several in one command), Isometric View. Drag to move (projected views stay aligned and move with their parent),
+  double-click or Edit View to change orientation, scale, bodies, hidden lines (dashed or off), tangent edges (off, thin or full)
+  and centre marks; Delete removes a view and the views projected from it.
+- **Line work** is OpenCascade's exact hidden-line removal on the exact bodies, in a separate worker: visible and hidden edges,
+  tangent edges and silhouettes, ISO 128 line widths, automatic centre marks and centrelines. Views are computed one at a time with
+  progress in the status line (Esc or Stop Updating stops; Update Views resumes or retries) and cached per model state; a view the
+  model has changed under is shown faded and marked *Out of date* until it is recomputed, automatically while its sheet is open.
+  Mesh bodies are skipped. Every drawn line keeps a link to its model edge or face (topology names where available).
+- **Export**: **Export PDF** (every sheet, one page each at its exact paper size, vector lines and Helvetica text, written by the
+  app), **Export SVG** and **Export DXF** (the open sheet, in millimetres; DXF layers VISIBLE, HIDDEN, CENTER, TANGENT, BORDER and
+  TITLE), and **Print** (through the PDF). An export waits for every view and refuses a view that failed.

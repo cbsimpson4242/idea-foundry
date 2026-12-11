@@ -1,0 +1,150 @@
+# 2D drawings (stage 1)
+
+Drawing sheets with projected views of the model, exported as PDF, SVG and DXF. Autodesk Fusion's Drawing workspace is the UX
+reference; OpenCascade's exact hidden-line removal draws every line. Dimensions and annotations are stage 2: the data a sheet stores
+and the links every drawn line keeps to the model are already shaped for them (see *Stage 2* below).
+
+## Design choices
+
+- **Sheets live inside the project.** A design's drawing is `metadata.drawings = { sheets: [...] }` in the document metadata
+  (`src/drawing-sheet.js`). It stores what the user chose (paper, projection, title block fields, views and their settings), never
+  line work: views are computed from the model in the same project whenever it changes, so a drawing is never out of step with a
+  saved model.
+- **Project format version 20** (`src/project.js`; 18 and 19 are other additions). A project with at least one sheet is written as
+  version 20; one without sheets is written exactly as before (no `drawings` key, the lowest version that describes it). An older
+  app opening a version 20 file refuses it as newer, as for every version bump.
+- **The timeline stays the model's.** Sheets are not timeline steps and do not change the model's geometry token. Every sheet edit
+  (new, rename, duplicate, delete, settings, a view placed, moved, edited or deleted) is one Undo step of the metadata
+  (`editor.setMetadata`), in the same history as model steps: Undo in the Drawing workspace undoes the last step, whichever it was.
+- **Entry and exit.** The workspace switcher (the DESIGN ▾ button at the left of the ribbon) offers Design, Drawing, New Drawing
+  and Open Drawing; the palette finds New Drawing and Open Drawing (and every Drawing command) by name, so everything works with the
+  ribbon hidden. Sheets are listed in the Browser under **Drawings**; clicking one opens it. Finish Drawing, or Design in the switcher,
+  returns to the model, its camera and display untouched (the selection is cleared on entering). Showing another document tab
+  leaves the workspace.
+- **Line work is exact and computed in a worker.** Each view is projected by `HLRBRep_Algo` with an orthographic
+  `HLRAlgo_Projector` on the exact bodies, in a drawing worker of its own (`kernel-client.js drawView`: an analysis client that
+  takes the modeling engine's exact bodies by hand-over), never from the display mesh. Views are computed one at a time, with
+  progress in the status line, and can be stopped (Esc or Stop Updating). Results are cached by the model's geometry token (hashed)
+  and the view's request, so a view is computed once per model state, Undo and Redo find earlier results again, and settings that only
+  change how lines are drawn (hidden lines, tangent edges, centre marks, position, sheet) never recompute.
+- **Out of date until recomputed.** A view whose model state has no result yet keeps showing its last line work, faded, with an
+  orange dashed frame and *Out of date*; while its sheet is open it is recomputed automatically. Stop leaves the views out of date
+  until Update Views (or the next model change). An export always waits for every view it writes and refuses to write a view that is
+  out of date or failed.
+- **Refuse, never approximate silently.** A body without exact geometry (an imported mesh) is skipped and said; a view whose
+  projection fails says why and offers Update Views to try again; no line is ever taken from the display mesh.
+
+## Sheets
+
+- Sizes A4, A3, A2, A1, A0 (ISO 216) and ANSI A, B, C, D (ASME Y14.1, exact inch sizes), landscape or portrait.
+- Projection angle per sheet: first angle (the ISO default, A sheets) or third angle (the ASME default, ANSI sheets), shown by the
+  ISO 5456-2 projection symbol in the title block.
+- A border 10 mm inside the paper edge and a title block (180 × 36 mm, lower right) with the fields Title, Part number, Material,
+  Scale, Date, Drawn by and Sheet *n of m*. Title, Material and Scale are automatic while left empty: the project's name, the
+  Physical Material of the drawn bodies (*Various* when they differ), and the scale of the sheet's first base view. Date defaults to
+  the day the sheet was made. Text is set in Helvetica, shrunk to fit its cell when it is long.
+- New Sheet (same size as the open one), Rename Sheet, Duplicate Sheet (with its views), Delete Sheet, Sheet Settings (size,
+  orientation, projection, name and title block fields, previewed live; OK or Enter commits, Esc cancels). At most 100 sheets.
+
+## Views
+
+- **Base View**: Front, Back, Top, Bottom, Left, Right (the ViewCube's faces, Z up), four isometric corners, or the current model
+  orientation (the camera's direction and up when the view is placed). Scale from the ISO 5455 list (10:1 … 1:100) or typed
+  (`1:2.5`, `3:1`, `0.4`); a new base view starts at the largest standard scale that leaves room for projected views around it,
+  chosen from its exact extent. Bodies: all visible bodies (following component and body visibility), chosen bodies, or one
+  component (with its sub-components). Placed with a click on the sheet; OK places it.
+- **Projected View**: from a parent view, click or drag out to a side. Beside, above or below gives an orthographic view in the
+  sheet's projection angle (third angle: the view on the right shows the right side; first angle: the left side), aligned to its
+  parent — a view to the side keeps the parent's height on the sheet, one above or below its horizontal position, and it stays on
+  its side when dragged. A diagonal position gives an isometric view from that corner. Projected views take the base view's scale
+  and bodies; several are placed in one command, as one Undo step.
+- **Isometric View** places an isometric base view. Isometric views start with hidden lines off, tangent edges thin and no centre
+  marks, as Fusion's do.
+- Views are **moved** by dragging (views projected from a moved view move with it; aligned views stay aligned), **edited** by
+  double-click or Edit View (orientation, scale, bodies, and per view: hidden lines dashed or off, tangent edges off, thin or full,
+  centre marks on or off; a new scale moves the aligned projected views to keep their distance in proportion) and **deleted** with
+  Delete or Delete View (with the views projected from them). At most 60 views per sheet.
+
+## Line work
+
+Line classes from `HLRBRep_HLRToShape`: sharp edges visible (`VCompound`) and hidden (`HCompound`); tangent edges, between faces
+that meet with G1 continuity, visible and hidden (`Rg1LineVCompound`, `Rg1LineHCompound`); silhouettes of curved faces visible and
+hidden (`OutLineVCompound`, `OutLineHCompound`). Seam lines (`RgN`) and isolines are not drawn. Every class is computed at once, so
+display settings never recompute.
+
+Line widths follow ISO 128-20 line group 0.5: visible edges and silhouettes 0.5 mm, hidden lines 0.25 mm dashed (3 mm dash,
+0.75 mm gap), tangent edges and centre lines 0.18 mm (centre lines long-dash dot: 6, 1, 0.5, 1), the border 0.7 mm, the title block
+0.35 and 0.18 mm. *Full* tangent edges are drawn as visible edges. On screen a line is never thinner than about one pixel.
+
+Clean-up of HLR output, all exact: a circle seen edge-on (which HLR returns as a flat B-spline) becomes its straight span; a hidden
+line or arc lying wholly on a visible one is dropped (a back edge exactly behind a front edge); every edge appears once.
+
+Curve types: lines, circles and ellipses are exact (conics keep centre, axes and sweep). A B-spline or Bezier piece of degree 3 or
+less is converted to its exact cubic Bezier spans. Anything else (rational or higher-degree splines, offset curves, OpenCascade's own
+approximated silhouettes of B-spline surfaces) is fitted by cubic Bezier spans within 1e-4 mm of the exact curve and counted in the
+view's `stats.approximated` — never silently.
+
+**Centre marks and centrelines** are automatic per view and switchable: a centre mark (two crossing thin long-dash dot lines,
+2 mm beyond the circle) for every circle seen along its axis whose drawn arcs cover at least half of it; a centreline along the axis
+of every cylinder seen from the side, 2 mm beyond its ends. Marks and lines that coincide are merged.
+
+### Links to the model
+
+Every drawn curve keeps the model edge or face it came from (`source` in `drawing-kernel.js`): `{ b: body, e: edge index, n?: edge
+name }` for edges and tangent edges, `{ b, f: face index, n?: face names }` for silhouettes, and centre marks and lines the circle or
+cylinder they belong to. HLR does not report which 3D edge an output edge came from, so the link is found geometrically: the output
+curve's samples are matched against every model edge projected into the view (a polyline prefilter, then Newton on the exact edge),
+choosing the nearest edge to the viewer for a visible line and the farthest for a hidden one; `alt` counts other edges that project
+onto the same place. Silhouettes are matched to the curved face they lie on by exact distance (`BRepExtrema_DistShapeShape`). Names
+are the persistent topology names of docs/TOPOLOGY_NAMING.md where the body has them (`n`); otherwise the geometric index is the
+fallback. `stats.unlinked` counts curves no edge could be found for (none are expected).
+
+## Sheet editor
+
+The sheet is drawn in 2D (SVG) over the canvas: white paper on the dark workspace background, the border and title block, and per
+view one `<path>` per line class, positioned by a transform, so moving a view, panning and zooming change attributes only and a
+sheet of many views of a large assembly stays smooth. Drag the paper (or with the middle or right button) to pan, the wheel zooms
+about the pointer, F or Fit fits the sheet. Click selects a view (Ctrl/Shift adds), Esc clears; the frame of a view shows its state:
+blue selected, orange dashed for one being placed or out of date, red with the message for one that failed.
+
+## Export and print
+
+All three writers draw the same plot (`drawing-plot.js`: strokes and texts in sheet millimetres, y up), so they cannot disagree.
+
+- **PDF** (`drawing-pdf.js`, written by the app, no library): PDF 1.4, one page per sheet at its exact paper size (MediaBox in points,
+  25.4 mm = 72 pt), every stroke a vector path in millimetres under one `cm` scale, lines as `l`, conic arcs as cubic Beziers of at
+  most 45° (error below 5e-6 of the radius) and Bezier curves as `c`; ISO widths and dash patterns; text in the standard Helvetica and
+  Helvetica-Bold fonts (WinAnsi encoding; not embedded, every reader has them). Print prints this PDF through the browser.
+- **SVG** (`drawing-svg.js`): the open sheet, `width`/`height` in mm and a millimetre `viewBox`, one group per layer, lines as `L`,
+  conic arcs as exact elliptical arcs (`A`), Beziers as `C`.
+- **DXF** (`drawing-dxf.js`): the open sheet as ASCII AutoCAD 2000 (AC1015) in millimetres (`$INSUNITS` 4) at 1:1, layers VISIBLE,
+  HIDDEN, CENTER, TANGENT, BORDER and TITLE with line types CONTINUOUS, DASHED and CENTER and ISO line weights; LINE, CIRCLE, ARC,
+  ELLIPSE, one-span cubic SPLINE and TEXT entities, with handles, tables, blocks and objects. The app's own Insert DXF reads it back
+  (tests).
+
+An export waits for every view it writes; a view that failed or is out of date stops the export with a message.
+
+## Stage 2: dimensions and annotations
+
+Planned on what stage 1 stores: a dimension or note will be another list on the sheet (`sheet.annotations`), each referring to
+views by id and to model geometry through the `source` links of the drawn curves (topology names where they exist, so a dimension
+follows its edge through rebuilds); values will be measured on the exact model, not the drawing. The plot already carries `view` and
+`source` on every stroke, and the writers already draw text, so dimensions will reach all three formats through the same plot.
+
+## Modules
+
+| Module | Role |
+| --- | --- |
+| `drawing-sheet.js` | sheet and view recipes, validation, the edit operations (pure) |
+| `drawing-views.js` | view frames, projected frames in first and third angle, alignment, scales, kernel requests (pure) |
+| `drawing-kernel.js` | exact HLR projection of one view, curve conversion, model links, centre marks (worker) |
+| `drawing-compute.js` | the queue of view computations, result cache, states and progress text (pure) |
+| `drawing-plot.js` | border, title block, projection symbol and placed line work as strokes and texts (pure) |
+| `drawing-paths.js` | conic arcs as Beziers and principal axes, number formatting (pure) |
+| `drawing-pdf.js`, `drawing-svg.js`, `drawing-dxf.js` | the writers (pure) |
+| `drawing-context.js` | bodies, visibility, components and materials of the model for the workspace (pure) |
+| `drawing-ui.js`, `drawing.css` | the workspace: switcher, ribbon, Browser rows, sheet editor, command panels, export |
+
+Tests: `tests/drawing-sheet.test.js`, `tests/drawing-kernel.test.js` (real OCCT: a box, a cylinder, a body with a hole, visible
+against hidden, bodies hiding each other), `tests/drawing-writers.test.js` (PDF, SVG and DXF structure and coordinates; DXF and SVG
+read back through the app's importers), `tests/drawing-compute.test.js`, and the browser runner `npm run test:browser:drawing`.

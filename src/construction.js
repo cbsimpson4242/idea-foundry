@@ -2,6 +2,7 @@ import { PRIMITIVES } from './primitives.js';
 import { NAMED_PLANES, canonicalPlane, frameOf, isValidPlane, liftPlane, planeFromNormal, planePoint } from './frames.js';
 import { coordinates, curveOf } from './sketch-model.js';
 import { parametric } from './sketch-curves.js';
+import { validFaceName } from './face-names.js';
 
 // Construction planes: reference geometry that is a timeline feature but never a body.
 //   { id, type: 'plane', method, ...references, ...value }
@@ -14,6 +15,8 @@ import { parametric } from './sketch-curves.js';
 //
 // Reference shapes
 //   plane  { origin: 'XY' } | { face: { feature, normal } } | { construction: id } | { frame: plane }
+//          A plane slot filled by picking a named face also stores the face's persistent name in the plane's `faceNames`
+//          ({ [slot]: { body, faces, ... } }, face-names.js), so the plane follows that face when an earlier step moves it.
 //   line   { axis: 'x' | 'y' | 'z' } | { edge: { feature, faces: [a, b] } } | { line: { point, dir } }
 //          | { segment: { a, b } }
 //   point  { point: 'origin' } | { xyz: [x, y, z] } | { vertex: { feature, faces: [a, b, c] } }
@@ -150,6 +153,12 @@ export function validateConstruction(feature) {
       need(feature.position >= 0 && feature.position <= 100, 'Position must be between 0 and 100 percent.');
       break;
     default:
+  }
+  // The persistent names of faces picked for plane slots (face-names.js), beside the slot references: { [slot]: { body, faces, ... } }.
+  if (feature.faceNames !== undefined) {
+    const slots = new Set((METHOD_SPECS[feature.method]?.slots ?? []).filter(({ kind }) => kind === 'plane').map(({ key }) => key));
+    need(Boolean(feature.faceNames) && typeof feature.faceNames === 'object' && !Array.isArray(feature.faceNames) && Object.keys(feature.faceNames).length > 0, 'The face names of this plane are not valid.');
+    for (const [slot, name] of Object.entries(feature.faceNames)) need(slots.has(slot) && feature[slot] !== undefined && validFaceName(name, { body: true }), 'The face names of this plane are not valid.');
   }
 }
 

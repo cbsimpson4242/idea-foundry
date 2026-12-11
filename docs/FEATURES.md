@@ -701,6 +701,21 @@ checks each handle at 598 and 420 px).
 - **Operation**: New Body, Join, Cut, **Intersect** (keeps only the overlap with the bodies the
   extrusion reaches; no overlap is refused), **New Component** (a new body in a new component of
   its own, created in the same Undo step).
+- **Objects** (Join, Cut and Intersect; Fusion's *Objects To Join / To Cut / To Intersect*): the bodies the operation acts
+  on, shown as a count (*1 body*, *2 bodies*; the tooltip names them). A new face Extrude lists the picked faces' own bodies
+  (a face added in the command adds its body); a new sketch-profile Extrude lists the **shown** bodies its profiles reach
+  (Join: touch or overlap; Cut, Intersect: overlap), worked out exactly with every preview until the list is edited. Hidden
+  bodies never take part unless added. Click the Objects chip, then click bodies on the canvas or rows in the Browser (a
+  hidden body's row too) to add or remove them; a listed body the extrusion does not reach is left alone, and a list none of
+  whose bodies is reached is refused. A Join keeps the identity of the face's own body (face Extrude) or of the first listed
+  body it fuses with (sketch profile), so that body's name, colour, visibility, appearance and Browser place stay; the other
+  fused bodies are absorbed. Stored as `targets: [bodyId, …]` in the step (`src/extrude-targets.js`), so a rebuild never
+  depends on later visibility changes; a body split or merged upstream is followed through its lineage, like Pattern
+  targets. Solid Pattern (Features) repeats such a step onto the same bodies. A step saved without `targets` (made before
+  Objects existed, shown as *All*) rebuilds exactly as before: every body the extrusion reaches takes part and a Join keeps
+  the first touched body's id. Projects with `targets` are file version 17. The read-only hooks are `data-extrude-targets`
+  (the list as JSON, `null` for *All*) and `data-extrude-objects` (`picking` while the chip takes clicks) on `#viewport`,
+  which also carries `data-shown-bodies` (the ids of the bodies drawn).
 
 Objects are picked on the model as it was before the extrude, and are stored as references
 (origin/construction planes by id, faces as guarded exact references like Split's), so they
@@ -711,7 +726,8 @@ new options or Intersect are still written as file version 1 (see `src/project.j
 New Component need file version 10.
 
 Run `npm run test:browser:extrude-options` after `npm run build` for the real-pointer suite in
-development and production; `tests/extrude-options*.test.js` check exact volumes.
+development and production; `tests/extrude-options*.test.js` check exact volumes. Objects: `tests/extrude-targets.test.js`
+and `npm run test:browser:extrude-targets`.
 
 Run `npm run test:browser:sketch` after `npm run build` for the dedicated real-pointer
 sketch suite in development and production. Like the existing browser suite, it uses

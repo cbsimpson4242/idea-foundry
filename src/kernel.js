@@ -24,6 +24,7 @@ import { unit as unit3 } from './round-section.js';
 import { faceEditNormal } from './face-edit.js';
 import { extrudeBodies, extrudeFaceList, isExtrude } from './extrude.js';
 import { extrusionTools, openThinWall, resolveObject } from './extrude-kernel.js';
+import { participatesIn } from './extrude-targets.js';
 import { chainSegments } from './thin-chain.js';
 import { isRibOrWeb } from './rib.js';
 import { ribTool } from './rib-kernel.js';
@@ -154,10 +155,14 @@ const isConnected = (fused) => {
 
 // Join fuses the new solid with every body it itself touches or overlaps (not bodies that
 // merely touch one of those) and keeps the first of them's identity. It owns `tool`. A body whose box is apart from the tool's
-// (reachBox) is not tested with a Boolean.
-function join(feature, tool, bodies) {
+// (reachBox) is not tested with a Boolean. `scope` (an Extrude with participating bodies, targetScope) limits it to the bodies
+// that take part and names whose identity the result keeps: the first id of `keep` that names (or is in the lineage of) a fused
+// body, else the first fused body as before.
+function join(feature, tool, bodies, scope = {}) {
+  const { participates = null, keep = [] } = scope;
   const toolBox = reachBox(tool);
   const touched = bodies.filter((body) => {
+    if (participates && !participates(body)) return false;
     if (apart(toolBox, reachBox(body.shape))) return false; // cannot touch: no Boolean needed
     const fused = tool.fuse(body.shape);
     const connected = isConnected(fused);
@@ -166,7 +171,7 @@ function join(feature, tool, bodies) {
   });
   if (!touched.length) {
     tool.delete();
-    throw failure(feature, 'Join needs the new shape to touch or overlap an existing body.');
+    throw failure(feature, participates ? 'Join needs the new shape to touch or overlap one of the bodies in Objects.' : 'Join needs the new shape to touch or overlap an existing body.');
   }
   let merged = tool;
   for (const body of touched) {
@@ -175,13 +180,20 @@ function join(feature, tool, bodies) {
     merged = fused;
   }
   const [solid] = solidsOf(merged);
+  const keeper = keep.map((id) => touched.find((body) => body.id === id) ?? touched.find((body) => (body.lineage ?? []).includes(id))).find(Boolean) ?? touched[0];
   const next = [];
   for (const body of bodies) {
-    if (body === touched[0]) next.push({ id: body.id, shape: simplified(solid), moved: touched.some((other) => other.moved), marks: touched.flatMap((other) => other.marks ?? []), lineage: [...new Set(touched.flatMap(other => [other.id, ...(other.lineage ?? [])]))] });
+    if (body === keeper) next.push({ id: body.id, shape: simplified(solid), moved: touched.some((other) => other.moved), marks: touched.flatMap((other) => other.marks ?? []), lineage: [...new Set(touched.flatMap(other => [other.id, ...(other.lineage ?? [])]))] });
     if (touched.includes(body)) body.shape.delete();
     else next.push(body);
   }
   return next;
+}
+// The participating bodies of an Extrude that lists them (extrude-targets.js), as `join`, `cut` and `intersectBodies` take them:
+// `participates` (null: every body) and, for Join, `keep`: the face's own bodies first (a face Extrude), then the list in order.
+function targetScope(feature) {
+  if (!feature.targets || !(isExtrude(feature) || isProfileExtrude(feature))) return {};
+  return { participates: participatesIn(feature.targets), keep: [...(isExtrude(feature) ? extrudeBodies(feature) : []), ...feature.targets] };
 }
 
 // Where a shape can be: a box that encloses it (BRepBndLib, with every sub-shape's tolerance, widened by REACH_MARGIN), as plain
@@ -213,7 +225,7 @@ const apart = (a, b) => Boolean(a && b) && [0, 1, 2].some((axis) => a[1][axis] <
 // Cut removes the tool from every body it reaches and leaves the rest alone. A body
 // fully consumed disappears; one split in two becomes two bodies. A body whose box is apart from the tool's is left as it is without
 // a Boolean (one would remove nothing from it).
-function cut(feature, tool, bodies, allIds = bodies.map(body => body.id)) {
+function cut(feature, tool, bodies, allIds = bodies.map(body => body.id), participates = null) {
   const next = [];
   const used = new Set(allIds);
   const splitId = base => {
@@ -225,6 +237,7 @@ function cut(feature, tool, bodies, allIds = bodies.map(body => body.id)) {
   let changed = false;
   const toolBox = reachBox(tool);
   for (const body of bodies) {
+    if (participates && !participates(body)) { next.push(body); continue; }
     const bodyBox = reachBox(body.shape);
     if (apart(toolBox, bodyBox)) { next.push(body); continue; }
     const before = measureVolume(body.shape);
@@ -243,14 +256,14 @@ function cut(feature, tool, bodies, allIds = bodies.map(body => body.id)) {
       next.push({ id: index ? splitId(body.id) : body.id, shape, moved: body.moved, marks: body.marks, lineage: [...new Set([...(body.lineage ?? []), body.id])] });
     });
   }
-  if (!changed) throw failure(feature, 'Cut does not remove material from any body.');
+  if (!changed) throw failure(feature, participates ? 'Cut does not remove material from any of the bodies in Objects.' : 'Cut does not remove material from any body.');
   return next;
 }
 
 // Intersect (Extrude and primitives) keeps, of every body the tool overlaps, only the common volume; a body split by it becomes
 // several bodies, and bodies the tool does not reach are left alone. No overlap with any body is refused, never accepted as empty.
 // The tool is not consumed.
-function intersectBodies(feature, tool, bodies, allIds = bodies.map(body => body.id)) {
+function intersectBodies(feature, tool, bodies, allIds = bodies.map(body => body.id), participates = null) {
   const used = new Set(allIds);
   const splitId = base => {
     for (let index = 2; ; index++) {
@@ -262,6 +275,7 @@ function intersectBodies(feature, tool, bodies, allIds = bodies.map(body => body
   const toolBox = reachBox(tool);
   try {
     for (const body of bodies) {
+      if (participates && !participates(body)) continue; // not in the Extrude's Objects: left alone
       if (apart(toolBox, reachBox(body.shape))) continue; // no overlap: left alone, as when the Boolean finds none
       const pieces = solidsOf(body.shape.intersect(tool)).filter((solid) => {
         if (measureVolume(solid) > EMPTY_VOLUME) return true;
@@ -271,7 +285,7 @@ function intersectBodies(feature, tool, bodies, allIds = bodies.map(body => body
       if (pieces.length) replaced.set(body, orderPieces(pieces));
     }
   } catch (error) { free([...replaced.values()].flat()); throw error; }
-  if (!replaced.size) throw failure(feature, 'Intersect finds no overlap between the new shape and any body.');
+  if (!replaced.size) throw failure(feature, participates ? 'Intersect finds no overlap between the new shape and any of the bodies in Objects.' : 'Intersect finds no overlap between the new shape and any body.');
   const next = [];
   for (const body of bodies) {
     const pieces = replaced.get(body);
@@ -284,9 +298,11 @@ function intersectBodies(feature, tool, bodies, allIds = bodies.map(body => body
 // Applies a tool with one operation to the bodies. It owns `tool`.
 function applyOperation(feature, tool, bodies, newId = feature.id) {
   if (feature.operation === 'new') return [...bodies, { id: newId, shape: tool }];
-  if (feature.operation === 'join') return join(feature, tool, bodies);
+  const scope = targetScope(feature);
+  if (feature.operation === 'join') return join(feature, tool, bodies, scope);
   try {
-    return feature.operation === 'intersect' ? intersectBodies(feature, tool, bodies) : cut(feature, tool, bodies);
+    const allIds = bodies.map((body) => body.id);
+    return feature.operation === 'intersect' ? intersectBodies(feature, tool, bodies, allIds, scope.participates) : cut(feature, tool, bodies, allIds, scope.participates);
   } finally {
     tool.delete();
   }
@@ -752,19 +768,32 @@ function extrudeProfiles(feature, bodies, inference = null, history = []) {
 }
 // What a profile Extrude, Revolve, Sweep or Loft does with its exact tool solids (one per profile, owned here): New Body keeps
 // each, Join fuses each with the bodies it reaches, Cut and Intersect act once with their union. With `inference` the operation
-// is the geometry-aware default (overlap: Cut, touching: Join, apart: New Body), written back to `inference.operation`.
+// is the geometry-aware default (overlap: Cut, touching: Join, apart: New Body), written back to `inference.operation`. With
+// `inference.targets` (a new Extrude whose participating bodies are still the default) only the bodies not in `inference.hidden`
+// are considered, and the ones the tools reach (Join: touch or overlap; Cut, Intersect: overlap) become the step's `targets`,
+// written back to `inference.targets` (none for New Body).
 function applyProfileTools(feature, tools, bodies, inference = null) {
   let current = bodies;
   try {
     if (inference) {
-      inference.operation = profileOperation(tools, bodies);
+      const shown = inference.targets ? bodies.filter((body) => !inference.hidden?.has(body.id)) : bodies;
+      if (inference.inferOperation !== false) inference.operation = profileOperation(tools, shown);
+      else inference.operation = feature.operation;
       feature = { ...feature, operation: inference.operation };
+      if (inference.targets) {
+        const reached = ['join', 'cut', 'intersect'].includes(feature.operation) ? reachedBodies(tools, shown, feature.operation !== 'join') : [];
+        inference.targets = reached.map((body) => body.id);
+        // No shown body reached: Join, Cut or Intersect is refused below (no body takes part), never applied to a hidden one.
+        feature = { ...feature, targets: inference.targets };
+      }
     }
+    const scope = targetScope(feature);
     if (feature.operation === 'cut' || feature.operation === 'intersect') {
       // One aggregate cut (or intersect): a selected profile that misses material must not refuse
       // the whole command when another selected profile legitimately removes it.
       const merged = fuseAll(tools);
-      try { current = feature.operation === 'cut' ? cut(feature, merged.shape, bodies) : intersectBodies(feature, merged.shape, bodies); }
+      const allIds = bodies.map((body) => body.id);
+      try { current = feature.operation === 'cut' ? cut(feature, merged.shape, bodies, allIds, scope.participates) : intersectBodies(feature, merged.shape, bodies, allIds, scope.participates); }
       finally { if (merged.owned) merged.shape.delete(); }
       free(tools); tools.length = 0;
     } else if (feature.operation === 'new') {
@@ -773,7 +802,7 @@ function applyProfileTools(feature, tools, bodies, inference = null) {
     } else {
       while (tools.length) {
         const tool = tools.shift();
-        current = join(feature, tool, current);
+        current = join(feature, tool, current, scope);
       }
     }
   } catch (error) {
@@ -782,6 +811,20 @@ function applyProfileTools(feature, tools, bodies, inference = null) {
     throw error;
   }
   return current.map((body) => (bodies.includes(body) ? body : { ...body, moved: true }));
+}
+// The bodies, in body order, that any of the tools overlaps (`overlap`: shares volume with) or else touches or overlaps, by the
+// same exact tests as profileOperation and join.
+function reachedBodies(tools, bodies, overlap) {
+  return bodies.filter((body) => tools.some((tool) => {
+    if (apart(reachBox(tool), reachBox(body.shape))) return false;
+    if (overlap) {
+      const common = tool.intersect(body.shape);
+      try { return measureVolume(common) > SAME_VOLUME * Math.max(1, Math.min(measureVolume(tool), measureVolume(body.shape))); }
+      finally { common.delete(); }
+    }
+    const fused = tool.fuse(body.shape);
+    try { return isConnected(fused); } finally { fused.delete(); }
+  }));
 }
 // Revolve, Sweep and Loft (form-kernel.js): exact tool solids, then the same operations as a profile Extrude.
 const formContext = (feature, bodies, history) => ({ bodies, history, fail: (what) => failure(feature, what), profileFace });
@@ -1330,9 +1373,16 @@ const PATTERN_SOURCE_LABELS = { round: 'This fillet or chamfer', face: 'This fac
 const patternSourceLabel = (feature) => PATTERN_SOURCE_LABELS[feature.type] ?? feature.type;
 function featurePatternTools(feature, bodies, history = []) {
   feature = asNewBody(feature);
-  const make = (shapes, targetIds = null) => ({ operation: feature.operation, shapes: shapes.map((shape, i) => ({ shape, seed: i ? `${feature.id}.${i + 1}` : feature.id })), targetIds, affected: [] });
+  let make = (shapes, targetIds = null) => ({ operation: feature.operation, shapes: shapes.map((shape, i) => ({ shape, seed: i ? `${feature.id}.${i + 1}` : feature.id })), targetIds, affected: [] });
   // Extrude and primitive Intersect leave bodies the tool misses alone, unlike Combine (which only names its target).
   if (BUILDERS[feature.type]) return { ...make([BUILDERS[feature.type](feature)]), keepOthers: true };
+  // An Extrude that lists its participating bodies repeats onto those bodies only (followed through lineage, like any targets),
+  // and a Join keeps the same body's identity (targetScope).
+  if (isExtrude(feature) || isProfileExtrude(feature)) {
+    const scope = targetScope(feature);
+    const plain = make;
+    make = (shapes) => ({ ...plain(shapes, feature.targets ?? null), ...(scope.keep ? { keep: scope.keep } : {}) });
+  }
   if (isExtrude(feature)) {
     const tools = faceExtrusionTools(feature, bodies, history);
     if (tools.length > 1 && (feature.operation === 'cut' || feature.operation === 'intersect')) {
@@ -1542,7 +1592,7 @@ function applyRepeatedTool(feature, record, item, tool, current, newId, point, t
   const scoped = record.targetIds ? current.filter(b => record.targetIds.includes(b.id) || record.targetIds.some(id => (b.lineage ?? []).includes(id))) : current;
   if (!scoped.length) { tool.delete(); throw failure(feature, 'The patterned operation target no longer exists.'); }
   let changed;
-  if (operation === 'join') changed = join(feature, tool, scoped);
+  if (operation === 'join') changed = join(feature, tool, scoped, { keep: record.keep });
   else if (operation === 'intersect') {
     try { changed = record.keepOthers ? intersectBodies(feature, tool, scoped, current.map(b => b.id)) : intersectPatternBodies(feature, tool, scoped, current.map(b => b.id)); }
     finally { tool.delete(); }
@@ -2596,7 +2646,9 @@ export function createDocumentEvaluator(limits = {}) {
       features.forEach(validateFeature);
       const inferIndex = options.inferProfileOperation ? features.findIndex(f => f.id === options.inferProfileOperation && (isProfileExtrude(f) || isForm(f) || isPipe(f))) : -1;
       if (options.inferProfileOperation && inferIndex < 0) throw new Error('Missing profile extrusion to classify.');
-      const inference = inferIndex < 0 ? null : {};
+      // `inferTargets: { hidden }` also finds a new Extrude's default participating bodies (applyProfileTools) among the bodies
+      // that are not hidden; `keepOperation` keeps the step's own operation (one the user chose) instead of inferring it.
+      const inference = inferIndex < 0 ? null : { inferOperation: !options.keepOperation, ...(options.inferTargets ? { targets: true, hidden: new Set(options.inferTargets.hidden ?? []) } : {}) };
       const keys = keysOf(features, true);
       const sessionId = options.session?.id ?? null;
       if (sessionId !== null && session && session.id !== sessionId) { release(session); session = null; }
@@ -2672,7 +2724,7 @@ export function createDocumentEvaluator(limits = {}) {
         published = true;
         publish({ made, prefix, complete, sessionPrefix, origin, accept: options.accepted === true, succeeded: true });
         if (timing && mesh) mesh.timing = { ...timing, totalMs: now() - evaluateStarted, triangles: mesh.triangles.length / 3, ...(records ? { records: records.report() } : {}) };
-        return inference ? { mesh, operation: inference.operation } : mesh;
+        return inference ? { mesh, operation: inference.operation, ...(Array.isArray(inference.targets) ? { targets: inference.targets } : {}) } : mesh;
       } catch (error) {
         // A failure publishes only exact prefixes (rungs, the session input, the end-prefix and the failed step's input), never a result.
         if (!published) {

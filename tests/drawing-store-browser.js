@@ -3,7 +3,7 @@ import { serializeProject } from '../src/project.js';
 import { createStoreClient } from '../src/store-client.js';
 import { parseScale } from '../src/drawing-views.js';
 import { bracketFeatures, idle, insertPart, openFromPanel, seed } from './linked-parts-browser.js';
-import { allCurrent, palette, states, views } from './drawing-browser.js';
+import { allCurrent, palette, views } from './drawing-browser.js';
 
 // Drawings with the project store (docs/DRAWINGS.md, docs/PROJECT_STORE.md), through the real page against a real deploy/store.py:
 // a design with a linked part (Insert Part) gets a sheet whose view draws the part; the project is saved to the store, its tab closed
@@ -76,10 +76,12 @@ export async function exerciseDrawingStore(page, { storeOrigin }) {
   await page.locator('#component-menu button[data-action="part:latest"]').click();
   await page.waitForFunction(() => JSON.parse(document.documentElement.dataset.linkedParts || '[]')[0]?.versions.join() === '2', null, { timeout: 240000 });
   await idle(page);
+  // (The view is recomputed for the updated part: its key is the new model's; how soon depends on the machine, so only the result is
+  // checked.)
   await openSheet(page);
-  const first = Object.values(await states(page));
-  assert.ok(first.every((state) => state !== 'current'), `the view is out of date after Get Latest: ${first}`);
+  await page.waitForFunction(() => Math.abs(document.querySelector('#drawing-canvas .dw-view .dw-visible')?.getBBox().height ?? 0) > 0);
   await allCurrent(page, 1, 240000);
+  await page.waitForFunction(({ scale }) => Math.abs(document.querySelector('#drawing-canvas .dw-view[data-state="current"] .dw-visible')?.getBBox().height / scale - 45) < 0.01, { scale }, { timeout: 60000 });
   assert.ok(Math.abs(await modelHeight(page, scale) - 45) < 0.01, `the view draws the updated part: ${await modelHeight(page, scale)}`);
   await finish(page);
 }

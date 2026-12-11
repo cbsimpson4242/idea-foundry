@@ -717,6 +717,8 @@ export function createDrawingUI({
   function accept() {
     if (!session) return;
     const done = session;
+    // The panel's edits on the sheets as they are now; one that no longer applies (its sheet or view went away) cancels the command.
+    const edited = draft();
     if (done.broken) { message = `${done.broken} The command was cancelled.`; cancelSession(); changed(); return; }
     if (done.kind === 'new') {
       const made = attempt(() => addSheet(committed(), { size: done.size, orientation: done.orientation, projection: done.projection, id: freshId(committed().sheets, 's') }));
@@ -730,14 +732,14 @@ export function createDrawingUI({
     if (done.kind === 'sheet') {
       const name = done.name.trim();
       // Only what the panel changed, applied to the sheets as they are now.
-      let next = draft();
+      let next = edited;
       if (name && name !== sheetOf(next, done.sheetId)?.name) next = attempt(() => renameSheet(next, done.sheetId, name));
       if (!next) return;
       if (next !== committed() && !commit(next)) return;
     } else if (done.kind === 'projected') {
-      if (done.made.length && !commit(draft())) return;
+      if (done.made.length && !commit(edited)) return;
     } else if (done.kind === 'base' || done.kind === 'edit') {
-      if (done.ops.length && !commit(draft())) return;
+      if (done.ops.length && !commit(edited)) return;
       if (done.kind === 'base') selected = new Set([done.viewId]);
     }
     session = null;

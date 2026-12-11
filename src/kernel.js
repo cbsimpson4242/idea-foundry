@@ -155,11 +155,11 @@ const isConnected = (fused) => {
 // such a face can reopen its round. `names` are its faces' persistent names, when it has them (topology-names-kernel.js).
 
 // A solid of a Boolean result (its faces are the result's own faces) simplified as every body is, with its faces' names.
+// `from` must still be held: the simplified solid's faces are looked up among its faces (a face simplification merged has no name).
 function namedSolid(solid, from, names) {
-  const own = names ? sameFaceNames(from, names, solid) : null;
   const shape = solid.simplify();
   let kept;
-  try { kept = own ? namedRecord(shape, sameFaceNames(solid, own, shape)) : undefined; } catch { kept = undefined; }
+  try { kept = names ? namedRecord(shape, sameFaceNames(from, names, shape)) : undefined; } catch { kept = undefined; }
   if (shape !== solid) solid.delete();
   return { shape, names: kept };
 }

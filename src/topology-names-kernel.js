@@ -74,10 +74,12 @@ export function historyNames(builder, inputs, result, generated = []) {
       try {
         own.forEach((face, index) => {
           const given = names[index];
-          if (!given || builder.IsDeleted(face.wrapped)) return;
-          let modified = false;
-          drain(builder.Modified(face.wrapped), (item) => { modified = true; add(item, given); });
-          if (!modified) add(face.wrapped, given);
+          if (!given) return;
+          // Most faces pass through unchanged: a face of the result as it is needs no history query.
+          const kept = find(face.wrapped);
+          if (kept >= 0) { for (const name of given) sets[kept].add(name); return; }
+          if (builder.IsDeleted(face.wrapped)) return;
+          drain(builder.Modified(face.wrapped), (item) => add(item, given));
         });
       } finally { free(own); }
     }
@@ -94,6 +96,8 @@ export function sameFaceNames(from, names, to) {
   if (from.hashCode === to.hashCode) return names;
   const source = shapeFaces(from), target = shapeFaces(to);
   try {
+    // The usual case (the one solid of a result, or a shape simplification left as it was): the same faces in the same order.
+    if (source.length === target.length && source.every((face, index) => face.wrapped.IsSame(target[index].wrapped))) return names;
     const find = identity(source);
     const out = target.map((face) => { const index = find(face.wrapped); return index >= 0 ? names[index] ?? null : null; });
     return out.some(Boolean) ? out : null;

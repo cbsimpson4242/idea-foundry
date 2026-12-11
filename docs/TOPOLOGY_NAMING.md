@@ -88,9 +88,12 @@ resolved by its coordinates only (tests/topology-naming.test.js checks a legacy 
 
 ## Cost
 
-Names are a few history queries per Boolean or round and a face list walk per result: on an 80-step part (a cylinder hub with ribs,
-holes and 32 rounds, `tests/naming-rebuild-benchmark.js`) a cold rebuild took the same time with and without them, within run-to-run
-noise.
+Names are a face list walk per Boolean or round result, an identity lookup per input face (OpenCascade's history is asked only about
+faces the result does not keep as they are) and one pass over the displayed edges. On an 80-step part (a cylinder hub with 12 ribs,
+12 holes and 32 rounds, `tests/naming-rebuild-benchmark.js`, a cold `evaluateDocument` with no checkpoints, median of 5) measured in
+three alternating pairs on one machine: without names 2719, 2830 and 2770 ms, with names 2884, 2844 and 2845 ms. That is about 3%
+(85 ms) per full rebuild, less than the spread between runs of the same code; an edit rebuilds only the steps after a checkpoint, so
+the cost there is smaller still.
 
 ## Stage 2: the other references
 

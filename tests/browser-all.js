@@ -107,6 +107,7 @@ const SUITES = [
   ['narrow-handles', 'tests/narrow-handles-runner.js'],
   ['assemble', 'tests/assemble-browser-runner.js'],
   ['parameters', 'tests/parameters-browser-runner.js'],
+  ['step-reuse', 'tests/step-reuse-browser-runner.js'],
 ];
 
 let modeOverride = null;

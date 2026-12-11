@@ -1387,7 +1387,7 @@ function selectionText(faces, state) {
   return `1 face selected · ${what}${owner} · ${bodyName(state, face.body)} · Esc clears`;
 }
 // Faces are selectable whenever no command or edit session is running.
-const pickingAllowed = (state) => !sketchUI?.active && current().state.phase === 'idle' && !state.draft && !state.pending && !moveSession && !faceSession && !extrudeSession && !extrudeEmpty && !roundSession && !combineSession && !shellSession && !splitUI?.active && !modifyUI?.active && !formUI?.active && !createUI?.active && !planeSession && !inspectUI?.active && !solidAnalysisUI?.active && !assetUI?.active && !libraryUI?.active && !patternUI?.active && !alignUI?.active && !assembleUI?.active && !appearanceUI?.armed && !materialUI?.armed && !insertUI?.active;
+const pickingAllowed = (state) => !sketchUI?.active && current().state.phase === 'idle' && !state.draft && !state.pending && !moveSession && !faceSession && !extrudeSession && !extrudeEmpty && !roundSession && !combineSession && !shellSession && !splitUI?.active && !modifyUI?.active && !formUI?.active && !createUI?.active && !planeSession && !inspectUI?.active && !solidAnalysisUI?.active && !assetUI?.active && !libraryUI?.active && !patternUI?.active && !alignUI?.active && !assembleUI?.active && !appearanceUI?.armed && !materialUI?.armed && !insertUI?.active && !drawingUI?.active;
 const selectionAllowed = (state) => pickingAllowed(state) && Boolean(state.mesh);
 const clearExtraSelection = () => { selectedVertexKeys = []; selectedComponentIds = []; selectedSketchKeys = []; preselectOther = null; };
 function setSelection(keys) {

@@ -96,7 +96,8 @@ local files exactly as follows:
   and **Stop** ends it. **Kept:** one part (product) per body with its Browser name, components as assemblies with their names
   (nested as in the Browser, empty ones left out) under a top product named after the project, body colours (the Appearance, or
   the component colour, as 3MF writes them) and face appearances as face colours. Joints and moves are already in the geometry,
-  so every body is where the model has it. Surface bodies are written as the exact open surfaces they are. **Not kept:** the
+  so every body is where the model has it. Surface bodies are written as the exact open surfaces they are. Names in any script
+  (accents, CJK) are kept, written with STEP's `\X2\` escapes. **Not kept:** the
   timeline and its parameters, sketches, construction geometry, joints and their motion, physical materials, and mesh bodies:
   an imported STL that is not converted to a solid has no exact geometry, so it is left out by name (the check before saving
   lists it; Insert ▸ Convert Mesh to Solid first to include it). See [STEP_EXPORT.md](STEP_EXPORT.md).
@@ -980,6 +981,23 @@ ambiguous faces ask for a timeline tile instead of substituting the owning body.
   on screen, and Quantity 100 from 6.6 s to 0.47 s. `npm run bench:pattern-speed` gives the kernel's own phases in Node.
   Features patterns repeat a Boolean per instance and re-mesh the bodies they change, so they are not faster (Combined
   Booleans is the faster mode there).
+- Booleans (Features only): **Combined** applies every instance that changes a body in one Boolean, the same solid built much
+  faster (a 100-slot circular cut pattern opens in about 2 s instead of 11 s); **One per instance** applies them one by one. A new
+  Features pattern starts at Combined, which falls back to one by one wherever it cannot prove the same result. Combined is
+  offered only when the selected steps are all Cut or all Join, and a new step stores it only where it applies (a pattern of a
+  Fillet, or of instances the kernel applies one by one, stores no choice), so the file is saved at version 15 only when it uses
+  Combined. An existing step
+  keeps its own choice, and a step saved without one (every file from before) still builds one by one, exactly as before. Combined
+  numbers the body's faces differently, which is why switching an existing step is left to **Speed Up Pattern**: on a Features
+  pattern's timeline menu (one step), or Modify ▸ **Speed Up Patterns** / the command palette (every eligible step). It builds the
+  whole document with the step combined, compares it exactly with the document as it is (the same bodies, volumes, areas, bounding
+  boxes, centres of mass, faces and validity; every later step still building; the same sketch projections, joints and face
+  appearances) and commits the steps that pass as one Undo step; a step that fails the check is left as it is and named, with the
+  reason, in a note at the bottom of the viewport. While it checks, the note's **Cancel** (or Esc with no command open) stops the
+  check and changes nothing; an edit made meanwhile then goes first. If the geometry engine is restarted during a check, the check
+  ends with a note instead of starting over. When opening or rebuilding a document spends 3 s or more in such a pattern, the
+  same note offers the command once per document per session (dismiss it with ×). See
+  [PATTERN_CONTRACT.md](PATTERN_CONTRACT.md#speeding-up-existing-patterns). `npm run bench:pattern-speedup` times it in Node.
 - Features mode also repeats Offset Face, Draft, Delete Face, Replace Face, Move Face and Mirror by
   their exact material change (the step runs once, and each body's before/after Boolean difference is
   added and removed at every instance, like fillets and face edits); Split Face (no material change),

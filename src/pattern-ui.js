@@ -11,6 +11,7 @@ import { resolveFeatures } from './document.js';
 import { displayName, featuresBefore, geometryFeatures, timelinePositionOf } from './timeline-view.js';
 import { originPatternReference, edgePatternReference } from './pattern-references.js';
 import { AXIS_PROMPT, DIRECTION_PROMPT, axisCandidateLabel, axisSegment, constructionSegment, patternAxisReference, pickAxisCandidate } from './axis-pick.js';
+import { NEW_PATTERN_BOOLEANS, combinesBooleans } from './pattern-speedup.js';
 
 const $ = id => document.getElementById(id);
 
@@ -72,10 +73,13 @@ function buildFeature(id, s) {
   for (const [fieldId, text] of Object.entries(s.texts ?? {})) { const path = fieldPath(fieldId, s); if (path) r.note(path, text); }
   return r.attach(buildPlainFeature(id, s));
 }
+// The step the panel commits for session `s` (exported for tests: tests/pattern-speedup.test.js).
+export function patternFromSession(id, s) { return buildPlainFeature(id, s); }
 function buildPlainFeature(id, s) {
   const f = { id, type: 'pattern', kind: s.kind, objectType: s.objectType, objects: [...s.objects], compute: 'identical', suppressed: [...s.suppressed] };
   // Features: all the instances that change a body in one Boolean (pattern.js `booleans`), unless the step applies them one by one.
-  if (s.objectType === 'features' && s.booleans === 'combined') f.booleans = 'combined';
+  // Stored only where Combined applies (`s.combines`, createPatternUI syncBooleans), so a pattern that cannot combine keeps its version.
+  if (s.objectType === 'features' && s.booleans === 'combined' && s.combines === true) f.booleans = 'combined';
   if (s.kind === 'rectangular') {
     const dirs = s.useDir2 ? s.directions : [s.directions[0]];
     f.directions = dirs.map(d => {
@@ -160,7 +164,27 @@ export function createPatternUI({ editor, viewport, container, changed, kernel =
   const handles=createPatternHandles({host:handleHost,viewport,container,change(key,value){if(!session)return;if(session.texts)delete session.texts[key.startsWith('dir')?`pattern-dir${Number(key.slice(3))+1}-spacing`:key==='angle'?'pattern-circ-angle':'pattern-path-spacing'];if(key.startsWith('dir'))session.directions[Number(key.slice(3))].spacing=value;else if(key==='angle')session.angle=Math.max(-360,Math.min(360,value));else session.pathSpacing=Math.max(.01,value);afterChange();}});
 
   // ── Build/validate ───────────────────────────────────────────────────────────
-  const candidate = (id) => buildFeature(id ?? editor.state.draft?.id, session);
+  // Combined is offered only for a pattern of Cut steps or of Join steps (pattern-speedup.js combinesBooleans). The default also gives
+  // way to the kernel's verdict on the shown preview (mesh.patternBooleans: instances that touch, say): a new pattern then stores one
+  // Boolean per instance, as the kernel applies them, until its objects change. A choice made in the row (or an existing step's) stays.
+  const syncBooleans = () => {
+    if (!session) return;
+    if (session.fallback && session.fallback.objects !== JSON.stringify(session.objects)) {
+      session.fallback = null;
+      if (!session.booleansChosen) session.booleans = NEW_PATTERN_BOOLEANS;
+    }
+    session.combines = session.objectType === 'features' && combinesBooleans(editor.state.features, session.objects);
+  };
+  const noteBooleans = (state) => {
+    const s = session;
+    if (!s || s.booleansChosen || s.booleans !== 'combined' || !s.combines || !isDraft() || !state.previewFeature) return;
+    const why = state.previewMesh?.patternBooleans?.[state.draft.id];
+    if (!why || why === 'combined' || !patternEqual(state.previewFeature, candidate())) return;
+    s.booleans = 'per-instance';
+    s.fallback = { objects: JSON.stringify(s.objects), reason: why };
+    if (isValid()) void editor.preview(candidate());
+  };
+  const candidate = (id) => { syncBooleans(); return buildFeature(id ?? editor.state.draft?.id, session); };
   const isValid = () => isValidSession(session);
   const visibleMesh=()=>session?(editor.state.previewFeature&&isValid()&&patternEqual(editor.state.previewFeature,candidate())&&!editor.state.error?editor.state.previewMesh:session.inputMesh):editor.state.mesh;
   const afterChange = () => {
@@ -381,8 +405,9 @@ export function createPatternUI({ editor, viewport, container, changed, kernel =
       pathRefs: [], pathLabels: [], pathCount: DEF_COUNT, pathSpacing: DEF_SPACING,
       pathMode: 'spacing', pathStart: 0, pathStartMode:'percent', pathReverse: false, pathOrientation: 'identical', pathDistribution: 'one-direction',
       suppressed: [], inputMesh: state.mesh,
-      // One Boolean per instance unless the row asks to combine them: a combined step is saved as file version 15.
-      booleans: 'per-instance',
+      // A new Features pattern combines its Booleans (the same solid, built faster); the Booleans row can still choose one per
+      // instance. A combined step is saved as file version 15. Existing steps keep their own choice (editExisting).
+      booleans: NEW_PATTERN_BOOLEANS,
     };
     // Seed a minimal valid draft so the editor has a draft id
     const seed = { type: 'pattern', kind, objectType: 'bodies', objects: sel, compute: 'identical', suppressed: [],
@@ -422,7 +447,7 @@ export function createPatternUI({ editor, viewport, container, changed, kernel =
       pathDistribution: feature.kind === 'path' ? (feature.distribution ?? 'one-direction') : 'one-direction',
       suppressed: [...(feature.suppressed ?? [])],
       // An existing step keeps its own choice: changing it renumbers the faces later steps may refer to.
-      booleans: feature.booleans ?? 'per-instance',
+      booleans: feature.booleans ?? 'per-instance', booleansChosen: true,
       texts: textsOfFeature(feature),
       // The model before this step arrives below; until then face indices of the shown model are not the step's input.
       inputMesh: state.mesh, inputPending: true,
@@ -548,6 +573,8 @@ export function createPatternUI({ editor, viewport, container, changed, kernel =
     const pattering = Boolean(session) && isDraft();
     panelEl.hidden = !session;
     if (!session) { handles.draw([]);updateSuppressOverlay(overlayHost, viewport, container, null, null, null); return; }
+    noteBooleans(state);
+    syncBooleans();
     const s = session;
     const locked = !pattering || state.pending || unavailable;
 
@@ -558,8 +585,13 @@ export function createPatternUI({ editor, viewport, container, changed, kernel =
 
     // Object type
     setVal('pattern-object-type', s.objectType, locked);
-    setVal('pattern-booleans', s.booleans, locked);
+    setVal('pattern-booleans', s.combines ? s.booleans : 'per-instance', locked);
     const booleansRow = $('pattern-booleans')?.closest('.panel-row'); if (booleansRow) booleansRow.hidden = s.objectType !== 'features';
+    const combinedOption = $('pattern-booleans')?.querySelector('option[value="combined"]');
+    if (combinedOption) {
+      combinedOption.disabled = !s.combines;
+      combinedOption.title = !s.combines ? 'Combined applies only to a pattern of Cut steps or of Join steps.' : s.fallback && s.booleans !== 'combined' ? `Combined does not apply here (${s.fallback.reason}), so the instances are applied one by one.` : '';
+    }
 
     // Objects field
     const objLabel = s.objects.length ? `${s.objects.length} selected` : 'Select';
@@ -669,7 +701,7 @@ export function createPatternUI({ editor, viewport, container, changed, kernel =
     // Bodies and features are different objects: changing the type empties Objects and arms it. Features mode asks the engine now
     // what each step made, so the first face under the pointer answers at once.
     const ot = $('pattern-object-type'); if (ot) ot.addEventListener('change', () => { if (!session || editor.state.pending) return; session.objectType = ot.value; session.objects = [];session.field='objects';session.featureHover=null; if (session.objectType === 'features') void ask({ op: 'prepare' }).catch(() => {}); afterChange(); });
-    const bo = $('pattern-booleans'); if (bo) bo.addEventListener('change', () => { if (!session || editor.state.pending) return; session.booleans = bo.value; afterChange(); });
+    const bo = $('pattern-booleans'); if (bo) bo.addEventListener('change', () => { if (!session || editor.state.pending) return; session.booleans = bo.value; session.booleansChosen = true; afterChange(); });
 
     // Objects
     const objBtn = $('pattern-objects'); if (objBtn) objBtn.addEventListener('click', () => { if (!session || editor.state.pending) return; arm('objects'); });

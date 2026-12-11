@@ -18,6 +18,9 @@ async function typedSize(page, a, b) { await page.locator('#sketch-size').fill(S
 const tool = (page, name) => page.locator('#sketch-ribbon').getByRole('button', { name, exact: true }).click();
 async function create(page) { await page.getByRole('button', { name: 'Create Sketch', exact: true }).click(); await originPlane(page, 'XY').click(); await page.locator('#sketch-panel[data-phase="draw"]').waitFor(); }
 async function finish(page) { await page.getByRole('button', { name: 'Finish Sketch', exact: true }).click(); await page.waitForFunction(() => !document.querySelector('#viewport').dataset.sketchPhase); await ready(page); }
+async function until(test, message, timeout = 20000) {
+  for (const end = Date.now() + timeout; !test();) { if (Date.now() > end) throw new Error(`timed out: ${message}`); await new Promise((resolve) => setTimeout(resolve, 50)); }
+}
 const textPanel = (page) => page.locator('#sketch-text-panel');
 // The text's preview state (sketch-text-ui.js publishes it while the panel is open).
 const previewOk = (page) => page.waitForFunction(() => JSON.parse(document.querySelector('#viewport').dataset.sketchText || '{}').ok === true, null, { timeout: 10000 });
@@ -29,6 +32,15 @@ function ink(sketch, id) {
 }
 
 export async function exerciseSketchText(page, mode) {
+  // Every font file the page or a worker asks for. Fonts are separate assets loaded on first use, once each.
+  const fonts = [];
+  // (The development server also serves each font's URL as a small script module: those are not font loads.)
+  const onRequest = (request) => { if (request.resourceType() === 'script') return; const m = /\/([A-Za-z0-9]+-[A-Za-z]+)(?:-[\w-]+)?\.ttf(?:\?|$)/.exec(new URL(request.url()).pathname); if (m) fonts.push(m[1]); };
+  page.on('request', onRequest);
+  try { await scenario(page, mode, fonts); } finally { page.off('request', onRequest); }
+}
+
+async function scenario(page, mode, fonts) {
   await page.reload(); await ready(page);
   // ---- A block to engrave: a 60 x 20 rectangle extruded 10 mm ----------------------------------------------------------------------
   await create(page);
@@ -40,10 +52,13 @@ export async function exerciseSketchText(page, mode) {
   await page.getByLabel('Extrude Distance', { exact: true }).fill('10'); await ready(page);
   await page.locator('#extrude-ok').click(); await page.locator('#extrude-panel').waitFor({ state: 'hidden' }); await ready(page);
   await volume(page, 12000, 1e-6);
+  assert.deepEqual(fonts, [], 'no font is loaded while the document has no text');
 
   // ---- Place a text: Text tool, click, type in the panel (live preview), OK -------------------------------------------------------
   await create(page);
   await tool(page, 'Text');
+  // Opening the Text tool loads the default font, before any text exists.
+  await until(() => fonts.includes('Cantarell-Regular'), 'opening the Text tool loads the default font');
   // The anchor typed as Local X / Y (Enter point), as any first click can be.
   await typedPoint(page, 6, 6);
   await textPanel(page).waitFor({ state: 'visible' });
@@ -156,4 +171,40 @@ export async function exerciseSketchText(page, mode) {
   await page.waitForFunction(() => !document.querySelector('#viewport').dataset.sketchPhase); await ready(page);
   await volume(page, 12000 - 2 * changed.area, 1e-4);
   console.log(`PASS ${mode}: string changed to "HOLA" through Edit Sketch; the engraving follows (volume ${12000 - 2 * changed.area}); a double-click reopens it`);
+
+  // ---- A construction text has no profiles; a double-click on it in the finished sketch still opens Edit Text ---------------------------
+  await create(page);
+  await page.keyboard.press('x');
+  await tool(page, 'Text');
+  await typedPoint(page, 20, -16);
+  await textPanel(page).waitFor({ state: 'visible' });
+  await page.keyboard.type('I');
+  await previewOk(page);
+  await page.locator('#sketch-text-ok').click();
+  await textPanel(page).waitFor({ state: 'hidden' });
+  s = await draft(page);
+  const guide = s.entities.find((e) => e.kind === 'text');
+  assert.equal(guide.construction, true, 'the text is construction');
+  assert.equal(analyzeSketch(s).profiles.filter((p) => p.text === guide.id).length, 0, 'a construction text has no profiles');
+  await finish(page);
+  await volume(page, 12000 - 2 * changed.area, 1e-4);
+  const target = page.locator(`#viewport path[data-text-target="${guide.id}"]`);
+  await target.waitFor({ state: 'attached' });
+  const box = await target.boundingBox();
+  assert.ok(box && box.width > 0, 'the construction text is drawn');
+  const stem = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await page.mouse.click(stem.x, stem.y); await page.mouse.click(stem.x, stem.y);
+  await textPanel(page).waitFor({ state: 'visible' });
+  assert.equal(await page.getByLabel('Text string', { exact: true }).inputValue(), 'I', 'Edit Text opens on the construction text');
+  await page.getByLabel('Text string', { exact: true }).press('Escape');
+  await textPanel(page).waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: 'Cancel Sketch', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('#viewport').dataset.sketchPhase); await ready(page);
+  console.log(`PASS ${mode}: a double-click on a construction text of a finished sketch opens Edit Text`);
+
+  // Each font was fetched once, by the page; the workers got the bytes from it (B612 Mono was tried in the panel).
+  const counts = Object.groupBy(fonts, (name) => name);
+  for (const [name, list] of Object.entries(counts)) assert.equal(list.length, 1, `${name} is fetched once (${fonts.join(', ')})`);
+  assert.deepEqual(Object.keys(counts).sort(), ['B612Mono-Regular', 'Cantarell-Regular'], 'only the fonts in use are loaded');
+  console.log(`PASS ${mode}: fonts load on first use, once each: ${Object.keys(counts).join(', ')}`);
 }

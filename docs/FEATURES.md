@@ -1118,32 +1118,49 @@ as Fusion's Text does, so a label or part number can be engraved (Extrude **Cut*
 - **Fonts**: two families are bundled (SIL Open Font License, see `THIRD_PARTY.md`): **Cantarell** (sans-serif: Regular, Bold,
   Italic, Bold Italic) and **B612 Mono** (monospaced, Regular). No system fonts and no network fonts are used. Characters the
   font lacks are refused with a message that names them (*The font Cantarell has no "क": remove them or choose another font.*).
+  The font files are separate assets loaded on first use (the Text tool opens, or a document with text is shown or built), each
+  once per page; the engine workers get the page's bytes. A page with no text loads no font.
 - **Editing**: double-click a text (in the Select tool), or right-click it and choose **Edit Text**, to reopen the panel;
-  Delete removes a text with its baseline. A double-click on a text of a finished sketch opens the sketch with the panel on it.
+  Delete removes a text with its baseline. A double-click on a text of a finished sketch (construction text included) opens the
+  sketch with the panel on it.
 - **Constraints**: a text is kept as text (not exploded into curves) and placed by its **baseline**, a construction line from the
   anchor along the writing direction, which it owns. Coincident, Fix, Horizontal / Vertical, distances from the anchor and an
   Angle dimension on the baseline constrain and dimension the text like any other point and line; dragging the baseline's end
   turns it. The text is fully constrained when its baseline is. When constraints hold the angle, the panel's Angle refuses to
-  turn it and says which line holds it.
+  turn it and says which line holds it. The baseline is the text's frame, not geometry to cut: Trim, Break, Extend, Fillet and
+  Chamfer do not act on it (a pick passes to the nearest other curve, or says so) and do not cut or extend other curves at it, so
+  the text never jumps.
 - **Profiles**: every letter outline is an exact closed loop of the font's lines and Bézier curves (TrueType quadratics raised
   to exact cubics; nothing is approximated by polylines) and nests like other closed geometry: the inside of an "O", "A" or "8" is
   a hole in its letter and a region of its own. A single click on a letter picks the **whole text** for Extrude; Alt+click picks
   one letter region, and Ctrl/Shift add and remove as usual. An Extrude of the whole text
   stores `text:<id>`, so it follows the string when the text is edited later (Edit Sketch, change the string, Finish: the body
-  follows). Text inside a closed profile makes holes in it (the plate around engraved letters).
-- **Refused, not repaired**: a text whose outlines cross or touch other sketch curves or another text, letters that touch each
-  other, or a glyph drawn with overlapping outlines: the message names the text and where. Construction text (Normal /
+  follows). Revolve and Sweep pick the whole text the same way (Alt+click for one region); Loft takes one region per section.
+  A picked letter keeps its identity through string edits: in "AB" a picked "B" is still "B" after typing "X" in front. When
+  the picked letter (or counter) is deleted or replaced, the feature reports *The picked letter is no longer in this text:
+  select the letter again.* instead of using another letter. Text inside a closed profile makes holes in it (the plate around
+  engraved letters).
+- **Touching letters** (bold and italic pairs such as "fï", or a row of dashes) are united into one exact profile: the kernel fuses
+  their faces (OCCT Boolean union, exact curves kept) when the profile is built, so they extrude as one region, and the plate
+  around them gets one hole. Letters that meet only at a point, or a pair that cannot be united exactly, are refused naming the
+  characters, as is a letter that reaches into another letter's counter.
+- **Refused, not repaired**: a text whose outlines cross or touch other sketch curves or another text, or a glyph drawn with
+  overlapping outlines: the message names the text and where. Construction text (Normal /
   Construction) is drawn but makes no profiles. Mirror and Sketch Pattern refuse text (copy it with Move/Copy, and tick Mirror
   in its panel); Move/Copy moves or copies it with its baseline.
 - **Not offered**: text on a path (along a curve), fitting text to a frame, letter spacing and explode-to-curves are out of scope.
 - Sketches with text are project file version 19 (`src/project.js`); others keep their version.
-- Performance: a sketch with a few hundred characters stays responsive. Letter outlines are laid out once per string, font and
-  height and only moved as a whole when the anchor moves; finished sketches draw them on the GPU path like other sketch curves.
+- Performance: a sketch with a few hundred characters stays responsive, also inside a round plate (letters are tested only
+  against the parts of other curves whose boxes they meet). Letter outlines are laid out once per string, font and height and
+  only moved as a whole when the anchor moves; finished sketches draw them on the GPU path like other sketch curves.
 
 Tests: `tests/sketch-text.test.js` (fonts, layout, exact outlines, holes, profiles, refusals, draft operations, constraints,
 parameters, file version), `tests/sketch-text-kernel.test.js` (engraved and embossed volumes against the real kernel, a changed
-string, the version-19 fixture) and the sketch tools browser runner (`npm run test:browser:sketch-tools`: place, edit, engrave,
-change the string through Edit Sketch).
+string, the version-19 fixture, letter keys, united touching letters, Revolve of a text), `tests/sketch-text-edits.test.js`
+(letter identities, the baseline and the modify tools, touching letters, a few hundred characters in a circle, the worker's
+font requests), `tests/sketch-text-dependency.test.js` (the OpenType parser that comes with replicad) and the sketch tools
+browser runner (`npm run test:browser:sketch-tools`: fonts loaded on first use, once; place, edit, engrave, change the string
+through Edit Sketch; a construction text opened by double-click).
 
 ## Insert SVG and Insert DXF
 

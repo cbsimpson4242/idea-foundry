@@ -24,7 +24,8 @@ export const STEP_NOT_KEPT = 'Not kept: the timeline and its parameters, sketche
   + 'written where it is in the model), physical materials, and mesh bodies (an imported STL not converted to a solid has no exact geometry, so it is left out by name).';
 
 const clean = (text, fallback) => {
-  const value = [...String(text ?? '')].map((char) => (char.charCodeAt(0) < 32 || char === '\u007f' ? ' ' : char)).join('').replace(/\s+/g, ' ').trim().slice(0, STEP_NAME_LIMIT);
+  // Cut by characters, not UTF-16 units, so a character outside the BMP (an emoji) is never split.
+  const value = [...[...String(text ?? '')].map((char) => (char.charCodeAt(0) < 32 || char === '\u007f' ? ' ' : char)).join('').replace(/\s+/g, ' ').trim()].slice(0, STEP_NAME_LIMIT).join('');
   return value || fallback;
 };
 const colorOf = (entry) => (entry && HEX.test(entry.color ?? '') ? entry.color.toUpperCase() : null);

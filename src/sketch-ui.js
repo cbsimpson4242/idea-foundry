@@ -19,7 +19,8 @@ import { constraintStatus, fixedPoints, NAMES } from './sketch-solver.js';
 import { CONSTRAINT_PICKS, constraintFor, dimensionFor, dimensionGeometry, dimensionText, GLYPHS, glyphAnchors, labelPoint } from './sketch-dimension.js';
 import { breakSketch, chamferGeometry, chamferSketch, extendSketch, filletGeometry, filletSketch, mirrorSketch, moveSketch, offsetGeometry, offsetSide, offsetSketch, selectionCentre, trimPreview, trimSketch } from './sketch-modify.js';
 import { analyzeSketchCached, pickProfiles, profilePicked, sketchAnalysisKey } from './sketch-profiles.js';
-import { profileTargets, textGeometry } from './sketch-text.js';
+import { profileTargets, textGeometry, textOfLine } from './sketch-text.js';
+import { fontSerial, onFontsChanged } from './sketch-text-fonts.js';
 import { createSketchTextUI } from './sketch-text-ui.js';
 import { screenPath } from './sketch-screen-path.js';
 import { drawingStyle, mergeChunks, profileTriangles, sketchChunk } from './sketch-drawing.js';
@@ -78,6 +79,8 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  let phase=null,draft=null,plane=null,tool='line',positions=[],cursor=null,selected=[],drag=null,error='',construction=false;
  // Create/Modify tool state (see sketch-create.js and sketch-modify.js).
  const MODIFY=['trim','extend','break','fillet','chamfer','offset','mirror','move'];
+ // Tools that never act on a text's baseline (sketch-modify.js): it places the text, so the pointer passes over it to other curves.
+ const NOT_BASELINE=['trim','extend','break','fillet','chamfer'];
  // Picking tools: Sketch Dimension, the constraint tools (one per constraint kind) and Project.
  const CONSTRAINT_TOOLS=Object.keys(CONSTRAINT_PICKS);
  const PICKING=['dimension','project',...CONSTRAINT_TOOLS];
@@ -95,7 +98,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  let startSignature='',hint='';
  const resetMod=()=>{mod={objects:[],line:null,field:'objects',picks:[],chain:[],side:{left:1,outward:1},base:null,hover:null,typed:false};};resetMod();
  // Mirror and Move/Copy start from an explicit Select-tool selection (not from what was just drawn).
- const setTool=next=>{if(textUI.open)textUI.dismiss();const explicit=tool==='select';tool=next;hint='';positions=[];tangentStart=null;sweep=null;resetMod();resetTyping();picks=[];closeDimEdit();if((next==='mirror'||next==='move')&&explicit){mod.objects=selectedEntities();if(next==='mirror'&&mod.objects.length)mod.field='line';}if(next!=='select')selected=[];};
+ const setTool=next=>{if(textUI.open)textUI.dismiss();if(next==='text')textUI.prepare();const explicit=tool==='select';tool=next;hint='';positions=[];tangentStart=null;sweep=null;resetMod();resetTyping();picks=[];closeDimEdit();if((next==='mirror'||next==='move')&&explicit){mod.objects=selectedEntities();if(next==='mirror'&&mod.objects.length)mod.field='line';}if(next!=='select')selected=[];};
  // Selected entity ids; a selected stand-alone point counts as its point entity.
  const selectedEntities=()=>{const s=sketch();if(!s)return [];return [...new Set(selected.flatMap(id=>entityOf(s,id)?[id]:s.entities.filter(e=>e.kind==='point'&&e.p===id).map(e=>e.id)))];};
  let profileSelection=null,extrusion=null,extrusionIndex=null,hidden=new Set(),treeSignature='',lastState=null,serial=0;
@@ -111,6 +114,8 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  const doc=()=>editor.state.features;
  const textUI=createSketchTextUI({container,anchor:panel,host:{sketch:()=>draft.sketch,draft:()=>draft,plane:()=>plane,construction:()=>construction,project:p=>viewport.project(p),pending:()=>Boolean(editor.state.pending),redraw:()=>refresh(),
   committed(id){selected=[id];tool='select';note='';update();},remove(id){const r=draft.remove([id]);if(r?.ok===false){say(r.error);return;}selected=[];update();}}});
+ // Text drawn while its font was loading is drawn again once the font is here (sketch-text-fonts.js; fontSerial keys the groups).
+ onFontsChanged(()=>refresh());
  // Geometry (sketches to draw, extrude, pick) comes only from what is in the shown model: nothing after the marker, suppressed or broken.
  const geo=()=>geometryFeatures(editor.state).map(f=>live(f));
  const supportPlane=s=>typeof s==='string'?{placement:{origin:s},plane:s}:s;
@@ -578,7 +583,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  const reachAt=p=>viewport.unitsPerPixel(planePoint(plane,...p))*10;
  function nearestEntity(p,kinds=['line','arc','circle','ellipse','ellipseArc','spline','point']){
   const s=sketch();let best=null;
-  for(const e of s.entities){if(!kinds.includes(e.kind))continue;const c=e.kind==='point'?null:curveOf(s,e);const d=e.kind==='point'?distance(coordinates(s,e.p),p):c?distanceToCurve(p,c):Infinity;if(!best||d<best.d)best={id:e.id,d};}
+  for(const e of s.entities){if(!kinds.includes(e.kind)||(NOT_BASELINE.includes(tool)&&textOfLine(s,e.id)))continue;const c=e.kind==='point'?null:curveOf(s,e);const d=e.kind==='point'?distance(coordinates(s,e.p),p):c?distanceToCurve(p,c):Infinity;if(!best||d<best.d)best={id:e.id,d};}
   return best&&best.d<=reachAt(p)?best.id:null;
  }
  // Curves joined end to end through points shared by exactly two curves of the same kind of geometry.
@@ -608,6 +613,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  }
  function modifyPick(id,p){
   const s=sketch(),e=entityOf(s,id);if(!e)return;
+  if(NOT_BASELINE.includes(tool)&&textOfLine(s,id)){const other=nearestEntity(p);if(other)modifyPick(other,p);else say(`${LABELS[tool]} does not act on a text's baseline: it places the text.`);return;}
   if(['trim','extend','break'].includes(tool)){applyModify({trim:trimSketch,extend:extendSketch,break:breakSketch}[tool](s,id,p));return;}
   if(tool==='fillet'||tool==='chamfer'){if(!['line','arc'].includes(e.kind)){say(`${LABELS[tool]} works on lines${tool==='fillet'?' and arcs':''}.`);return;}if(mod.picks.length>=2)mod.picks=[];if(!mod.picks.some(q=>q.id===id))mod.picks.push({id,p});error='';refresh();return;}
   if(tool==='offset'){if(mod.chain.length&&!mod.chain.includes(id)){mod.chain=[];}if(!mod.chain.length){if(!['line','arc','circle'].includes(e.kind)){say('Offset works on lines, arcs and circles.');return;}mod.chain=chainOf(id);updateOffsetSide(p);error='';refresh();return;}applyOffset();return;}
@@ -619,7 +625,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   if(tool==='offset'&&mod.chain.length){updateOffsetSide(rawPoint);applyOffset();return;}
   if((tool==='fillet'||tool==='chamfer')){
    const s=sketch(),q=s.points.find(q=>distance([q.u,q.v],p)<1e-6);
-   const users=q?s.entities.filter(e=>(e.kind==='line'||e.kind==='arc')&&(e.kind==='line'?[e.a,e.b]:[e.s,e.e]).includes(q.id)):[];
+   const users=q?s.entities.filter(e=>(e.kind==='line'||e.kind==='arc')&&!textOfLine(s,e.id)&&(e.kind==='line'?[e.a,e.b]:[e.s,e.e]).includes(q.id)):[];
    if(users.length===2){mod.picks=users.map(e=>({id:e.id}));error='';refresh();return;}
   }
   const id=nearestEntity(rawPoint);if(id)modifyPick(id,rawPoint);
@@ -918,7 +924,15 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
    const curve=curveOf(s,e);
    // A text is its glyph outlines (one closed line each); it is picked through its profiles.
    const loops=e.kind==='text'?textGeometry(s,e).contours.map(c=>({points:worldPoints(frame,c.polygon),close:true})):curve?[{points:worldPoints(frame,curveSamples(curve,96)),close:e.kind==='circle'||e.kind==='ellipse'}]:[];
-   if(e.kind==='text')path.style.pointerEvents='none';
+   // Construction text has no profiles: its letters are its own target, so a double-click opens the sketch with Edit Text on it.
+   if(e.kind==='text'&&e.construction&&!mode.active&&mode.canStart&&!mode.patternPicking){
+    path.setAttribute('fill-rule','evenodd');path.setAttribute('data-text-target',e.id);path.style.pointerEvents='fill';
+    path.addEventListener('pointerdown',event=>{
+     if(event.button!==0)return;
+     event.preventDefault();event.stopPropagation();
+     if(textUI.doublePress(s.id+'|'+e.id)){edit((lastState||editor.state).features.findIndex(f=>f.id===s.id));if(phase==='draw')textUI.edit(e.id);}
+    });
+   }else if(e.kind==='text')path.style.pointerEvents='none';
    entry.paths.push({node:path,d:null,loops});
    group.append(path);
    if(gpuSketches&&loops.length){const style=styleOf('path',path.getAttribute('class'));for(const loop of loops)drawing.push({kind:'line',points:loop.points,close:loop.close,color:style.stroke,width:style.width,dash:style.dash});}
@@ -959,7 +973,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
     const extruding=phase==='extrude'&&extrusion?.sketch===s.id&&!extrusion.curves?.length&&!extrudeOptions.picking&&!state.pending;
     const profiles=phase==='extrude'?(extrusion&&extrusion.sketch===s.id?extrusion.profiles:[]):(profileSelection&&profileSelection.sketch===s.id?profileSelection.keys:[]);
     const picked=picksBySketch.get(s.id)??new Set(),pre=idlePre!==null&&idlePre.startsWith(s.id+'|')?idlePre:null;
-    const key=[sketchValueKey(s),flagKey,extruding,profiles.join('\n'),[...picked].join('\n'),pre].join('\u0000');
+    const key=[sketchValueKey(s),flagKey,extruding,profiles.join('\n'),[...picked].join('\n'),pre,fontSerial()].join('\u0000');
     let entry=sketchGroups.get(s.id);
     if(!entry||entry.key!==key){entry?.group.remove();entry=buildFinishedGroup(s,analysis,{...flags,extruding,profiles,picked,pre});entry.key=key;sketchGroups.set(s.id,entry);}
     kept.add(s.id);entries.push(entry);

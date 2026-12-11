@@ -2,6 +2,7 @@ import { exactFaceReference } from './face-reference.js';
 import { createThreadUI } from './thread-ui.js';
 import './style.css';
 import { createSketchUI } from './sketch-ui.js';
+import './sketch-text-font-data.js';
 import { createViewCube } from './view-cube.js';
 import { createViewport } from './viewport.js';
 import { createEditor } from './editor.js';

@@ -36,7 +36,7 @@ const proxy = storeTarget ? { '/api/store/': { target: storeTarget.replace(/\/$/
 export default defineConfig({
   // The kernel worker imports meshopt; workers are not crawled at startup, so without this the dev
   // server discovers it on first load, re-optimizes and force-reloads the page mid-session.
-  optimizeDeps:{include:["replicad","replicad-opencascadejs","three/addons/libs/meshopt_simplifier.module.js"]},
+  optimizeDeps:{include:["replicad","replicad-opencascadejs","opentype.js","three/addons/libs/meshopt_simplifier.module.js"]},
   define:{__OCCT_MULTI_JS__:JSON.stringify('/'+jsPath),__OCCT_MULTI_WASM__:JSON.stringify('/'+wasmPath)},
   plugins:[cadAssets()], server:{headers, proxy}, preview:{headers, proxy},
   build:{target:'es2022'},worker:{format:'es'},

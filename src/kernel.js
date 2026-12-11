@@ -37,7 +37,7 @@ import { coilShape, holeAxes, holeBoreRadius, holeCutter, pipeTools, sphereShape
 import { isPipe } from './pipe.js';
 import { isHole, holeThread } from './hole.js';
 import { isMirror, mirrorBodyId, reflectPoint } from './mirror.js';
-import { profilesOf } from './sketch-profiles.js';
+import { pickProfiles, profilesOf } from './sketch-profiles.js';
 import { polygonArea, arcMiddle, ellipseAxes } from './sketch-geometry.js';
 import { reverseSegment } from './sketch-arrangement.js';
 import { ellipseArcEdge, resolveSketchProjections, sketchCurveEdges, splineEdges } from './sketch-kernel.js';
@@ -796,11 +796,9 @@ function extrudeProfiles(feature, bodies, inference = null, history = []) {
   } catch (error) {
     throw failure(feature, error.message);
   }
-  const chosen = feature.profiles.map((key) => {
-    const profile = profiles.find((item) => item.key === key);
-    if (!profile) throw failure(feature, `The profile ${key} no longer exists in the sketch: select a profile again.`);
-    return profile;
-  });
+  // A whole-text key picks every letter of the text (sketch-text.js).
+  const { profiles: chosen, missing } = pickProfiles(profiles, feature.profiles);
+  if (missing) throw failure(feature, `The profile ${missing} no longer exists in the sketch: select a profile again.`);
   let tools;
   try {
     tools = profileTools(feature, chosen, bodies, history);
@@ -1443,11 +1441,8 @@ function featurePatternTools(feature, bodies, history = []) {
     const available = feature.profiles.length ? profilesOf(liveSketch(feature.source)) : [];
     let tools = [];
     try {
-      const chosen = feature.profiles.map(key => {
-        const profile = available.find(p => p.key === key);
-        if (!profile) throw failure(feature, `Profile ${key} no longer exists.`);
-        return profile;
-      });
+      const { profiles: chosen, missing } = pickProfiles(available, feature.profiles);
+      if (missing) throw failure(feature, `Profile ${missing} no longer exists.`);
       tools = profileTools(feature, chosen, bodies, history);
       if (feature.operation === 'cut' || feature.operation === 'intersect') {
         // Repeat the selected profiles as one Cut, just like extrudeProfiles:

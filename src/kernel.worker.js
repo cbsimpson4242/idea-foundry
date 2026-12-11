@@ -1,6 +1,7 @@
 import wasmUrl from 'replicad-opencascadejs/wasm?url';
 import { getOC } from 'replicad';
 import { initializeKernel, createDocumentEvaluator } from './kernel.js';
+import './sketch-text-font-data.js';
 import { brokenInstance, failureMessage, instanceHealthy } from './kernel-failure.js';
 import { readExactBodies, transferList, writeExactBodies } from './brep-transfer.js';
 import { createGeometryCache, createIndexedGeometryStore, engineKey } from './geometry-cache.js';

@@ -1,3 +1,4 @@
+import { textOfLine, withTextBaselines } from './sketch-text-model.js';
 import { allocate, constraintRefs, coordinates, curveOf, entityOf, entityPointIds, isDimension, mapEntityPoints, pointOf } from './sketch-model.js';
 import { patternOwnedIds } from './sketch-patterns.js';
 import { solveSketch, validateSketch } from './sketch-solver.js';
@@ -713,7 +714,8 @@ function copyEntities(s, entities, mapPoint, { flip = false, share = () => false
   };
   const entityMap = new Map();
   const existing = s.entities.map((e) => curveOf(s, e));
-  for (const source of entities) {
+  // A text follows its baseline: baselines are copied first and a text's copy takes its baseline's copy (or is left out).
+  for (const source of [...entities.filter((e) => e.kind !== 'text'), ...entities.filter((e) => e.kind === 'text')]) {
     const copy = clone(source);
     copy.id = allocate(s, 'e');
     mapEntityPoints(copy, pointCopy);
@@ -726,6 +728,7 @@ function copyEntities(s, entities, mapPoint, { flip = false, share = () => false
       copy.tangents = Object.fromEntries(Object.entries(copy.tangents).map(([k, v]) => [k, turn(v)]));
     }
     if (copy.kind === 'line' && copy.a === copy.b) continue;
+    if (copy.kind === 'text') { copy.line = entityMap.get(source.line); if (!copy.line) continue; }
     const shape = curveOf({ points: s.points }, copy);
     if (shape && existing.some((e) => sameCurve(e, shape))) { notes?.push(`the copy of ${source.id} would lie on existing geometry and was skipped`); continue; }
     if (copy.kind === 'point' && s.entities.some((e) => e.kind === 'point' && e.p === copy.p)) continue;
@@ -761,6 +764,7 @@ export function mirrorSketch(sketch, ids, lineId) {
     const a = coordinates(s, axis.a), b = coordinates(s, axis.b);
     const entities = ids.filter((id) => id !== lineId).map((id) => entityOf(s, id)).filter(Boolean);
     if (!entities.length) refuse('Select the entities to mirror, then the mirror line.');
+    if (entities.some((e) => e.kind === 'text' || textOfLine(s, e.id))) refuse('Mirror does not take sketch text: copy the text with Move/Copy and tick Mirror in its panel.');
     const d = unit(sub(b, a));
     const onAxis = (p) => Math.abs(cross2(d, sub(p, a))) < NEAR;
     const axisHV = Math.abs(d[0]) < 1e-12 || Math.abs(d[1]) < 1e-12;
@@ -802,7 +806,8 @@ export function selectionCentre(sketch, ids) {
 }
 export function moveSketch(sketch, ids, transform, { copy = false } = {}) {
   return run(sketch, (s, notes) => {
-    const entities = ids.map((id) => entityOf(s, id)).filter(Boolean);
+    // A text moves (and is copied) with its baseline, which holds its anchor and direction.
+    const entities = withTextBaselines(s, ids).map((id) => entityOf(s, id)).filter(Boolean);
     const loosePoints = ids.filter((id) => pointOf(s, id) && !entityOf(s, id));
     if (!entities.length && !loosePoints.length) refuse('Select the sketch entities or points to move.');
     const angle = mod(transform.angle ?? 0, 360);

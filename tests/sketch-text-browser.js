@@ -53,8 +53,8 @@ export async function exerciseSketchText(page, mode) {
   await page.getByLabel('Text height', { exact: true }).fill('12 / 2');
   await previewOk(page);
   // A character the bundled font lacks is refused by name, and OK waits.
-  await page.getByLabel('Text string', { exact: true }).fill('AB8क');
-  await page.waitForFunction(() => /has no "क"/.test(document.querySelector('#sketch-text-error').textContent));
+  await page.getByLabel('Text string', { exact: true }).fill('AB8\u0915');
+  await page.waitForFunction(() => /has no "\u0915"/.test(document.querySelector('#sketch-text-error').textContent));
   assert.equal(await page.locator('#sketch-text-ok').isDisabled(), true, 'a missing character disables OK');
   // B612 Mono has no bold: the box is not offered.
   await page.getByLabel('Font', { exact: true }).selectOption('B612 Mono');
@@ -139,5 +139,15 @@ export async function exerciseSketchText(page, mode) {
   await volume(page, 12000 - 2 * changed.area, 1e-4);
   assert.ok(Math.abs(changed.area - placed.area) > 1, 'the new string has another ink area');
   await page.screenshot({ path: `.cache/${mode}-sketch-text.png` });
-  console.log(`PASS ${mode}: string changed to "HOLA" through Edit Sketch; the engraving follows (volume ${12000 - 2 * changed.area})`);
+  // A double-click on a letter of the finished sketch opens it with the Text panel on that text; Esc, then Cancel Sketch.
+  const finished = await at(page, changed.inside);
+  await page.mouse.click(finished.x, finished.y); await page.mouse.click(finished.x, finished.y);
+  await textPanel(page).waitFor({ state: 'visible' });
+  assert.equal(await page.getByLabel('Text string', { exact: true }).inputValue(), 'HOLA');
+  await page.getByLabel('Text string', { exact: true }).press('Escape');
+  await textPanel(page).waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: 'Cancel Sketch', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('#viewport').dataset.sketchPhase); await ready(page);
+  await volume(page, 12000 - 2 * changed.area, 1e-4);
+  console.log(`PASS ${mode}: string changed to "HOLA" through Edit Sketch; the engraving follows (volume ${12000 - 2 * changed.area}); a double-click reopens it`);
 }

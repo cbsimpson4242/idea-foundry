@@ -91,14 +91,14 @@ names = ["Gear - save 0007 - 2026-12-02 17.30.foundry.json", "Gear - save 0007 -
 print(json.dumps({"checks": checks, "match": [bool(store.SAVE_FILE_RE.match(n)) for n in names],
   "dropping": [store.is_dropping(n) for n in ["._x", ".DS_Store", "Thumbs.db", "DESKTOP.INI", "x.stl"]],
   "nameOk": [store.name_ok(n) for n in ["a b.json", "a\\\\b", "a\\x07b", "a\\udcffb", ".."]],
-  "exportOk": [store.export_name_ok(n) for n in ["part.stl", "part.STL", "._part.stl", "a:b.stl", "part.step", "x.3mf"]]}))`);
+  "exportOk": [store.export_name_ok(n) for n in ["part.stl", "part.STL", "._part.stl", "a:b.stl", "part.obj", "x.3mf", "part.step", "part.STEP"]]}))`);
   assert.deepEqual(out.checks, { whole: true, bom: true, cut: false, cutInString: false, extra: false, trailing: false, mismatch: false,
     control: false, array: false, smallPieces: true });
   // The whole name is matched: a ._ twin from a Mac matches too, but dot-files are never looked at as saves.
   assert.deepEqual(out.match, [true, true, true, false, false, false]);
   assert.deepEqual(out.dropping, [true, true, true, true, false]);
   assert.deepEqual(out.nameOk, [true, false, false, false, false]);
-  assert.deepEqual(out.exportOk, [true, false, false, false, false, true], 'only names the export rules leave unchanged');
+  assert.deepEqual(out.exportOk, [true, false, false, false, false, true, true, false], 'only names the export rules leave unchanged');
 });
 
 // --- The store with a mount table written by the test ---------------------------------------------------------

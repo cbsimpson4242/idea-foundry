@@ -111,4 +111,7 @@ test('a re-edited round takes its edges\' current positions where their names fi
   const [fresh, kept] = refreshEdgeRefs([stale, old], records, edgeMatches);
   assert.deepEqual(fresh, { a: records[0].a, m: records[0].m, b: records[0].b, d: [0, 1, 0], name: names[0] });
   assert.equal(kept, old, 'a reference without a name is left as it is');
+  // An edge still where it was stored, under the same name, keeps its very reference (a re-edit after no change is no change).
+  const here = { a: [...records[1].a], m: [...records[1].m], b: [...records[1].b], name: structuredClone(names[1]) };
+  assert.equal(refreshEdgeRefs([here], records, edgeMatches)[0], here);
 });

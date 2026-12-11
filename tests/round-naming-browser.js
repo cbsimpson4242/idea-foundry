@@ -10,7 +10,7 @@ import { createProjector } from './projection.js';
 // on the vertical edge where the rib meets the cylinder, a fillet on the cylinder's top rim) and each stores the names of its
 // edge's two faces. Then the rib is made longer from its timeline tile: no step fails, and the model is exactly what the kernel
 // gives in Node for the same recipe. Undo / Redo, rolling the timeline back and forward, and Save then Open keep the names and the
-// model, and re-editing a round afterwards finds and stores its edge where it is now.
+// model, and re-editing a round afterwards (left untouched, or with a size typed at once) finds and stores its edge where it is now.
 const status = (page) => page.locator('#status');
 const features = async (page) => JSON.parse(await status(page).getAttribute('data-features') || '[]');
 const failed = async (page) => JSON.parse(await status(page).getAttribute('data-feature-states') || '[]').filter((item) => item?.status === 'error');
@@ -168,9 +168,11 @@ export async function exerciseRoundNaming(page, project) {
   assert.deepEqual(await failed(page), [], 'no round fails after the cylinder is resized');
 
   // 6. The rim fillet re-edited from its tile: its edge is found by name where it is now (on the 24 mm rim), and OK stores it
-  // there, still named.
+  // there, still named. Left untouched, the re-edit settles on its own: the edge found again is a new candidate whose exact preview
+  // is built (the instant preview does not stand in for it).
   await page.locator('.timeline-feature').nth(4).dblclick();
   await rounding(page);
+  await page.waitForFunction(() => document.querySelector('#status').dataset.state === 'ready', null, { timeout: 60000 });
   await page.getByLabel('Radius A', { exact: true }).fill('1.5');
   await page.waitForFunction(() => document.querySelector('#status').dataset.state === 'ready', null, { timeout: 60000 });
   await page.keyboard.press('Enter');
@@ -179,6 +181,21 @@ export async function exerciseRoundNaming(page, project) {
   assert.equal(rim.size, 1.5);
   assert.deepEqual(rim.edges[0].name.faces, [['f1:side'], ['f1:top']]);
   assert.ok(Math.abs(Math.hypot(rim.edges[0].m[0], rim.edges[0].m[1]) - 12) < 1e-6, `the stored rim edge is on the 24 mm rim (${rim.edges[0].m})`);
+  await volume(page, project.run(await features(page)).volume);
+  assert.deepEqual(await failed(page), []);
+
+  // 7. The junction chamfer re-edited with its size typed at once, before the model it sits on may have arrived: the preview of the
+  // edge as stored is replaced by the edge where it is now, which settles, and OK stores it there (on the 24 mm cylinder, y = -3).
+  await page.locator('.timeline-feature').nth(3).dblclick();
+  await rounding(page);
+  await page.locator('#round-size').fill('0.6');
+  await page.waitForFunction(() => document.querySelector('#status').dataset.state === 'ready', null, { timeout: 60000 });
+  await page.keyboard.press('Enter');
+  await accepted(page, 5);
+  const [junction] = (await features(page)).slice(3, 4);
+  assert.equal(junction.size, 0.6);
+  assert.deepEqual(junction.edges[0].name.faces, [['f1:side'], ['f2:-v']]);
+  assert.ok(Math.abs(junction.edges[0].m[1] + 3) < 1e-6 && Math.abs(Math.hypot(junction.edges[0].m[0], junction.edges[0].m[1]) - 12) < 1e-6, `the stored junction edge is on the 24 mm cylinder (${junction.edges[0].m})`);
   await volume(page, project.run(await features(page)).volume);
   assert.deepEqual(await failed(page), []);
 }

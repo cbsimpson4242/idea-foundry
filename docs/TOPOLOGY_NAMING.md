@@ -64,6 +64,9 @@ A round's edge reference keeps everything it stored before and adds the name:
 
 When a round is re-edited, the session asks the model before the round for its edges and moves each named reference to the edge's
 current position (`refreshEdgeRefs`), so the edges are outlined and picked where they are now, and OK stores the new coordinates.
+An edge still where it was stored keeps its reference unchanged. When any edge moved, the moved round is a new candidate and its
+exact preview is asked for at once (`main.js` `beginRound`), whether or not a size was typed before the model arrived; otherwise the
+instant preview would stand in for it and the command would never settle.
 
 ## Where names live
 

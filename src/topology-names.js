@@ -120,6 +120,9 @@ export function refreshEdgeRefs(refs, records, matches) {
     const found = ref.name ? resolveEdge(ref, records, names, matches) : null;
     if (!found) return ref;
     const record = records[found.index];
+    // Where it was stored, under the same name: the reference itself (nothing moved).
+    const same = (p, q) => p.length === q.length && p.every((value, axis) => value === q[axis]);
+    if (same(ref.a, record.a) && same(ref.m, record.m) && same(ref.b, record.b) && JSON.stringify(ref.name) === JSON.stringify(record.name ?? ref.name)) return ref;
     return { ...ref, a: [...record.a], m: [...record.m], b: [...record.b], ...(record.d ? { d: [...record.d] } : {}), ...(record.name ? { name: structuredClone(record.name) } : {}) };
   });
 }

@@ -4294,21 +4294,31 @@ function beginRound(index, initial, points, frames = null, inputMesh = null, { s
   const started = roundSession;
   if (!editor.begin(index === null ? initial : null, index)) roundSession = null;
   else if (fresh && start && isRoundValid(started)) previewRoundStart(started);
-  else if (!started.inputMesh) void editor.inputMesh().then((mesh) => { if (roundSession === started && mesh) { started.inputMesh = mesh; refreshRoundEdges(started, mesh); render(editor.state); } });
+  else if (!started.inputMesh) void editor.inputMesh().then((mesh) => {
+    if (roundSession !== started || !mesh) return;
+    started.inputMesh = mesh;
+    // Edges found again where they are now make a new candidate: its exact preview is asked for at once, as for a typed size (the
+    // preview on screen, if any, is of the edges as stored, and the instant preview would otherwise stand in for it indefinitely).
+    if (refreshRoundEdges(started, mesh)) roundExact();
+    render(editor.state);
+  });
   highlighted = undefined;
   render(editor.state);
 }
 // A re-edited round whose edges an earlier step has moved since: each stored edge found again by its name on the model before the
 // round (topology-names.js refreshEdgeRefs) takes the edge's current position, so it is outlined, picked and toggled where it is
-// now, and OK stores it there. Edges without a name, or not found, are left as stored (the kernel reports those).
+// now, and OK stores it there. Edges without a name, or not found, are left as stored (the kernel reports those). -> whether any
+// edge moved.
 function refreshRoundEdges(session, mesh) {
   const records = (mesh?.edges ?? []).filter((edge) => edge.body === session.body);
-  if (!records.length) return;
+  if (!records.length) return false;
+  let changed = false;
   for (const set of roundSetsOf(session)) {
     const before = set.edges;
     set.edges = refreshEdgeRefs(before, records, edgeMatches);
     const moved = set.edges.map((edge, at) => edge !== before[at]);
     if (!moved.some(Boolean)) continue;
+    changed = true;
     // The outline: each edge's current samples where it was found, else the straight line between its stored ends (one per edge, in
     // edge order, as for a new round).
     const byKey = new Map(records.map((record) => [record.key, record]));
@@ -4317,6 +4327,7 @@ function refreshRoundEdges(session, mesh) {
     // The handle frame of a moved edge is its record's (which way each face runs from where the edge is now).
     if (Array.isArray(set.frames)) set.frames = set.frames.map((frame, at) => (moved[at] && frameOfRecord(found[at])) || frame);
   }
+  return changed;
 }
 function editRound(index) {
   const state = editor.state;

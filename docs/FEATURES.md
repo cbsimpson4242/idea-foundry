@@ -96,7 +96,8 @@ local files exactly as follows:
   and **Stop** ends it. **Kept:** one part (product) per body with its Browser name, components as assemblies with their names
   (nested as in the Browser, empty ones left out) under a top product named after the project, body colours (the Appearance, or
   the component colour, as 3MF writes them) and face appearances as face colours. Joints and moves are already in the geometry,
-  so every body is where the model has it. Surface bodies are written as the exact open surfaces they are. **Not kept:** the
+  so every body is where the model has it. Surface bodies are written as the exact open surfaces they are. Names in any script
+  (accents, CJK) are kept, written with STEP's `\X2\` escapes. **Not kept:** the
   timeline and its parameters, sketches, construction geometry, joints and their motion, physical materials, and mesh bodies:
   an imported STL that is not converted to a solid has no exact geometry, so it is left out by name (the check before saving
   lists it; Insert ▸ Convert Mesh to Solid first to include it). See [STEP_EXPORT.md](STEP_EXPORT.md).

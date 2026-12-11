@@ -133,3 +133,62 @@ test("units per pixel is depth-independent when orthographic and depth-scaled in
   const p = rig("perspective");
   assert.ok(Math.abs(p.camera.unitsPerPixel(100, SIZE.height) * 2 - p.camera.unitsPerPixel(200, SIZE.height)) < 1e-9);
 });
+
+// A sketch's view (viewport squareOn) on a tilted face, off-centre: square at the plane and orthographic, so a body edge any
+// depth behind the plane projects onto the plane point in front of it (no lean towards the middle of the screen), wherever the
+// view is panned. In perspective the same pose would lean such a point by many pixels.
+test("the sketch view is an orthographic plan view: points behind the plane line up with the plane", async () => {
+  const { sketchViewPose } = await import("../src/view-orientation.js");
+  const { frameOf, planeFromNormal, planePoint } = await import("../src/frames.js");
+  const plane = planeFromNormal([0.5, -0.5, Math.SQRT1_2], [40, -25, 60]);
+  const frame = frameOf(plane);
+  const pose = sketchViewPose(frame, planePoint(plane, 120, -80), 300);
+  assert.equal(pose.projection, "orthographic");
+  assert.deepEqual(pose.up, frame.up);
+  pose.position.forEach((value, axis) => assert.ok(Math.abs(value - (pose.target[axis] + frame.normal[axis] * 300)) < 1e-9));
+  const leanAt = (projection, pan) => {
+    const target = new THREE.Vector3(...pose.target).addScaledVector(new THREE.Vector3(...frame.right), pan);
+    const camera = createProjectionCamera(target, { fov: 40 });
+    camera.aspect = SIZE.width / SIZE.height;
+    camera.up.set(...pose.up);
+    camera.position.set(...pose.position).addScaledVector(new THREE.Vector3(...frame.right), pan);
+    camera.lookAt(target);
+    camera.setProjection(projection);
+    camera.near = 0.3; camera.far = 3000;
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    let worst = 0;
+    for (const [u, v] of [[0, 0], [250, 40], [-30, -200]]) {
+      const onPlane = new THREE.Vector3(...planePoint(plane, u, v));
+      const behind = onPlane.clone().addScaledVector(new THREE.Vector3(...frame.normal), -450);
+      const a = screen(camera, onPlane), b = screen(camera, behind);
+      worst = Math.max(worst, Math.hypot(a.x - b.x, a.y - b.y));
+    }
+    return worst;
+  };
+  for (const pan of [0, 180, -260]) assert.ok(leanAt(pose.projection, pan) < 1e-6, `no lean in the sketch view (pan ${pan})`);
+  assert.ok(leanAt("perspective", 0) > 50, "the same pose in perspective leans points behind the plane");
+});
+
+// The eye of an orthographic view only sets the zoom: a body standing out of the focus plane past the eye (a tall body seen from
+// above, zoomed in close) is still inside the clip volume, and the pointer ray starts behind it, so it is drawn and picked.
+// Perspective keeps the usual near plane in front of the eye.
+test("an orthographic view draws and picks what lies behind the eye", () => {
+  const { camera } = rig("orthographic");
+  const above = new THREE.Vector3(10, 10, 500); // 300 mm past the eye, which is 200 mm above the focus plane
+  const ndc = above.clone().project(camera);
+  assert.ok(ndc.z > -1 && ndc.z < 1, `inside the clip volume (${ndc.z})`);
+  const raycaster = new THREE.Raycaster();
+  const ray = camera.castRay(raycaster, new THREE.Vector2(ndc.x, ndc.y));
+  assert.ok(above.clone().sub(ray.origin).dot(ray.direction) > 0, "the ray starts behind the point");
+  const marker = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 8));
+  marker.position.copy(above);
+  marker.updateMatrixWorld();
+  assert.ok(raycaster.intersectObject(marker).length > 0, "the pointer ray meets a body past the eye");
+  assert.ok(Math.abs(screen(camera, above).x - screen(camera, new THREE.Vector3(10, 10, 0)).x) < 1e-6, "and draws it in plan");
+  const { camera: perspective } = rig("perspective");
+  const behind = above.clone().project(perspective);
+  assert.ok(!(behind.z > -1 && behind.z < 1), "a perspective view clips what is behind the eye");
+  const perspectiveRay = perspective.castRay(new THREE.Raycaster(), new THREE.Vector2(0.1, 0.2));
+  assert.ok(perspectiveRay.origin.distanceTo(perspective.position) < 1e-9, "perspective rays start at the eye");
+});

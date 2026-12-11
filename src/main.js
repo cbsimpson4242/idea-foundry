@@ -7634,7 +7634,9 @@ window.addEventListener('blur', () => { endDrag(); modifyUI?.cancelDrag(); gizmo
 // ---- History and keyboard -----------------------------------------------------
 undoButton.addEventListener('click', () => { void editor.undo(); });
 redoButton.addEventListener('click', () => { void editor.redo(); });
-fitButton.addEventListener('click', () => viewport?.fit());
+// While a sketch is being drawn, Fit frames the model along the current view (as Fusion's Fit does), so the sketch's square,
+// orthographic plan view stays; elsewhere it returns to the Home direction.
+fitButton.addEventListener('click', () => viewport?.fit(!['draw', 'spat'].includes(container.dataset.sketchPhase)));
 const editable = (target) => target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"]');
 // An open modal dialog (any <dialog> shown with showModal: the project name, export, timeline, Cancel Sketch and any added later)
 // owns the keyboard: no shortcut and no command underneath may act on its keys.

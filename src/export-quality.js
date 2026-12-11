@@ -52,10 +52,11 @@ const capped = (lines) => ({ lines: lines.slice(0, CHECK_LIST_LIMIT), more: Math
 // - `hidden`: hidden bodies a whole-model export would include, [{ id, name }] (ignored for an export of selected bodies);
 // - `visible`: how many exportable bodies are visible (Visible bodies only is offered only when there are some);
 // - `rolledBack`: { position, steps } when the timeline marker is before the end;
-// - `leaky`: bodies that are not watertight, [{ name, openEdges, nonManifoldEdges, hidden? }].
+// - `leaky`: bodies that are not watertight, [{ name, openEdges, nonManifoldEdges, hidden? }];
+// - `leftOut`: bodies the format cannot hold and that are left out, [{ name, reason }] (STEP: mesh bodies have no exact geometry).
 // Returns { items: [{ kind, title, text?, lines, more }], chooseBodies, visibleAvailable, defaultAction }. Leaving out failed steps
 // is never the default: Enter then means Cancel.
-export function exportChecks({ failed = [], hidden = [], visible = 0, scope = 'model', rolledBack = null, leaky = [] } = {}) {
+export function exportChecks({ failed = [], hidden = [], visible = 0, scope = 'model', rolledBack = null, leaky = [], leftOut = [] } = {}) {
   const items = [];
   if (failed.length) {
     items.push({
@@ -86,6 +87,13 @@ export function exportChecks({ failed = [], hidden = [], visible = 0, scope = 'm
         const problems = [body.openEdges ? plural(body.openEdges, 'open edge', 'open edges') : '', body.nonManifoldEdges ? plural(body.nonManifoldEdges, 'non-manifold edge', 'non-manifold edges') : ''].filter(Boolean).join(', ');
         return `${body.name}${body.hidden ? ' (hidden)' : ''}: ${problems}`;
       })),
+    });
+  }
+  if (leftOut.length) {
+    items.push({
+      kind: 'left-out', title: `${plural(leftOut.length, 'mesh body is', 'mesh bodies are')} left out of the file`,
+      text: 'STEP holds exact geometry, and a mesh body (an imported STL) has none. Convert it with Insert ▸ Convert Mesh to Solid to include it.',
+      ...capped(leftOut.map((body) => body.name)),
     });
   }
   if (!items.length) return null;

@@ -369,21 +369,24 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
     // visibility and the marker only change what is drawn). Steps that cannot be rebuilt are left out and reported in `failed`;
     // suppressed steps are intentionally absent. With a `quality` ({ tolerance, angularTolerance, bodies? }, export-quality.js) the
     // kernel meshes the exact bodies again at that quality (kernel.js exportBodies) and the display mesh and caches stay as they
-    // were; without one the display mesh is returned. While it runs the editor is pending (no command can start) and `exporting`
-    // says what is happening. Resolves { mesh | null, failed, suppressed }; rejects on transport failure.
-    async exportModel({ quality = null, label = '' } = {}) {
+    // were; without one the display mesh is returned. With `step` (step-export.js stepRequest) the kernel writes the exact bodies
+    // as a STEP file instead and `mesh` is its report ({ step: { bytes, ... }, bodies }). While it runs the editor is pending (no
+    // command can start) and `exporting` says what is happening (`label`). Resolves { mesh | null, failed, suppressed }; rejects on
+    // transport failure.
+    async exportModel({ quality = null, step = null, label = '' } = {}) {
       if (!idle()) throw new Error('Finish the current command before exporting.');
       const document = features();
       const suppressed = document.filter((feature) => feature.timelineSuppressed === true).length;
-      if (!quality && timelinePosition === document.length) return { mesh, failed: failedSteps(document, featureStates), suppressed };
+      if (!quality && !step && timelinePosition === document.length) return { mesh, failed: failedSteps(document, featureStates), suppressed };
       const token = revision;
       // Steps already known to fail (before the marker) fail in the complete document too: the export starts without them.
       const failures = prepared(document).failures;
       for (const step of failedSteps(document, featureStates)) if (!failures.has(step.id)) failures.set(step.id, step.error);
-      const options = quality ? { export: { tolerance: quality.tolerance, angularTolerance: quality.angularTolerance, ...(Array.isArray(quality.bodies) ? { bodies: [...quality.bodies] } : {}) } } : undefined;
+      const options = step ? { export: { ...step, format: 'step' } }
+        : quality ? { export: { tolerance: quality.tolerance, angularTolerance: quality.angularTolerance, ...(Array.isArray(quality.bodies) ? { bodies: [...quality.bodies] } : {}) } } : undefined;
       pending = true;
       operation = 'export'; // Stop (abort) ends an export like any pending operation: the rebuild below then resolves null
-      exporting = quality ? (label || 'Exporting…') : null;
+      exporting = quality || step ? (label || 'Exporting…') : (label || null);
       publish();
       try {
         const built = await rebuild(document, document.length, { current: () => token === revision, failures, options });

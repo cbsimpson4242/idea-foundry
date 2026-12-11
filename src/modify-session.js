@@ -6,7 +6,7 @@
 // model before the step, because the preview has already changed the faces being picked.
 import { shellFaceReference } from './shell.js';
 import { resolveFace } from './shell-session.js';
-import { clampOffsetDistance, offsetCollapseReason, validateFaceOp } from './face-ops.js';
+import { clampOffsetDistance, moveFaceGroups, offsetCollapseReason, validateFaceOp } from './face-ops.js';
 import { expressionRecorder } from './expression-field.js';
 
 export const MODIFY_COMMANDS = {
@@ -14,7 +14,7 @@ export const MODIFY_COMMANDS = {
   'delete-face': { title: 'DELETE FACE', label: 'Delete', fields: ['faces'], prompt: { faces: 'Select faces to delete: a whole fillet, hole or boss (click again to deselect)' } },
   draft: { title: 'DRAFT', label: 'Draft', fields: ['pull', 'faces'], prompt: { pull: 'Select the pull direction: an origin plane, a construction plane or a flat face', faces: 'Select faces to draft (click again to deselect)' } },
   'split-face': { title: 'SPLIT FACE', label: 'Split Face', fields: ['faces', 'tool'], prompt: { faces: 'Select faces to split (click again to deselect)', tool: 'Select the splitting tool: a plane, a face or a sketch' } },
-  'move-face': { title: 'MOVE FACE', label: 'Move Face', fields: ['faces'], prompt: { faces: 'Select faces of one body to move, flat or curved (click again to deselect)' } },
+  'move-face': { title: 'MOVE FACE', label: 'Move Face', fields: ['faces'], prompt: { faces: 'Select faces to move, flat or curved, on one body or several (click again to deselect)' } },
   'replace-face': { title: 'REPLACE FACE', label: 'Replace Face', fields: ['faces', 'tool'], prompt: { faces: 'Select faces to replace (click again to deselect)', tool: 'Select the target: an origin or construction plane, or a face of any body' } },
   scale: { title: 'SCALE', label: 'Scale', fields: ['bodies', 'point'], prompt: { bodies: 'Select bodies to scale', point: 'Select the point to scale about: a vertex, or the origin' } },
   remove: { title: 'REMOVE', label: 'Remove', fields: ['bodies'], prompt: { bodies: 'Select bodies to remove' } },
@@ -40,7 +40,7 @@ export function newModifySession(type, { inputMesh = null, field } = {}) {
 export function sessionFromFeature(feature, inputMesh = null) {
   const session = newModifySession(feature.type, { inputMesh });
   Object.assign(session, {
-    body: feature.body ?? '', faces: structuredClone(feature.faces ?? []).map((face) => ({ ...face, body: feature.body })), bodies: [...(feature.bodies ?? [])],
+    body: feature.body ?? feature.bodyFaces?.[0]?.body ?? '', faces: faceListOf(feature), bodies: [...(feature.bodies ?? [])],
     pull: feature.pull ? structuredClone(feature.pull) : null, tool: feature.tool ? structuredClone(feature.tool) : null,
     point: feature.point ? [...feature.point] : [0, 0, 0], pointLabel: feature.pointLabel ?? (feature.point ? 'Point' : 'Origin'), ...(feature.at ? { at: structuredClone(feature.at) } : {}),
     sides: feature.sides ?? 'one', flip: Boolean(feature.flip), scaleKind: feature.kind ?? 'uniform', extend: feature.extend ?? true,
@@ -67,6 +67,31 @@ export function sessionFromFeature(feature, inputMesh = null) {
 }
 
 const faceRef = ({ body, ...face }) => face;
+// A step's faces as session faces (each carries its body); a cross-body Move Face lists every body group's faces in order.
+const faceListOf = (feature) => (feature.type === 'move-face' ? moveFaceGroups(feature) : [{ body: feature.body, faces: feature.faces }])
+  .flatMap((group) => structuredClone(group.faces ?? []).map((face) => ({ ...face, body: group.body })));
+// Move Face: the faces of one body as `body` and `faces`, of several bodies as `bodyFaces` groups (face-ops.js), bodies in the
+// order their first face was picked.
+export function moveFaceTarget(session) {
+  const groups = [];
+  for (const face of session.faces) {
+    let group = groups.find((item) => item.body === face.body);
+    if (!group) groups.push(group = { body: face.body, faces: [] });
+    group.faces.push(faceRef(face));
+  }
+  return groups.length > 1 ? { bodyFaces: groups } : { body: session.body, faces: session.faces.map(faceRef) };
+}
+// One line per body of `groups` (facesByBody, or the face gizmo's own): 'Body1 · 2 faces'.
+export const faceGroupLines = (groups, bodyName = (id) => id) => groups.map(({ body, count }) => `${bodyName(body)} · ${count} ${count === 1 ? 'face' : 'faces'}`);
+// The session's faces grouped by body, in pick order: [{ body, count }].
+export function facesByBody(session) {
+  const groups = [];
+  for (const face of session?.faces ?? []) {
+    const group = groups.find((item) => item.body === face.body);
+    if (group) group.count++; else groups.push({ body: face.body, count: 1 });
+  }
+  return groups;
+}
 // The feature a session stands for; numbers come from the typed texts, numbers or expressions (NaN while empty or invalid), and the
 // feature keeps the expressions typed (expression-field.js).
 export function featureOfSession(session, id) {
@@ -83,7 +108,7 @@ function featureFromTexts(session, id, num) {
       const axis = TURN_AXES[session.turnAxis];
       // The turn's point: the one stored with the step, else the centre of the faces (fixed when the step is made).
       const centre = session.turnPoint ?? (session.faces.length ? [0, 1, 2].map((i) => session.faces.reduce((n, face) => n + face.center[i], 0) / session.faces.length) : [0, 0, 0]);
-      return { ...base, body: session.body, faces: session.faces.map(faceRef), translation: [t.dx, t.dy, t.dz].map((text, i) => num(`translation.${i}`, text)), ...(axis ? { rotation: { axis: [...axis], point: centre, angle: num('rotation.angle', t.turn, 'deg') } } : {}) };
+      return { ...base, ...moveFaceTarget(session), translation: [t.dx, t.dy, t.dz].map((text, i) => num(`translation.${i}`, text)), ...(axis ? { rotation: { axis: [...axis], point: centre, angle: num('rotation.angle', t.turn, 'deg') } } : {}) };
     }
     case 'draft': return {
       ...base, body: session.body, faces: session.faces.map(faceRef), pull: session.pull ?? undefined, angle: num('angle', t.angle, 'deg'),
@@ -114,21 +139,24 @@ export function collapseReason(session, format) {
 // A dragged distance, held just short of where a selected face would collapse (`step`: the drag's snap step).
 export const clampedDistance = (session, value, step = 0) => (session?.type === 'offset-face' ? clampOffsetDistance(value, collapsesOf(session), step) : value);
 // Same body and selection (values may lag one pending preview, so typing never flashes the unchanged model).
+const groupIndices = (feature) => feature.bodyFaces?.map((group) => [group.body, group.faces.map((face) => face.index)]);
 export const samePicture = (a, b) => Boolean(a && b) && a.type === b.type && a.body === b.body &&
-  JSON.stringify([a.faces?.map((face) => face.index), a.bodies, a.pull, a.tool, a.sides, a.kind]) === JSON.stringify([b.faces?.map((face) => face.index), b.bodies, b.pull, b.tool, b.sides, b.kind]);
+  JSON.stringify([a.faces?.map((face) => face.index), groupIndices(a), a.bodies, a.pull, a.tool, a.sides, a.kind]) === JSON.stringify([b.faces?.map((face) => face.index), groupIndices(b), b.bodies, b.pull, b.tool, b.sides, b.kind]);
 
 // ---- Picking --------------------------------------------------------------------------------------
-// A face of the frozen model toggles in the face list. All faces belong to one solid body; a face of another body starts over
-// on that body when nothing is selected yet, and is refused otherwise.
+// A face of the frozen model toggles in the face list. All faces belong to one solid body (Move Face: to any solid bodies); a face
+// of another body starts over on that body when nothing is selected yet, and is refused otherwise.
 export function pickFace(session, face) {
   if (!face || !Number.isInteger(face.index)) return { ...session, notice: '' };
   if (face.kind === 'mesh' || face.kind === 'surface' || (session.inputMesh && !isSolidBody(session.inputMesh, face.body))) return { ...session, notice: 'Pick faces of an exact solid body: a mesh or an open surface cannot be changed.' };
   let reference;
   try { reference = { ...shellFaceReference(face), body: face.body }; } catch { return { ...session, notice: 'That face cannot be selected.' }; }
-  if (session.faces.length && face.body !== session.body) return { ...session, notice: 'Select faces of one body at a time.' };
-  const at = session.faces.findIndex((item) => item.index === reference.index);
+  const anyBody = session.type === 'move-face';
+  if (session.faces.length && face.body !== session.body && !anyBody) return { ...session, notice: 'Select faces of one body at a time.' };
+  const at = session.faces.findIndex((item) => item.index === reference.index && item.body === face.body);
   const faces = at >= 0 ? session.faces.filter((_, index) => index !== at) : [...session.faces, reference];
-  return { ...session, faces, body: faces.length ? face.body : '', notice: '' };
+  // Move Face's `body` is the body of its first face (the single-body form's body).
+  return { ...session, faces, body: faces.length ? (anyBody ? faces[0].body : face.body) : '', notice: '' };
 }
 // A body (canvas or Browser) toggles in the body list (Scale, Remove).
 export function pickBody(session, id) {

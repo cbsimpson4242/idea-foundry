@@ -20,6 +20,11 @@
 //   { id, type: 'move-face', body, faces: [faceRef], translation: [dx, dy, dz], rotation?: { axis: [x, y, z], point: [x, y, z], angle } }
 //       moves the faces rigidly (translated, then turned `angle` degrees about the axis through the point, right-handed); flat and
 //       curved faces alike, the neighbours extend or trim to meet them (Fusion: Move with Faces selected).
+//   { id, type: 'move-face', bodyFaces: [{ body, faces: [faceRef] }, ...], translation, rotation? }
+//       the same rigid move of faces on several bodies at once, as one step: every body's faces take the same transform. Used
+//       (instead of `body` and `faces`, which it never carries) only when the faces lie on two or more distinct bodies; faces of
+//       one body keep the single-body form above, so such files read as before. The step succeeds for every body or fails as a
+//       whole, naming the body (and face) that could not be moved. (Not `targets`: other steps use that name for body ids.)
 //   { id, type: 'remove', bodies: [id] }
 //       takes bodies out of the model from this point of the timeline on.
 // A faceRef is the guarded exact face reference Shell uses ({ index, center, source? }; see shell.js), on the body before the step.
@@ -36,6 +41,14 @@ export const MIN_SCALE = 1e-4;
 const SOURCE_NORMALS = new Set(['+x', '-x', '+y', '-y', '+z', '-z', '+r', '-r', '+u', '-u', '+n', '-n', 'free']);
 const isVector = (value) => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
 const isId = (value) => typeof value === 'string' && value.length > 0;
+// Every { body, faces } group of a Move Face step: the single-body form as one group.
+export const moveFaceGroups = (feature) => feature.bodyFaces ?? [{ body: feature.body, faces: feature.faces }];
+// The bodies a step that can span several bodies changes (a cross-body Move Face, or a face edit with extra faces), else null.
+export function multiBodyIds(feature) {
+  if (feature?.type === 'move-face' && Array.isArray(feature.bodyFaces)) return [...new Set(feature.bodyFaces.map((group) => group?.body))];
+  if (feature?.type === 'face' && Array.isArray(feature.extraFaces) && feature.extraFaces.length) return [...new Set([feature.body, ...feature.extraFaces.map((face) => face?.body)])];
+  return null;
+}
 const LABELS = { 'offset-face': 'Offset Face', draft: 'Draft', scale: 'Scale', 'split-face': 'Split Face', 'delete-face': 'Delete Face', 'replace-face': 'Replace Face', 'move-face': 'Move Face', remove: 'Remove' };
 export const faceOpLabel = (type) => LABELS[type] ?? type;
 
@@ -71,6 +84,16 @@ export function validateFaceOp(feature) {
     }
     return;
   }
+  if (type === 'move-face' && feature.bodyFaces !== undefined) {
+    if (feature.body !== undefined || feature.faces !== undefined) throw new Error('A Move Face step names its faces once: by body and faces, or by body groups.');
+    const groups = feature.bodyFaces;
+    if (!Array.isArray(groups) || groups.length < 2) throw new Error('Move Face body groups need faces of at least two bodies.');
+    if (groups.some((group) => !group || !isId(group.body)) || new Set(groups.map((group) => group.body)).size !== groups.length) throw new Error('Move Face lists a body twice, or a body is missing.');
+    for (const group of groups) validateFaceRefs(group.faces, 'faces to move');
+    if (groups.reduce((sum, group) => sum + group.faces.length, 0) > MAX_FACE_OP_FACES) throw new Error(`Select at most ${MAX_FACE_OP_FACES} faces.`);
+    validateMoveFaceTransform(feature);
+    return;
+  }
   if (!isId(feature.body)) throw new Error('Select the faces of a solid body.');
   if (type === 'offset-face') {
     validateFaceRefs(feature.faces, 'faces to offset');
@@ -80,10 +103,7 @@ export function validateFaceOp(feature) {
   if (type === 'delete-face') { validateFaceRefs(feature.faces, 'faces to delete'); return; }
   if (type === 'move-face') {
     validateFaceRefs(feature.faces, 'faces to move');
-    if (!isVector(feature.translation)) throw new Error('The move distances must be numbers.');
-    const r = feature.rotation;
-    if (r !== undefined && (!r || !isVector(r.axis) || !(Math.hypot(...r.axis) > 0) || !isVector(r.point) || !Number.isFinite(r.angle) || Math.abs(r.angle) > 360)) throw new Error('The rotation needs an axis, a point and an angle of at most 360°.');
-    if (!(Math.hypot(...feature.translation) > 0) && !(r && Math.abs(r.angle) > 0)) throw new Error('Move the faces: enter a distance or an angle.');
+    validateMoveFaceTransform(feature);
     return;
   }
   if (type === 'draft') {
@@ -105,6 +125,12 @@ export function validateFaceOp(feature) {
     if (typeof feature.extend !== 'boolean') throw new Error('Extend Splitting Tool must be on or off.');
     validateTool(feature.tool, true, 'Select a splitting tool: a plane, a face or sketch curves.');
   }
+}
+function validateMoveFaceTransform(feature) {
+  if (!isVector(feature.translation)) throw new Error('The move distances must be numbers.');
+  const r = feature.rotation;
+  if (r !== undefined && (!r || !isVector(r.axis) || !(Math.hypot(...r.axis) > 0) || !isVector(r.point) || !Number.isFinite(r.angle) || Math.abs(r.angle) > 360)) throw new Error('The rotation needs an axis, a point and an angle of at most 360°.');
+  if (!(Math.hypot(...feature.translation) > 0) && !(r && Math.abs(r.angle) > 0)) throw new Error('Move the faces: enter a distance or an angle.');
 }
 function validateTool(tool, sketches, missing) {
   if (!tool || typeof tool !== 'object') throw new Error(missing);
@@ -199,7 +225,9 @@ export function describeFaceOp(feature, format = String) {
       const parts = [];
       if (Math.hypot(...feature.translation) > 0) parts.push(`Δ ${feature.translation.map(format).join(', ')} mm`);
       if (feature.rotation && feature.rotation.angle) parts.push(`${format(feature.rotation.angle)}°`);
-      return `Move Face · ${parts.join(' · ')} · ${count(feature.faces, 'face', 'faces')}`;
+      const groups = moveFaceGroups(feature);
+      const faces = groups.flatMap((group) => group.faces);
+      return `Move Face · ${parts.join(' · ')} · ${count(faces, 'face', 'faces')}${groups.length > 1 ? ` · ${groups.length} bodies` : ''}`;
     }
     case 'remove': return `Remove · ${count(feature.bodies, 'body', 'bodies')}`;
     default: return LABELS[feature.type] ?? 'Modify';

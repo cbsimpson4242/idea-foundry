@@ -60,6 +60,7 @@
     "test:browser:mesh-detail": "node tests/mesh-detail-browser-runner.js",
     "test:browser:extrude-options": "node tests/extrude-options-runner.js",
     "test:browser:extrude-multi-face": "node tests/extrude-multi-face-runner.js",
+    "test:browser:extrude-targets": "node tests/extrude-targets-runner.js",
     "test:browser:extrude-empty": "node tests/extrude-empty-runner.js",
     "test:browser:align-faces": "node tests/align-faces-runner.js",
     "test:browser:browser-panel": "node tests/browser-panel-runner.js",

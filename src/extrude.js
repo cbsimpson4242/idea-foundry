@@ -1,6 +1,7 @@
 import { validateFaceReference, faceReferenceEqual } from './face-reference.js';
 import { isValidPlane } from './frames.js';
 import { extrudeOptionsEqual, isPlainExtrude, validateExtrudeOptions } from './extrude-options.js';
+import { targetsEqual, validateTargets } from './extrude-targets.js';
 
 // An extrude is a feature that pushes one flat face of one body out (or into) its body as a
 // prism:  { id, type: 'extrude', body, plane, pivot, distance, operation }
@@ -19,6 +20,8 @@ import { extrudeOptionsEqual, isPlainExtrude, validateExtrudeOptions } from './e
 // options, and the prisms act as one step: New Body keeps each, Join fuses each with the bodies it touches, Cut and
 // Intersect act once with their union. The gizmo sits on the first face. A feature without `extraFaces` is the one-face
 // extrude it always was.
+// `targets` (Join, Cut, Intersect): the participating bodies, Fusion's Objects (extrude-targets.js). A new face Extrude lists the
+// face's own bodies; without the field (older documents) every body the prisms reach takes part, as it always did.
 // 'new-component': a new body in a new component of its own (the component is created when the step is first committed).
 export const EXTRUDE_OPERATIONS = ['new', 'join', 'cut', 'intersect', 'new-component'];
 export const isExtrude = (feature) => feature?.type === 'extrude';
@@ -56,6 +59,7 @@ export function validateExtrude(feature) {
   if (!EXTRUDE_OPERATIONS.includes(feature.operation)) throw new Error('Unknown operation.');
   if (!Number.isFinite(feature.distance) || feature.distance === 0) throw new Error('Extrude requires a non-zero distance.');
   validateExtrudeOptions(feature);
+  validateTargets(feature);
   if (!isPlainExtrude(feature)) return;
   if (feature.operation === 'join' && feature.distance < 0) throw new Error('Join extrudes outward: use a positive distance, or choose Cut.');
   if (feature.operation === 'cut' && feature.distance > 0) throw new Error('Cut extrudes into the body: use a negative distance, or choose Join.');
@@ -71,4 +75,4 @@ export function distanceFor(operation, distance) {
 
 export const extrudeEqual = (a, b) => Boolean(a && b) && a.body === b.body && a.operation === b.operation && a.distance === b.distance &&
   JSON.stringify(a.plane) === JSON.stringify(b.plane) && faceReferenceEqual(a.faceRef,b.faceRef) && a.pivot.every((value, index) => value === b.pivot[index]) && extrudeOptionsEqual(a, b) &&
-  JSON.stringify(a.extraFaces ?? null) === JSON.stringify(b.extraFaces ?? null);
+  JSON.stringify(a.extraFaces ?? null) === JSON.stringify(b.extraFaces ?? null) && targetsEqual(a, b);

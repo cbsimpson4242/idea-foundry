@@ -45,6 +45,7 @@ const SUITES = [
   ['extrude-options', 'tests/extrude-options-runner.js'],
   ['extrude-multi-face', 'tests/extrude-multi-face-runner.js'],
   ['extrude-empty', 'tests/extrude-empty-runner.js'],
+  ['extrude-targets', 'tests/extrude-targets-runner.js'],
   ['ribbon', 'tests/ribbon-browser-runner.js'],
   ['ribbon-toggle', 'tests/ribbon-toggle-browser-runner.js'],
   ['linked-parts', 'tests/linked-parts-browser-runner.js'],

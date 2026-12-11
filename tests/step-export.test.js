@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { deserializeShape, getOC, makeBox, measureVolume } from 'replicad';
+import { cast, deserializeShape, getOC, makeBox, makeCompound, measureArea, measureVolume } from 'replicad';
 import { createDocumentEvaluator, initializeKernel } from '../src/kernel.js';
 import { resolveFeatures } from '../src/document.js';
 import { readExactBodies } from '../src/brep-transfer.js';
@@ -203,6 +203,175 @@ test('mesh bodies are left out by name, never approximated; nothing drawn or cac
     const oc = getOC();
     assert.equal(oc.XCAFDoc_ShapeTool.AutoNaming(), true);
     assert.notEqual(oc.Interface_Static.IVal('write.step.schema'), 5, 'the schema is AP242 for this file only');
+  } finally { evaluator.dispose(); }
+});
+
+test('names with accents, CJK, apostrophes and backslashes: a 7-bit file whose names read back the same', () => {
+  const body = "Écrou d'axe 螺母 \\ M4 😀";
+  const part = 'Bâti «Ω» 支架';
+  const title = "Projet d'été 设计";
+  // Long names that OCCT breaks over several lines in the middle of their characters (it counts bytes); a name is cut at 200
+  // characters, never in the middle of one.
+  const long = `${'螺'.repeat(150)}😀`;
+  const longTitle = `${title} ${'设'.repeat(183)}😀😀`; // 199 characters, then two outside the BMP
+  const metadata = metadataOf([component('c1', part)], [{ body: 'f1', component: 'c1' }]);
+  const features = [importedBox('f1', body, [0, 0, 0], [10, 10, 10]), importedBox('f2', long, [20, 0, 0], [25, 5, 5])];
+  const { evaluator, resolved, result, structure } = exportStep(features, { metadata, title: longTitle, colors: new Map([['f1', { color: '#3366CC' }]]) });
+  try {
+    const bytes = result.step.bytes;
+    assert.ok(bytes.every((byte) => byte < 0x80), 'every byte of the file is 7-bit ASCII');
+    const text = new TextDecoder().decode(bytes);
+    assert.match(text, /\\X2\\00C9\\X0\\crou d''axe \\X2\\87BA6BCD\\X0\\ \\\\ M4 \\X4\\0001F600\\X0\\/, 'accents and CJK as \\X2\\, the emoji as \\X4\\, the apostrophe doubled, the backslash escaped');
+    assert.ok([...longTitle].length > 200);
+    assert.equal(structure.tree.name, [...longTitle].slice(0, 200).join(''));
+    assert.deepEqual(structure.tree.children.sort((x, y) => x.name.length - y.name.length), [{ name: part, children: [{ name: body }] }, { name: long }]);
+    assert.ok(structure.tree.name.endsWith('😀'), 'the cut keeps whole characters');
+    assert.deepEqual(structure.colours, [{ product: body, face: false, colour: '#3366CC' }]);
+    // The app's own STEP import still reads the file, with the same solids.
+    const back = reimport(bytes);
+    assert.equal(back.bodies.length, 2);
+    sameMeasures(back.solids, exactMeasures(evaluator, resolved), 'named bodies');
+  } finally { evaluator.dispose(); }
+});
+
+test('a body that carries a location is its own named part with its body and face colours', () => {
+  // As a solid taken from an imported STEP assembly or a library part: the box's shape sits at a location, 100 mm along X.
+  const oc = getOC();
+  const trsf = new oc.gp_Trsf();
+  const vector = new oc.gp_Vec(100, 0, 0);
+  trsf.SetTranslation(vector);
+  const location = new oc.TopLoc_Location(trsf);
+  const solid = makeBox([0, 0, 0], [10, 20, 30]);
+  const placed = cast(solid.wrapped.Moved(location, false));
+  const assembly = makeCompound([placed]);
+  let feature;
+  try { feature = { id: 'f2', type: 'import', name: 'Bearing', geometry: [assembly.serialize()], source: { format: 'STEP' } }; }
+  finally { assembly.delete(); placed.delete(); solid.delete(); location.delete(); vector.delete(); trsf.delete(); }
+  const features = [box('f1', 0, 0, 5, 5, 5), feature];
+  const evaluator0 = createDocumentEvaluator();
+  let located;
+  try {
+    evaluator0.evaluate(resolveFeatures(features), { accepted: true });
+    const exact = readExactBodies(evaluator0.exactBodies(resolveFeatures(features)).bodies);
+    try {
+      const shape = exact.find((body) => body.id === 'f2').shape;
+      const at = shape.wrapped.Location();
+      try { located = !at.IsIdentity(); } finally { at.delete(); }
+    } finally { exact.forEach((body) => body.shape?.delete()); }
+  } finally { evaluator0.dispose(); }
+  assert.ok(located, 'the imported solid keeps its location in the engine (the case under test)');
+  const colors = new Map([['f2', { color: '#3366CC' }]]);
+  const faceColors = new Map([['f2|0', { color: '#00CC44' }]]);
+  const { evaluator, resolved, result, structure } = exportStep(features, { colors, faceColors });
+  try {
+    assert.equal(result.step.products, 2);
+    assert.equal(result.step.colored, 1);
+    assert.equal(result.step.faceColored, 1);
+    assert.deepEqual(structure.tree, { name: 'Test Model', children: [{ name: 'Body1' }, { name: 'Bearing' }] });
+    assert.deepEqual(structure.colours.map((item) => `${item.product}|${item.face}|${item.colour}`).sort(), ['Bearing|false|#3366CC', 'Bearing|true|#00CC44']);
+    const back = reimport(result.step.bytes);
+    const expected = exactMeasures(evaluator, resolved);
+    sameMeasures(back.solids, expected, 'located body');
+    assert.deepEqual(expected.find((item) => item.id === 'f2').box.map((value) => Math.round(value * 1e9) / 1e9), [100, 0, 0, 110, 20, 30], 'written where the model has it');
+  } finally { evaluator.dispose(); }
+});
+
+test('a surface body is written as open surfaces with its name and face colours', () => {
+  // Five faces of a box, without its top: an open surface body (kind 'surface'), as Import or Patch makes one.
+  const solid = makeBox([40, 0, 0], [50, 10, 10]);
+  const faces = solid.faces;
+  const quilt = makeCompound(faces.slice(0, 5).map((face) => face.clone()));
+  let feature;
+  try { feature = { id: 'f2', type: 'import', name: 'Skin', geometry: [quilt.serialize()], source: { format: 'STEP' } }; }
+  finally { quilt.delete(); faces.forEach((face) => face.delete()); solid.delete(); }
+  const features = [box('f1', 0, 0, 10, 10, 10), feature];
+  const { evaluator, resolved, shown, leftOut, result, structure } = exportStep(features, { faceColors: new Map([['f2|1', { color: '#112233' }]]) });
+  try {
+    assert.equal(shown.bodies.find((body) => body.id === 'f2').kind, 'surface');
+    assert.deepEqual(leftOut, [], 'a surface body has exact geometry: it is not left out');
+    assert.deepEqual(result.step.written, ['f1', 'f2']);
+    assert.equal(result.step.surfaces, 1);
+    const text = new TextDecoder().decode(result.step.bytes);
+    assert.match(text, /SHELL_BASED_SURFACE_MODEL/);
+    assert.match(text, /OPEN_SHELL/);
+    assert.deepEqual(structure.tree, { name: 'Test Model', children: [{ name: 'Body1' }, { name: 'Skin' }] });
+    assert.deepEqual(structure.colours, [{ product: 'Skin', face: true, colour: '#112233' }]);
+    // Back through STEP import: the solid and the open surface, its five faces and their area exactly.
+    const back = reimport(result.step.bytes);
+    assert.deepEqual(back.bodies.map((body) => body.kind ?? 'solid').sort(), ['solid', 'surface']);
+    const shape = deserializeShape(readSTEP(result.step.bytes).serialized);
+    try {
+      const all = shape.faces;
+      try {
+        assert.equal(all.length, 6 + 5, "the solid's six faces and the surface's five");
+        assert.ok(Math.abs(all.reduce((sum, face) => sum + measureArea(face), 0) - (600 + 500)) < 1e-9, 'the same area');
+      } finally { all.forEach((face) => face.delete()); }
+    } finally { shape.delete(); }
+    assert.equal(back.solids.length, 1, 'the solid is still one solid');
+    sameMeasures(back.solids, exactMeasures(evaluator, resolved, ['f1']), 'the solid next to the surface');
+  } finally { evaluator.dispose(); }
+});
+
+test('an interrupted write rejects cleanly: no virtual file left, OCCT settings put back, the next export works', () => {
+  const oc = getOC();
+  const features = [box('f1', 0, 0, 10, 10, 10)];
+  const evaluator = createDocumentEvaluator();
+  const resolved = resolveFeatures(features);
+  const shown = evaluator.evaluate(resolved, { accepted: true });
+  const { request } = stepRequest(shown, { title: 'Stop' });
+  const files = () => oc.FS.readdir('/').filter((name) => /^export-.*\.step$/.test(name));
+  const schema = oc.Interface_Static.IVal('write.step.schema');
+  const unit = oc.Interface_Static.CVal('write.step.unit');
+  const writer = oc.STEPCAFControl_Writer.prototype;
+  const perform = writer.Perform;
+  const readFile = oc.FS.readFile;
+  try {
+    // Stopped after OCCT wrote the file, and while it was reading it back.
+    let wrote = null;
+    // (Embind dispatches an overloaded method through a table kept on the prototype's property: the stand-in carries it along.)
+    writer.Perform = Object.assign(function (...args) { perform.apply(this, args); wrote = files(); throw new Error('Stopped.'); }, perform);
+    assert.throws(() => evaluator.evaluate(resolved, { export: request }), /Stopped\./);
+    assert.equal(wrote.length, 1, 'the file was there when the write stopped');
+    writer.Perform = perform;
+    oc.FS.readFile = () => { throw new Error('Stopped while reading.'); };
+    assert.throws(() => evaluator.evaluate(resolved, { export: request }), /Stopped while reading\./);
+    oc.FS.readFile = readFile;
+    assert.deepEqual(files(), [], 'no export file is left in the virtual file system');
+    assert.equal(oc.Interface_Static.IVal('write.step.schema'), schema);
+    assert.equal(oc.Interface_Static.CVal('write.step.unit'), unit);
+    assert.equal(oc.XCAFDoc_ShapeTool.AutoNaming(), true);
+    const next = evaluator.evaluate(resolved, { export: request });
+    assert.equal(next.step.products, 1);
+    assert.deepEqual(readStepStructure(next.step.bytes).tree, { name: 'Stop', children: [{ name: 'Body1' }] });
+    assert.deepEqual(files(), []);
+    // The display and the cached model are untouched.
+    assert.equal(evaluator.evaluate(resolved, { accepted: true }).volume, shown.volume);
+  } finally { writer.Perform = perform; oc.FS.readFile = readFile; evaluator.dispose(); }
+});
+
+test('with the marker rolled back, the body list comes from the retained complete model: nothing replayed or meshed', () => {
+  const features = [box('f1', 0, 0, 10, 10, 10), importedBox('f2', 'Washer', [20, 0, 0], [25, 5, 5]), box('f3', 40, 0, 5, 5, 5)];
+  const evaluator = createDocumentEvaluator();
+  try {
+    const complete = resolveFeatures(features);
+    // Never built: the engine has nothing to list from, and says so instead of building.
+    assert.equal(evaluator.evaluate(complete, { export: { format: 'step-bodies' } }), null);
+    const shown = evaluator.evaluate(complete, { accepted: true });
+    // The marker goes back one step; the complete model stays retained.
+    evaluator.evaluate(resolveFeatures(features.slice(0, 2)), { accepted: true });
+    const retained = evaluator.retainedDetail().checkpoints.length;
+    const list = evaluator.evaluate(complete, { export: { format: 'step-bodies' } });
+    assert.deepEqual(list.bodies.map((body) => [body.id, body.name ?? null]), [['f1', null], ['f2', 'Washer'], ['f3', null]]);
+    assert.equal(list.vertices, undefined, 'no mesh');
+    const faces = (mesh) => mesh.faces.map((face) => `${face.body}|${face.index}|${face.center.map((value) => value.toFixed(6))}|${face.faceCount}`).sort();
+    assert.deepEqual(faces(list), faces(shown), 'the same face records as the full build');
+    assert.equal(evaluator.retainedDetail().checkpoints.length, retained, 'nothing new retained');
+    // The file is written from that same retained model.
+    const { request } = stepRequest(list, { title: 'Rolled back' });
+    const written = evaluator.evaluate(complete, { export: request });
+    assert.deepEqual(readStepStructure(written.step.bytes).tree, { name: 'Rolled back', children: [{ name: 'Body1' }, { name: 'Washer' }, { name: 'Body3' }] });
+    // A changed document is not answered from an older build.
+    assert.equal(evaluator.evaluate(resolveFeatures([...features.slice(0, 2), box('f3', 40, 0, 6, 5, 5)]), { export: { format: 'step-bodies' } }), null);
   } finally { evaluator.dispose(); }
 });
 

@@ -18,7 +18,7 @@ const now = () => globalThis.performance?.now?.() ?? Date.now();
 let serial = 0;
 
 const textOf = (value, fallback) => {
-  const text = typeof value === 'string' ? [...value].map((char) => (char.charCodeAt(0) < 32 || char === '\u007f' ? ' ' : char)).join('').trim().slice(0, STEP_NAME_LIMIT) : '';
+  const text = typeof value === 'string' ? [...[...value].map((char) => (char.charCodeAt(0) < 32 || char === '\u007f' ? ' ' : char)).join('').trim()].slice(0, STEP_NAME_LIMIT).join('') : '';
   return text || fallback;
 };
 // Checks the request's shape before OCCT sees any of it.
@@ -44,6 +44,62 @@ function checkRequest(request) {
 const linear = (value) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
 const rgb = (hex) => [1, 3, 5].map((at) => linear(parseInt(hex.slice(at, at + 2), 16) / 255));
 
+// A copy of `shape` with its location built into the geometry. A body can carry a location (a solid taken from an imported STEP
+// assembly or a library part); XCAF would add such a shape as a bare reference to an unlocated part, and the name and colours set
+// on it would not reach the file. The copy (copied geometry, no triangulation) has the body's faces in the same order.
+function bareCopy(oc, shape, keep) {
+  const location = keep(shape.Location());
+  const placed = location.IsIdentity() ? shape : keep(shape.Located(keep(new oc.TopLoc_Location()), false));
+  const copier = keep(new oc.BRepBuilderAPI_Transform(placed, keep(location.Transformation()), true, false));
+  const raw = copier.Shape();
+  const copy = cast(raw);
+  if (copy.wrapped !== raw) raw.delete();
+  return copy;
+}
+
+// STEP files are 7-bit text: characters outside ASCII are written as \X2\ (UCS-2) or \X4\ (UCS-4) runs ended by \X0\
+// (ISO 10303-21). OCCT's writer puts names into the file as raw UTF-8, and breaks a long string into lines at fixed byte counts,
+// even inside a character. So each string literal that holds such bytes is rewritten: its line breaks (not part of the string)
+// are dropped, the UTF-8 is decoded and every non-ASCII run escaped. Apostrophes and backslashes are already escaped by the
+// writer ('' and \\). A file that is ASCII throughout is returned as it is.
+const QUOTE = 0x27;
+const escapeText = (text) => {
+  let out = '', run = '';
+  const hex = (value, digits) => value.toString(16).toUpperCase().padStart(digits, '0');
+  for (const char of text) {
+    const code = char.codePointAt(0);
+    const mode = code < 0x80 ? '' : code <= 0xffff ? 'X2' : 'X4';
+    if (mode !== run) { out += (run ? '\\X0\\' : '') + (mode ? `\\${mode}\\` : ''); run = mode; }
+    out += mode === '' ? char : hex(code, mode === 'X2' ? 4 : 8);
+  }
+  return run ? `${out}\\X0\\` : out;
+};
+export function asciiStep(bytes) {
+  if (!bytes.some((byte) => byte >= 0x80)) return bytes;
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const encoder = new TextEncoder();
+  const parts = [];
+  let copied = 0;
+  for (let at = 0; at < bytes.length; at++) {
+    if (bytes[at] !== QUOTE) continue;
+    // A string literal runs to the next quote that is not doubled ('' is an apostrophe inside it).
+    let end = at + 1;
+    while (end < bytes.length && !(bytes[end] === QUOTE && bytes[end + 1] !== QUOTE)) end += bytes[end] === QUOTE ? 2 : 1;
+    const inside = bytes.subarray(at + 1, end);
+    if (inside.some((byte) => byte >= 0x80)) {
+      parts.push(bytes.subarray(copied, at + 1), encoder.encode(escapeText(decoder.decode(inside.filter((byte) => byte !== 0x0a && byte !== 0x0d)))));
+      copied = end;
+    }
+    at = end;
+  }
+  parts.push(bytes.subarray(copied));
+  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let offset = 0;
+  for (const part of parts) { out.set(part, offset); offset += part.length; }
+  if (out.some((byte) => byte >= 0x80)) throw new Error('The STEP file has characters outside its string values that cannot be written.');
+  return out;
+}
+
 // Writes `bodies` (the evaluated document's bodies: { id, kind, shape }) as the STEP file `request` describes. Returns
 // { step: { bytes, schema, unit, products, assemblies, surfaces, colored, faceColored, written, skipped, ms }, bodies } where
 // `bodies` is the model's summary, as the mesh exports return it.
@@ -67,7 +123,8 @@ export function writeStepFile(bodies, request) {
     const colors = keep(oc.XCAFDoc_DocumentTool.ColorTool(main));
     const identity = keep(new oc.TopLoc_Location());
     const surface = oc.XCAFDoc_ColorType.XCAFDoc_ColorSurf;
-    const name = (label, value) => { oc.TDataStd_Name.Set(label, text(value)); };
+    // TDataStd_Name.Set returns a handle to the attribute; the document holds its own, so this one is let go at once.
+    const name = (label, value) => { oc.TDataStd_Name.Set(label, text(value)).delete(); };
     const paint = (label, hex) => { const color = keep(new oc.Quantity_ColorRGBA(...rgb(hex), 1)); colors.SetColor(label, color, surface); };
     const top = keep(shapes.NewShape());
     name(top, textOf(request.title, 'Model'));
@@ -86,9 +143,7 @@ export function writeStepFile(bodies, request) {
       if (!body) { skipped.push({ id: entry.id, name: entry.name, reason: 'missing' }); continue; }
       // Never approximated: a mesh body has no exact geometry, and the request does not ask for it.
       if (body.kind === 'mesh' || !body.shape) { skipped.push({ id: entry.id, name: entry.name, reason: body.kind === 'mesh' ? 'mesh' : 'empty' }); continue; }
-      const transform = keep(new oc.gp_Trsf());
-      const copier = keep(new oc.BRepBuilderAPI_Transform(body.shape.wrapped, transform, true, false));
-      const copy = keep(cast(copier.Shape()));
+      const copy = keep(bareCopy(oc, body.shape.wrapped, keep));
       const faces = copy.faces;
       try {
         if (!faces.length) { skipped.push({ id: entry.id, name: entry.name, reason: 'empty' }); continue; }
@@ -137,7 +192,7 @@ export function writeStepFile(bodies, request) {
     writer.SetLayerMode(false);
     const progress = keep(new oc.Message_ProgressRange());
     if (!writer.Perform(doc, file, progress)) throw new Error('OCCT could not write the STEP file.');
-    const bytes = oc.FS.readFile(file);
+    const bytes = asciiStep(oc.FS.readFile(file));
     if (!bytes?.length) throw new Error('OCCT wrote an empty STEP file.');
     return {
       step: { bytes, schema: STEP_SCHEMA, unit: 'mm', products: written.length, assemblies: request.components.filter((component) => used.has(component.id)).length, surfaces, colored, faceColored, written, skipped, ms: now() - started },

@@ -56,6 +56,7 @@ import { runSolidAnalysis } from './solid-analysis.js';
 import { readExactBodies, writeExactBodies } from './brep-transfer.js';
 import { extrudeNames, historyNames, namedBoolean, namedRecord, namesOf, primitiveNames, sameFaceNames } from './topology-names-kernel.js';
 import { edgeNames, resolveEdge } from './topology-names.js';
+import { checkPatternSpeedup } from './pattern-speedup-kernel.js';
 import { writeStepFile } from './step-export-kernel.js';
 
 // Both the browser worker and Node tests load the same exact CAD kernel.
@@ -2152,6 +2153,23 @@ function meshBodies(bodies, features) {
   };
 }
 
+// File > Export STEP with the marker rolled back: the complete model's bodies, names and face records as the dialog needs them
+// (step-export-ui.js), read from a retained evaluation without replaying or meshing anything. Null when a body has no display
+// record of that evaluation (the caller then builds the model once).
+function stepBodyList(bodies) {
+  const faces = [];
+  for (const body of bodies) {
+    if (body.kind === 'mesh') continue;
+    const display = body.display;
+    if (!display?.mesh || display.carried || !Array.isArray(display.faces)) return null;
+    for (const face of display.faces) faces.push({ body: body.id, index: face.index, center: face.center, ...(body.kind ? { kind: body.kind } : {}), ...(face.faceCount ? { faceCount: face.faceCount } : {}) });
+  }
+  return {
+    bodies: bodies.map((body) => ({ id: body.id, volume: body.display?.volume ?? null, ...(body.kind ? { kind: body.kind } : {}), ...(body.name ? { name: body.name } : {}), ...(body.source ? { source: body.source } : {}), ...(body.link ? { link: body.link } : {}) })),
+    faces: structuredClone(faces),
+  };
+}
+
 // ---- Export tessellation ---------------------------------------------------------------------------------------------
 // STL and 3MF exports mesh the exact solids again at the export quality (export-quality.js) instead of writing the screen mesh.
 // OpenCascade stores a face's triangulation (and its edges' polygons) on the face itself, and a body's faces are shared by its
@@ -2766,6 +2784,7 @@ export function createDocumentEvaluator(limits = {}) {
       projectedSketches = new Map(cached?.projected ?? []);
       boundaryReports = new Map(cached?.boundary ?? []);
       jointReports = new Map(cached?.joints ?? []);
+      combinedLog.clear(); // which Features patterns of this evaluation combined their Booleans, or why not (mesh.patternBooleans)
       const made = [];
       let prefix = null;
       let complete = null;
@@ -2821,6 +2840,8 @@ export function createDocumentEvaluator(limits = {}) {
         if (timing) timing.phases.mesh = now() - meshStarted;
         if (mesh && projectedSketches.size) mesh.sketchProjections = projectionReport();
         if (mesh && boundaryReports.size) mesh.boundaryCells = Object.fromEntries(boundaryReports);
+        // A preview's own Features patterns (the Pattern panel's default follows it, pattern-ui.js); a step resumed from a checkpoint has none.
+        if (mesh && options.preview === true && combinedLog.size) mesh.patternBooleans = Object.fromEntries(combinedLog);
         withAssembly(mesh, bodies, features);
         complete = inference ? null : timed('checkpoint', () => snapshot(keys, bodies, { isResult: true }));
         // Publish cache state only after the entire replay and mesh succeed.
@@ -2853,11 +2874,13 @@ export function createDocumentEvaluator(limits = {}) {
     // File > Export: the document's bodies meshed at the export quality (exportBodies), or written as STEP from the exact bodies
     // (`{ format: 'step' }`, step-export-kernel.js). Like Inspect it reads the cached bodies of
     // an identical document, or replays it from the longest retained prefix without caching anything, and leaves every checkpoint,
-    // session and display mesh as it was.
+    // session and display mesh as it was. `{ format: 'step-bodies' }` only lists the bodies of an identical retained document
+    // (stepBodyList), and answers null rather than replay.
     exportMesh(features, quality) {
       features.forEach(validateFeature);
       const keys = keysOf(features);
       const hit = exact(keys);
+      if (quality?.format === 'step-bodies') return hit ? stepBodyList(hit.bodies) : null;
       const bodies = hit ? hit.bodies : replayBodies(features, resumable(keys, keys.length, features));
       try { return bodies.length ? (quality?.format === 'step' ? writeStepFile(bodies, quality) : exportBodies(bodies, quality)) : null; }
       finally { if (!hit) free(bodies.map((body) => body.shape)); }
@@ -2993,6 +3016,24 @@ export function createDocumentEvaluator(limits = {}) {
         provenance = { keys, state: createProvenance(features) };
       }
       return request?.op === 'prepare' ? { prepared: true } : provenance.state.query(request);
+    },
+    // Speed Up Pattern (pattern-speedup-kernel.js): `baseline` (the document) and `candidate` (the same with `request.patterns`
+    // combined) built exactly and compared. The candidate is replayed from a checkpoint before its first converted pattern, so the
+    // pattern is built and reports what it did; a candidate that passes is retained as a result checkpoint, so committing it does
+    // not build it again. Nothing else changes.
+    patternSpeedup(baseline, candidate, request = {}) {
+      baseline.forEach(validateFeature);
+      candidate.forEach(validateFeature);
+      const build = (features, { from = null } = {}) => {
+        const keys = keysOf(features);
+        const hit = from === null ? exact(keys) : null;
+        if (hit) return { keys, bodies: cloneBodies(hit.bodies), projected: hit.projected, boundary: hit.boundary, joints: hit.joints, combined: {} };
+        patternBooleanReport();
+        const bodies = replayBodies(features, resumable(keys, from ?? keys.length, features));
+        return { keys, bodies, projected: new Map(projectedSketches), boundary: new Map(boundaryReports), joints: new Map(jointReports), combined: patternBooleanReport() };
+      };
+      const keep = (built) => this.seedCheckpoint({ keys: built.keys, bodies: built.bodies, projected: built.projected, boundary: built.boundary, joints: built.joints, facts: new Map() });
+      return checkPatternSpeedup({ baseline, candidate, request, build, keep });
     },
     dispose() {
       if (provenance) provenance.state.dispose();

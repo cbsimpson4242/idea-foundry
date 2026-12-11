@@ -117,6 +117,7 @@
           <hr>
           <button id="file-export-3mf" role="menuitem" type="button" title="Export every body as a 3MF file in millimetres for printing or slicing">Export 3MF…</button>
           <button id="file-export-stl" role="menuitem" type="button" title="Export selected bodies, or the whole model, as a binary STL. Meshes and solids are included. Coordinates use the unit you choose, millimetres by default.">Export STL…</button>
+          <button id="file-export-step" role="menuitem" type="button" title="Export selected bodies, or the whole model, as a STEP file (AP242, millimetres) with the exact geometry, body names, components and colours, for other CAD programs and manufacturers">Export STEP…</button>
           <hr>
           <button id="file-next-document" role="menuitem" type="button" title="Show the next open document (the tab to the right)">Next Document <kbd data-ctrl>Ctrl+Tab</kbd></button>
           <button id="file-previous-document" role="menuitem" type="button" title="Show the previous open document (the tab to the left)">Previous Document <kbd data-ctrl>Ctrl+Shift+Tab</kbd></button>
@@ -784,8 +785,10 @@
           <div class="panel-row"><span class="row-label">Distance</span><span class="field"><input id="extrude-distance" name="distance" aria-label="Extrude Distance" type="number" step="any" inputmode="decimal"><span class="unit">mm</span></span></div>
           <div class="panel-row" data-extrude-row="operation"><span class="row-label">Operation</span>
             <select id="extrude-operation" aria-label="Extrude Operation"><option value="new">New Body</option><option value="join">Join</option><option value="cut">Cut</option><option value="intersect">Intersect</option><option value="new-component">New Component</option></select></div>
+          <div class="panel-row" data-extrude-row="objects" id="extrude-objects-row" hidden><span class="row-label" id="extrude-objects-label">Objects</span>
+            <span class="placement"><button id="extrude-objects" type="button" aria-labelledby="extrude-objects-label extrude-objects" data-active="false" title="The bodies this Join, Cut or Intersect acts on. Click here, then click bodies on the canvas or in the Browser to add or remove them (hidden bodies from the Browser).">1 body</button></span></div>
           <p id="extrude-error" role="alert" hidden></p>
-          <footer><span class="info" title="Click a closed sketch profile or a flat face, then drag the arrow or type a distance. Click more profiles of the same sketch, or more flat faces, to add them (click again to remove); × clears the pick. Join fuses the result into the bodies it touches; Cut removes material (a face pushed in, negative distance); Intersect keeps only the overlap; New Body keeps it as a separate body. Enter confirms, Esc cancels." aria-hidden="true">i</span>
+          <footer><span class="info" title="Click a closed sketch profile or a flat face, then drag the arrow or type a distance. Click more profiles of the same sketch, or more flat faces, to add them (click again to remove); × clears the pick. Join fuses the result into the bodies it touches; Objects lists the bodies Join, Cut and Intersect act on (a face Extrude: the face's own body; a sketch profile: the shown bodies it reaches; hidden bodies only when added); Cut removes material (a face pushed in, negative distance); Intersect keeps only the overlap; New Body keeps it as a separate body. Enter confirms, Esc cancels." aria-hidden="true">i</span>
             <button id="extrude-ok" class="primary" type="button" disabled>OK</button><button id="extrude-cancel" type="button">Cancel</button></footer>
         </section>
         <section id="round-panel" role="group" aria-label="Fillet and chamfer" data-kind="fillet" hidden>

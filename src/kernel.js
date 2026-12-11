@@ -55,6 +55,7 @@ import { runSolidAnalysis } from './solid-analysis.js';
 import { readExactBodies, writeExactBodies } from './brep-transfer.js';
 import { extrudeNames, historyNames, namedBoolean, namedRecord, namesOf, primitiveNames, sameFaceNames } from './topology-names-kernel.js';
 import { edgeNames, resolveEdge } from './topology-names.js';
+import { writeStepFile } from './step-export-kernel.js';
 
 // Both the browser worker and Node tests load the same exact CAD kernel.
 export async function initializeKernel(options = {}, initializer = initOpenCascade) {
@@ -2796,7 +2797,8 @@ export function createDocumentEvaluator(limits = {}) {
         }
       }
     },
-    // File > Export: the document's bodies meshed at the export quality (exportBodies). Like Inspect it reads the cached bodies of
+    // File > Export: the document's bodies meshed at the export quality (exportBodies), or written as STEP from the exact bodies
+    // (`{ format: 'step' }`, step-export-kernel.js). Like Inspect it reads the cached bodies of
     // an identical document, or replays it from the longest retained prefix without caching anything, and leaves every checkpoint,
     // session and display mesh as it was.
     exportMesh(features, quality) {
@@ -2804,7 +2806,7 @@ export function createDocumentEvaluator(limits = {}) {
       const keys = keysOf(features);
       const hit = exact(keys);
       const bodies = hit ? hit.bodies : replayBodies(features, resumable(keys, keys.length, features));
-      try { return bodies.length ? exportBodies(bodies, quality) : null; }
+      try { return bodies.length ? (quality?.format === 'step' ? writeStepFile(bodies, quality) : exportBodies(bodies, quality)) : null; }
       finally { if (!hit) free(bodies.map((body) => body.shape)); }
     },
     // The editor ends its edit session (Apply, Cancel): the session's input checkpoint is released.

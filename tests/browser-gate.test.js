@@ -23,6 +23,7 @@ const NOT_IN_GATE = new Map([
   ['tests/pattern-preview-benchmark.js', 'benchmark (bench:pattern-preview)'],
   ['tests/pattern-speed-benchmark.js', 'kernel-only benchmark (bench:pattern-speed), run by hand with node'],
   ['tests/primitive-preview-benchmark.js', 'kernel-only benchmark run by hand with node; it has no script'],
+  ['tests/naming-rebuild-benchmark.js', 'kernel-only benchmark run by hand with node; it has no script'],
   ['tests/interaction-cost-benchmark.js', 'kernel-only benchmark (bench:interaction-cost), run by hand with node on models given by hand'],
   ['tests/interaction-cost-browser.js', 'benchmark (bench:interaction-browser) on models given by hand'],
   // Subsets of a gated suite, for running one scenario by hand.

@@ -1,4 +1,5 @@
 import { extrudeBodies } from './extrude.js';
+import { multiBodyIds } from './face-ops.js';
 import { describeFeature, featureName, isExtrude, isFaceEdit, isMove } from './document.js';
 import { isJoint } from './joint-math.js';
 import { assetNameRequired } from './asset-features.js';
@@ -72,7 +73,7 @@ export function displayName(features, id) {
   return custom || featureName(features, id);
 }
 
-const touchedBodies = (feature) => (isExtrude(feature) ? extrudeBodies(feature) : isFaceEdit(feature) ? [feature.body] : isMove(feature) || isJoint(feature) ? feature.bodies ?? [] : []);
+const touchedBodies = (feature) => (isExtrude(feature) ? extrudeBodies(feature) : isFaceEdit(feature) ? multiBodyIds(feature) ?? [feature.body] : feature.type === 'move-face' ? multiBodyIds(feature) ?? [feature.body] : isMove(feature) || isJoint(feature) ? feature.bodies ?? [] : []);
 
 // Does a later active Move, face edit or Extrude touch a body this feature touched? Such a step is
 // editable (the preview rebuilds everything after it), but its on-canvas gizmo would sit in the

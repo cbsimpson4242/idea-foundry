@@ -87,3 +87,8 @@
 .gizmo-field input[aria-invalid="true"] { color: var(--error); }
 /* A value typed while drawing a sketch holds: an accent bar under the slot. */
 .gizmo-field .gf-slot[data-locked="true"] input { box-shadow: inset 0 -2px 0 var(--accent), inset 0 0 0 1px var(--line-soft); color: #fff; }
+/* Selected faces by body (Move with faces, Move Face): one line per body with its face count. */
+.face-groups { list-style: none; margin: 0; padding: 0; color: #cfe3f7; font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
+.face-groups:empty { display: none; }
+/* Several faces push and pull together along their shared normal: no tilt. */
+#move-panel[data-faces="several"] [data-tilt] { display: none; }

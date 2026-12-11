@@ -6,7 +6,11 @@ import { initializeKernel, evaluateDocument } from '../src/kernel.js';
 import { resolveFeatures } from '../src/document.js';
 import { plainFailure } from '../src/kernel-failure.js';
 import { toPlaneCoordinates } from '../src/frames.js';
+import { analyzeSketch } from '../src/sketch-profiles.js';
+import { nameBodies } from '../src/body-mention.js';
+import { createEditor } from '../src/editor.js';
 import { unsoundBox } from './unsound-shapes.js';
+import { extrudeOf, multi } from './sketch-fixtures.js';
 
 // Which bodies a primitive's Cut applies to, and what happens to each (docs/FEATURES.md, Create ▸ Box / Cylinder, Operation): the
 // tool is removed from every body it reaches; a body split in two becomes two bodies and one fully consumed disappears; a body the
@@ -146,13 +150,106 @@ test('a Cut that reaches into an unsound part is refused naming the part and why
     const bad = { ...insert, geometry: [unsoundBox([30, -45, UNDERSIDE - 4], [40, -35, UNDERSIDE + 6], sides)] };
     const error = failing([plate, rod, bad, pocket()]);
     assert.equal(error.featureId, 'cut');
-    assert.match(error.message, /^OCCT cylinder failed: Cut cannot remove material from Body3 \(Insert\): it is not a sound solid, because OpenCascade finds faults/, JSON.stringify(sides));
-    const plain = plainFailure(error.message, { command: 'cylinder' });
-    assert.match(plain, /^Cut cannot remove material from Body3 \(Insert\): it is not a sound solid/);
+    // The kernel mentions the body by id; the editor writes the name the Browser shows for it (body-mention.js).
+    assert.match(error.message, /^OCCT cylinder failed: Cut cannot remove material from \{body:insert\}: it is not a sound solid, because OpenCascade finds faults/, JSON.stringify(sides));
+    const plain = nameBodies(plainFailure(error.message, { command: 'cylinder' }), [{ id: 'plate' }, { id: 'rod' }, { id: 'insert' }]);
+    assert.match(plain, /^Cut cannot remove material from Body3: it is not a sound solid/);
     assert.doesNotMatch(plain, /sizes/i);
   }
   // A sound part in the same place is simply cut.
   const sound = { id: 'insert', type: 'box', operation: 'new', placement: { origin: 'XY' }, lift: UNDERSIDE - 4, u: 30, v: -45, length: 10, width: 10, height: 10 };
   const after = volumes(run([plate, rod, sound, pocket()]));
   near(after.insert, 10 * 10 * 4, 1e-9, 'the part below the underside stays');
+});
+
+// The plane of a flat face of the tool separates the tool from a body only when the whole tool lies on its inner side. A tool that is
+// not convex reaches past the planes of some of its own faces: an unsound body there that the tool really cuts must be refused by
+// name, never skipped (another body cut in the same step would otherwise let the step succeed with material left that should go).
+const slab = { id: 'slab', type: 'box', operation: 'new', placement: { origin: 'XY' }, u: -10, v: -10, length: 20, width: 20, height: 10 };
+test('a Cut from two profiles fused into one tool refuses an unsound body under the second profile, beyond the first one\'s side', () => {
+  // Rectangle A at x 0..1 and rectangle B at x 5..6, cut 5 deep into the slab; the insert under B lies wholly beyond A's +X face (x = 1).
+  const sketch = multi([{ rect: [1, 10, 0, -5] }, { rect: [1, 10, 5, -5] }], { id: 'sk', placement: { origin: 'XY' } });
+  const pockets = extrudeOf(sketch, analyzeSketch(sketch).profiles.map((profile) => profile.key), 5, 'cut', 'pockets');
+  const insert = part('insert', unsoundBox([5.2, -2, 1], [5.8, 2, 4], { reversed: 'left' }), 'Insert');
+  const error = failing([slab, insert, sketch, pockets]);
+  assert.equal(error.featureId, 'pockets');
+  assert.match(error.message, /Cut cannot remove material from \{body:insert\}: it is not a sound solid/);
+  // The same insert beside the pockets (beyond B's +X face, which the whole tool lies behind) is only touched there and left alone.
+  const beside = part('insert', unsoundBox([6, -2, 1], [7, 2, 4], { reversed: 'left' }), 'Insert');
+  const start = volumes(run([slab, beside]));
+  const after = volumes(run([slab, beside, sketch, pockets]));
+  near(after.insert, start.insert, 1e-9, 'insert');
+  near(after.slab, start.slab - 2 * 10 * 5, 1e-9, 'slab');
+});
+
+test('a counterbore Hole refuses an unsound body below its shoulder that the bore runs into', () => {
+  // A counterbore Ø10 × 4 then a Ø6 bore to 8 deep from the slab's top (z 10): the shoulder at z 6 faces down, and the insert at
+  // z 3..5 lies wholly below its plane although the bore runs through it.
+  const top = { kind: 'face', body: 'slab', index: 5, center: [0, 0, 10], planar: true, source: { feature: 'slab', normal: '+z' } };
+  const hole = { id: 'hole', type: 'hole', placement: 'point', face: top, point: [0, 0, 10], holeType: 'counterbore', cboreDiameter: 10, cboreDepth: 4, tap: 'simple', diameter: 6, extent: 'distance', depth: 8, drillPoint: 'flat' };
+  const insert = part('insert', unsoundBox([-1, -1, 3], [1, 1, 5], { reversed: 'left' }), 'Insert');
+  const error = failing([slab, insert, hole]);
+  assert.equal(error.featureId, 'hole');
+  assert.match(error.message, /Cut cannot remove material from \{body:insert\}: it is not a sound solid/);
+  // Below the bore's flat bottom (z 2), the whole hole lies above that plane: the insert there is only touched and left alone.
+  const under = part('insert', unsoundBox([-1, -1, 0], [1, 1, 2], { reversed: 'left' }), 'Insert');
+  const start = volumes(run([slab, under]));
+  const after = volumes(run([slab, under, hole]));
+  near(after.insert, start.insert, 1e-9, 'insert');
+  near(after.slab, start.slab - Math.PI * (9 * 8 + (25 - 9) * 4), 1e-9, 'slab');
+});
+
+test('face names follow a Cut that leaves a touched body alone: a Fillet on the pocket rim follows a change of the pocket size', () => {
+  // An open shell standing on the slab's top over the pocket: the Cut only touches it and skips it, and still names the slab's faces.
+  const spacer = part('spacer', unsoundBox([2, -1, 10], [4, 1, 13], { missing: 'bottom' }), 'Spacer');
+  const pocketOf = (diameter) => ({ id: 'pocket', type: 'cylinder', operation: 'cut', placement: { face: { feature: 'slab', normal: '+z' } }, u: 0, v: 0, diameter, height: -4 });
+  const scene = [slab, spacer];
+  const mesh = run([...scene, pocketOf(12)]);
+  const rims = mesh.edges.filter((edge) => edge.body === 'slab' && edge.name && JSON.stringify(edge.name.faces) === JSON.stringify([['pocket:side'], ['slab:+n']]));
+  assert.equal(rims.length, 1, JSON.stringify(mesh.edges.filter((edge) => edge.body === 'slab').map((edge) => edge.name?.faces)));
+  const { a, m, b, d, name } = rims[0];
+  const fillet = { id: 'fillet', type: 'round', body: 'slab', kind: 'fillet', size: 1, edges: [{ a, m, b, d, name }] };
+  for (const diameter of [12, 16]) {
+    const after = run([...scene, pocketOf(diameter), fillet]);
+    const blend = after.faces.filter((face) => face.round === 'fillet');
+    assert.equal(blend.length, 1, `one blend for Ø${diameter}`);
+    // A ring round the rim: its centre of mass is on the axis, its box reaches from the rim out by the size, just under the top.
+    const { min, max } = blend[0].bounds;
+    assert.ok(max[0] > diameter / 2 - 1e-6 && max[0] < diameter / 2 + 1 + 1e-6 && min[2] > 9 - 1e-6 && max[2] < 10 + 1e-6, `the blend follows the Ø${diameter} rim: ${JSON.stringify(blend[0].bounds)}`);
+    near(after.bodies.find((body) => body.id === 'spacer').volume, volumes(run(scene)).spacer, 1e-9, 'spacer');
+  }
+});
+
+test('a refusal names the body as the Browser does, by its place in the model on screen, also when an earlier step is re-run', async () => {
+  // At the pocket's step the insert is the third body (after the plate and a spare block); a later Join merges the spare block into
+  // the plate, so the Browser lists the plate and the insert, and the insert is Body2 there.
+  const insert = part('insert', unsoundBox([30, -45, UNDERSIDE - 4], [40, -35, UNDERSIDE + 6], { reversed: 'left' }), 'Insert');
+  const spare = { id: 'spare', type: 'box', operation: 'new', placement: { origin: 'XY' }, lift: UNDERSIDE + 23, u: 0, v: 0, length: 2, width: 2, height: 2 };
+  const join = { id: 'join', type: 'box', operation: 'join', placement: { origin: 'XY' }, lift: UNDERSIDE + 23, u: -5, v: -5, length: 10, width: 10, height: 10 };
+  const small = pocket(UNDER, { diameter: 20 });
+  const editor = createEditor({ evaluate: async (resolved) => evaluateDocument(resolved), cancel() {} });
+  assert.equal((await editor.load({ features: [plate, spare, insert, small, join], metadata: {} })).ok, true);
+  assert.deepEqual(editor.state.mesh.bodies.map((body) => body.id), ['plate', 'insert']);
+  // Editing the pocket so it reaches into the insert re-runs that step.
+  assert.equal(editor.begin(null, 3), true);
+  await editor.preview({ ...editor.state.draft, diameter: 190 });
+  assert.match(editor.state.error, /Cut cannot remove material from Body2: it is not a sound solid/);
+  editor.cancel();
+  // A step that fails as the project opens is named after the model that opens, the one the Browser then lists.
+  const opened = createEditor({ evaluate: async (resolved) => evaluateDocument(resolved), cancel() {} });
+  const result = await opened.load({ features: [plate, spare, insert, pocket(), join], metadata: {} });
+  assert.deepEqual(opened.state.mesh.bodies.map((body) => body.id), ['plate', 'insert']);
+  const failed = opened.state.featureStates[3];
+  assert.equal(failed.status, 'error');
+  assert.match(failed.error, /Cut cannot remove material from Body2: it is not a sound solid/);
+  assert.match(result.failed?.[0]?.error ?? '', /Body2/);
+});
+
+test('a body mention the Browser does not list is named after the step that made it', () => {
+  const steps = { insert: 'Insert', bar: 'Box 2' };
+  const stepOf = (id) => steps[id.split('.')[0]] ?? '';
+  assert.equal(nameBodies('from {body:insert}: no', [{ id: 'plate' }, { id: 'insert' }], stepOf), 'from Body2: no');
+  assert.equal(nameBodies('from {body:bar.2}', [{ id: 'plate' }], stepOf), 'from the body made by Box 2');
+  assert.equal(nameBodies('from {body:gone}', [], stepOf), 'from a body the Browser does not list');
+  assert.equal(nameBodies('nothing to name', [], stepOf), 'nothing to name');
 });

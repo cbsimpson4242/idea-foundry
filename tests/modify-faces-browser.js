@@ -572,3 +572,118 @@ export async function exerciseMoveFace(page) {
   await near(page, 'volume', drilled, 0.1);
   assert.equal((await features(page))[3].type, 'move-face');
 }
+
+// ---- Faces of several bodies moved together ---------------------------------------------------------------------------------
+// Two boxes side by side (separate bodies, coplanar tops at z 20): both tops selected (Ctrl click) open Move's push/pull gizmo with
+// both faces; typed and dragged distances push both bodies, one timeline step, Undo/Redo and re-edit keep both. Faces facing
+// different ways on two bodies go to Move Face, stored as body groups.
+export async function exerciseMultiBodyFaces(page) {
+  await makeBox(page);
+  await makeBox(page, [30, -15], [50, 15], 20);
+  await fit(page);
+  const START = 24000 + 12000, TOPS = 1200 + 600;
+  await near(page, 'volume', START);
+  const panel = page.locator('#move-panel');
+  const distance = page.getByLabel('Face Distance', { exact: true });
+  const faceDraft = () => read(page, 'face-draft');
+  const selected = (n) => page.waitForFunction((count) => JSON.parse(document.querySelector('#viewport').dataset.selectState || '{}').face?.length === count, n, { timeout: 10000 });
+  await clickWorld(page, [0, 0, 20]);
+  await selected(1);
+  await clickWorld(page, [40, 0, 20], ['Control']);
+  await selected(2);
+  await page.getByRole('button', { name: 'Move/Copy', exact: true }).click();
+  await panel.waitFor({ state: 'visible' });
+  assert.equal(await panel.getAttribute('data-mode'), 'face', 'two coplanar flat faces open the push/pull gizmo, not Move Face');
+  assert.equal(await panel.getAttribute('data-faces'), 'several');
+  assert.equal(await page.locator('#move-selection').textContent(), '2 faces');
+  assert.deepEqual(await page.locator('#move-face-groups li').allTextContents(), ['Body1 · 1 face', 'Body2 · 1 face']);
+  assert.equal(await page.getByLabel('Face Tilt about horizontal axis', { exact: true }).isVisible(), false, 'several faces have no tilt');
+  assert.equal(await page.locator('#face-gizmo [data-handle="push"]').isVisible(), true);
+  assert.equal(await page.locator('#face-gizmo [data-handle="tilt-0"]').isVisible().catch(() => false), false, 'the gizmo is the arrow alone');
+  let stored = await faceDraft();
+  assert.equal(stored.type, 'face');
+  assert.deepEqual([stored.body, stored.extraFaces.map((face) => face.body)], ['f1', ['f2']]);
+  assert.deepEqual(stored.pivot, [15, 0, 20], 'the gizmo sits at the combined centre of the faces');
+  // Typed: push 2 mm and pull 2 mm, both bodies previewed exactly.
+  await distance.fill('2');
+  await near(page, 'previewVolume', START + TOPS * 2);
+  await distance.fill('-2');
+  await near(page, 'previewVolume', START - TOPS * 2);
+  // Dragged along the arrow: both faces follow, live.
+  await distance.fill('0');
+  await ready(page);
+  const head = await page.evaluate(() => {
+    const rect = document.querySelector('#face-gizmo [data-handle="push"] .gz-shape').getBoundingClientRect();
+    const line = document.querySelector('#face-gizmo [data-handle="push"] .gz-line');
+    const [x1, y1, x2, y2] = ['x1', 'y1', 'x2', 'y2'].map((name) => Number(line.getAttribute(name)));
+    const length = Math.hypot(x2 - x1, y2 - y1);
+    return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, dx: (x2 - x1) / length, dy: (y2 - y1) / length };
+  });
+  await page.mouse.move(head.x, head.y);
+  await page.mouse.down();
+  await page.mouse.move(head.x + head.dx * 40, head.y + head.dy * 40, { steps: 10 });
+  await page.mouse.up();
+  await ready(page);
+  stored = await faceDraft();
+  assert.ok(stored.distance > 0, `dragging along the arrow pushes both faces out: ${stored.distance}`);
+  await near(page, 'previewVolume', START + TOPS * stored.distance);
+  await distance.fill('2');
+  await near(page, 'previewVolume', START + TOPS * 2);
+  await page.locator('#move-ok').click();
+  await accepted(page, 3);
+  await panel.waitFor({ state: 'hidden' });
+  await near(page, 'volume', START + TOPS * 2);
+  const step = (await features(page))[2];
+  assert.deepEqual([step.type, step.distance, step.extraFaces.length], ['face', 2, 1], 'one timeline step for both bodies');
+  assert.match(await tile(page, 2).getAttribute('title') ?? '', /Face · 2 mm · 2 faces · 2 bodies/);
+  await page.locator('#undo').click(); await accepted(page, 2); await near(page, 'volume', START);
+  await page.locator('#redo').click(); await accepted(page, 3); await near(page, 'volume', START + TOPS * 2);
+  // Re-edit from the timeline: the gizmo again with both faces; pull 2 mm instead.
+  await tile(page, 2).dblclick();
+  await panel.waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#move-selection').textContent(), '2 faces');
+  assert.equal(await distance.inputValue(), '2');
+  await distance.fill('-2');
+  await near(page, 'previewVolume', START - TOPS * 2);
+  await page.keyboard.press('Enter');
+  await accepted(page, 3);
+  await near(page, 'volume', START - TOPS * 2);
+  assert.equal((await features(page))[2].distance, -2);
+
+  // Faces facing different ways on two bodies: Body1's top and Body2's +x side go to Move Face, stored as body groups.
+  await clickWorld(page, [0, 0, 18]);
+  await selected(1);
+  await clickWorld(page, [50, 0, 9], ['Control']);
+  await selected(2);
+  await page.getByRole('button', { name: 'Move/Copy', exact: true }).click();
+  await modifying(page, 'move-face');
+  assert.equal(await page.locator('#modify-faces').textContent(), '2 faces', 'no face is dropped');
+  assert.deepEqual(await page.locator('#modify-face-groups li').allTextContents(), ['Body1 · 1 face', 'Body2 · 1 face']);
+  await page.locator('#modify-dx').fill('3');
+  await page.locator('#modify-dz').fill('5');
+  const AFTER = 1200 * 23 + 23 * 30 * 18;
+  await near(page, 'previewVolume', AFTER);
+  await page.locator('#modify-ok').click();
+  await accepted(page, 4);
+  await near(page, 'volume', AFTER);
+  const rigid = (await features(page))[3];
+  assert.deepEqual([rigid.type, rigid.body, rigid.bodyFaces?.map((group) => [group.body, group.faces.length])], ['move-face', undefined, [['f1', 1], ['f2', 1]]]);
+  assert.match(await tile(page, 3).getAttribute('title') ?? '', /Move Face · Δ 3, 0, 5 mm · 2 faces · 2 bodies/);
+  await page.locator('#undo').click(); await accepted(page, 3); await near(page, 'volume', START - TOPS * 2);
+
+  // Inside the push/pull, a Ctrl click on a face facing another way turns the new step into Move Face with all three faces.
+  await clickWorld(page, [0, 0, 18]);
+  await selected(1);
+  await clickWorld(page, [40, 0, 18], ['Control']);
+  await selected(2);
+  await page.getByRole('button', { name: 'Move/Copy', exact: true }).click();
+  await panel.waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#move-selection').textContent(), '2 faces');
+  await page.mouse.move(8, 8);
+  await clickWorld(page, [50, 0, 9], ['Shift']);
+  await modifying(page, 'move-face');
+  assert.equal(await page.locator('#modify-faces').textContent(), '3 faces');
+  await page.keyboard.press('Escape');
+  await notModifying(page);
+  await near(page, 'volume', START - TOPS * 2);
+}

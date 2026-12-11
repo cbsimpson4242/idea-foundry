@@ -60,7 +60,7 @@ test('touching parts\' caps are hatched by owner and their outlines are drawn be
  assert.notDeepEqual(first.userData.hatch.hatchDirection.value.toArray(),second.userData.hatch.hatchDirection.value.toArray(),'another hatch angle');
  assert.ok(second.color.r<first.color.r,'and a shade of the same section colour');
  assert.equal(first.color.getHexString(),'e7b76a','the first owner keeps the chosen colour');
- assert.deepEqual(view.capLook(),{styles:{speaker:0,box:1},outlines:5},'four edges of one outline and one of the other, as segments');
+ assert.deepEqual(view.capLook(),{styles:{speaker:0,box:1},outlines:5,filled:[]},'four edges of one outline and one of the other, as segments');
  assert.equal(view.layer.children.filter(c=>c.isLine).length,1,'all outlines in one draw');
  assert.ok(line.renderOrder>0&&line.renderOrder<capMesh.renderOrder,'after the model, before the caps');
  assert.equal(line.material.depthTest,true,'geometry in front still hides an outline');
@@ -72,8 +72,30 @@ test('touching parts\' caps are hatched by owner and their outlines are drawn be
  view.update({section:{planes:[plane],caps:touching,outlines},styles:[{}]});
  assert.equal(view.layer.children.find(c=>c.userData.cap).material.length,1);
  assert.deepEqual(view.capLook().styles,{speaker:0,box:0});
- view.update();assert.deepEqual(view.capLook(),{styles:{},outlines:0});assert.equal(view.layer.children.length,0);
+ view.update();assert.deepEqual(view.capLook(),{styles:{},outlines:0,filled:[]});assert.equal(view.layer.children.length,0);
  view.dispose();
+});
+test('a body whose exact cap could not be made is filled from the displayed model beside the exact caps of the others',()=>{
+ const scene=new THREE.Scene(),geometry=new THREE.BufferGeometry();
+ geometry.setAttribute('position',new THREE.Float32BufferAttribute(new Float32Array(27),3));geometry.setIndex([0,1,2,3,4,5,6,7,8]);
+ const faces=[{body:'speaker',start:0,count:1},{body:'box',start:1,count:1},{body:'unsound',start:2,count:1}];
+ let shown=geometry;
+ const view=createAnalysisView({scene,materials:[],model:()=>({geometry:shown,faces,bodies:[{id:'speaker'},{id:'box'},{id:'unsound'}]})});
+ const inexact=[{body:'unsound',planeIndex:0,reason:'part of its cut is missing',sound:false}];
+ view.update({section:{planes:[{origin:[0,0,5],normal:[0,0,1]}],caps:touching,outlines,inexact},styles:[{}]});
+ assert.equal(view.provisional(),false,'the exact caps are shown');
+ assert.deepEqual(view.capLook().filled,['unsound']);
+ assert.ok(view.layer.children.some(c=>c.userData.cap),'the exact caps of the other bodies');
+ const fill=()=>view.layer.children.find(c=>c.userData.sharedGeometry);
+ assert.deepEqual([...fill().geometry.index.array],[6,7,8],'only the unsound body is filled from the mesh');
+ assert.equal(view.capLook().outlines,5,'the exact caps keep their outlines');
+ // A new displayed model is filled again, as a provisional cut is.
+ const next=geometry.clone();shown=next;view.modelChanged();
+ assert.equal(fill().geometry.getAttribute('position'),next.getAttribute('position'));
+ // An answer with every cap exact fills nothing.
+ view.update({section:{planes:[{origin:[0,0,5],normal:[0,0,1]}],caps:touching,outlines,inexact:[]},styles:[{}]});
+ assert.deepEqual(view.capLook().filled,[]);assert.equal(fill(),undefined);
+ view.dispose();geometry.dispose();next.dispose();
 });
 test('a provisional cut shows no outlines; with no body list it fills every solid body the viewport draws, never a surface',()=>{
  const scene=new THREE.Scene(),geometry=new THREE.BufferGeometry();

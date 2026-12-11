@@ -1,7 +1,8 @@
 // Section Analysis follows the pointer (a synthetic project of 8 drilled blocks): a new plane is drawn, cut and filled in the
-// frame after the change, before the exact caps come; dragging the offset handle lands on whole millimetres from a fractional
-// start; a burst of changes runs one stale calculation at most and ends with exactly the last plane's caps and area; bodies the
-// plane misses are not cut; OK while the exact cut is pending finishes it and keeps it; Cancel puts everything back.
+// frame after the change, before the exact caps come; a body whose exact cap could not be made is filled from the displayed
+// mesh and named; dragging the offset handle lands on whole millimetres from a fractional start; a burst of changes runs one
+// stale calculation at most and ends with exactly the last plane's caps and area; bodies the plane misses are not cut; OK while
+// the exact cut is pending finishes it and keeps it; Cancel puts everything back.
 //
 // The analysis worker's answers can be held back (window.__hold) so what is drawn before the exact answer can be looked at.
 import assert from 'node:assert/strict';
@@ -27,12 +28,27 @@ export function instrument() {
       this.__handler = handler;
       super.onmessage = handler && ((event) => {
         const answer = this.__name === 'analysis' && event.data && typeof event.data === 'object' && 'analysis' in event.data;
+        if (answer && window.__inexact) window.__markInexact(event.data.analysis);
         if (answer && window.__hold) { window.__held.push(() => { window.__answers++; handler.call(this, event); }); return; }
         if (answer) window.__answers++;
         handler.call(this, event);
       });
     }
     get onmessage() { return this.__handler; }
+  };
+  // Makes the next section answers report one body (window.__inexact) as not capped exactly, as the analysis does for a body
+  // that is not a sound solid: its caps and outlines are left out and it is listed in `inexact`.
+  window.__markInexact = (value) => {
+    if (!value || typeof value !== 'object' || ArrayBuffer.isView(value)) return;
+    if (value.caps?.faces && Array.isArray(value.inexact)) {
+      const body = window.__inexact;
+      if (!value.caps.faces.some((face) => face.body === body)) return;
+      value.caps.faces = value.caps.faces.filter((face) => face.body !== body);
+      value.outlines = value.outlines.filter((outline) => outline.body !== body);
+      value.inexact.push({ body, planeIndex: 0, reason: 'part of its cut is missing', sound: false });
+      return;
+    }
+    for (const item of Object.values(value)) window.__markInexact(item);
   };
   window.__release = () => { window.__hold = false; const held = window.__held; window.__held = []; for (const deliver of held) deliver(); };
   window.addEventListener('pointermove', (event) => {
@@ -131,8 +147,32 @@ export async function exerciseSectionLive(page, { file, shots, mode }) {
   await page.screenshot({ path: `${shots}/${mode}-section-live-exact.png` });
   console.log(`TIMING ${mode}: the new plane was drawn ${quick.frameMs.toFixed(1)} ms after the change`);
 
+  // 2b. A body whose exact cap fails its check (a body that is not a sound solid) is filled from the displayed mesh instead, on
+  // the GPU like the provisional cut, beside the exact caps of the others: none of its cut goes missing, it is left out of the
+  // area, and the panel and the status bar name it.
+  await page.evaluate((body) => { window.__inexact = body; }, blockId(1));
+  await page.locator('#section-offset').fill('11'); await page.locator('#section-offset').blur();
+  await done(page);
+  s = await snapshot(page);
+  assert.deepEqual(s.inexact.map((item) => item.body), [blockId(1)]);
+  assert.equal(s.section.length, BLOCKS - 1); near(area(s.section), (BLOCKS - 1) * BLOCK_AREA);
+  shown = await drawn(page);
+  assert.equal(shown.provisional, false); assert.deepEqual(shown.filled, [blockId(1)]);
+  assert.ok(shown.caps.every((face) => face.body !== blockId(1)));
+  assert.equal(await page.locator('[data-section-inexact]').getAttribute('data-section-inexact'), blockId(1));
+  assert.match(await page.locator('[data-section-inexact]').textContent(), /Not capped exactly: .+ \(not a sound solid: part of its cut is missing\)\. Its cut is filled from the displayed mesh and left out of the area\./);
+  assert.match(await page.locator('#status').textContent(), /Section Analysis: .+ could not be capped exactly; filled from the displayed mesh/);
+  await page.waitForTimeout(300);
+  const fallbackPixels = await sectionPixels(page);
+  await page.screenshot({ path: `${shots}/${mode}-section-live-inexact.png` });
+  assert.ok(fallbackPixels > 0.8 * exactPixels && fallbackPixels < 1.3 * exactPixels, `the body is still cut, filled from the mesh: ${fallbackPixels} vs ${exactPixels} exact`);
+  await page.evaluate(() => { window.__inexact = null; });
+
   // 3. Dragging ↕ from a typed fractional offset: whole millimetres only, every frame at the latest plane.
   await page.locator('#section-offset').fill('2.37'); await page.locator('#section-offset').blur(); await done(page);
+  assert.deepEqual((await drawn(page)).filled, [], 'an exact answer for every body fills none from the mesh');
+  assert.equal(await page.locator('[data-section-inexact]').count(), 0);
+  assert.doesNotMatch(await page.locator('#status').textContent(), /capped exactly/);
   const handle = await page.locator('#section-handles [data-axis="offset"]').boundingBox();
   const x = handle.x + handle.width / 2, y = handle.y + handle.height / 2;
   await page.evaluate(() => { window.__moves = []; window.__dragFrames = window.__drawnFrames.length; });

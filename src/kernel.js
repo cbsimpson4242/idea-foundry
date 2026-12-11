@@ -2,7 +2,7 @@ import { initializeMeshSimplifier } from './mesh-simplify.js';
 import { shellBodies } from './shell-kernel.js';
 import { threadCylinder, threadBodies, cosmeticThreadSegments, transformThread } from './thread-kernel.js';
 import { splitBodies } from './split-kernel.js';
-import { deleteFaceBodies, draftBodies, facePoints, faceCollapses, isValidShape, moveFaceBodies, offsetFaceBodies, pointDistance, removeBodies, replaceFaceBodies, splitFaceBodies, splitLines, unify } from './face-ops-kernel.js';
+import { deleteFaceBodies, draftBodies, facePoints, faceCollapses, isValidShape, moveFaceBodies, offsetFaceBodies, pushFaceEditBodies, pointDistance, removeBodies, replaceFaceBodies, splitFaceBodies, splitLines, unify } from './face-ops-kernel.js';
 import { scaleBodies } from './scale-kernel.js';
 import {isAssetFeature} from './asset-features.js';
 import {applyAssetFeature,isSolidBody,meshAssetDisplay,moveMeshBody,transformFastener,transformLibraryLink} from './asset-kernel.js';
@@ -24,6 +24,7 @@ import { unit as unit3 } from './round-section.js';
 import { faceEditNormal } from './face-edit.js';
 import { extrudeBodies, extrudeFaceList, isExtrude } from './extrude.js';
 import { distance, extrusionTools, openThinWall, resolveObject } from './extrude-kernel.js';
+import { bodyMention } from './body-mention.js';
 import { chainSegments } from './thin-chain.js';
 import { isRibOrWeb } from './rib.js';
 import { ribTool } from './rib-kernel.js';
@@ -53,6 +54,8 @@ import { createSupport, faceCentre, faceSamples, matchSamples } from './face-pro
 import { checkJointOrigin, finalAssembly, solveJointStep, solveRigidGroup } from './joint-kernel.js';
 import { runSolidAnalysis } from './solid-analysis.js';
 import { readExactBodies, writeExactBodies } from './brep-transfer.js';
+import { extrudeNames, historyNames, namedBoolean, namedRecord, namesOf, primitiveNames, sameFaceNames } from './topology-names-kernel.js';
+import { edgeNames, resolveEdge } from './topology-names.js';
 
 // Both the browser worker and Node tests load the same exact CAD kernel.
 export async function initializeKernel(options = {}, initializer = initOpenCascade) {
@@ -150,12 +153,22 @@ const isConnected = (fused) => {
 // A body is `{ id, shape, moved, marks }`. `moved` marks geometry that a Move has carried away from
 // where its features were built, so its faces cannot be tied back to those features. `marks`
 // remember which faces a fillet or chamfer made (`{ round, type, center }`), so that clicking
-// such a face can reopen its round.
+// such a face can reopen its round. `names` are its faces' persistent names, when it has them (topology-names-kernel.js).
+
+// A solid of a Boolean result (its faces are the result's own faces) simplified as every body is, with its faces' names.
+// `from` must still be held: the simplified solid's faces are looked up among its faces (a face simplification merged has no name).
+function namedSolid(solid, from, names) {
+  const shape = solid.simplify();
+  let kept;
+  try { kept = names ? namedRecord(shape, sameFaceNames(from, names, shape)) : undefined; } catch { kept = undefined; }
+  if (shape !== solid) solid.delete();
+  return { shape, names: kept };
+}
 
 // Join fuses the new solid with every body it itself touches or overlaps (not bodies that
 // merely touch one of those) and keeps the first of them's identity. It owns `tool`. A body whose box is apart from the tool's
 // (reachBox) is not tested with a Boolean.
-function join(feature, tool, bodies) {
+function join(feature, tool, bodies, toolNames = null) {
   const toolBox = reachBox(tool);
   const touched = bodies.filter((body) => {
     if (apart(toolBox, reachBox(body.shape))) return false; // cannot touch: no Boolean needed
@@ -169,15 +182,20 @@ function join(feature, tool, bodies) {
     throw failure(feature, 'Join needs the new shape to touch or overlap an existing body.');
   }
   let merged = tool;
+  let names = toolNames;
   for (const body of touched) {
-    const fused = merged.fuse(body.shape);
+    const fused = namedBoolean('fuse', merged, names, body.shape, namesOf(body));
     merged.delete();
-    merged = fused;
+    merged = fused.shape;
+    names = fused.names;
   }
-  const [solid] = solidsOf(merged);
+  const solids = merged.solids;
+  const made = namedSolid(solids[0], merged, names);
+  free(solids.slice(1));
+  merged.delete();
   const next = [];
   for (const body of bodies) {
-    if (body === touched[0]) next.push({ id: body.id, shape: simplified(solid), moved: touched.some((other) => other.moved), marks: touched.flatMap((other) => other.marks ?? []), lineage: [...new Set(touched.flatMap(other => [other.id, ...(other.lineage ?? [])]))] });
+    if (body === touched[0]) next.push({ id: body.id, shape: made.shape, moved: touched.some((other) => other.moved), marks: touched.flatMap((other) => other.marks ?? []), lineage: [...new Set(touched.flatMap(other => [other.id, ...(other.lineage ?? [])]))], ...(made.names ? { names: made.names } : {}) });
     if (touched.includes(body)) body.shape.delete();
     else next.push(body);
   }
@@ -210,10 +228,6 @@ function reachBox(shape) {
 // Two boxes with a gap between them on some axis: the shapes they enclose cannot share any material.
 const apart = (a, b) => Boolean(a && b) && [0, 1, 2].some((axis) => a[1][axis] < b[0][axis] || b[1][axis] < a[0][axis]);
 
-// The names the Browser gives the bodies of the step being applied (`Body<n>` by position, then an imported part's own name), so
-// that a refusal names the body the user sees (set by applyFeatureGeometry).
-let stepBodyNames = null;
-const bodyLabel = (body) => stepBodyNames?.get(body.id) ?? `Body ${body.id}`;
 // Why a body is not a sound solid a Boolean can be trusted with, or '' when it is. A solid without positive volume (empty or inside
 // out), or one OpenCascade's checker finds faults in (BRepCheck_Analyzer: a reversed face, faces that do not close it up), gives a
 // Cut undefined results: a piece of no or negative volume, a body that vanishes, a wrong volume. Kept per shape.
@@ -225,30 +239,37 @@ function unsoundReason(shape, volume) {
   soundness.set(shape, reason);
   return reason;
 }
-// The least value of `direction` · point over a shape, from its exact bounding box (turned so the direction is +Z when it is not a
-// world axis).
-function lowestAlong(shape, direction) {
+// The least and the greatest value of `direction` · point over a shape, from its exact bounding box (turned so the direction is +Z
+// when it is not a world axis). `boxes` keeps the world-axis boxes of the shapes already measured.
+function extentAlong(shape, direction, boxes) {
   const axis = direction.findIndex((component) => Math.abs(Math.abs(component) - 1) < 1e-12);
   if (axis >= 0) {
-    const [min, max] = exactBounds(shape);
-    return direction[axis] > 0 ? min[axis] : -max[axis];
+    if (!boxes.has(shape)) boxes.set(shape, exactBounds(shape));
+    const [min, max] = boxes.get(shape);
+    return direction[axis] > 0 ? [min[axis], max[axis]] : [-max[axis], -min[axis]];
   }
   const turn = [direction[1], -direction[0], 0]; // direction × Z
   const turned = shape.clone().rotate(Math.atan2(Math.hypot(...turn), direction[2]) * 180 / Math.PI, [0, 0, 0], turn);
-  try { return exactBounds(turned)[0][2]; } finally { turned.delete(); }
+  try { const [min, max] = exactBounds(turned); return [min[2], max[2]]; } finally { turned.delete(); }
 }
-// Whether the tool can share no material with a shape, decided without a Boolean (which cannot be trusted with an unsound body): the
-// shape lies wholly beyond the plane of one of the tool's flat faces (it at most touches that face, as a rod hanging from the face a
-// cut starts on does), or the exact distance between them is positive.
+// Whether the tool can share no material with a shape, decided without a Boolean (which cannot be trusted with an unsound body).
+// Either the plane of one of the tool's flat faces separates them: the whole tool lies on one side of it and the shape on the other,
+// so they at most touch on it (as a rod hanging from the face a cut starts on does). The plane of a face of a tool that is not convex
+// (two profiles fused into one tool, a counterbore's shoulder) does not do so, as the tool reaches past it, so the whole tool is
+// measured, never only the face. Or the exact distance between them is positive.
 const TOUCH = 1e-6;
 function cannotShareMaterial(tool, shape) {
   const faces = tool.faces;
+  const boxes = new Map();
   try {
     for (const face of faces) {
       if (face.geomType !== 'PLANE') continue;
       const normal = (() => { const vector = face.normalAt(); try { return vector.toTuple(); } finally { vector.delete(); } })();
       const point = (() => { const vector = face.center; try { return vector.toTuple(); } finally { vector.delete(); } })();
-      if (lowestAlong(shape, normal) >= dot3(normal, point) - TOUCH) return true;
+      const level = dot3(normal, point);
+      const [toolLow, toolHigh] = extentAlong(tool, normal, boxes);
+      if (toolHigh <= level + TOUCH && extentAlong(shape, normal, boxes)[0] >= level - TOUCH) return true;
+      if (toolLow >= level - TOUCH && extentAlong(shape, normal, boxes)[1] <= level + TOUCH) return true;
     }
   } finally { free(faces); }
   return distance(tool, shape) > TOUCH;
@@ -258,9 +279,9 @@ function cannotShareMaterial(tool, shape) {
 // fully consumed disappears; one split in two becomes two bodies. A body whose box is apart from the tool's is left as it is without
 // a Boolean (one would remove nothing from it). Pieces with no volume to speak of (EMPTY_VOLUME) are not bodies and are dropped. A
 // body that is not a sound solid (unsoundReason) is left as it is when the tool can only touch it; when the tool reaches into it the
-// Cut is refused, naming the body and why, as it is when OpenCascade returns pieces that cannot be the rest of a body (no or
-// negative volume, more than the body had).
-function cut(feature, tool, bodies, allIds = bodies.map(body => body.id)) {
+// Cut is refused, naming the body (kernel-failure.js bodyMention: the app writes the name the Browser shows) and why, as it is when
+// OpenCascade returns pieces that cannot be the rest of a body (no or negative volume, more than the body had).
+function cut(feature, tool, bodies, allIds = bodies.map(body => body.id), toolNames = null) {
   const next = [];
   const used = new Set(allIds);
   const splitId = base => {
@@ -281,34 +302,35 @@ function cut(feature, tool, bodies, allIds = bodies.map(body => body.id)) {
       const unsound = unsoundReason(body.shape, before);
       if (unsound) {
         if (cannotShareMaterial(tool, body.shape)) { next.push(body); continue; }
-        throw failure(feature, `Cut cannot remove material from ${bodyLabel(body)}: it is not a sound solid, because ${unsound}. Repair or replace that body, or change the cut so it does not reach into it.`);
+        throw failure(feature, `Cut cannot remove material from ${bodyMention(body.id)}: it is not a sound solid, because ${unsound}. Repair or replace that body, or change the cut so it does not reach into it.`);
       }
-      const solids = solidsOf(body.shape.cut(tool));
-      const volumes = solids.map((solid) => measureVolume(solid));
-      const after = volumes.reduce((sum, volume) => sum + volume, 0);
-      if (volumes.some((volume) => !Number.isFinite(volume) || volume < -EMPTY_VOLUME) || !(after <= before + Math.max(EMPTY_VOLUME, SAME_VOLUME * before))) {
-        free(solids);
-        throw failure(feature, `Cut could not be computed for ${bodyLabel(body)}: OpenCascade returned pieces that cannot be what is left of it (no or negative volume, or more than the body had). Try a slightly different size or position.`);
-      }
-      if (Math.abs(before - after) <= SAME_VOLUME * Math.max(1, before)) {
-        free(solids);
-        next.push(body);
-        continue;
-      }
-      replaced.push(body);
-      const pieces = solids.filter((solid, index) => {
-        if (volumes[index] > EMPTY_VOLUME) return true;
-        solid.delete();
-        return false;
-      });
-      pieces.forEach((solid, index) => {
-        const shape = simplified(solid);
-        made.push(shape);
-        // What a sound body leaves after a Boolean with a sound tool, with sane volumes, is sound: a run of cuts checks it once.
-        soundness.set(shape, '');
-        if (bodyBox) reachBoxes.set(shape, bodyBox);
-        next.push({ id: index ? splitId(body.id) : body.id, shape, moved: body.moved, marks: body.marks, lineage: [...new Set([...(body.lineage ?? []), body.id])] });
-      });
+      const result = namedBoolean('cut', body.shape, namesOf(body), tool, toolNames);
+      try {
+        const solids = result.shape.solids;
+        const volumes = solids.map((solid) => measureVolume(solid));
+        const after = volumes.reduce((sum, volume) => sum + volume, 0);
+        if (volumes.some((volume) => !Number.isFinite(volume) || volume < -EMPTY_VOLUME) || !(after <= before + Math.max(EMPTY_VOLUME, SAME_VOLUME * before))) {
+          free(solids);
+          throw failure(feature, `Cut could not be computed for ${bodyMention(body.id)}: OpenCascade returned pieces that cannot be what is left of it (no or negative volume, or more than the body had). Try a slightly different size or position.`);
+        }
+        if (Math.abs(before - after) <= SAME_VOLUME * Math.max(1, before)) {
+          free(solids);
+          next.push(body);
+          continue;
+        }
+        replaced.push(body);
+        let kept = 0;
+        solids.forEach((solid, index) => {
+          if (!(volumes[index] > EMPTY_VOLUME)) { solid.delete(); return; }
+          // namedSolid reads the faces of result.shape, so it is freed only after every piece is named.
+          const { shape, names } = namedSolid(solid, result.shape, result.names);
+          made.push(shape);
+          // What a sound body leaves after a Boolean with a sound tool, with sane volumes, is sound: a run of cuts checks it once.
+          soundness.set(shape, '');
+          if (bodyBox) reachBoxes.set(shape, bodyBox);
+          next.push({ id: kept++ ? splitId(body.id) : body.id, shape, moved: body.moved, marks: body.marks, lineage: [...new Set([...(body.lineage ?? []), body.id])], ...(names ? { names } : {}) });
+        });
+      } finally { result.shape.delete(); }
     }
   } catch (error) { free(made); throw error; }
   const changed = replaced.length > 0;
@@ -320,7 +342,7 @@ function cut(feature, tool, bodies, allIds = bodies.map(body => body.id)) {
 // Intersect (Extrude and primitives) keeps, of every body the tool overlaps, only the common volume; a body split by it becomes
 // several bodies, and bodies the tool does not reach are left alone. No overlap with any body is refused, never accepted as empty.
 // The tool is not consumed.
-function intersectBodies(feature, tool, bodies, allIds = bodies.map(body => body.id)) {
+function intersectBodies(feature, tool, bodies, allIds = bodies.map(body => body.id), toolNames = null) {
   const used = new Set(allIds);
   const splitId = base => {
     for (let index = 2; ; index++) {
@@ -333,30 +355,39 @@ function intersectBodies(feature, tool, bodies, allIds = bodies.map(body => body
   try {
     for (const body of bodies) {
       if (apart(toolBox, reachBox(body.shape))) continue; // no overlap: left alone, as when the Boolean finds none
-      const pieces = solidsOf(body.shape.intersect(tool)).filter((solid) => {
-        if (measureVolume(solid) > EMPTY_VOLUME) return true;
-        solid.delete();
-        return false;
-      });
-      if (pieces.length) replaced.set(body, orderPieces(pieces));
+      const result = namedBoolean('intersect', body.shape, namesOf(body), tool, toolNames);
+      let pieces;
+      try {
+        pieces = result.shape.solids.filter((solid) => {
+          if (measureVolume(solid) > EMPTY_VOLUME) return true;
+          solid.delete();
+          return false;
+        });
+        // Each piece's face names, read while the result whose faces they are is still held.
+        if (pieces.length) replaced.set(body, orderPieces(pieces).map((solid) => ({ solid, names: result.names ? sameFaceNames(result.shape, result.names, solid) : null })));
+      } finally { result.shape.delete(); }
     }
-  } catch (error) { free([...replaced.values()].flat()); throw error; }
+  } catch (error) { free([...replaced.values()].flat().map((piece) => piece.solid)); throw error; }
   if (!replaced.size) throw failure(feature, 'Intersect finds no overlap between the new shape and any body.');
   const next = [];
   for (const body of bodies) {
     const pieces = replaced.get(body);
     if (!pieces) { next.push(body); continue; }
     body.shape.delete();
-    pieces.forEach((solid, index) => next.push({ id: index ? splitId(body.id) : body.id, shape: simplified(solid), moved: true, marks: body.marks, lineage: [...new Set([...(body.lineage ?? []), body.id])] }));
+    pieces.forEach(({ solid, names }, index) => {
+      const made = namedSolid(solid, solid, names);
+      next.push({ id: index ? splitId(body.id) : body.id, shape: made.shape, moved: true, marks: body.marks, lineage: [...new Set([...(body.lineage ?? []), body.id])], ...(made.names ? { names: made.names } : {}) });
+    });
   }
   return next;
 }
 // Applies a tool with one operation to the bodies. It owns `tool`.
-function applyOperation(feature, tool, bodies, newId = feature.id) {
-  if (feature.operation === 'new') return [...bodies, { id: newId, shape: tool }];
-  if (feature.operation === 'join') return join(feature, tool, bodies);
+// `toolNames`: the names of the tool's faces (topology-names-kernel.js), or null.
+function applyOperation(feature, tool, bodies, newId = feature.id, toolNames = null) {
+  if (feature.operation === 'new') { const names = namedRecord(tool, toolNames); return [...bodies, { id: newId, shape: tool, ...(names ? { names } : {}) }]; }
+  if (feature.operation === 'join') return join(feature, tool, bodies, toolNames);
   try {
-    return feature.operation === 'intersect' ? intersectBodies(feature, tool, bodies) : cut(feature, tool, bodies);
+    return feature.operation === 'intersect' ? intersectBodies(feature, tool, bodies, undefined, toolNames) : cut(feature, tool, bodies, undefined, toolNames);
   } finally {
     tool.delete();
   }
@@ -392,6 +423,8 @@ const timed = (key, run) => {
 };
 function movedBody(body, move, consume = true, id = body.id) {
   if (body.kind==='mesh') return { ...moveMeshBody(body,move), id, pose: carriedPose(body, move) };
+  // A rigid motion keeps every face (and the face order): the faces keep their names on the moved shape.
+  const names = namesOf(body);
   let shape = consume ? body.shape : body.shape.clone();
   for (const step of moveSteps(move)) {
     const next = step(shape);
@@ -401,7 +434,7 @@ function movedBody(body, move, consume = true, id = body.id) {
   // Rounded faces travel with their body: carry their marks through the same rigid motion.
   let display;
   if (carryDisplays && body.display?.mesh) { try { display = movedDisplay(body.display, move, id); } catch { display = undefined; } }
-  return { ...body, display, id, shape, moved: true, pose: carriedPose(body, move), threads:body.threads?.map(t=>transformThread(t,p=>applyMove(move,p))), fastener:transformFastener(body.fastener,p=>applyMove(move,p)), link:transformLibraryLink(body.link,p=>applyMove(move,p)), marks: (body.marks ?? []).map((mark) => ({ ...mark, center: applyMove(move, mark.center) })) };
+  return { ...body, display, id, shape, names: namedRecord(shape, names), moved: true, pose: carriedPose(body, move), threads:body.threads?.map(t=>transformThread(t,p=>applyMove(move,p))), fastener:transformFastener(body.fastener,p=>applyMove(move,p)), link:transformLibraryLink(body.link,p=>applyMove(move,p)), marks: (body.marks ?? []).map((mark) => ({ ...mark, center: applyMove(move, mark.center) })) };
 }
 // A Move's transform is its stored one, or (Rotate about an edge, Point to Point, Point to Position, Align) the one its references
 // give at this step. Create Copy leaves the sources and appends a moved copy of each, `<move>:copy:<source>`. A sketch-only move
@@ -443,6 +476,26 @@ function orderPieces(pieces) {
   const keyed = pieces.map((solid) => ({ solid, key: boundsKey(solid), volume: measureVolume(solid) }));
   keyed.sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1] || a.key[2] - b.key[2] || b.volume - a.volume);
   return keyed.map(({ solid }) => solid);
+}
+// fuseAll, with the names of the faces of the union (`names`: each shape's face names, or null). -> { shape, owned, names }
+function fuseAllNamed(shapes, names) {
+  if (!names.some(Boolean)) return { ...fuseAll(shapes), names: null };
+  let merged = shapes[0], mergedNames = names[0];
+  let owned = false;
+  try {
+    for (const [index, shape] of shapes.entries()) {
+      if (!index) continue;
+      const next = namedBoolean('fuse', merged, mergedNames, shape, names[index]);
+      if (owned) merged.delete();
+      merged = next.shape;
+      mergedNames = next.names;
+      owned = true;
+    }
+  } catch (error) {
+    if (owned) merged.delete();
+    throw error;
+  }
+  return { shape: merged, owned, names: mergedNames };
 }
 // Fuses shapes one after another; every intermediate shape is freed and the inputs are not.
 function fuseAll(shapes) {
@@ -606,6 +659,7 @@ function editFace(edit, shape) {
   } finally { free(matches); }
 }
 function editFaceOfBody(edit, bodies) {
+  if (edit.extraFaces?.length) return pushFaceEditBodies(edit, bodies); // several faces: one rigid Move Face of them all
   const target = bodies.find((body) => body.id === edit.body);
   if (!target) throw failure(edit, `Body ${edit.body} no longer exists.`);
   const shape = editFace(edit, target.shape);
@@ -636,10 +690,17 @@ function faceExtrusionTools(feature, bodies, history) {
     return tools;
   } catch (error) { free(tools); throw error; }
 }
+// Which way an Extrude runs along its profile's normal (+1 or -1), for the names of its caps (topology-names-kernel.js).
+const extrudeSign = (feature) => (feature.extent?.type === 'all' ? (feature.extent.flip ? -1 : 1) : Math.sign(feature.distance || 1));
 function extrudeFace(feature, bodies, history = []) {
+  const capNames = (tools, faces) => tools.map((tool, index) => extrudeNames(feature.id, tool, faces[index].plane, extrudeSign(feature)));
   // Several faces act like several sketch profiles: one tool per face, then the profile Extrude operations.
-  if (feature.extraFaces?.length) return applyProfileTools(feature, faceExtrusionTools(feature, bodies, history), bodies);
-  const next = applyOperation(feature, faceExtrusionTool(feature, bodies, history), bodies);
+  if (feature.extraFaces?.length) {
+    const tools = faceExtrusionTools(feature, bodies, history);
+    return applyProfileTools(feature, tools, bodies, null, capNames(tools, extrudeFaceList(feature)));
+  }
+  const tool = faceExtrusionTool(feature, bodies, history);
+  const next = applyOperation(feature, tool, bodies, feature.id, capNames([tool], [feature])[0]);
   return next.map((body) => (bodies.includes(body) ? body : { ...body, moved: true }));
 }
 
@@ -818,13 +879,18 @@ function extrudeProfiles(feature, bodies, inference = null, history = []) {
     if (error instanceof Error && error.message.startsWith('OCCT ')) throw error;
     throw failure(feature, `could not build the profile solid (${error instanceof Error ? error.message : error}).`);
   }
-  return applyProfileTools(feature, tools, bodies, inference);
+  // The profile pieces in plane coordinates, each with the sketch entity it is part of: the tools' side faces are named after them.
+  const segments = chosen.flatMap((profile) => [profile.outer, ...profile.holes].flatMap((loop) => loop.segments));
+  const names = tools.map((tool) => extrudeNames(feature.id, tool, feature.source.plane, extrudeSign(feature), segments));
+  return applyProfileTools(feature, tools, bodies, inference, names);
 }
 // What a profile Extrude, Revolve, Sweep or Loft does with its exact tool solids (one per profile, owned here): New Body keeps
 // each, Join fuses each with the bodies it reaches, Cut and Intersect act once with their union. With `inference` the operation
 // is the geometry-aware default (overlap: Cut, touching: Join, apart: New Body), written back to `inference.operation`.
-function applyProfileTools(feature, tools, bodies, inference = null) {
+// `names`: the face names of each tool (topology-names-kernel.js), or null.
+function applyProfileTools(feature, tools, bodies, inference = null, names = null) {
   let current = bodies;
+  const toolNames = names ? [...names] : tools.map(() => null);
   try {
     if (inference) {
       inference.operation = profileOperation(tools, bodies);
@@ -833,17 +899,17 @@ function applyProfileTools(feature, tools, bodies, inference = null) {
     if (feature.operation === 'cut' || feature.operation === 'intersect') {
       // One aggregate cut (or intersect): a selected profile that misses material must not refuse
       // the whole command when another selected profile legitimately removes it.
-      const merged = fuseAll(tools);
-      try { current = feature.operation === 'cut' ? cut(feature, merged.shape, bodies) : intersectBodies(feature, merged.shape, bodies); }
+      const merged = fuseAllNamed(tools, toolNames);
+      try { current = feature.operation === 'cut' ? cut(feature, merged.shape, bodies, undefined, merged.names) : intersectBodies(feature, merged.shape, bodies, undefined, merged.names); }
       finally { if (merged.owned) merged.shape.delete(); }
       free(tools); tools.length = 0;
     } else if (feature.operation === 'new') {
-      current = [...bodies, ...tools.map((shape, index) => ({ id: index ? `${feature.id}.${index + 1}` : feature.id, shape }))];
+      current = [...bodies, ...tools.map((shape, index) => { const named = namedRecord(shape, toolNames[index]); return { id: index ? `${feature.id}.${index + 1}` : feature.id, shape, ...(named ? { names: named } : {}) }; })];
       tools.length = 0;
     } else {
       while (tools.length) {
         const tool = tools.shift();
-        current = join(feature, tool, current);
+        current = join(feature, tool, current, toolNames.shift() ?? null);
       }
     }
   } catch (error) {
@@ -1164,19 +1230,29 @@ function ellipticRound(feature, target, picked) {
 // with an elliptical section), a chamfer at a distance and angle, a fillet whose radius varies linearly along each edge or is
 // given as a chord length, and several edge sets with their own sizes, all in one feature. The faces the operation makes are
 // recorded as marks so the interface can tell which round a clicked face belongs to.
-function pickRoundEdges(feature, found, sets, frames, offset = 0) {
+// Each stored edge is found by its persistent name first (its two faces' names, topology-names.js resolveEdge) when both the
+// reference and the body's faces have names, and by its exact coordinates otherwise, as it always was. `faceNames`: the names of
+// the faces of the shape `found` was bound to, or null. Each group's `labels` are the blend names of its picked edges
+// (`<set>.<edge>`: the first stored reference that found the edge).
+function pickRoundEdges(feature, found, sets, frames, offset = 0, faceNames = null, setOffset = 0) {
   const groups = [];
+  const names = faceNames ? edgeNames(found.map((item) => ({ m: item.m, faces: item.faceIndices })), faceNames) : null;
   let index = offset;
-  for (const set of sets) {
-    const picked = [];
-    for (const reference of set.edges) {
-      const matches = found.filter((item) => edgeMatches(item, reference));
-      if (matches.length !== 1) throw failure(feature, 'An edge this rounding sits on no longer exists. Edit the feature and select the edges again.');
-      if (!picked.includes(matches[0]) && !groups.some((group) => group.picked.includes(matches[0]))) { picked.push(matches[0]); frames.push(frameMark(feature, index, matches[0])); }
+  sets.forEach((set, setIndex) => {
+    const picked = [], labels = [];
+    set.edges.forEach((reference, edgeIndex) => {
+      const match = resolveEdge(reference, found, names, edgeMatches);
+      if (!match) throw failure(feature, 'An edge this rounding sits on no longer exists. Edit the feature and select the edges again.');
+      const item = found[match.index];
+      if (!picked.includes(item) && !groups.some((group) => group.picked.includes(item))) {
+        picked.push(item);
+        labels.push(`${setIndex + setOffset}.${edgeIndex}`);
+        frames.push(frameMark(feature, index, item));
+      }
       index++;
-    }
-    groups.push({ set, picked });
-  }
+    });
+    groups.push({ set, picked, labels });
+  });
   return groups;
 }
 // Radius from a chord length: the blend between faces whose normals turn by phi spans 2 r sin(phi / 2). The faces must meet at
@@ -1208,9 +1284,14 @@ function roundBodies(feature, bodies) {
   const bound = [];
   // The input's edges, with handles on its shape (bindEdgeTable); the table is the one its display was (or will be) made with.
   const bind = (table, of) => { const item = bindEdgeTable(table, of); bound.push(item); return item.found; };
+  // The names of the faces of `shape` as the round goes (topology-names-kernel.js), or null.
+  let faceNames = null;
   try {
-    const found = bind(edgeTableOf(shape, target.display), shape);
-    const all = pickRoundEdges(feature, found, sets, frames);
+    const table = edgeTableOf(shape, target.display);
+    const found = bind(table, shape);
+    faceNames = namesOf(target);
+    if (faceNames && faceNames.length !== table.faceCount) faceNames = null;
+    const all = pickRoundEdges(feature, found, sets, frames, 0, faceNames);
     const plain = all.filter((group) => !elliptic(group.set));
     const total = all.reduce((sum, group) => sum + group.picked.length, 0);
     const crowd = total === 1 ? 'this edge' : 'these edges';
@@ -1221,6 +1302,7 @@ function roundBodies(feature, bodies) {
         ? new oc.BRepFilletAPI_MakeChamfer(shape.wrapped)
         : new oc.BRepFilletAPI_MakeFillet(shape.wrapped, oc.ChFi3d_FilletShape.ChFi3d_Rational);
       let built = null;
+      let builtNames = null;
       // Constant (or chord) fillets can be rebuilt by round-ends.js when OpenCascade only fails to close an open end.
       const entries = [];
       for (const { set, picked } of plain) for (const item of picked) entries.push({ item, set });
@@ -1247,6 +1329,11 @@ function roundBodies(feature, bodies) {
         built = cast(builder.Shape());
         if (!builder.IsDone()) throw new Error('not done');
         for (const { picked } of plain) for (const item of picked) collectMarks(feature, builder.Generated(item.edge.wrapped), marks);
+        // The faces' names through the round, and each blend named after the stored edge it rounds.
+        try {
+          const generated = plain.flatMap(({ picked, labels }) => picked.map((item, at) => ({ shape: item.edge, name: `${feature.id}:blend:${labels[at]}` })));
+          builtNames = historyNames(builder, [{ shape, names: faceNames }], built, generated);
+        } catch { builtNames = null; }
       } catch (error) {
         if (built) built.delete();
         built = null;
@@ -1282,33 +1369,41 @@ function roundBodies(feature, bodies) {
       }
       if (recovered) {
         // Already checked in round-ends.js: one valid solid, every picked blend present, no completion blend left.
+        // Its faces are not followed by name (yet): the body is unnamed after it.
         shape = recovered.shape;
         marks.push(...recovered.marks);
+        faceNames = null;
       } else {
-        const solids = solidsOf(built);
+        const solids = built.solids;
         if (solids.length !== 1 || !(measureVolume(solids[0]) > EMPTY_VOLUME)) {
           free(solids);
+          built.delete();
           throw failure(feature, `The ${word} is too large for ${crowd}.`);
         }
+        try { faceNames = builtNames ? sameFaceNames(built, builtNames, solids[0]) : null; } catch { faceNames = null; }
+        built.delete();
         shape = solids[0];
       }
       owned = true;
     }
     // Two-size fillets are cut one set at a time from what the plain sets left, finding their edges again by position.
     for (const group of all.filter((item) => elliptic(item.set))) {
-      const again = owned ? pickRoundEdges(feature, bind(computeEdgeTable(shape), shape), [group.set], [], 0)[0].picked : group.picked;
+      const again = owned ? pickRoundEdges(feature, bind(computeEdgeTable(shape), shape), [group.set], [], 0, faceNames)[0].picked : group.picked;
       const result = ellipticRound({ ...feature, size: group.set.size, size2: group.set.size2 }, { shape }, again);
       if (owned) shape.delete();
       shape = result.shape;
       owned = true;
       marks.push(...result.marks);
+      // A two-size fillet's cuts are not followed by name (yet): the body is unnamed after it.
+      faceNames = null;
     }
   } catch (error) {
     if (owned) shape.delete();
     throw error;
   } finally { bound.forEach((item) => item.release()); }
   target.shape.delete();
-  return bodies.map((body) => (body === target ? { id: body.id, shape, moved: body.moved, marks: [...(body.marks ?? []), ...marks, ...frames] } : body));
+  const names = faceNames && owned ? namedRecord(shape, faceNames) : undefined;
+  return bodies.map((body) => (body === target ? { id: body.id, shape, moved: body.moved, marks: [...(body.marks ?? []), ...marks, ...frames], ...(names ? { names } : {}) } : body));
 }
 
 // The round a face was made by: the mark of its surface type at its centre (both read once per face by displayBody).
@@ -1913,13 +2008,9 @@ function applyFeatureGeometry(feature, bodies, history = []) {
   // Assemble: a joint carries whole components (any kind of body) rigidly; joint origins, rigid groups and motion links change no body.
   if (isAssemblyFeature(feature)) return assemblyBodies(feature, bodies, history);
   const exact=bodies.filter(isSolidBody),other=bodies.filter(body=>!isSolidBody(body));
-  const names=stepBodyNames;
-  stepBodyNames=new Map(bodies.map((body,index)=>[body.id,`Body${index+1}${typeof body.name==='string'&&body.name.trim()?` (${body.name.trim()})`:''}`]));
-  try{
   const targetIds=feature.type==='thread'?feature.faces.map(f=>f.body):(feature.type==='pattern'||feature.type==='mirror')&&feature.objectType==='bodies'?feature.objects:feature.type==='mirror'||feature.type==='hole'||feature.type==='pipe'?[]:isExtrude(feature)?extrudeBodies(feature):feature.bodies??[feature.body,feature.target,...(feature.tools??[])].filter(Boolean);
   if(targetIds.some(id=>other.some(body=>body.id===id)))throw new Error('This operation requires exact solid bodies; mesh and open surface bodies cannot be used.');
   return [...applySolidFeatureGeometry(feature,exact,history),...other];
-  }finally{stepBodyNames=names;}
 }
 function applySolidFeatureGeometry(feature, bodies, history = []) {
   if (feature.type === 'thread') return threadBodies(feature, bodies);
@@ -1948,12 +2039,13 @@ function applySolidFeatureGeometry(feature, bodies, history = []) {
   if (feature.type === 'scale') return scaleBodies(feature, bodies);
   if (feature.type === 'split-face') return splitFaceBodies(feature, bodies, history, { sketchTool: (shape) => sketchSplitTool(feature, history, shape) });
   const tool = BUILDERS[feature.type](feature);
-  if (feature.operation === 'new') return [...bodies, { id: feature.id, shape: tool }];
+  const toolNames = primitiveNames(feature, tool);
+  if (feature.operation === 'new') return applyOperation(feature, tool, bodies, feature.id, toolNames);
   if (!bodies.length) {
     tool.delete();
     throw failure(feature, `${{ join: 'Join', cut: 'Cut', intersect: 'Intersect' }[feature.operation]} needs an existing body.`);
   }
-  return applyOperation(feature, tool, bodies);
+  return applyOperation(feature, tool, bodies, feature.id, toolNames);
 }
 
 // The tessellation a body is drawn with: modeled threads are meshed finer so their flanks keep their shape.
@@ -2059,8 +2151,14 @@ function meshBodies(bodies, features) {
         moved: Boolean(body.moved),
       });
     }
-    edges.push(...structuredClone(display.edges));
-    selectionEdges.push(...structuredClone(display.selectionEdges ?? display.edges));
+    // Each roundable edge's persistent name (topology-names.js), for a round picked on it to store: from this body's face names, which
+    // are not part of the display record (that belongs to the exact shape alone).
+    const faceNames = namesOf(body);
+    const named = faceNames && display.faces?.[0]?.faceCount === faceNames.length ? edgeNames(display.edges, faceNames) : null;
+    const nameOf = new Map(named ? display.edges.flatMap((edge, index) => (named[index] ? [[edge.key, named[index]]] : [])) : []);
+    const withName = (edge) => (nameOf.has(edge.key) ? { ...edge, name: structuredClone(nameOf.get(edge.key)) } : edge);
+    edges.push(...structuredClone(display.edges).map(withName));
+    selectionEdges.push(...structuredClone(display.selectionEdges ?? display.edges).map(withName));
     summary.push({ id: body.id, volume: bodyVolume, ...(body.kind?{kind:body.kind}:{}), ...(body.name?{name:body.name}:{}), ...(body.conversion?{conversion:structuredClone(body.conversion)}:{}), ...(body.fastener?{fastener:body.fastener}:{}), ...(body.source?{source:body.source}:{}), ...(body.link?{link:body.link}:{}), ...(body.grouping?{grouping:{groupCount:body.grouping.groupCount,angle:body.grouping.angle,boundaryEdges:body.grouping.boundaryEdges,nonManifoldEdges:body.grouping.nonManifoldEdges,inconsistentEdges:body.grouping.inconsistentEdges}}:{}) });
     volume += bodyVolume??0;
   }

@@ -1,5 +1,6 @@
 // Pure frontend rules for the component tree: what the Browser lists, which bodies are hidden or coloured, which components own a
 // timeline feature. Persistence and ownership rules are src/components.js; this file only reads and phrases them. No DOM.
+import { multiBodyIds } from './face-ops.js';
 import { applyAssemblyAction, componentBodies, componentColor, componentForBody, emptyAssembly, validateAssembly, visibleBodyIds } from './components.js';
 
 export const ROOT = 'root';
@@ -56,7 +57,7 @@ export const ownerOf = (assembly, body) => componentForBody(assembly, body);
 // Bodies a timeline feature made or edited. A body made by feature f is `f` or `f.N`; edits name their bodies.
 export function featureBodyIds(feature, bodyIds = []) {
   const made = bodyIds.filter((id) => id === feature.id || id.startsWith(feature.id + '.'));
-  const named = [feature.body, feature.target, ...(feature.bodies ?? []), ...(feature.tools ?? []), ...(feature.type==='thread'?feature.faces.map(f=>f.body):[]), ...(feature.type==='extrude'?(feature.extraFaces??[]).map(f=>f.body):[])].filter((id) => typeof id === 'string');
+  const named = [feature.body, feature.target, ...(feature.bodies ?? []), ...(feature.tools ?? []), ...(feature.type==='thread'?feature.faces.map(f=>f.body):[]), ...(feature.type==='extrude'?(feature.extraFaces??[]).map(f=>f.body):[]), ...(multiBodyIds(feature)??[])].filter((id) => typeof id === 'string');
   return [...new Set([...made, ...named.filter((id) => bodyIds.includes(id))])];
 }
 // Distinct owner components of a feature, in tree order: one swatch each (a multi-owner feature shows several).

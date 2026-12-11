@@ -133,8 +133,11 @@ export async function exerciseCutInto(page, mode) {
   const panel = await page.locator('#dimension-error').innerText();
   const line = await status(page).innerText();
   await page.screenshot({ path: `.cache/evidence/cut-bodies/cut-into-${mode}-refused.png` });
+  // The name is the one the Browser shows for the insert.
+  const shown = await page.locator('.body-row[data-body="f9"] .body-name').innerText();
+  assert.equal(shown, 'Body7');
   for (const [where, text] of [['panel', panel], ['status bar', line]]) {
-    assert.match(text, /Body7 \(Insert\)/, `the ${where} names the body: ${text}`);
+    assert.match(text, /from Body7: /, `the ${where} names the body as the Browser does: ${text}`);
     assert.match(text, /not a sound solid/, `the ${where} says why: ${text}`);
     assert.doesNotMatch(text, /sizes/i, `the ${where} does not blame the sizes: ${text}`);
   }
@@ -143,7 +146,7 @@ export async function exerciseCutInto(page, mode) {
   await page.waitForFunction(() => { const s = document.querySelector('#status'); return s.dataset.state !== 'working' && s.dataset.editing === 'true'; }, null, { timeout: 20000 });
   await page.waitForTimeout(300);
   assert.equal((await read(page, 'features')).length, features.length, 'OK commits nothing');
-  assert.match(await page.locator('#dimension-error').innerText(), /Body7 \(Insert\): it is not a sound solid/);
+  assert.match(await page.locator('#dimension-error').innerText(), /from Body7: it is not a sound solid/);
   await page.keyboard.press('Escape');
   await page.waitForFunction(({ volume, count }) => {
     const s = document.querySelector('#status');

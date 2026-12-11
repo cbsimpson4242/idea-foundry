@@ -50,11 +50,12 @@ export function createAnalysisView({scene,materials,model=()=>null}) {
   // back faces up and front faces down in the stencil buffer, so a pixel is nonzero exactly where the plane passes through
   // material; a square on the plane, clipped by the other planes and depth-tested against the model, is drawn there in the
   // section's look, then the stencil is cleared for the next plane. Display only: nothing here is picked or measured.
-  function provisionalCaps(section,styles){
+  // `only` (bodies whose exact cap could not be made, solid-analysis.js `inexact`) fills just those, beside the exact caps of the rest.
+  function provisionalCaps(section,styles,only=null){
     const source=model();
     if(!source?.geometry?.index||!source.faces?.length)return;
     // No body list (a section shown while a draft is open): every solid body the viewport draws, new and copied ones included.
-    const bodies=section.bodies??(source.bodies?source.bodies.filter(b=>b.kind!=='surface').map(b=>b.id):[...new Set(source.faces.map(f=>f.body))]),key=bodies.join('\n');
+    const bodies=only??section.bodies??(source.bodies?source.bodies.filter(b=>b.kind!=='surface').map(b=>b.id):[...new Set(source.faces.map(f=>f.body))]),key=bodies.join('\n');
     if(fill.geometry!==source.geometry||fill.key!==key){
       retireFill();
       const shared=new THREE.BufferGeometry();
@@ -89,12 +90,15 @@ export function createAnalysisView({scene,materials,model=()=>null}) {
   // What was last shown is kept, so a new displayed model can be filled again (modelChanged).
   function update(value={}){shown=value;show(value);}
   function show({section=null,styles=[],centers=[],overlaps=[],surface={},manufacturing=[],isolationFaces=[],stacks=[]}) {
-    dispose(); planes=section?.planes??[];provisional=Boolean(section&&!section.caps);capLook={styles:{},outlines:0};
+    dispose(); planes=section?.planes??[];provisional=Boolean(section&&!section.caps);capLook={styles:{},outlines:0,filled:[]};
+    // Bodies the exact section could not cap exactly are filled on the GPU from the model drawn instead (never left uncut).
+    const filled=section?.caps?[...new Set((section.inexact??[]).map(i=>i.body))]:[];capLook.filled=filled;
     planesKey=planes.map(p=>[...p.origin,...p.normal].map(x=>Math.round(x*1e4)/1e4).join(',')).join(';')+(provisional?' provisional':'');
     isolation=manufacturing.find(i=>i.command==='designAdvice'&&i.review?.isolate&&i.review.selected)??null;
     if(isolation){manufacturing=[isolation];surface={};centers=[];overlaps=[];}
     for(const material of materials){material.clippingPlanes=clip();material.needsUpdate=true;}
     if(!isolation&&provisional)provisionalCaps(section,styles);
+    else if(!isolation&&filled.length)provisionalCaps(section,styles,filled);
     if(!isolation&&section?.caps?.triangles.length) {
       const geometry=meshGeometry(section.caps); geometry.clearGroups();
       // Caps are already exactly clipped by OCCT. Applying shader planes again introduces cracks.
@@ -166,8 +170,8 @@ export function createAnalysisView({scene,materials,model=()=>null}) {
     return false;
   }
   // quiet(): no caps, section planes or isolation change what a ray meets, so the viewport may pick through its screen index.
-  // A new displayed model while a provisional cut is shown: fill it from the new model.
-  const modelChanged=()=>{if(provisional)update(shown);else retireFill();};
+  // A new displayed model while a provisional cut (or a body filled in place of its exact cap) is shown: fill it from the new model.
+  const modelChanged=()=>{if(provisional||capLook.filled?.length)update(shown);else retireFill();};
   return {layer,update,modelChanged,provisional:()=>provisional,capLook:()=>capLook,planesKey:()=>planesKey,isolated:()=>Boolean(isolation),quiet:()=>!planes.length&&!caps.length&&!isolation,bodyAllows:body=>!isolation||body===isolation.result.body,covered:()=>covered,points:()=>points,planes:()=>planes,allows,nearest(raycaster,model){
     if(isolation){const hits=isolatedMeshes.flatMap(mesh=>raycaster.intersectObject(mesh)).filter(h=>pointSurvives(h.point.toArray(),planes)).sort((a,b)=>a.distance-b.distance);return hits[0]?{...hits[0],analysisFace:hits[0].object.userData.analysisFace}:null;}
     const original=raycaster.intersectObject(model).filter(h=>pointSurvives(h.point.toArray(),planes));

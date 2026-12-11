@@ -1392,9 +1392,11 @@ function supportFromPick(pick) {
   if (pick.kind === 'origin') return pick.name;
   if (pick.kind === 'construction') return { plane: pick.plane, placement: { construction: pick.id } };
   const { face } = pick;
-  // A named face (face-names.js) is stored with its name too, so what sits on it follows the face when an earlier step moves it.
+  if (face.ref) return { plane: face.plane, placement: { face: face.ref }, face };
+  // A fixed plane on a named face (face-names.js) is stored with the face's name, so what sits on it follows the face when an
+  // earlier step moves it (a primitive's face reference already does).
   const name = storedFaceName(face.name, face.body);
-  return { plane: face.plane, placement: { ...(face.ref ? { face: face.ref } : { frame: face.plane }), ...(name ? { name } : {}) }, face };
+  return { plane: face.plane, placement: { frame: face.plane, ...(name ? { name } : {}) }, face };
 }
 
 // ---- Face selection ------------------------------------------------------------
@@ -5073,7 +5075,7 @@ function planeCandidateFor(kind, event, state) {
     if (!pick) return null;
     if (pick.kind === 'origin') return { kind, ref: { origin: pick.name }, hover: { origin: pick.name } };
     if (pick.kind === 'construction') return { kind, ref: { construction: pick.id }, hover: { construction: pick.id } };
-    return { kind, ref: pick.face.ref ? { face: pick.face.ref } : { frame: pick.face.plane }, name: storedFaceName(pick.face.name, pick.face.body), hover: { face: pick.face } };
+    return { kind, ref: pick.face.ref ? { face: pick.face.ref } : { frame: pick.face.plane }, name: pick.face.ref ? null : storedFaceName(pick.face.name, pick.face.body), hover: { face: pick.face } };
   }
   if (kind === 'line') {
     const edge = viewport.pickEdge(x, y, EDGE_PICK_PX);
@@ -5212,7 +5214,7 @@ function canStartPlane() {
 // The current idle selection (one flat face, one edge, one construction plane) seeds the first matching slot.
 function prefillPlane(state) {
   const [face, ...others] = resolveSelection(selectedKeys, state.mesh?.faces ?? []);
-  if (face?.plane && !others.length) planeToolState.pick('plane', face.ref ? { face: face.ref } : { frame: face.plane }, storedFaceName(face.name, face.body));
+  if (face?.plane && !others.length) planeToolState.pick('plane', face.ref ? { face: face.ref } : { frame: face.plane }, face.ref ? null : storedFaceName(face.name, face.body));
   const edge = selectedEdgeRecords(state.mesh)[0];
   if (edge && edge.points.length === 6) {
     const ref = edgeReference(edge.a, edge.b, resolvedDocument(geometryFeatures(state)), { moved: edge.moved });

@@ -87,8 +87,8 @@ reference does not name its body itself.
 
 | Reference | Where the name is stored | What it stored before (today's guard) |
 | --- | --- | --- |
-| Sketch (or primitive) placed on a face | `placement: { face \| frame, name }` (`name` with `body`) | the primitive face `{ feature, normal }`, else a fixed plane `frame` |
-| Construction plane on a face (Offset, Angle, Midplane, Perpendicular) | `faceNames: { [slot]: name }` beside the slot references (with `body`; the slot references keep their strict one-key shapes) | the same as a placement |
+| Sketch (or primitive) placed on a face | `placement: { frame, name }` (`name` with `body`); a primitive's face keeps `{ face }` with no name, as it already follows its primitive | a fixed plane `frame` |
+| Construction plane on a face (Offset, Angle, Midplane, Perpendicular) | `faceNames: { [slot]: name }` beside `{ frame }` slot references (with `body`; the slot references keep their strict one-key shapes) | the same as a placement |
 | Face Extrude (each face) | `faceRef: { index, center, name }` | the face index, its exact centre and the stored plane |
 | Extrude From / To Object face, Hole face, Hole To object face | `{ kind: 'face', body, index, center, planar, source?, name }` | the face index and its exact centre (or the primitive face `source`) |
 

@@ -39,7 +39,7 @@ const boundsOf = (mesh, body) => {
 };
 const near = (actual, expected, what, tolerance = 1e-4) => assert.ok(Math.abs(actual - expected) <= tolerance * Math.max(1, Math.abs(expected)), `${what}: ${actual} vs ${expected}`);
 // A sketch on a face record of the mesh, as the interface places it (main.js supportFromPick).
-const placementOn = (face) => ({ ...(face.ref ? { face: face.ref } : { frame: face.plane }), ...(face.name ? { name: storedFaceName(face.name, face.body) } : {}) });
+const placementOn = (face) => (face.ref ? { face: face.ref } : { frame: face.plane, ...(face.name ? { name: storedFaceName(face.name, face.body) } : {}) });
 const unnamedPlacement = (face) => (face.ref ? { face: face.ref } : { frame: face.plane });
 
 test('every face of a named body has a name, and faces of the same names are told apart by their order', () => {

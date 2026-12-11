@@ -6,13 +6,19 @@
 //
 // Environment: PARTS (40), COUNT (instances per pattern, 90), REUSE=off (the evaluator without step reuse, the "before" numbers),
 // LIMITS (JSON evaluator limits), BENCH_OUT (default .cache/step-reuse), BENCH_FILE (default results-<reuse>.json).
+// FUZZ=<operations> runs the randomized equivalence check (tests/step-reuse-fuzz.js) instead, longer than the unit test's: FUZZ_SEED
+// (default 1; FUZZ_SEEDS=<n> runs seeds FUZZ_SEED .. FUZZ_SEED+n-1, each in its own process) on a generated assembly of FUZZ_PARTS
+// parts (3). About 300 operations per seed keep the heap well inside WebAssembly's 4 GiB.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { getOC } from 'replicad';
 import * as kernel from '../src/kernel.js';
 import { resolveFeatures } from '../src/document.js';
 import { createEditor } from '../src/editor.js';
 import { assemblyModel } from './assembly-model.js';
+import { fuzzSteps } from './step-reuse-fuzz.js';
 
 await kernel.initializeKernel({ wasmBinary: await readFile(new URL(import.meta.resolve('replicad-opencascadejs/wasm'))) });
 const OUT = process.env.BENCH_OUT || join('.cache', 'step-reuse');
@@ -20,6 +26,33 @@ const reuse = process.env.REUSE !== 'off';
 const limits = { ...(process.env.LIMITS ? JSON.parse(process.env.LIMITS) : {}), ...(reuse ? {} : { stepReuse: false }) };
 const heapMiB = () => +(getOC().wasmMemory.buffer.byteLength / 1048576).toFixed(1);
 const now = () => performance.now();
+if (process.env.FUZZ) {
+  const first = Number(process.env.FUZZ_SEED ?? 1), seeds = Number(process.env.FUZZ_SEEDS ?? 1), operations = Number(process.env.FUZZ);
+  const model = { parts: Number(process.env.FUZZ_PARTS ?? 3), count: 5, late: 3, patternAfter: [0, 2] };
+  // Every fresh rebuild the check makes grows the WebAssembly heap a little (kernel.js evaluateDocument; with step reuse off too), so
+  // each seed runs in a process of its own.
+  if (seeds > 1) {
+    let failed = 0;
+    for (let seed = first; seed < first + seeds; seed++) {
+      const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url)], { stdio: 'inherit', env: { ...process.env, FUZZ_SEED: String(seed), FUZZ_SEEDS: '1' } });
+      if (child.status !== 0) failed++;
+    }
+    process.exit(failed ? 1 : 0);
+  }
+  for (let seed = first; seed < first + seeds; seed++) {
+    const started = performance.now();
+    let stats;
+    const evaluator = kernel.createDocumentEvaluator(limits);
+    try { stats = fuzzSteps({ kernel, resolveFeatures, seed, operations, model, evaluator }); } catch (error) {
+      // The failing document and the documents before it, to replay the case alone.
+      await mkdir(OUT, { recursive: true });
+      if (error.features) await writeFile(join(OUT, `fuzz-${seed}.json`), JSON.stringify({ seed, features: error.features, history: error.history }));
+      throw error;
+    } finally { evaluator.dispose(); }
+    console.log(`seed ${seed}: ${operations} operations, ${stats.checked} documents checked (${stats.failures} failing as cold), ${stats.ran} steps ran, ${stats.reused} reused, ${Math.round(performance.now() - started)} ms, heap ${heapMiB()} MiB`);
+  }
+  process.exit(0);
+}
 
 const features = assemblyModel({ parts: Number(process.env.PARTS ?? 40), count: Number(process.env.COUNT ?? 90) });
 const results = { startedAt: new Date().toISOString(), reuse, limits, node: process.version, steps: features.length, operations: [] };

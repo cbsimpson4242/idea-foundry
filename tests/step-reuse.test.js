@@ -13,10 +13,17 @@ import { createEditor } from '../src/editor.js';
 import { faceCenterRef, faceRefOf } from '../src/move-pick.js';
 import { carryToken, stepReach, tokenOf } from '../src/step-reuse.js';
 import { assemblyModel } from './assembly-model.js';
+import { extrudeOf } from './sketch-fixtures.js';
+import { makeBox } from 'replicad';
+import { analyzeSketch } from '../src/sketch-profiles.js';
+import { emptySketch } from '../src/sketch-model.js';
+import { checkpointOf, entryOf } from '../src/geometry-cache.js';
+import { readExactBodies, writeExactBodies } from '../src/brep-transfer.js';
 
 before(async () => kernel.initializeKernel({ wasmBinary: await readFile(new URL(import.meta.resolve('replicad-opencascadejs/wasm'))) }));
 
 const xy = { origin: 'XY' };
+const BREP = { write: writeExactBodies, read: readExactBodies };
 const box = (id, u, v, length, width, height, rest = {}) => ({ id, type: 'box', operation: 'new', placement: xy, u, v, length, width, height, ...rest });
 const cylinder = (id, operation, u, v, diameter, height, rest = {}) => ({ id, type: 'cylinder', operation, placement: xy, u, v, diameter, height, ...rest });
 
@@ -226,6 +233,173 @@ test('joints read every body: they run again after any change, and stay exact', 
   } finally { evaluator.dispose(); }
 });
 
+test('inserting a step: a new body or a Move into a later Cut\'s reach makes the Cut run, anything else is reused', () => {
+  const evaluator = kernel.createDocumentEvaluator();
+  const A = box('a', 0, 0, 10, 10, 10), B = box('b', 50, 0, 10, 10, 10), C = box('c', 100, 0, 10, 10, 10);
+  const cutB = cylinder('k', 'cut', 55, 5, 4, 30), cutC = cylinder('l', 'cut', 105, 5, 2, 30);
+  const document = [A, B, C, cutB, cutC];
+  try {
+    check(evaluator, document, 'first');
+    // A new body changes the body list every later step reads (ids, order): the steps after it run again, exactly.
+    let result = check(evaluator, [A, B, C, box('n', 200, 0, 5, 5, 5), cutB, cutC], 'a body inserted far from every Cut');
+    assert.ok(result.ran.has('k') && result.ran.has('l'), `ran ${[...result.ran]}`);
+    check(evaluator, [A, B, C, box('n', 52, 2, 5, 5, 20), cutB, cutC], 'a body inserted inside the first Cut');
+    // A Move of a body no Cut names, inserted before them: it now lies in the second Cut's reach.
+    const move = { id: 'm', type: 'move', bodies: ['a'], t: [100, 0, 0], r: [0, 0, 0], pivot: [0, 0, 0] };
+    result = check(evaluator, [A, B, C, move, cutB, cutC], 'a Move inserted into the second Cut');
+    assert.ok(result.ran.has('l') && !result.ran.has('k'), `ran ${[...result.ran]}`);
+    check(evaluator, [A, B, C, cutB, move, cutC], 'the Move between the Cuts');
+    check(evaluator, [A, B, C, cutB, cutC, move], 'the Move after both');
+    check(evaluator, document, 'back');
+  } finally { evaluator.dispose(); }
+});
+
+test('Intersect: bodies it does not reach stay as they are; a body moved into it is intersected, as cold', () => {
+  const evaluator = kernel.createDocumentEvaluator();
+  const A = box('a', 0, 0, 10, 10, 10), B = box('b', 50, 0, 10, 10, 10);
+  const meet = cylinder('i', 'intersect', 5, 5, 8, 6);
+  const document = [A, B, meet, cylinder('k', 'cut', 55, 5, 2, 30)];
+  try {
+    check(evaluator, document, 'first');
+    let result = check(evaluator, changed(document, 'b', { height: 12 }), 'B (apart from the tool) changes');
+    assert.ok(!result.ran.has('i'), 'the Intersect is reused');
+    result = check(evaluator, changed(document, 'a', { height: 4 }), 'A (intersected) changes');
+    assert.ok(result.ran.has('i'));
+    check(evaluator, [A, B, { id: 'm', type: 'move', bodies: ['b'], t: [-48, 0, 0], r: [0, 0, 0], pivot: [0, 0, 0] }, meet, cylinder('k', 'cut', 55, 5, 2, 30)], 'B moved into the Intersect');
+  } finally { evaluator.dispose(); }
+});
+
+test('Join and Extrude limited to listed bodies (Objects): unlisted bodies are not read, lineage decides who takes part', () => {
+  const evaluator = kernel.createDocumentEvaluator();
+  const A = box('a', 0, 0, 10, 10, 20), B = box('b', 10, 0, 10, 10, 10), C = box('c', 60, 0, 10, 10, 10);
+  // B's top face pushed up 5 mm, joining only B (A touches the prism's side).
+  const joinB = { id: 'x', type: 'extrude', body: 'b', plane: { axis: 'z', sign: 1, offset: 10 }, pivot: [15, 5, 10], distance: 5, operation: 'join', targets: ['b'] };
+  const document = [A, B, C, joinB, cylinder('k', 'cut', 65, 5, 2, 30)];
+  try {
+    check(evaluator, document, 'first');
+    let result = check(evaluator, changed(document, 'a', { height: 25 }), 'A (touching, not listed) changes');
+    assert.ok(!result.ran.has('x'), 'an unlisted body is not read: the Extrude is reused');
+    result = check(evaluator, changed(document, 'b', { width: 12 }), 'B (listed) changes');
+    assert.ok(result.ran.has('x'));
+    check(evaluator, changed(document, 'x', { targets: ['b', 'a'] }), 'A added to Objects');
+    // A split body: the piece keeps the parent's id in its lineage, so a Cut listing the parent cuts the piece too.
+    const cutA = { id: 'y', type: 'extrude', body: 'a', plane: { axis: 'z', sign: 1, offset: 20 }, pivot: [5, 5, 20], distance: -5, operation: 'cut', targets: ['a'] };
+    const split = [A, B, C, slab('s', 4), cutA];
+    check(evaluator, split, 'a Cut listing a split body');
+    check(evaluator, [A, B, C, slab('s', 4), { id: 'm', type: 'move', bodies: ['a.2'], t: [0, 0, 2], r: [0, 0, 0], pivot: [0, 0, 0] }, cutA], 'its piece moved');
+    check(evaluator, changed(split, 'y', { targets: ['c'] }), 'Objects naming a body out of reach: refused as cold');
+  } finally { evaluator.dispose(); }
+});
+
+test('tapped Holes look in every body: they run again after any change and keep their threads exactly', () => {
+  const evaluator = kernel.createDocumentEvaluator();
+  const B1 = box('b1', -20, -20, 40, 40, 20), far = box('z', 100, 0, 10, 10, 10);
+  const topFace = { kind: 'face', body: 'b1', index: 5, center: [0, 0, 20], planar: true, source: { feature: 'b1', normal: '+z' } };
+  const thread = { threadType: 'ISO Metric profile', size: '6 mm', designation: 'M6 × 1', modeled: false };
+  const hole = { id: 'h1', type: 'hole', placement: 'point', face: topFace, point: [5, 5, 20], holeType: 'simple', tap: 'tapped', thread, extent: 'distance', depth: 10, drillPoint: 'flat' };
+  const document = [B1, far, hole, cylinder('k', 'cut', 105, 5, 2, 30)];
+  try {
+    check(evaluator, document, 'first');
+    assert.equal(fresh(document).mesh.cosmeticThreads.length, 1);
+    const result = check(evaluator, changed(document, 'z', { height: 12 }), 'an unrelated body changes');
+    assert.ok(result.ran.has('h1'), 'a tapped hole reads every body');
+    check(evaluator, changed(document, 'b1', { height: 25 }), 'the drilled block changes');
+    check(evaluator, changed(document, 'h1', { thread: { ...thread, modeled: true } }), 'a modeled thread');
+    check(evaluator, changed(document, 'h1', { extent: 'all', depth: undefined, drillPoint: undefined }), 'Through All');
+  } finally { evaluator.dispose(); }
+});
+
+test('imports and linked parts (with an update that replaces their bodies) read everything and stay exact', () => {
+  const evaluator = kernel.createDocumentEvaluator();
+  const brep = (corner, size) => { const solid = makeBox(corner, corner.map((value, axis) => value + size[axis])); try { return solid.serialize(); } finally { solid.delete(); } };
+  const link = (version) => ({ kind: 'project', id: 'bracketpart0000000001', version, name: 'Bracket' });
+  const plate = brep([0, 0, 0], [20, 10, 4]), rib = brep([0, 0, 4], [4, 10, 10]), longer = brep([0, 0, 0], [30, 10, 4]);
+  const imported = { id: 'i1', type: 'import', name: 'Block', geometry: [brep([100, 0, 0], [10, 10, 10])], source: { format: 'STEP' } };
+  const linked = { id: 'l1', type: 'import', name: 'Bracket', geometry: [plate, rib], bodyNames: ['Plate', 'Rib'], link: link(1), source: { format: 'Linked part' }, transform: { t: [0, 40, 0], r: [0, 0, 0], pivot: [0, 0, 0] } };
+  const update = { id: 'l2', type: 'import', name: 'Bracket', geometry: [longer, rib], bodyNames: ['Plate', 'Rib'], link: link(2), source: { format: 'Linked part' }, targets: ['l1', 'l1.2'], transforms: [{ t: [0, 40, 0], r: [0, 0, 0], pivot: [0, 0, 0] }] };
+  const A = box('a', -40, 0, 10, 10, 10);
+  const document = [A, imported, linked, cylinder('k', 'cut', 105, 5, 2, 30), update, cylinder('q', 'cut', 25, 45, 2, 30)];
+  try {
+    const first = check(evaluator, document, 'first');
+    assert.deepEqual(first.mesh.bodies.map((body) => body.id), ['a', 'i1', 'l1', 'l1.2']);
+    check(evaluator, changed(document, 'a', { height: 12 }), 'a box before the imports changes');
+    check(evaluator, without(document, 'l2'), 'the update suppressed');
+    check(evaluator, changed(document, 'l1', { transform: { t: [0, 50, 0], r: [0, 0, 0], pivot: [0, 0, 0] } }), 'the insertion placed elsewhere');
+    check(evaluator, document, 'back');
+  } finally { evaluator.dispose(); }
+});
+
+test('a sketch that projects model edges follows the model: its Extrude reads the projection it names', () => {
+  const evaluator = kernel.createDocumentEvaluator();
+  const cyl = { id: 'f1', type: 'cylinder', operation: 'new', placement: xy, u: 10, v: 5, diameter: 8, height: 6 };
+  const far = box('f5', 100, 0, 10, 10, 10);
+  const rim = fresh([cyl]).mesh.selectionEdges.find((edge) => Math.abs(edge.m[2] - 6) < 1e-9 && edge.points.length > 6);
+  const sketch = { ...emptySketch({ origin: 'XY' }), id: 'f2', projections: [{ id: 'j1', source: { kind: 'edge', body: 'f1', a: rim.a, m: rim.m, b: rim.b } }] };
+  const adopted = { ...sketch, ...fresh([cyl, sketch]).mesh.sketchProjections.f2 };
+  const [disc] = analyzeSketch(adopted).profiles;
+  const document = [cyl, far, adopted, extrudeOf(adopted, [disc.key], 2, 'cut', 'f3'), cylinder('f4', 'cut', 105, 5, 2, 30)];
+  try {
+    check(evaluator, document, 'first');
+    check(evaluator, changed(document, 'f5', { height: 12 }), 'an unrelated body changes');
+    check(evaluator, changed(document, 'f1', { diameter: 7 }), 'the projected cylinder changes: the projection follows');
+    check(evaluator, changed(document, 'f1', { u: 12 }), 'and moves');
+    check(evaluator, document, 'back');
+  } finally { evaluator.dispose(); }
+});
+
+test('the editor: a Move previewed and applied before a pattern; and an edit right after opening from kept shapes', async () => {
+  const evaluator = kernel.createDocumentEvaluator();
+  const editor = createEditor({
+    evaluate(resolved, options) { try { return Promise.resolve(evaluator.evaluate(structuredClone(resolved), options)); } catch (error) { return Promise.reject(error); } },
+    inspect: (resolved, request) => Promise.resolve(evaluator.inspect(structuredClone(resolved), request)),
+    endSession(id) { evaluator.endSession(id); },
+    cancel() {},
+  });
+  const exact = (what, state = editor.state) => {
+    const shown = { ...(state.previewMesh ?? state.mesh) };
+    delete shown.timing;
+    assert.deepEqual(shown, fresh(state.previewMesh ? state.previewFeatures ?? state.activeFeatures : state.activeFeatures).mesh, what);
+  };
+  const features = assemblyModel({ parts: 3, count: 4, late: 1, patterns: 1, patternAfter: [2] });
+  const at = features.findIndex((feature) => feature.id === 'd0');
+  features.splice(at, 0, { id: 'mv', type: 'move', bodies: ['b1'], t: [0, 0, 0], r: [0, 0, 0], pivot: [0, 0, 0] });
+  try {
+    assert.ok((await editor.load({ features, metadata: {} })).ok);
+    exact('open');
+    const index = editor.state.features.findIndex((feature) => feature.id === 'mv');
+    assert.ok(editor.begin(null, index));
+    assert.ok(await editor.preview({ ...editor.state.draft, t: [0, 0, 7] }));
+    const previewed = structuredClone(editor.state.previewMesh); delete previewed.timing;
+    assert.ok(await editor.apply({ ...editor.state.draft, t: [0, 0, 7] }));
+    exact('the Move applied');
+    const applied = { ...editor.state.mesh }; delete applied.timing;
+    assert.deepEqual(previewed, applied, 'the preview showed exactly what was applied');
+    assert.ok(await editor.undo()); exact('undo');
+    assert.ok(await editor.redo()); exact('redo');
+  } finally { evaluator.dispose(); }
+
+  // Opening from the geometry cache: the evaluator holds only the complete checkpoint, no recordings. An early edit replays from
+  // there once (recording as it goes); a second edit reuses the other parts.
+  const document = assemblyModel({ parts: 3, count: 4, late: 2, patternAfter: [1] });
+  const resolved = resolveFeatures(document);
+  const writer = kernel.createDocumentEvaluator();
+  let entry;
+  try {
+    writer.evaluate(resolved, { accepted: true });
+    const source = writer.cacheSource(resolved);
+    try { entry = structuredClone(await entryOf(source, { engine: 'test-engine', brep: BREP, pause: async () => {} })); } finally { source.release(); }
+  } finally { writer.dispose(); }
+  const cached = kernel.createDocumentEvaluator();
+  try {
+    cached.seedCheckpoint(checkpointOf(entry, BREP));
+    assert.equal(check(cached, document, 'opened from kept shapes').ran.size, 0, 'nothing replayed');
+    check(cached, changed(document, 'c0a', { diameter: 7 }), 'an early edit');
+    const second = check(cached, changed(document, 'c0a', { diameter: 7.5 }), 'a second early edit');
+    assert.ok(second.reused > 0 && second.ran.size < 10, `ran ${[...second.ran]}`);
+    check(cached, document, 'back');
+  } finally { cached.dispose(); }
+});
+
 // Edits of one step: a dimension changed, suppressed (left out), deleted with what follows unchanged, moved one later.
 function edits(features, index) {
   const feature = features[index];
@@ -335,6 +509,31 @@ test('recordings stay within the memory bound and release their shapes; evaluati
     assert.ok(detail.steps.size <= 20, `at most stepCount recordings (${detail.steps.size})`);
     check(evaluator, features, 'back after eviction');
   } finally { evaluator.dispose(); }
+  // Within one evaluation: a cold open under a bound the recordings alone would pass keeps them within it after every step.
+  const bound = 64 * 6 * 1024;
+  const tight = kernel.createDocumentEvaluator({ retainedBytes: bound });
+  try {
+    check(tight, features, 'cold open under a tight bound');
+    const { steps } = tight.retainedDetail();
+    assert.ok(steps.recorded > 0 && steps.peak > 0 && steps.peak <= bound, `peak ${steps.peak} within ${bound}`);
+    assert.ok(steps.bytes <= bound);
+    check(tight, changed(features, 'c0a', { diameter: 7 }), 'an edit after it');
+  } finally { tight.dispose(); }
+  // Ending an edit session drops what its previews recorded (and nothing the model's evaluations recorded).
+  const sessions = kernel.createDocumentEvaluator();
+  try {
+    check(sessions, features, 'the model');
+    const before = sessions.retainedDetail().steps.size;
+    const session = { id: 'e7', before: 'c0a' };
+    for (const diameter of [6.5, 7, 7.5]) {
+      const mesh = sessions.evaluate(resolveFeatures(changed(features, 'c0a', { diameter })), { preview: true, session });
+      assert.deepEqual(mesh, fresh(changed(features, 'c0a', { diameter })).mesh);
+    }
+    assert.ok(sessions.retainedDetail().steps.size > before, 'the previews recorded the edited part');
+    sessions.endSession('e7');
+    assert.equal(sessions.retainedDetail().steps.size, before, 'only the model\'s recordings are left');
+    check(sessions, changed(features, 'c0a', { diameter: 7 }), 'after the session');
+  } finally { sessions.dispose(); }
   // Without step reuse the evaluator works as before.
   const plain = kernel.createDocumentEvaluator({ stepReuse: false });
   try {

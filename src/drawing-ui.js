@@ -1046,7 +1046,8 @@ export function createDrawingUI({
     open(id ?? sheetId ?? committed().sheets[0]?.id ?? null);
     root.focus({ preventScroll: true });
   }
-  function leave() {
+  // `quiet`: the app is switching documents and renders itself afterwards.
+  function leave({ quiet = false } = {}) {
     if (!active) return;
     if (session) cancelSession();
     if (exporting) exporting.stopped = true;
@@ -1062,6 +1063,7 @@ export function createDrawingUI({
     workspaceLabel.textContent = 'DESIGN ';
     showSolid();
     message = '';
+    if (quiet) return;
     onModeChange(false);
     changed();
   }
@@ -1171,7 +1173,7 @@ export function createDrawingUI({
   }
 
   // Leaving the document (another tab shown, a project opened): the workspace closes and its computations stop.
-  function reset() { leave(); sheetId = null; camera = null; compute.stop(); }
+  function reset() { leave({ quiet: true }); sheetId = null; camera = null; compute.stop(); }
 
   render(lastState);
   return {
@@ -1183,7 +1185,7 @@ export function createDrawingUI({
     statusText,
     closeMenus,
     enter: (id) => enter(id),
-    leave,
+    leave: () => leave(),
     reset,
     run,
     clearMessage() { message = ''; },

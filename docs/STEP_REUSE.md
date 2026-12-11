@@ -56,6 +56,13 @@ would make, so the step would again leave the body as it is.
 
 A body a Cut's box test reached but whose material the tool misses is near: it was read, and changing it replays the Cut.
 
+Several bodies can hold the same box: the pieces a Boolean splits a body into share their parent's reach box array, and clones
+share their source's shape. The watcher therefore maps a shape (by identity and by `isSame`) and a box array to *every* input
+position that holds it, and a test on a shared box counts for all of them. Two further rules keep a test the watcher cannot
+attribute from being read as "apart": a test between two boxes that both belong to inputs (pieces tested against each other)
+makes both near, and an input whose box was measured during the step but never appeared in a recorded test is near when the
+step ends (`settle`).
+
 ### Checks on every recording
 
 A recording is refused (the step then simply runs every time) when the step broke its declaration:
@@ -64,6 +71,7 @@ A recording is refused (the step then simply runs every time) when the step brok
 - a step that may not write reports wrote one (only `all` steps may, and the writes are replayed with the result);
 - a body a pattern passed through is not exactly what `patternKept` makes of the input;
 - a pattern record the step should have written is missing;
+- two inputs are the same record object or carry the same id (the watcher could not tell them apart);
 - anything unexpected while analysing the recording.
 
 ## Tokens
@@ -81,7 +89,18 @@ the whole mesh (bodies in order, ids, volumes, faces and face names, edges, disp
 documents are every project fixture, generated multi-part assemblies (`tests/assembly-model.js`) and targeted cases for Cut
 with no target, a body reached but whole, Combine, Move of several bodies, Mirror, Features and Bodies patterns, joints, a step
 that fails after an early edit, parameters used by many steps, and the editor's edit, preview, Undo, Redo, suppress, unsuppress,
-delete, reorder and marker moves.
+delete, reorder and marker moves. Further cases: the pieces of a split body (a Move inserted before a later Cut that reaches
+one piece, and a Fillet inserted on a piece ahead of a Bodies pattern), inserting new steps (a body, a Move carrying an unnamed
+body into a later Boolean's reach), Intersect, Join and Extrude limited to listed bodies (the Objects list, by id and lineage),
+tapped Holes (cosmetic and modelled, Through All), imports and linked parts (including an update of the linked part), a sketch
+that projects model edges and the extrude of its profile, a Move preview and Apply with a pattern after it, and opening from
+the geometry cache and then editing early steps.
+
+`tests/step-reuse-fuzz.test.js` (`tests/step-reuse-fuzz.js`) runs seeded random sequences on generated assemblies: edits of
+sizes, Move distances and pattern counts, inserted Moves, Cuts and bodies, deletions, suppressions, reorders, Undo and Redo,
+each result compared with a fresh rebuild; a failure names the seed and the operation. The unit suite runs two seeds of 80
+operations (about 45 s, in its own file). `FUZZ=300 FUZZ_SEED=100 FUZZ_SEEDS=6 node tests/step-reuse-benchmark.js` runs the
+long version, one process per seed, and writes a failing seed's documents to `.cache/step-reuse/`.
 
 ## What still replays in full
 
@@ -95,14 +114,33 @@ delete, reorder and marker moves.
 - **The step a preview infers its operation for** (`inferProfileOperation`) is never recorded.
 - **Inspect analyses** rebuild in their own worker (`analysis-client.js`) without recordings.
 
+## Turning it off and checking it
+
+- **Engine > Rebuild Only What Changed** (also in the command palette) turns step reuse off without rebuilding the app. The
+  setting is kept in the browser (`idea-foundry.step-reuse` in local storage), the engine restarts, and every evaluation then
+  replays every step, as before step reuse. Use it to check a suspected wrong result against a plain replay.
+- `?stepReuse=off` (or `?stepReuse=on`) in the page address overrides the setting for that page load; tests use it.
+- In development builds, `?stepReuseCheck` (or `idea-foundry.step-reuse-check` set to `on`) makes the worker, once it is idle,
+  rebuild every result that reused steps with a plain `evaluateDocument` and compare the two meshes. A difference is reported to
+  the console with the path of the first differing value; every check is also listed in `globalThis.__stepReuseChecks`.
+  Production builds never check.
+- `evaluate(features, { stepReuse: false })` turns reuse off for one evaluation; `createDocumentEvaluator({ stepReuse: false })`
+  for an evaluator.
+
 ## Memory
 
 Recordings hold new handles on shapes the steps made, shared with checkpoints and the display where they are the same shapes.
 They are counted in the evaluator's retained estimate (each shape once, by hash and identity) and evicted under the same bound
 (`retainedBytes`, 256 MiB by default): first recordings the latest evaluation did not use, then checkpoints as before, then any
 recording, least recently used first. At most `stepCount` recordings (8192) are kept. Recordings made by previews are dropped
-at the end of the next evaluation that does not use them. `createDocumentEvaluator({ stepReuse: false })` turns the whole thing
-off. The geometry cache format is unchanged: it stores the complete document's checkpoint, not recordings.
+at the end of the next evaluation that does not use them, and all of an edit session's preview recordings when the session
+ends. The bound also holds during an evaluation: after each step, while recordings take more than the room the bound leaves
+next to the checkpoints, display meshes and other retained shapes, the least recently used recordings are evicted. The geometry
+cache format is unchanged: it stores the complete document's checkpoint, not recordings.
+
+Peak WebAssembly heap of a cold open of the 294-step benchmark assembly (Node, the real kernel, one process each): 286.7 MiB on
+main, 286.7 MiB on this branch, 286.7 MiB with step reuse off; the recordings of all 294 steps took 19.4 MiB of the retained
+estimate. The heap only grows, so the recordings live in room the evaluation had already used.
 
 ## Measuring
 

@@ -1227,7 +1227,10 @@ settings, the bodies it names or its Boolean reaches, the steps it repeats) take
 result, so editing one part of a 300-step assembly costs that part's steps. The result is
 exactly a full rebuild's. Steps that read every body (Mirror, joints, Split, anything with an
 extent of All, imports) run again after any change before them, and suppressing or deleting a
-step that makes a body replays everything after it, as before. See `docs/STEP_REUSE.md`.
+step that makes a body replays everything after it, as before. **Engine > Rebuild Only What
+Changed** (also in the command palette) turns this off, so a result can be checked against a
+plain replay of every step; the setting is kept in the browser and `?stepReuse=off` in the address
+does the same for one page load. See `docs/STEP_REUSE.md`.
 
 Names, suppression, parameter edits and deletion are undoable transactions. Pattern instance
 suppression remains independent of whole-feature suppression. Names, suppression and the marker are saved with the project file.

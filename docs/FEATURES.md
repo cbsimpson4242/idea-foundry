@@ -1912,12 +1912,15 @@ Design choices, line work rules and file formats are in [DRAWINGS.md](DRAWINGS.m
   from a view: beside, above or below gives an aligned orthographic view in the sheet's projection angle, a corner an isometric
   view; several in one command), Isometric View. Drag to move (projected views stay aligned and move with their parent),
   double-click or Edit View to change orientation, scale, bodies, hidden lines (dashed or off), tangent edges (off, thin or full)
-  and centre marks; Delete removes a view and the views projected from it.
+  and centre marks; Delete removes a view and the views projected from it. Each command with a panel is an edit session: OK applies
+  only what the panel changed, as one Undo step; Undo and Redo wait until the panel is closed.
 - **Line work** is OpenCascade's exact hidden-line removal on the exact bodies, in a separate worker: visible and hidden edges,
   tangent edges and silhouettes, ISO 128 line widths, automatic centre marks and centrelines. Views are computed one at a time with
-  progress in the status line (Esc or Stop Updating stops; Update Views resumes or retries) and cached per model state; a view the
-  model has changed under is shown faded and marked *Out of date* until it is recomputed, automatically while its sheet is open.
-  Mesh bodies are skipped. Every drawn line keeps a link to its model edge or face (topology names where available).
-- **Export**: **Export PDF** (every sheet, one page each at its exact paper size, vector lines and Helvetica text, written by the
-  app), **Export SVG** and **Export DXF** (the open sheet, in millimetres; DXF layers VISIBLE, HIDDEN, CENTER, TANGENT, BORDER and
+  progress in the status line (Esc or Stop Updating stops; Update Views resumes or retries) and cached per document and model state
+  (each document tab keeps its own results; they are let go when the tab closes); a view the model has changed under is shown faded
+  and marked *Out of date* until it is recomputed, automatically while its sheet is open. Mesh bodies are left out with a note under
+  the view naming them (as are chosen bodies no longer in the model); fitted curves are counted in the same note. Every drawn line
+  keeps a link to its model edge or face (topology names where available).
+- **Export**: **Export PDF (All Sheets)** (every sheet, one page each at its exact paper size, vector lines and Helvetica text,
+  written by the app), **Export SVG (Open Sheet)** and **Export DXF (Open Sheet)** (one file holds one sheet: the open one, in millimetres; DXF layers VISIBLE, HIDDEN, CENTER, TANGENT, BORDER and
   TITLE), and **Print** (through the PDF). An export waits for every view and refuses a view that failed.

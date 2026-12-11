@@ -56,6 +56,7 @@
     "test:browser:project-store": "node tests/project-store-browser-runner.js",
     "test:browser:linked-parts": "node tests/linked-parts-browser-runner.js",
     "test:browser:drawing": "node tests/drawing-browser-runner.js",
+    "test:browser:drawing-store": "node tests/drawing-store-browser-runner.js",
     "test:browser:split": "node tests/split-browser-runner.js",
     "test:browser:mesh-solid": "node tests/mesh-solid-browser-runner.js",
     "test:browser:mesh-detail": "node tests/mesh-detail-browser-runner.js",

@@ -12,10 +12,16 @@ and the links every drawn line keeps to the model are already shaped for them (s
   saved model.
 - **Project format version 20** (`src/project.js`; 18 and 19 are other additions). A project with at least one sheet is written as
   version 20; one without sheets is written exactly as before (no `drawings` key, the lowest version that describes it). An older
-  app opening a version 20 file refuses it as newer, as for every version bump.
+  app opening a version 20 file refuses it as newer, as for every version bump. Version 19 (sketch text, another branch) is not
+  known to this build: a version-19 file is refused with a message naming it (`UNKNOWN_VERSIONS`), never opened with its sketch text
+  dropped. The drawings check is the first in `projectVersionFor`, so a project with sheets is 20 whatever else it uses.
 - **The timeline stays the model's.** Sheets are not timeline steps and do not change the model's geometry token. Every sheet edit
   (new, rename, duplicate, delete, settings, a view placed, moved, edited or deleted) is one Undo step of the metadata
   (`editor.setMetadata`), in the same history as model steps: Undo in the Drawing workspace undoes the last step, whichever it was.
+- **A command panel is an edit session**, as every modeling command is. New Drawing, Sheet Settings, Base View, Projected View and
+  Edit View keep the changes made in them (a list of edits), shown applied to the sheets as they are; OK applies exactly those
+  edits to the sheets as they are then, as one Undo step, and Cancel or Esc drops them. Undo and Redo (toolbar and keys) are not
+  available while a panel is open or a view is being dragged.
 - **Entry and exit.** The workspace switcher (the DESIGN ▾ button at the left of the ribbon) offers Design, Drawing, New Drawing
   and Open Drawing; the palette finds New Drawing and Open Drawing (and every Drawing command) by name, so everything works with the
   ribbon hidden. Sheets are listed in the Browser under **Drawings**; clicking one opens it. Finish Drawing, or Design in the switcher,
@@ -24,15 +30,24 @@ and the links every drawn line keeps to the model are already shaped for them (s
 - **Line work is exact and computed in a worker.** Each view is projected by `HLRBRep_Algo` with an orthographic
   `HLRAlgo_Projector` on the exact bodies, in a drawing worker of its own (`kernel-client.js drawView`: an analysis client that
   takes the modeling engine's exact bodies by hand-over), never from the display mesh. Views are computed one at a time, with
-  progress in the status line, and can be stopped (Esc or Stop Updating). Results are cached by the model's geometry token (hashed)
-  and the view's request, so a view is computed once per model state, Undo and Redo find earlier results again, and settings that only
-  change how lines are drawn (hidden lines, tangent edges, centre marks, position, sheet) never recompute.
+  progress in the status line, and can be stopped (Esc or Stop Updating). Results are cached by the document (its editor history:
+  `historyId`, which changes when a project is opened in a tab's place), the model's geometry token (hashed) and the view's request,
+  so a view is computed once per model state, Undo and Redo find earlier results again, a document tab shown again draws its views
+  from its own results at once, and settings that only change how lines are drawn (hidden lines, tangent edges, centre marks,
+  position, sheet) never recompute. The cache is bounded by count (200) and by an estimate of the results' size in memory (64 MB),
+  least recently used first; a document's results are released when its tab closes or another project is opened in its place.
 - **Out of date until recomputed.** A view whose model state has no result yet keeps showing its last line work, faded, with an
   orange dashed frame and *Out of date*; while its sheet is open it is recomputed automatically. Stop leaves the views out of date
   until Update Views (or the next model change). An export always waits for every view it writes and refuses to write a view that is
-  out of date or failed.
-- **Refuse, never approximate silently.** A body without exact geometry (an imported mesh) is skipped and said; a view whose
-  projection fails says why and offers Update Views to try again; no line is ever taken from the display mesh.
+  out of date or failed. Lines that are not the result for a view's current inputs (out of date, waiting, computing or failed) are
+  always drawn faded and marked, never at full strength. A view keeps its last lines only in its own slot: document, sheet id and
+  view id, where sheet and view ids are never handed out twice while a document is open (deleting the last view and placing another,
+  or Undo and placing again, gives a new id), and a tab switch forgets every slot, so a view never shows another view's lines.
+- **Refuse, never approximate silently.** A body without exact geometry (an imported mesh) is left out of the view, and the view
+  says so in a note under it naming the bodies (*Not drawn (mesh bodies have no exact edges): …*), as it does for bodies it was given
+  that are no longer in the model; curves fitted within 1e-4 mm are counted in the same note. The status line and the export message
+  repeat the notes. A view whose projection fails says why and offers Update Views to try again; no line is ever taken from the
+  display mesh.
 
 ## Sheets
 
@@ -122,7 +137,9 @@ All three writers draw the same plot (`drawing-plot.js`: strokes and texts in sh
   ELLIPSE, one-span cubic SPLINE and TEXT entities, with handles, tables, blocks and objects. The app's own Insert DXF reads it back
   (tests).
 
-An export waits for every view it writes; a view that failed or is out of date stops the export with a message.
+An export waits for every view it writes; a view that failed or is out of date stops the export with a message. PDF (and Print)
+writes every sheet; an SVG or DXF file holds one sheet, so Export SVG and Export DXF write the open sheet, and say so in their names
+(*Export SVG (Open Sheet)*), in the save dialog's file type and in the message after the export.
 
 ## Stage 2: dimensions and annotations
 
@@ -147,4 +164,8 @@ follows its edge through rebuilds); values will be measured on the exact model, 
 
 Tests: `tests/drawing-sheet.test.js`, `tests/drawing-kernel.test.js` (real OCCT: a box, a cylinder, a body with a hole, visible
 against hidden, bodies hiding each other), `tests/drawing-writers.test.js` (PDF, SVG and DXF structure and coordinates; DXF and SVG
-read back through the app's importers), `tests/drawing-compute.test.js`, and the browser runner `npm run test:browser:drawing`.
+read back through the app's importers), `tests/drawing-compute.test.js` (queue, cache bounds, release of a document), and the browser
+runners `npm run test:browser:drawing` (placing views with the pointer, Undo and panels, ids never reused, first angle, exports,
+save and open through a file, two document tabs, recovery after a reload, ten views of a 40-body assembly timed with pan and zoom
+while they compute, Stop) and `npm run test:browser:drawing-store` (save to and open from the project store, a linked part updated
+by Get Latest).

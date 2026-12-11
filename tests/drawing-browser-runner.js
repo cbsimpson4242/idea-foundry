@@ -1,10 +1,15 @@
 import { chromium } from 'playwright';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { exerciseDrawings } from './drawing-browser.js';
+import { exerciseDrawingDocuments, exerciseDrawingTiming } from './drawing-documents-browser.js';
 import { browserModes } from './browser-modes.js';
 
 // The Drawing workspace (docs/DRAWINGS.md): a sheet, a base view and two projected views placed with the pointer, the views following
-// model changes, and PDF, SVG and DXF exports, in the development server and the production build.
+// model changes, Undo inside a command, first angle, and PDF, SVG and DXF exports; then sheets saved and opened through a file, two
+// document tabs, recovery after a reload, and the timing of ten views of a 40-body assembly with Stop. In the development server and
+// the production build. The timing numbers are printed (TIMING lines).
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium', chromiumSandbox: true, headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 await mkdir('.cache', { recursive: true });
 try {
@@ -18,6 +23,7 @@ try {
     // Exports go through downloads, not the file system picker.
     await page.addInitScript(() => { delete window.showSaveFilePicker; delete window.showOpenFilePicker; });
     const errors = [];
+    const directory = await mkdtemp(join(tmpdir(), 'drawing-browser-'));
     page.on('pageerror', (error) => { errors.push(error.message); console.error('PAGE ERROR', error.stack); });
     page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
     try {
@@ -25,12 +31,20 @@ try {
       await page.waitForSelector('#status[data-state="ready"]', { timeout: 60000 });
       await exerciseDrawings(page, { shot: `.cache/drawing-${mode}.png` });
       if (errors.length) throw new Error(errors.join('\n'));
-      console.log(`PASS ${mode}: a sheet, a base view and two aligned projected views; views follow a new body and Undo; PDF, SVG and DXF exports`);
+      console.log(`PASS ${mode}: a sheet, a base view and two aligned projected views; views follow a new body and Undo; Undo waits for a command panel; a new view never shows a deleted view's lines; first angle; PDF, SVG and DXF exports`);
+      await exerciseDrawingDocuments(page, directory);
+      if (errors.length) throw new Error(errors.join('\n'));
+      console.log(`PASS ${mode}: sheets saved to a file and opened again; a second tab keeps its own sheets and results; recovery after a reload with a sheet open`);
+      const timing = await exerciseDrawingTiming(page, directory);
+      if (errors.length) throw new Error(errors.join('\n'));
+      console.log(`TIMING ${mode}: ${JSON.stringify(timing)}`);
+      console.log(`PASS ${mode}: ten views of a 40-body assembly computed while the sheet is zoomed and panned; Stop in the middle, then Update Views`);
     } catch (error) {
       await page.screenshot({ path: `.cache/drawing-${mode}-failure.png` }).catch(() => {});
       throw error;
     } finally {
       await page.close();
+      await rm(directory, { recursive: true, force: true });
       if (mode === 'development') await server.close();
       else await new Promise((resolve, reject) => server.httpServer.close((error) => error ? reject(error) : resolve()));
     }

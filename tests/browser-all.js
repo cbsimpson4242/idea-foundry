@@ -110,6 +110,7 @@ const SUITES = [
   ['assemble', 'tests/assemble-browser-runner.js'],
   ['parameters', 'tests/parameters-browser-runner.js'],
   ['drawing', 'tests/drawing-browser-runner.js'],
+  ['drawing-store', 'tests/drawing-store-browser-runner.js'],
 ];
 
 let modeOverride = null;

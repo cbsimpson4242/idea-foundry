@@ -5,6 +5,7 @@ import { isIdentityMove } from './move-math.js';
 import { assetNameRequired } from './asset-features.js';
 import { deletionImpact, timelinePlan } from './timeline.js';
 import { deepFreeze, jsonEqual, stateFreezing } from './immutable.js';
+import { applyFaceRefresh } from './face-names.js';
 
 // Undo/Redo visits document transactions. The timeline marker is an independent view
 // cursor: moving it never truncates the document or creates an Undo step.
@@ -251,6 +252,16 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         const broken = document.findIndex((feature, index) => before.get(feature.id) === 'active' && built.states[index]?.status === 'error');
         if (broken >= 0) throw Object.assign(new Error(`${document[broken].name ?? featureName(document, document[broken].id)}: ${built.states[broken].error} Nothing was changed.`), { named: true });
       }
+      // Steps whose named face references the kernel brought up to date with their faces (face-names.js: an earlier step moved the
+      // face) are stored brought up to date, so the recipe keeps saying what the model is: in the new entry of a commit, and in place
+      // in a revisited one (the geometry is the same either way).
+      const refresh = built.mesh?.faceRefresh;
+      const refreshed = applyFaceRefresh(document, refresh);
+      if (refreshed !== document) {
+        built.active = applyFaceRefresh(built.active, refresh);
+        if (nextCursor === null) document = refreshed;
+        else history = history.map((entry, at) => (at === (nextCursor === 'view' ? cursor : nextCursor) ? deepFreeze(refreshed) : entry));
+      }
       if (nextCursor === null) {
         positions[cursor] = timelinePosition;
         history = [...history.slice(0, cursor + 1), deepFreeze(document)];
@@ -325,6 +336,10 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
       try {
         const built = await rebuild(document, position, { request, failures: ready.failures, options: { accepted: true } });
         if (!built || request !== revision) return { ok: false, error: 'Opening was stopped. Nothing was changed.', cancelled: true };
+        // A file whose named face references an earlier step has since moved opens with them brought up to date (see evaluate).
+        const refresh = built.mesh?.faceRefresh;
+        document = applyFaceRefresh(document, refresh);
+        built.active = applyFaceRefresh(built.active, refresh);
         history = [deepFreeze(document)];
         positions = [position];
         metadataHistory = [nextMetadata];

@@ -2,7 +2,7 @@ import { initializeMeshSimplifier } from './mesh-simplify.js';
 import { shellBodies } from './shell-kernel.js';
 import { threadCylinder, threadBodies, cosmeticThreadSegments, transformThread } from './thread-kernel.js';
 import { splitBodies } from './split-kernel.js';
-import { deleteFaceBodies, draftBodies, facePoints, faceCollapses, isValidShape, moveFaceBodies, offsetFaceBodies, pointDistance, removeBodies, replaceFaceBodies, splitFaceBodies, splitLines, unify } from './face-ops-kernel.js';
+import { deleteFaceBodies, draftBodies, facePoints, faceCollapses, isValidShape, moveFaceBodies, offsetFaceBodies, pushFaceEditBodies, pointDistance, removeBodies, replaceFaceBodies, splitFaceBodies, splitLines, unify } from './face-ops-kernel.js';
 import { scaleBodies } from './scale-kernel.js';
 import {isAssetFeature} from './asset-features.js';
 import {applyAssetFeature,isSolidBody,meshAssetDisplay,moveMeshBody,transformFastener,transformLibraryLink} from './asset-kernel.js';
@@ -536,6 +536,7 @@ function editFace(edit, shape) {
   } finally { free(matches); }
 }
 function editFaceOfBody(edit, bodies) {
+  if (edit.extraFaces?.length) return pushFaceEditBodies(edit, bodies); // several faces: one rigid Move Face of them all
   const target = bodies.find((body) => body.id === edit.body);
   if (!target) throw failure(edit, `Body ${edit.body} no longer exists.`);
   const shape = editFace(edit, target.shape);

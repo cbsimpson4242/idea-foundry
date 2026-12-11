@@ -281,6 +281,10 @@ export function describeFeature(feature) {
   if (isCombine(feature)) return describeCombine(feature);
   if (isExtrude(feature)) return `Extrude · ${OPERATION_LABELS[feature.operation]} · ${formatMm(feature.distance)} mm${feature.extraFaces?.length ? ` · ${feature.extraFaces.length + 1} faces` : ''}${describeExtrudeOptions(feature, formatMm)}`;
   if (isRound(feature)) return describeRound(feature, formatMm);
+  if (isFaceEdit(feature) && feature.extraFaces?.length) {
+    const bodies = new Set([feature.body, ...feature.extraFaces.map((face) => face.body)]).size;
+    return `Face · ${formatMm(feature.distance)} mm · ${feature.extraFaces.length + 1} faces${bodies > 1 ? ` · ${bodies} bodies` : ''}`;
+  }
   if (isFaceEdit(feature)) return `Face · ${formatMm(feature.distance)} mm · ${feature.tilt.map(formatMm).join('°, ')}°`;
   if (isMove(feature)) return describeMove(feature);
   const text = PRIMITIVES[feature.type].describe(feature);

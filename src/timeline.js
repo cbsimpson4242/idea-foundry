@@ -1,4 +1,5 @@
 import { extrudeBodies, isExtrude } from './extrude.js';
+import { multiBodyIds } from './face-ops.js';
 import { isEdit, isReferenceFeature, isSketch, resolveFeatureStep, stepReplacesResolved, validateFeature } from './document.js';
 
 // References are named feature/body sources, never incidental strings such as labels or
@@ -31,7 +32,7 @@ export function dependencyGraph(features) {
   const lastTouch = new Map();
   for (const feature of features) {
     const refs = featureReferences(feature);
-    const touches = (feature.type === 'thread' ? feature.faces.map(f=>f.body) : isExtrude(feature) ? extrudeBodies(feature) : null) ?? feature.targets ?? feature.bodies ?? (feature.body ? [feature.body] : feature.target ? [feature.target, ...(feature.tools ?? [])] : []);
+    const touches = (feature.type === 'thread' ? feature.faces.map(f=>f.body) : isExtrude(feature) ? extrudeBodies(feature) : multiBodyIds(feature)) ?? feature.targets ?? feature.bodies ?? (feature.body ? [feature.body] : feature.target ? [feature.target, ...(feature.tools ?? [])] : []);
     for (const body of touches) {
       const prior = lastTouch.get(body);
       if (prior) refs.add(prior);
@@ -70,7 +71,7 @@ export function deletionImpact(features, index) {
 // whole document's order, not only on the steps before it.
 function missingError(feature, index, missing, order) {
   if (missing.some((id) => order.has(id) && order.get(id) >= index)) return 'A reference points to a later feature in the timeline (circular or forward reference).';
-  const bodies = isExtrude(feature) ? extrudeBodies(feature) : feature.targets ?? feature.bodies ?? (feature.body ? [feature.body] : []);
+  const bodies = isExtrude(feature) ? extrudeBodies(feature) : multiBodyIds(feature) ?? feature.targets ?? feature.bodies ?? (feature.body ? [feature.body] : []);
   return bodies.some((id) => missing.includes(sourceId(id)))
     ? `Body ${missing.join(', ')} no longer exists or is unavailable. Repair its source first.`
     : `Needs repair: source ${missing.join(', ')} no longer exists, is suppressed, or could not be rebuilt.`;

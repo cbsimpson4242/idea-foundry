@@ -23,7 +23,8 @@ import { CENTER_SNAP_PX, footprintCentre, isAtCenter, supportCenter } from './fa
 import { CENTRE_EDGE_RADIUS, anchorSnap, centreOnPlane, centresOfFace, circleEdges, concentricCentres, nextShownCentres, offeredCentres, snapDraggedToTargets, uniqueCentres } from './centre-snap.js';
 import { createFaceGizmo } from './face-gizmo.js';
 import { handleAxes } from './face-gizmo-layout.js';
-import { MAX_TILT, isIdentityFaceEdit } from './face-edit.js';
+import { MAX_TILT, faceEditFaces, isIdentityFaceEdit, sameNormal } from './face-edit.js';
+import { faceGroupLines } from './modify-session.js';
 import { distanceFor, extrudeFaceList, isExtrude, sameExtrudeFace } from './extrude.js';
 import { distanceForDirection, extrusionArrows, heightOnPlane, withOptions } from './extrude-options.js';
 import { createExtrudeOptions } from './extrude-panel.js';
@@ -44,7 +45,7 @@ import { createSelectUI } from './select-ui.js';
 import { MIN_ROUND_SIZE, chamferTypeOf, edgeKey, radiusTypeOf, roundEqual, roundLabel } from './round.js';
 import { createExactPacer, createProxyMemo, featureProvider, instantPreview } from './instant-preview.js';
 import { roundInstantProvider } from './round-proxy.js';
-import { buildFaceProxy } from './face-proxy.js';
+import { buildFaceProxy, editedFaces } from './face-proxy.js';
 import { buildFaceExtrudeProxy, buildPrimitiveProxy, buildProfileExtrudeProxy } from './extrude-proxy.js';
 import { buildShellProxy } from './shell-proxy.js';
 import { buildHoleProxy } from './hole-preview.js';
@@ -235,6 +236,7 @@ const moveInputs = Object.fromEntries(MOVE_KEYS.map((key) => [key, $(`#move-${ke
 const moveOk = $('#move-ok');
 const moveCancel = $('#move-cancel');
 const moveSelection = $('#move-selection');
+const moveFaceGroups = $('#move-face-groups');
 const moveSelectionClear = $('#move-selection-clear');
 const movePivot = $('#move-pivot');
 const moveTypeButtons = [...movePanel.querySelectorAll('.move-types button[data-type]')];
@@ -1301,6 +1303,7 @@ const candidateFace = () => {
   return r.attach({
     id: editor.state.draft.id, type: 'face', ...(faceSession.faceRef ? {faceRef:structuredClone(faceSession.faceRef)} : {}), body: faceSession.body, plane: faceSession.plane, pivot: [...faceSession.pivot],
     distance: r.num('distance', faceSession.texts.distance), tilt: [r.num('tilt.0', faceSession.texts.tilt0, 'deg'), r.num('tilt.1', faceSession.texts.tilt1, 'deg')],
+    ...(faceSession.extraFaces.length ? { extraFaces: structuredClone(faceSession.extraFaces) } : {}),
   });
 };
 const faceTexts = (edit) => ({ distance: fieldText(edit, 'distance', formatMm), tilt0: fieldText(edit, 'tilt.0', formatMm), tilt1: fieldText(edit, 'tilt.1', formatMm) });
@@ -1856,7 +1859,7 @@ function positionOverlay({ field = true } = {}) {
   centerMarker?.update(centerMarkerState);
   centreMarkers?.draw();
   const facing = faceSession ?? extrudeSession;
-  faceGizmo?.update({ center: historicalEdit ? null : faceGizmoCentre, frame: facing ? frameOf(facing.plane) : null, pushOnly: Boolean(extrudeSession) });
+  faceGizmo?.update({ center: historicalEdit ? null : faceGizmoCentre, frame: facing ? frameOf(facing.plane) : null, pushOnly: Boolean(extrudeSession) || Boolean(faceSession?.extraFaces.length) });
   extrudeGizmo2?.update(extrudeSession && !historicalEdit ? extrudeGizmo2State : null);
   edgeLayer?.update(edgeLayerState);
   roundGizmo?.update(roundGizmoState);
@@ -2843,7 +2846,7 @@ function render(state, { drag: dragging = false } = {}) {
   let viewMesh = mesh === state.mesh ? acceptedView : filterMeshBodies(mesh, hiddenBodySet(assembly, shownIds));
   // The model a command picks its input on (before the command), or null. Hidden bodies are never pickable, in it as on the
   // displayed model: the viewport strips them from both and from every record list a pick is handed (hidden-pick.js).
-  const bodyPickSource = extrudePick ? extrudePick.mesh : extrudingEdit ? extrudeSession.inputMesh : rounding ? roundSession.inputMesh : modifying ? modifyUI.pickMesh() : splitting ? splitUI.pickMesh() : panelUI ? panelUI.pickMesh() : shelling ? shellSession.inputMesh : threading ? threadUI.inputMesh : combining ? inputMesh : pattering ? patternUI.session.inputMesh : null;
+  const bodyPickSource = extrudePick ? extrudePick.mesh : extrudingEdit ? extrudeSession.inputMesh : facingEdit ? faceSession.inputMesh : rounding ? roundSession.inputMesh : modifying ? modifyUI.pickMesh() : splitting ? splitUI.pickMesh() : panelUI ? panelUI.pickMesh() : shelling ? shellSession.inputMesh : threading ? threadUI.inputMesh : combining ? inputMesh : pattering ? patternUI.session.inputMesh : null;
   viewport?.setHiddenBodies(hiddenPickBodies(assembly, state.mesh, mesh, bodyPickSource));
   const dragTarget = moveDragTarget(state);
   if (dragTarget && dragTarget.base === mesh) viewMesh = draggedMesh(viewMesh, dragTarget.ids, dragTarget.from, dragTarget.to);
@@ -3791,15 +3794,28 @@ function renderMove(state, { unavailable, movingEdit, facingEdit, historical = f
     faceInputs[key].readOnly = !facingEdit || state.pending || unavailable || Boolean(faceSession?.drag);
     faceInputs[key].setAttribute('aria-invalid', String(Boolean(state.error) && facingEdit));
   }
+  movePanel.dataset.faces = faceSession?.extraFaces.length ? 'several' : 'one';
   if (faceSession) {
-    moveSelection.textContent = '1 face';
+    const count = faceSession.extraFaces.length + 1;
+    moveSelection.textContent = `${count} ${count === 1 ? 'face' : 'faces'}`;
     moveSelection.dataset.active = 'false';
+    // The faces by body, with a count each.
+    const groups = [];
+    for (const { body } of faceEditFaces(faceSession)) { const group = groups.find((item) => item.body === body); if (group) group.count++; else groups.push({ body, count: 1 }); }
+    const lines = faceGroupLines(groups, (id) => bodyName(state, id));
+    if (moveFaceGroups.dataset.lines !== JSON.stringify(lines)) {
+      moveFaceGroups.dataset.lines = JSON.stringify(lines);
+      moveFaceGroups.replaceChildren(...lines.map((line) => { const item = document.createElement('li'); item.textContent = line; return item; }));
+    }
     moveSelectionClear.hidden = true;
+    // A face pick the session cannot take says why.
+    showFailure(moveNote, faceSession.notice ?? '', { command: 'face' });
+    delete moveNote.dataset.tone;
     moveOk.disabled = !facingEdit || state.pending || unavailable;
     const edit = candidateFaceSafe();
     if (edit && isFaceValid(edit)) faceGizmoCentre = edit.pivot.map((value, axis) => value + frameOf(edit.plane).normal[axis] * edit.distance);
     if (historical) faceGizmo?.update({ center: null, frame: null });
-    else faceGizmo?.update({ center: faceGizmoCentre, frame: frameOf(faceSession.plane), pushOnly: false, disabled: state.pending || unavailable, fieldAt: null });
+    else faceGizmo?.update({ center: faceGizmoCentre, frame: frameOf(faceSession.plane), pushOnly: faceSession.extraFaces.length > 0, disabled: state.pending || unavailable, fieldAt: null });
     gizmoCentre = null;
     gizmo?.update({ center: null });
     renderGizmoField();
@@ -3932,7 +3948,9 @@ function gizmoFieldView() {
     if (state.draft?.type !== 'face' || historicalEdit) return null;
     const axes = handleAxes(frameOf(faceSession.plane));
     const fields = { push: ['distance', 'mm', 'D', axes.push], 'tilt-0': ['tilt0', 'deg', 'H', axes.tilt[0]], 'tilt-1': ['tilt1', 'deg', 'V', axes.tilt[1]] };
-    return { gizmo: faceGizmo, session: faceSession, key: fields[faceSession.fieldHandle] ? faceSession.fieldHandle : null, order: ['push', 'tilt-0', 'tilt-1'], live: Boolean(faceSession.drag), choose: (key) => { faceSession.fieldHandle = key; },
+    // Several faces push and pull together: the arrow alone.
+    if (faceSession.extraFaces.length) { delete fields['tilt-0']; delete fields['tilt-1']; }
+    return { gizmo: faceGizmo, session: faceSession, key: fields[faceSession.fieldHandle] ? faceSession.fieldHandle : null, order: Object.keys(fields), live: Boolean(faceSession.drag), choose: (key) => { faceSession.fieldHandle = key; },
       slots: (key) => { const [name, unit, letter, axis] = fields[key]; const input = faceInputs[name]; return [{ input, text: faceSession.texts[name] ?? '', unit, letter, axis, label: canvasLabel(input), invalid }]; } };
   }
   if (extrudeSession) {
@@ -4857,7 +4875,9 @@ function startModify(type) {
   if (!modifyUI || !canStartCommand({ bodies: 1 })) return false;
   const state = editor.state;
   const picked = resolveSelection(selectedKeys, state.mesh?.faces ?? []).filter((face) => modifyUI.isSolidBody(state.mesh, face.body));
-  const faces = picked.length ? exactFacesOf(picked, state.mesh) : [];
+  // Move Face takes faces of every body selected (the exact faces of each); the other commands those of the first body.
+  const bodies = type === 'move-face' ? [...new Set(picked.map((face) => face.body))] : [null];
+  const faces = picked.length ? bodies.flatMap((body) => exactFacesOf(body ? picked.filter((face) => face.body === body) : picked, state.mesh)) : [];
   const started = modifyUI.start(type, { faces, bodies: [...selection] });
   render(editor.state);
   return started;
@@ -6434,16 +6454,65 @@ function canOpenEdit() {
 function canStartMove() {
   return canStartCommand({ skip: ['pattern'], bodies: 1 });
 }
-// ---- Face edit: Move with one flat face selected -----------------------------------
-// The face is pushed or pulled along its own normal and tilted about its own axes. The
-// gizmo sits at the face centre, in the face's own frame.
+// ---- Face edit: Move with flat faces selected -----------------------------------------
+// One flat face is pushed or pulled along its own normal and tilted about its own axes; the gizmo sits at the face centre, in
+// the face's own frame. Several flat faces that face the same way (coplanar, or parallel at other heights, on one body or on
+// several) are pushed or pulled together along that normal, with no tilt (face-edit.js `extraFaces`); the gizmo sits at their
+// combined centre. Faces that face different ways, or curved faces, move rigidly with Move Face instead (`face` is then absent).
 function selectedFaceForEdit(state) {
-  const faces = resolveSelection(selectedKeys, state.mesh?.faces ?? []);
+  return faceEditPick(resolveSelection(selectedKeys, state.mesh?.faces ?? []), state.mesh);
+}
+// `faces`: face records of `mesh`. { faces: count, face?: the face edit to start, problem? }.
+function faceEditPick(faces, mesh) {
   if (!faces.length) return { faces: 0 };
-  if (faces.length > 1) return { faces: faces.length, problem: 'Select a single flat face to move or tilt it.' };
-  const [face] = faces;
-  if (!face.plane) return { faces: 1, problem: 'Only flat faces can be moved or tilted.' };
-  return { faces: 1, face: flatFaceEntry(face, state.mesh) };
+  if (faces.some((face) => !face.plane)) return { faces: faces.length, problem: faces.length > 1 ? '' : 'Only flat faces can be moved or tilted.' };
+  const entries = [];
+  for (const face of faces) {
+    const entry = flatFaceEntry(face, mesh);
+    if (!entries.some((other) => sameExtrudeFace(other, entry))) entries.push(entry);
+  }
+  const [first, ...rest] = entries;
+  if (!rest.length) return { faces: 1, face: { type: 'face', ...first, distance: 0, tilt: [0, 0] } };
+  if (entries.some((entry) => !entry.faceRef || !sameNormal(entry.plane, first.plane))) return { faces: entries.length };
+  return { faces: entries.length, face: { type: 'face', ...first, pivot: facesCentre(entries, mesh), distance: 0, tilt: [0, 0], extraFaces: rest.map(({ body, plane, faceRef }) => ({ body, plane, faceRef })) } };
+}
+// The centre of the bounds of every exact face `entries` name (all their tessellation pieces), rounded like a face pivot.
+function facesCentre(entries, mesh) {
+  const pieces = (mesh?.faces ?? []).filter((face) => entries.some((entry) => face.body === entry.body && face.index === entry.faceRef?.index));
+  if (!pieces.length) return [...entries[0].pivot];
+  const { min, max } = bodyBoundsOf(pieces);
+  return min.map((value, axis) => Math.round((value + max[axis]) / 2 * 1e4) / 1e4);
+}
+// Inside a face edit, Ctrl/Shift-click adds or removes a face of any body (picked on the model before the step). Faces that still
+// face one way go on being pushed together (the typed distance stays); a curved face, or one facing another way, turns a new step
+// into Move Face with all the faces, which moves them rigidly.
+function facePickFace(event) {
+  const session = faceSession, state = editor.state;
+  if (!session?.inputMesh || !state.draft || state.pending || session.drag) return;
+  const face = viewport.pickInputFace(event.clientX, event.clientY);
+  if (!face) return;
+  const mesh = session.inputMesh;
+  const current = faceEditFaces(session).map((entry) => (entry.faceRef ? mesh.faces.find((item) => item.body === entry.body && item.index === entry.faceRef.index) : editedFaces(mesh, entry)[0])).filter(Boolean);
+  const at = current.findIndex((item) => item.body === face.body && item.index === face.index);
+  const next = at >= 0 ? current.filter((_, index) => index !== at) : [...current, face];
+  if (!next.length) { session.notice = 'Select at least one face to move.'; render(state); return; }
+  const picked = faceEditPick(next, mesh);
+  if (picked.face) {
+    const { body, plane, pivot, faceRef, extraFaces = [] } = picked.face;
+    Object.assign(session, { body, plane, pivot: [...pivot], faceRef: faceRef ? structuredClone(faceRef) : undefined, extraFaces, notice: '' });
+    if (extraFaces.length) { session.texts.tilt0 = '0'; session.texts.tilt1 = '0'; }
+    faceGizmoCentre = null;
+    faceCommand.pacer.cancel();
+    void editor.preview(candidateFace());
+    render(state);
+    return;
+  }
+  if (state.draftIndex !== null) { session.notice = 'Only flat faces that face the same way push and pull together. To move these faces rigidly, use a new Move.'; render(state); return; }
+  faceGizmo?.cancelDrag();
+  editor.cancel();
+  if (faceSession === session) { faceSession = null; faceCommand.end(); }
+  selectedKeys = [...new Set(next.map(faceKey))];
+  if (!startModify('move-face')) render(editor.state);
 }
 // A flat face record of `mesh` as a face Extrude / face edit names it: { body, plane, pivot, faceRef? }, the pivot at the
 // face's centre in its plane.
@@ -6482,7 +6551,7 @@ function bodyBoundsOf(faces) {
   return { min, max };
 }
 function beginFaceEdit(index, initial) {
-  faceSession = { faceRef: initial.faceRef ? structuredClone(initial.faceRef) : undefined, body: initial.body, plane: initial.plane, pivot: [...initial.pivot], texts: faceTexts(initial), drag: null, inputMesh: null };
+  faceSession = { faceRef: initial.faceRef ? structuredClone(initial.faceRef) : undefined, body: initial.body, plane: initial.plane, pivot: [...initial.pivot], extraFaces: structuredClone(initial.extraFaces ?? []), texts: faceTexts(initial), drag: null, inputMesh: null, notice: '' };
   selectedKeys = [];
   preselectKey = null;
   selection = [];
@@ -6618,8 +6687,8 @@ function startMove() {
   const state = editor.state;
   if (!selection.length && selectedKeys.length) {
     const picked = selectedFaceForEdit(state);
-    if (picked.face) { beginFaceEdit(null, { type: 'face', ...picked.face, distance: 0, tilt: [0, 0] }); return; }
-    // Several faces, or a curved one: Move Face moves them rigidly (the neighbours follow).
+    if (picked.face) { beginFaceEdit(null, picked.face); return; }
+    // Curved faces, or flat faces facing different ways: Move Face moves them rigidly (the neighbours follow), on any bodies.
     if (picked.faces && startModify('move-face')) return;
     notice = picked.problem ?? '';
     render(state);
@@ -6681,17 +6750,13 @@ function moveCanvasClick(event) {
   if (moveSession.objectType === 'faces') {
     const face = viewport.pickFace(event.clientX, event.clientY);
     if (!face) return;
-    // A curved face (or a Ctrl/Shift click adding a second face) goes to Move Face, which moves faces rigidly.
-    if (!face.plane || event.ctrlKey || event.metaKey || event.shiftKey) {
-      moveSession = null;
-      selectedKeys = [...new Set([...(event.ctrlKey || event.metaKey || event.shiftKey ? selectedKeys : []), faceKey(face)])];
-      if (!startModify('move-face')) render(editor.state);
-      return;
-    }
+    // Flat faces facing one way push and pull (a Ctrl/Shift click adds to the faces already selected); a curved face, or faces
+    // facing different ways, go to Move Face, which moves faces rigidly.
     moveSession = null;
-    selectedKeys = [faceKey(face)];
+    selectedKeys = [...new Set([...(event.ctrlKey || event.metaKey || event.shiftKey ? selectedKeys : []), faceKey(face)])];
     const picked = selectedFaceForEdit(state);
-    if (picked.face) beginFaceEdit(null, { type: 'face', ...picked.face, distance: 0, tilt: [0, 0] });
+    if (picked.face) beginFaceEdit(null, picked.face);
+    else if (!startModify('move-face')) render(editor.state);
     return;
   }
   if (moveSession.objectType === 'components') {
@@ -7496,6 +7561,9 @@ if (viewport) {
     } else if (extrudeSession) {
       // Inside a face Extrude a click adds or removes a flat face (To Object / From Object picks are handled above).
       if (phase === 'idle') extrudePickFace(event);
+    } else if (faceSession) {
+      // Inside a face edit, Ctrl/Shift-click adds or removes a face (of any body); a plain click changes nothing.
+      if (phase === 'idle' && (event.ctrlKey || event.metaKey || event.shiftKey)) facePickFace(event);
     } else if (moveSession) {
       // Inside the Move command a click goes to the armed reference (axis, origin or target point), snaps the pivot in Set Pivot,
       // or adds or removes a body, component or sketch (Ctrl/Shift is not needed).

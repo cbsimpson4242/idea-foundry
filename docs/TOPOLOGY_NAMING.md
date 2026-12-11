@@ -6,7 +6,8 @@ Before this, a Fillet / Chamfer remembered each edge only by its world coordinat
 matched to 1e-4 mm), so resizing an earlier box moved the edge and every later round on it failed with "An edge this rounding
 sits on no longer exists".
 
-This document is the scheme, what stage 1 implements (Fillet and Chamfer), and what stage 2 converts.
+This document is the scheme, what stage 1 implements (Fillet and Chamfer), what stage 2 has converted so far (the face references
+of a sketch on a face, face Extrude, Hole on a face, Extrude From / To Object and a construction plane on a face) and what is left.
 
 ## Names
 
@@ -17,12 +18,13 @@ This document is the scheme, what stage 1 implements (Fillet and Chamfer), and w
 | Box | `+u` `-u` `+v` `-v` `+n` `-n`: the axis of the box's plane (right `u`, up `v`, normal `n`) its outward normal runs along, with its sign |
 | Cylinder | `top` (the cap it grows toward), `bottom`, `side` |
 | Extrude (profile) | `start`, `end` (the caps, by whether they face back or along the extrusion), `side:<sketch entity id>` for each side face |
-| Extrude (face) | `start`, `end` (side faces: stage 2) |
+| Extrude (face) | `start`, `end`, `side:<names of the body face beside it>` for each side face (the names of the face across the source face's edge it was swept from, joined by `\|`: `f5:side:f2:side:e2`) |
 | Fillet / Chamfer | `blend:<set>.<edge>`: each blend face, after the stored edge reference (set index, edge index) it rounds |
 
 A role is worked out from the exact face (its outward normal, its surface type, a point in it taken back onto the sketch plane), never
 from its position in OpenCascade's face list, so it does not change when a dimension does. A side whose source curve cannot be told
-exactly (ellipses, splines, tapered or thin walls) gets no name: the side is unnamed, which is what every face was before.
+exactly (ellipses, splines, tapered or thin walls) gets no name: the side is unnamed, which is what every face was before. A face
+Extrude's side is named only where it is a straight wall over exactly one edge of the source face, and that edge's other face is named.
 
 **Propagation.** Names follow faces through the operations that change a body, by OpenCascade's own history of that operation
 (`BRepBuilderAPI_MakeShape::Modified`, `Generated`, `IsDeleted`):
@@ -68,9 +70,68 @@ An edge still where it was stored keeps its reference unchanged. When any edge m
 exact preview is asked for at once (`main.js` `beginRound`), whether or not a size was typed before the model arrived; otherwise the
 instant preview would stand in for it and the command would never settle.
 
+## Face references (stage 2)
+
+A face reference picked on a named face stores the face's name beside what it stored before (`face-names.js`):
+
+```
+name: { faces: [names of the face], index?, of?, axis?, body? }
+```
+
+`index` / `of` / `axis` are there only when several faces of the body carried the same names when it was picked (a face cut in two
+keeps its name on both pieces): its order among them along the world axis their exact centres spread on. `body` is stored where the
+reference does not name its body itself.
+
+| Reference | Where the name is stored | What it stored before (today's guard) |
+| --- | --- | --- |
+| Sketch (or primitive) placed on a face | `placement: { face \| frame, name }` (`name` with `body`) | the primitive face `{ feature, normal }`, else a fixed plane `frame` |
+| Construction plane on a face (Offset, Angle, Midplane, Perpendicular) | `faceNames: { [slot]: name }` beside the slot references (with `body`; the slot references keep their strict one-key shapes) | the same as a placement |
+| Face Extrude (each face) | `faceRef: { index, center, name }` | the face index, its exact centre and the stored plane |
+| Extrude From / To Object face, Hole face, Hole To object face | `{ kind: 'face', body, index, center, planar, source?, name }` | the face index and its exact centre (or the primitive face `source`) |
+
+The interface copies the name from the picked face record: the kernel adds `name` to each face record of the mesh from the body's
+names (`kernel.js meshBodies`, `face-names.js faceNameRecords`), as it does for edges.
+
+**Resolution.** Before a step is built, the kernel looks for each of its named references on the bodies the step sees
+(`face-names-kernel.js findNamedFace`):
+
+1. **Name.** The faces of the named body whose name set is the stored one. One: that face. Several, as many as when it was picked:
+   the stored one in order along the stored axis.
+2. Otherwise the faces whose names meet the stored ones (a merged face split again, or two faces merged since).
+3. Several candidates: a plane reference takes them when they all lie in one plane (a face cut in two is still one plane); a face
+   reference takes the one at the stored index and centre exactly, otherwise the one whose centre is clearly the nearest to the
+   stored centre (less than half as far as the next). Not found on the named body, the name is looked for on the other bodies (a
+   Join or a Cut since may have moved the face to another body) and must be found on exactly one.
+4. **Guard.** Not found: nothing changes, and today's guard decides as it always did (the fixed plane, the primitive face, the index
+   and centre); a face that was really removed still gives the repairable error (*The selected face no longer matches this body*,
+   *The picked face no longer exists*), and is never replaced by another face.
+
+When the face is found and it is no longer where the stored values say (its plane, for a plane reference; its index and exact
+centre, for a face reference), the step's stored values are **brought up to date** with the face as it is now (`face-names.js
+namedReferences`, the patches): a placement becomes `{ frame: <the face's plane now>, name }`, a construction slot `{ frame }`, a
+face Extrude's `faceRef`, `plane` and gizmo `pivot` (carried with the face's centre, on its plane) the face's, a face object's `body`,
+`index` and `center` the face's. The step is then resolved again with everything after it (`face-names-kernel.js reresolveFrom`,
+document.js `resolveFeatureStep`: a sketch on the face, a profile Extrude of the sketch, a plane on a plane on the face, ...), so
+the kernel builds exactly what the brought-up-to-date recipe describes, and today's code finds the face from its stored values.
+The planes agree when they face the same way and their offsets are within 0.1 µm (a plane picked from the display mesh and the same
+face's exact plane agree far better; an upstream edit moves a face far more), so a document whose upstream steps were not edited
+is never brought up to date and rebuilds exactly as before.
+
+The kernel reports what it brought up to date as `mesh.faceRefresh` (step id → the recipe fields that changed), and the editor
+stores it (`editor.js`, `face-names.js applyFaceRefresh`): in the new history entry of a commit (one Undo step with the edit that
+moved the face), in place in a history entry it revisits, and in a project it opens. So the recipe always says what the model is:
+the pure resolver (the sketch on the canvas, picking, snapping, construction planes drawn) agrees with the kernel, and the
+evaluator's checkpoints, whose keys are taken from the brought-up-to-date steps, serve the stored document again without a rebuild.
+While an earlier step is being edited (a preview), the model is built on the faces where they are; the sketch curves drawn on the
+canvas move to the new plane when the edit is committed.
+
+A sketch's plane follows its face; its coordinates stay measured from the world origin projected onto that plane (frames.js), so a
+sideways move of the face does not slide the sketch, as for a primitive's face before. A Hole's point is projected onto its face as
+it is now, as before.
+
 ## Where names live
 
-- **Recipe.** Only the round's edge references store names (`name` above). Nothing else in a project file changes.
+- **Recipe.** The round's edge references (`name` above) and the face references of stage 2 (`name`, `faceNames`).
 - **Runtime.** A body may carry `names: { hash, faces }`: `faces[i]` is the name set of face `i` of the body's exact face list
   (`edge-table-kernel.js shapeFaces`, OpenCascade's explorer order) and `hash` the hash (TShape and location) of the shape they were
   made for. They are rebuilt on every regeneration, step by step, and used only while the body's shape still has that hash
@@ -84,10 +145,17 @@ instant preview would stand in for it and the command would never settle.
 
 ## File format
 
-No new project version. An app that does not know names reads a round's `a`, `m`, `b`, `d` as before and ignores `name`; those
+No new project version (stage 1 and stage 2). An app that does not know names reads a round's `a`, `m`, `b`, `d` as before and ignores `name`; those
 coordinates are the edge's position when the file was saved, so it opens the same model. (It keeps the field when it saves again;
 the field stays true for as long as the coordinates do.) Files without names rebuild exactly as before: a reference without a name is
 resolved by its coordinates only (tests/topology-naming.test.js checks a legacy fixture value for value).
+
+Stage 2 follows the same rule: an older app reads a face reference's plane, index and centre and ignores `name` (a placement's,
+a face reference's and a face object's validation accept fields they do not know) and the construction plane's `faceNames` (a field
+it does not validate). Because the stored values are brought up to date whenever the kernel finds the face elsewhere (above), they
+are the face's position when the file was saved, so an older app opens the same model; only a later upstream edit made in that
+older app would leave the reference where it was, which is the stage-1 situation. Files without names rebuild exactly as before
+(tests/face-naming.test.js checks a legacy fixture value for value).
 
 ## Cost
 
@@ -100,12 +168,20 @@ the cost there is smaller still.
 
 ## Stage 2: the other references
 
+Done (first group, *Face references (stage 2)* above):
+
+| Reference | Files | Done |
+| --- | --- | --- |
+| Sketch on a face, face Extrude, Hole on a face, Extrude From / To Object face, construction plane on a face | `face-names.js`, `face-names-kernel.js`, `kernel.js` (`refreshNamedFaces`, `meshBodies`, `faceExtrusionTool`), `editor.js`, `main.js` (`supportFromPick`, `flatFaceEntry`, the Construct picks), `construction-tool.js`, `face-reference.js`, `extrude-options.js` (`faceObject`) | a face name on each reference; found by name before the step is built and the step's stored values brought up to date (so `findFlatFace`, `objectFace` and the pure resolver find the face from them unchanged); face Extrude's side faces named after the source face's neighbours |
+
+Left for this group: Revolve, Sweep and Loft face objects store the name (`faceObject`) but do not resolve it yet; a face picked on
+a body a face edit, Shell, pattern or another unconverted step made last has no name and resolves as before (the rows below).
+
 Each of these still references topology by coordinates, centres or list indices and should move to names, in this order of user
 impact. The pattern for each: store the face (or edge) name beside today's reference, resolve name first and today's guard second.
 
 | Reference | Files | Today | Needs |
 | --- | --- | --- | --- |
-| Sketch on a face, face Extrude, Hole on a face, Extrude To Object face | `document.js` (`matchFaceRef`), `face-reference.js`, `extrude.js`, `extrude-kernel.js` (`startOf`, `resolveObject`), `kernel.js` (`findFlatFace`), `hole.js`, `construction.js` (`plane: { face }`) | a flat face by plane, or `{ index, center }`; only on bodies no Move or face edit has touched | a face name on the reference; `findFlatFace` resolves it; face Extrude's side faces named after the source face's neighbours |
 | Shell | `shell.js`, `shell-kernel.js`, `shell-session.js` | face index plus exact centre and bounds | face names on the removed faces; Shell propagates names (BRepOffsetAPI_MakeThickSolid history) |
 | Face edits: Press Pull face, Offset Face, Draft, Delete Face, Replace Face, Move Face, Split Face | `face-edit.js`, `face-ops.js`, `face-ops-kernel.js`, `modify-session.js` | `faceRef` `{ index, center }` or plane | face names on the references, and each operation propagating names through its builder's history (several use a splitter or `BRepOffsetAPI` builders that have it) |
 | Pattern (Features / Faces / Bodies picks), Mirror of features | `move-refs.js`, `pattern-references.js`, `pattern.js`, `docs/PATTERN_CONTRACT.md` | edge / face index into the body's list plus list count, and `at` geometry | names in LineRefs / PointRefs; patterns and Mirror propagating names to the copies (`<pattern>#<instance>:` prefix) |

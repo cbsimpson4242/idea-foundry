@@ -727,8 +727,11 @@ const refreshReport = () => Object.fromEntries([...faceRefresh].map(([id, fields
 // for by its name; one found where its stored values no longer say (an earlier step moved or resized the face) moves onto the face,
 // and the steps from `index` on are resolved again from the brought-up-to-date recipe (a sketch on the face, a plane on it, a profile
 // Extrude of the sketch, ...). `onChange(index)` hears that entries from `index` on were replaced. A reference whose name is not
-// found is left to today's guard.
+// found is left to today's guard. Its time is the `names` phase of an evaluation's timing.
 function refreshNamedFaces(features, index, bodies, onChange = null) {
+  timed('names', () => refreshNamedStep(features, index, bodies, onChange));
+}
+function refreshNamedStep(features, index, bodies, onChange) {
   const feature = features[index];
   if (refreshFailures.has(feature.id)) throw failure(feature, refreshFailures.get(feature.id));
   const refreshed = refreshStep(feature, bodies, historyBefore(features, index));
@@ -2831,6 +2834,7 @@ export function createDocumentEvaluator(limits = {}) {
         // An identical evaluation (including confirming a settled preview) keeps its retained preceding checkpoint.
         if (start === keys.length) prefix = entries.find((checkpoint) => checkpoint.keys.length === keys.length - 1 && matches(checkpoint, keys, keys.length)) ?? null;
         let sinceMs = 0, sinceSteps = 0;
+        let staleFrom = Infinity;
         for (let index = start; index < features.length; index++) {
           if (index === lastIndex) { prefix = timed('checkpoint', () => snapshot(keys.slice(0, index), bodies)); sinceMs = 0; sinceSteps = 0; }
           // Replaying through the session's step means no retained checkpoint already holds its exact input.
@@ -2840,7 +2844,9 @@ export function createDocumentEvaluator(limits = {}) {
           const maps = { projected: new Map(projectedSketches), boundary: new Map(boundaryReports), joints: new Map(jointReports) };
           const stepStarted = now();
           try {
-            refreshNamedFaces(features, index, bodies, (from) => keys.splice(from, keys.length - from, ...keysOf(features.slice(from), true)));
+            refreshNamedFaces(features, index, bodies, (from) => { staleFrom = Math.min(staleFrom, from); });
+            // Steps from `staleFrom` on were resolved again: each is keyed once, as the replay reaches it.
+            if (index >= staleFrom) keys[index] = keysOf([features[index]], true)[0];
             const history = historyBefore(features, index);
             bodies = index === inferIndex
               ? replayStep(features, index, bodies, history, (step, input) => (isForm(step) ? formBodies : isPipe(step) ? pipeBodies : extrudeProfiles)(step, input, inference, history), false)

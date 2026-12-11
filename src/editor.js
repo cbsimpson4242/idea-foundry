@@ -6,6 +6,7 @@ import { assetNameRequired } from './asset-features.js';
 import { deletionImpact, timelinePlan } from './timeline.js';
 import { deepFreeze, jsonEqual, stateFreezing } from './immutable.js';
 import { nameBodies } from './body-mention.js';
+import { withTargets } from './extrude-targets.js';
 
 // Undo/Redo visits document transactions. The timeline marker is an independent view
 // cursor: moving it never truncates the document or creates an Undo step.
@@ -222,7 +223,9 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
       if (built && live() && job.revision > shownRevision) {
         previewMesh = built.mesh;
         previewStates = built.states;
-        previewFeature = job.options?.inferProfileOperation ? { ...job.shown, operation: built.result.operation } : job.shown;
+        // An inferred preview shows the operation (and, asked for with `inferTargets`, the participating bodies) the kernel chose.
+        previewFeature = !job.options?.inferProfileOperation ? job.shown
+          : built.result.targets ? withTargets({ ...job.shown, operation: built.result.operation }, built.result.targets) : { ...job.shown, operation: built.result.operation };
         shownRevision = job.revision;
         shownKey = { request: job.request, resolved: job.shown };
         success = true;

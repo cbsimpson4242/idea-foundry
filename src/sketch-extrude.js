@@ -6,8 +6,11 @@
 // the profile is not tied to a body, so it is only the sketch and the bodies existing at this point in
 // history that decide the result. `operation` may also be 'intersect' (keep only the overlap with the bodies it reaches), and
 // the feature carries Fusion's Extrude options (start, direction, extent, taper, side 2; see extrude-options.js), all optional.
+// `targets` (Join, Cut, Intersect): the participating bodies, Fusion's Objects (extrude-targets.js); a new Extrude lists the shown
+// bodies its profiles reach, and without the field (older documents) every body they reach takes part.
 // Pure data and validation, no DOM or kernel.
 import { extrudeOptionsEqual, validateExtrudeOptions } from './extrude-options.js';
+import { targetsEqual, validateTargets } from './extrude-targets.js';
 // 'new-component': a new body in a new component of its own (the component is created when the step is first committed).
 export const PROFILE_OPERATIONS = ['new', 'join', 'cut', 'intersect', 'new-component'];
 export const isProfileExtrude = (feature) => feature?.type === 'profile-extrude';
@@ -29,7 +32,8 @@ export function validateProfileExtrude(feature) {
   if (!PROFILE_OPERATIONS.includes(feature.operation)) throw new Error('Unknown operation.');
   if (!Number.isFinite(feature.distance) || feature.distance === 0) throw new Error('Extrude requires a non-zero distance.');
   validateExtrudeOptions(feature);
+  validateTargets(feature);
 }
 
 export const profileExtrudeEqual = (a, b) => Boolean(a && b) && a.id === b.id && a.sketch === b.sketch && a.operation === b.operation &&
-  a.distance === b.distance && JSON.stringify(a.profiles) === JSON.stringify(b.profiles) && JSON.stringify(a.curves ?? []) === JSON.stringify(b.curves ?? []) && extrudeOptionsEqual(a, b);
+  a.distance === b.distance && JSON.stringify(a.profiles) === JSON.stringify(b.profiles) && JSON.stringify(a.curves ?? []) === JSON.stringify(b.curves ?? []) && extrudeOptionsEqual(a, b) && targetsEqual(a, b);

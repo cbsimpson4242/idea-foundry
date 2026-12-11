@@ -1164,6 +1164,10 @@ export function createDrawingUI({
     const stale = states.filter((state) => state === 'stale' || state === 'waiting').length;
     const failed = states.filter((state) => state === 'failed').length;
     const parts = [`${sheet.name} · ${sheet.views.length === 1 ? '1 view' : `${sheet.views.length} views`}`];
+    // A view that sticks out of the paper (the sheet was made smaller, or the view was dragged there) is not printed whole.
+    const [w, h] = paperSize(sheet);
+    const off = sheet.views.filter((view) => { const box = boxes.get(view.id); return box && (box.min[0] < 0 || box.min[1] < 0 || box.max[0] > w || box.max[1] > h); }).length;
+    if (off) parts.push(`${off === 1 ? '1 view goes' : `${off} views go`} off the paper`);
     if (failed) parts.push(`${failed} failed · Update Views tries again`);
     if (stale) parts.push(`${stale} out of date${pausedHash !== null ? ' · Update Views recomputes' : ''}`);
     if (selected.size) parts.push(`${selected.size === 1 ? '1 view' : `${selected.size} views`} selected · drag to move · double-click to edit · Delete removes`);

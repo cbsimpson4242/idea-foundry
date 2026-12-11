@@ -96,18 +96,37 @@ The interface copies the name from the picked face record: the kernel adds `name
 names (`kernel.js meshBodies`, `face-names.js faceNameRecords`), as it does for edges.
 
 **Resolution.** Before a step is built, the kernel looks for each of its named references on the bodies the step sees
-(`face-names-kernel.js findNamedFace`):
+(`face-names-kernel.js findNamedFace`). The rule throughout: a reference resolves to the face it means, or not at all, in which case
+today's guard decides; it is never moved onto another face.
 
-1. **Name.** The faces of the named body whose name set is the stored one. One: that face. Several, as many as when it was picked:
-   the stored one in order along the stored axis.
-2. Otherwise the faces whose names meet the stored ones (a merged face split again, or two faces merged since).
-3. Several candidates: a plane reference takes them when they all lie in one plane (a face cut in two is still one plane); a face
-   reference takes the one at the stored index and centre exactly, otherwise the one whose centre is clearly the nearest to the
-   stored centre (less than half as far as the next). Not found on the named body, the name is looked for on the other bodies (a
-   Join or a Cut since may have moved the face to another body) and must be found on exactly one.
+1. **Which body.** The body the reference names, while a body of that id exists, and only that body: a face gone from it is not
+   looked for elsewhere. Only when no body has that id any more (it went into another body: a Join that kept the other body's id, a
+   Combine) is the name looked for on the bodies that it went into, those whose lineage names it, and it must be found on exactly
+   one. Never on a copy (Create Copy keeps the source's names on the copy and its lineage names the source; a body whose id, or an id
+   in its lineage, is `<move>:copy:<the referenced body>` is skipped), nor on a sibling body made by the same step (separate profiles
+   made as New Bodies, `<step>.2`, all carry `<step>:start` / `<step>:end`; their lineage does not name each other).
+2. **Name.** The faces of that body whose name set is the stored one, otherwise those whose names meet the stored ones (a merged face
+   split again, or two faces merged since). Stored with an order (`index` / `of` / `axis`) and as many as when it was picked: the
+   stored one in order along the stored axis. Stored with an order and another count now (one of the faces removed, or one more
+   split off): whichever is left is **not** taken; a plane reference keeps its stored plane, a face reference takes only a face whose
+   exact centre is still the stored one (today's geometric guard).
+3. **One face or several.** One face: that face, wherever an earlier step has moved it. Several (the face was split since it was
+   picked): a plane reference takes them when they all lie in one plane (a face cut in two is still one plane); a face reference
+   takes the face still at its stored index and exact centre, otherwise only the piece on which its stored point lies (a Hole's
+   placed point, an object face's stored centre, taken onto the piece's plane; exact, BRepExtrema), never the nearest; no such piece,
+   and today's guard decides. A face Extrude of a face that is now in several pieces extrudes **every piece** that carries the name:
+   the user chose that face, and every piece of it is that face. The pieces are stored as the Extrude's face and more `extraFaces`
+   with the same name (each found again at its own stored index and centre next time); when they merge back into one face, the
+   Extrude takes it once.
 4. **Guard.** Not found: nothing changes, and today's guard decides as it always did (the fixed plane, the primitive face, the index
    and centre); a face that was really removed still gives the repairable error (*The selected face no longer matches this body*,
    *The picked face no longer exists*), and is never replaced by another face.
+
+**Copies keep their names.** A Create Copy does not prefix the copy's names (as `<pattern>#<instance>:` is planned for pattern
+instances below): stage 1's edge names stored on copies keep resolving, and a reference names its body anyway, so rule 1 tells the
+copy from its source by body, and by the `:copy:` id where the source's id is gone. A copy joined back onto its source carries the
+same names twice on one body; its faces are told apart by their stored order or point as any faces of the same names, else today's
+guard decides.
 
 When the face is found and it is no longer where the stored values say (its plane, for a plane reference; its index and exact
 centre, for a face reference), the step's stored values are **brought up to date** with the face as it is now (`face-names.js
@@ -168,6 +187,21 @@ faces the result does not keep as they are) and one pass over the displayed edge
 three alternating pairs on one machine: without names 2719, 2830 and 2770 ms, with names 2884, 2844 and 2845 ms. That is about 3%
 (85 ms) per full rebuild, less than the spread between runs of the same code; an edit rebuilds only the steps after a checkpoint, so
 the cost there is smaller still.
+
+Face references (stage 2) look a name up in an index of the body's names built once per body shape (`face-names-kernel.js`, kept
+with the shape, so a checkpoint's unchanged bodies are not indexed again), read only the faces a name points at (a plane reference
+reads a face's plane from a point and its normal, without the exact centre, an integral over the face), look on no other body while
+the referenced body exists, and key each step resolved again once as the replay reaches it (not every later step on every step
+brought up to date). `tests/face-names-benchmark.js` (40 boxes, 50 sketches placed on their tops by name; the evaluator's `names`
+timing phase, the face-name work alone, median of 9 rebuilds; preview frames of the first box's height dragged are alike):
+
+| Case | Before | After |
+| --- | --- | --- |
+| every name found where it was stored | 8.2 ms | 4.2 ms |
+| no name found on its own body (as after a step that wipes names) | 57.7 ms | 0.4 ms |
+| every reference brought up to date (all boxes taller) | 14.9 ms | 5.3 ms |
+
+against 150–200 ms for the rebuild itself (the same document without names: 0.1 ms of face-name work).
 
 ## Stage 2: the other references
 

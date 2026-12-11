@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { parseProject } from '../src/project.js';
 import { startToEdit } from './box-tool-browser.js';
 import { armFileChooser } from './file-chooser.js';
+import { nowhere, onlyIn } from './message-places.js';
 import { call, delay, markMirror, tempDir } from './store-helpers.js';
 import { boxesProject, largeProject } from './store-fixtures.js';
 
@@ -993,17 +994,13 @@ export async function exerciseStoreRobustness({ app, mode, open, evidence }) {
   await save(c);
   await waitFor(() => committed, 'the store has the save');
   await c.locator('#store-activity-cancel').click();
-  // Each in the one place the rules give it (docs/MESSAGES.md): the doubt is a failure (the canvas notice), and the store's answer,
-  // which can replace it at once, is information (the status line). Neither ever shows in the other place.
+  // Each in the one place the rules give it (docs/MESSAGES.md): the doubt is a failure (the canvas notice, never the status line),
+  // and the store's answer is information (the status line only), which ends the doubt: once it is there, the doubt shows nowhere.
   const doubtText = /The save of "Motor mount" was stopped after it was sent: it may not have been saved/;
-  const reachedText = /The save of "Motor mount" had reached the store/;
-  await c.waitForFunction(([doubt, reached]) => {
-    const notice = document.querySelector('#canvas-notice'), statusLine = document.querySelector('#status');
-    return (!notice.hidden && new RegExp(doubt).test(notice.textContent)) || new RegExp(reached).test(statusLine.textContent);
-  }, [doubtText.source, reachedText.source], { timeout: 60000 });
-  assert.doesNotMatch(await c.locator('#status').innerText(), doubtText);
-  assert.doesNotMatch(await c.locator('#canvas-notice').innerText().catch(() => ''), reachedText);
-  await waitStatus(c, /The save of "Motor mount" had reached the store · save 4/);
+  const reachedText = /The save of "Motor mount" had reached the store · save 4/;
+  assert.doesNotMatch(await statusText(c), doubtText);
+  await onlyIn(c, '#status', reachedText);
+  await nowhere(c, doubtText, { timeout: 10000 });
   await waitState(c, SAVED, 'linked to the save the store kept');
   await c.unroute(projectPath);
   await save(c);
@@ -1230,6 +1227,7 @@ export async function exerciseStoreRobustness({ app, mode, open, evidence }) {
   const cancelled = Date.now();
   await silent.locator('#store-activity-cancel').click();
   await waitStatus(silent, /Save of "Silent worker" stopped · nothing was saved/, 3000);
+  await onlyIn(silent, '#status', /Save of "Silent worker" stopped · nothing was saved/, { timeout: 3000 });
   assert.ok(Date.now() - cancelled < 3000, 'Cancel works at once while preparing');
   await waitState(silent, 'unsaved', 'not saving any more');
   await save(silent);

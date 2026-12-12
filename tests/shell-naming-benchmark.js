@@ -1,7 +1,7 @@
 // Cost of naming a Shell's faces (docs/TOPOLOGY_NAMING.md, Cost): a plate with a grid of through holes (about 20, 100 and 500 faces)
 // shelled Inside with its top removed. For each body: the Shell step's own time (the evaluator's step timing), the part of it spent
 // naming the result's faces (shell-kernel.js shellNamingCost: what turning the naming off would save) and the exact distance
-// computations the naming made. Median of RUNS evaluations from nothing. Not part of any gate: `node tests/shell-naming-benchmark.js`.
+// computations the naming made. Median of RUNS evaluations from nothing. Not part of any gate: `npm run bench:shell-naming`.
 import { readFile } from 'node:fs/promises';
 import { createDocumentEvaluator, initializeKernel } from '../src/kernel.js';
 import { resolveFeatures } from '../src/document.js';

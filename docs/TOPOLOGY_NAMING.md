@@ -334,7 +334,7 @@ holds the point), since one distance to the whole face classifies the point agai
 when it lies on the offset of the surface of exactly the input face nearest its point, at the thickness, with no other face as
 near and the side read from that face's normal at the nearest point; only a face this does not settle (a rounded corner) goes
 through the full rule, with the distance to the input solid. One distance tool is kept per face for all its points.
-`tests/shell-naming-benchmark.js` (a plate with a grid of through holes shelled 0.5 mm Inside, its top removed; the Shell step's
+`npm run bench:shell-naming` (`tests/shell-naming-benchmark.js`: a plate with a grid of through holes shelled 0.5 mm Inside, its top removed; the Shell step's
 time, and the naming inside it, which is what turning names off saves; Node, one machine shared with other work and without a GPU,
 so the times are indicative):
 

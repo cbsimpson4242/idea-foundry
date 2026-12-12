@@ -23,8 +23,8 @@ import { PRIMITIVES } from './primitives.js';
 import { frameOf, planeFromNormal, samePlane } from './frames.js';
 import { moveFaceGroups, offsetCollapseReason } from './face-ops.js';
 import { namedBoolean, namedRecord, namesOf } from './topology-names-kernel.js';
-import { nameSet, timelineRank } from './topology-names.js';
-import { builderNames, draftNames, faceEditNaming, faceSide, finishedNames, partNames, planeSide, solidNames as namesOfSolid, startFaceEditNaming, unifyNames, withNames } from './face-ops-names-kernel.js';
+import { timelineRank } from './topology-names.js';
+import { builderNames, COVER, coverNames, draftNames, faceEditNaming, faceSide, finishedNames, partNames, planeSide, solidNames as namesOfSolid, startFaceEditNaming, unifyNames, withNames } from './face-ops-names-kernel.js';
 
 const free = (items) => items.forEach((item) => { try { item?.delete(); } catch { /* already freed */ } });
 const tuple = (point) => { try { return point.toTuple(); } finally { point.delete(); } };
@@ -388,7 +388,9 @@ export function splitLines(shape) {
 // or inside (material) of a chosen face; `want` limits it to one side.
 // `naming`: the step's naming (face-ops-names-kernel.js faceEditNaming) with `wallSets` (each wall's name), or null; then the cells'
 // faces are named through the splitter's history (an extended neighbour is that neighbour, an `extra` face's piece takes the
-// item's `set`, a wall's its name; the chosen faces' own pieces none), and `cellNames(cell)` gives a cell's face names.
+// item's `set`, a wall's its name; the chosen faces' own pieces none), and `cellNames(cell)` gives a cell's face names. An `extra`
+// item with `cover` (a Replace Face target) gives each of its pieces the names of the chosen faces its cell lies against instead
+// (`setOf` of each chosen face; face-ops-names-kernel.js coverNames).
 function cellsBesideFaces(shape, chosen, others, extra, { eps, want = 'both', kept = null, walls = [], requireOn = null, naming = null }) {
   const [min, max] = boundsOf(shape);
   const diagonal = Math.hypot(...max.map((value, axis) => value - min[axis]));
@@ -401,7 +403,7 @@ function cellsBesideFaces(shape, chosen, others, extra, { eps, want = 'both', ke
     const tools = [...chosen, ...walls];
     const toolSets = [...chosen.map(() => null), ...walls.map((_, index) => naming?.wallSets?.[index] ?? null)];
     for (const face of others) { const extended = extendFace(face, reach); owned.push(extended); tools.push(extended); toolSets.push(naming ? naming.setOf(face) : null); }
-    for (const item of extra) { const extended = extendFace(item.face, reach); owned.push(extended); tools.push(extended); toolSets.push(item.set ?? null); if (item.keepExtended) item.extended = extended.clone(); }
+    for (const item of extra) { const extended = extendFace(item.face, reach); owned.push(extended); tools.push(extended); toolSets.push(naming && item.cover ? [COVER] : item.set ?? null); if (item.keepExtended) item.extended = extended.clone(); }
     const { shape: divided, splitter } = splitByTools(world, tools);
     let dividedNames = null;
     try { if (naming) dividedNames = builderNames(splitter, tools.map((tool, index) => ({ shape: tool, set: toolSets[index] })), divided); } finally { splitter.delete(); }
@@ -409,8 +411,9 @@ function cellsBesideFaces(shape, chosen, others, extra, { eps, want = 'both', ke
     const cells = divided.solids;
     const worldMin = min.map((value) => value - margin), worldMax = max.map((value) => value + margin);
     const tight = 1e-6 * Math.max(1, diagonal);
-    const samples = chosen.flatMap((face) => facePoints(face));
+    const samples = chosen.flatMap((face, at) => facePoints(face).map((sample) => ({ ...sample, at })));
     const outside = [], inside_ = [];
+    const covered = new Map();
     for (const cell of cells) {
       const [lo, hi] = boundsOf(cell);
       const bounded = lo.every((value, axis) => value > worldMin[axis] + tight) && hi.every((value, axis) => value < worldMax[axis] - tight);
@@ -427,9 +430,14 @@ function cellsBesideFaces(shape, chosen, others, extra, { eps, want = 'both', ke
       // Replace Face: only the region the target closes off (a cell with a face on the target surface).
       if (side && requireOn && !liesOnKept(cell, requireOn)) side = null;
       if (side === 'outside') outside.push(cell); else if (side === 'inside') inside_.push(cell); else cell.delete();
+      if (side && naming && extra.some((item) => item.cover)) covered.set(cell, { side, within });
     }
     // The used cells' face names, read while the divided space is at hand.
     const named = partNames(divided, dividedNames, [...outside, ...inside_]);
+    if (covered.size) {
+      const sets = chosen.map((face) => naming.setOf(face));
+      for (const [cell, { side, within }] of covered) named.set(cell, coverNames(named.get(cell) ?? null, cell, { samples, sets, side, eps, within }));
+    }
     return { outside, inside: inside_, diagonal, cellNames: (cell) => named.get(cell) ?? null };
   } finally { free(owned); }
 }
@@ -619,7 +627,8 @@ export function replaceFaceBodies(feature, bodies, history = []) {
   const owned = [];
   const extra = [];
   let cells = { outside: [], inside: [] };
-  // The face on the target carries the names of the faces it replaces; the walls beside a coplanar neighbour are new.
+  // Each piece of the target carries the names of the faces it replaces (those its cell lies against); the walls beside a coplanar
+  // neighbour are new.
   const naming = namingOf(target, feature.id, history);
   try {
     const chosenIndices = resolveFaceIndices(faces, target, feature.faces, history, 'A face to replace no longer exists. Select the faces again.');
@@ -631,7 +640,7 @@ export function replaceFaceBodies(feature, bodies, history = []) {
     if (!others.length && !walls.length) throw new Error('Every face of the body is selected: nothing is left to extend to the target.');
     const tool = splitFaceTool({ ...feature, extend: false }, target, bodies, history);
     owned.push(tool);
-    extra.push({ face: tool, reach: diagonal, keepExtended: true, set: naming ? nameSet(chosen.flatMap((face) => naming.setOf(face) ?? [])) : null });
+    extra.push({ face: tool, reach: diagonal, keepExtended: true, cover: true });
     const keep = splitLines(target.shape);
     const eps = Math.min(0.01, 1e-4 * Math.max(1, diagonal));
     // The target has been extended inside cellsBesideFaces; its extension decides which cells it closes off.

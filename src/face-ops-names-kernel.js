@@ -170,6 +170,35 @@ export const unifyNames = timed(function unifyNames(before, names, after) {
   } finally { free(tools); free(source); free(made); }
 });
 
+// Replace Face: the target's pieces in the divided space carry COVER (never a name, and never left on a face) until each is given
+// the names of the replaced faces its cell lies against (coverNames), so a piece that covers one of them carries that one's names only.
+export const COVER = '\u001fcover';
+// The names of the faces of `cell` (`list`, by face of the cell), with COVER replaced by the names (`sets`, by replaced face) of the
+// replaced faces the cell lies against: those of which a point (`samples`: { p, n, at }, `at` the face's index), moved `eps` off the face
+// to the cell's side (`side`, 'outside' along the normal or 'inside'), lies in the cell (`within`: the cell's box holds it; then an exact
+// distance, counted). With one replaced face no point is asked. -> the names.
+export const coverNames = timed(function coverNames(list, cell, { samples, sets, side, eps, within }) {
+  if (!list?.some((set) => set?.includes(COVER))) return list;
+  const tools = [];
+  try {
+    const against = new Set();
+    if (sets.length === 1) against.add(0);
+    else {
+      const sign = side === 'outside' ? 1 : -1;
+      let distance = null;
+      for (const { p, n, at } of samples) {
+        if (against.has(at)) continue;
+        const q = p.map((value, axis) => value + sign * n[axis] * eps);
+        if (!within(q)) continue;
+        distance ??= distanceTool(cell, tools);
+        if (distance(q).value === 0) against.add(at);
+      }
+    }
+    const names = [...against].flatMap((at) => sets[at] ?? []);
+    return list.map((set) => (set?.includes(COVER) ? nameSet([...set.filter((name) => name !== COVER), ...names]) : set));
+  } finally { free(tools); }
+});
+
 // `names` (by face of `shape`) with one more name for some faces of `shape`: `added` [{ face, name }] (a face of `shape`, by identity).
 // -> the names.
 export const withNames = timed(function withNames(shape, names, added) {

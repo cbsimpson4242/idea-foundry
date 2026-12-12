@@ -328,6 +328,28 @@ test('a two-sided draft names its halves by their side of the neutral plane: Fli
   }
 });
 
+test('each piece of a Replace Face target carries the names of the replaced faces it covers, not of every replaced face', () => {
+  // Two bosses apart on a block, their tops replaced by one plane above them: each top's piece on the plane is that top only. Two
+  // tops side by side (one face split in two) replaced together: the one piece over both carries both names.
+  const bosses = [...block(), { id: 'b1', type: 'box', operation: 'join', placement: XY, u: 2, v: 5, length: 6, width: 6, height: 3, lift: 15 },
+    { id: 'b2', type: 'box', operation: 'join', placement: XY, u: 20, v: 5, length: 6, width: 6, height: 3, lift: 15 }];
+  const mesh = run(bosses);
+  const plane = { kind: 'plane', ref: { frame: { axis: 'z', sign: 1, offset: 22 } } };
+  const replace = { id: 'f3', type: 'replace-face', body: 'f2', faces: [shellFaceReference(named(mesh, 'b1:+n')), shellFaceReference(named(mesh, 'b2:+n'))], tool: plane };
+  validateFeature(replace);
+  const replaced = run([...bosses, replace]);
+  // Telling the pieces apart stays within Replace Face's bound (the cost test below): at most four exact distances per face.
+  const faces = replaced.faces.filter((face) => face.body === 'f2').length;
+  assert.ok(faceEditNamingCost().distances <= 4 * faces, `${faceEditNamingCost().distances} exact distances for ${faces} faces`);
+  const top = (mesh) => mesh.faces.filter((face) => face.body === 'f2' && face.normal === '+z' && face.bounds.min[2] > 21.9).map((face) => `${face.name?.faces.join('+')} ${face.bounds.min[0]}`).sort();
+  assert.deepEqual(top(replaced), ['b1:+n 2', 'b2:+n 20']);
+  // The top split in two, both pieces replaced by a plane above: one face on the plane over both, with both pieces' names.
+  const split = { id: 'f3', type: 'split-face', body: 'f2', faces: [shellFaceReference(named(run(block()), 'f2:end'))], tool: { kind: 'plane', ref: { frame: { axis: 'x', sign: 1, offset: 12 } } }, extend: true };
+  const halves = run([...block(), split]).faces.filter((face) => face.body === 'f2' && face.normal === '+z');
+  const both = { id: 'f4', type: 'replace-face', body: 'f2', faces: halves.map(shellFaceReference), tool: plane };
+  assert.deepEqual(top(run([...block(), split, both])), ['f2:end+f3:back:f2:end+f3:front:f2:end 0']);
+});
+
 test('names stay of one length over repeated face edits', () => {
   // The top split, one piece offset, the top split again: every new name is after the root of the face it comes from.
   const steps = base();

@@ -95,7 +95,8 @@ test('a Fillet picked now on F stores F\'s names and stays on F after the second
   const mesh = run(shelled);
   const top = Math.max(...mesh.edges.map((edge) => edge.m[2]));
   const edge = mesh.edges.find((item) => item.body === 'f2' && Math.abs(item.m[2] - top) < 1e-9 && Math.abs(item.m[1]) < 1e-9 && Math.abs(item.m[0] - 12.5) < 1e-9);
-  assert.deepEqual(edge.name, { faces: [['f2:end'], ['f2:side:e1', 'f2:side:e5']] });
+  // F's names here (`f2:side:e1` beside `f2:side:e5`) are not the release's (`f2:side:e5` alone): stored marked.
+  assert.deepEqual(edge.name, { faces: [['f2:end'], ['f2:side:e1', 'f2:side:e5']], full: true });
   const fillet = { ...project.features[3], edges: [{ a: edge.a, m: edge.m, b: edge.b, d: edge.d, name: edge.name }] };
   for (const [what, edit] of [['the second notch', secondNotch], ['e1 longer', notchLonger], ['both', (steps) => secondNotch(notchLonger(steps))]]) {
     assert.deepEqual(spans(notchValues(edit([...shelled, fillet]))), [[0, 25]], what);

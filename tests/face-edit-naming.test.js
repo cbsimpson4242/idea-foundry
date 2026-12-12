@@ -266,7 +266,8 @@ test('faces picked on a face-edited body follow upstream edits: a fillet, a sket
   // A Shell of a pushed body: its removed face picked on the pushed top follows the block resized under the Press Pull.
   const shellOn = (steps) => { const edit = KINDS['Press Pull'](run(steps)); return [edit, { id: 'f10', type: 'shell', body: 'f2', faces: [shellFaceReference(named(run([...steps, edit]), 'f2:end'))], direction: 'inside', insideThickness: 1, outsideThickness: 0, kind: 'sharp', tangentChain: false }]; };
   const shelled = shellOn(base());
-  assert.deepEqual(shelled[1].faces[0].name, { faces: ['f2:end'] });
+  // Picked on a face-edited body (the release leaves it unnamed): all of the face's names, marked.
+  assert.deepEqual(shelled[1].faces[0].name, { faces: ['f2:end'], full: true });
   sameModel(run([...base({ width: 40 }), ...shelled]), run([...base({ width: 40 }), ...shellOn(base({ width: 40 }))]), 'a Shell of the pushed top');
 });
 

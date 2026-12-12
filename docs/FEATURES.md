@@ -1256,6 +1256,11 @@ that names its body, so deleting that body's feature is a repairable timeline er
 (the same rule as construction planes). A reference that disappears is always an error on the step (and on its dependents),
 never a nearest guess; Delete lists the dependents.
 
+**Persistent names in project files.** A face or edge picked where the part's names differ from those version 21 gives (a
+face-edited body, a Shell face over two kept faces of one plane, a body joined with one of those) stores its name marked `full`,
+which is matched against all of the names; a project holding such a name is file version 22, which older builds refuse as newer.
+Every other stored name is written as before and resolved exactly as version 21 resolves it ([TOPOLOGY_NAMING.md](TOPOLOGY_NAMING.md)).
+
 **Where axes and points are accepted** (`{ construction: id }` in a line or point slot):
 plane types (Plane at Angle about an axis, Plane Through Two Edges with axes, Plane Through Three Points with construction or
 sketch points, Plane Perpendicular to Plane, Tangent Plane through an optional point, Plane Along Path on sketch curves and any

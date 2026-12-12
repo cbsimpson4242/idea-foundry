@@ -457,7 +457,12 @@ On the smallest plate the fixed part (the identity lookups of a few Booleans, a 
 under 0.1 s; from 100 faces on it is a few percent, and on 500 faces 1 to 5%. Replace Face of the top joins every hole's wall to its
 extension above (two faces each before the merge), so its distances are about four per face. `tests/face-edit-naming.test.js` bounds
 the count on a 30-face plate: at most two per face of the result for Press Pull, Offset Face, Move Face and Delete Face, four for
-Replace Face, none for Draft and a Split Face by a plane.
+Replace Face, none for Draft and a Split Face by a plane. Telling which replaced faces a piece of a Replace Face target covers
+(`coverNames`) asks each replaced face about each piece with at most three of its points (`COVER_TRIES`), so at most three exact
+distances per replaced face and piece, whatever the number of points a face is sampled with (up to 25); a face the piece covers is
+found by its first point there in every case measured (twelve replaced faces apart, or one face's twelve strips under one piece:
+twelve distances each), and one not found by then gives the piece none of its names (fewer names, never another face's). If that
+naming fails, the pieces are left unnamed and the failure counted, as for the other naming of the face edits.
 
 ## Stage 2: the other references
 

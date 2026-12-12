@@ -30,10 +30,11 @@ const free = (items) => items.forEach((item) => { try { item?.delete(); } catch 
 // milliseconds spent naming: in the functions of this module, which the face edits also hand the history walks of their Booleans
 // (topology-names-kernel.js namedBoolean's `history`) and the names of a result's one solid to; and `failures`, the naming work that
 // failed and left faces unnamed (a naming failure never fails the step: the faces it would have named are left without names).
-let namingCost = { distances: 0, ms: 0, failures: 0 };
+// `cover` / `coverCells`: of the distances, those Replace Face's coverNames asked, and the cells it named (its bound, COVER_TRIES).
+let namingCost = { distances: 0, ms: 0, failures: 0, cover: 0, coverCells: 0 };
 export const faceEditNamingCost = () => ({ ...namingCost });
 // Starts counting the naming of one face edit.
-export function startFaceEditNaming() { namingCost = { distances: 0, ms: 0, failures: 0 }; }
+export function startFaceEditNaming() { namingCost = { distances: 0, ms: 0, failures: 0, cover: 0, coverCells: 0 }; }
 // A naming function's failure: counted, and its faces are left unnamed (`fallback`).
 const unnamed = (fallback) => { namingCost.failures++; return fallback; };
 let depth = 0;
@@ -180,22 +181,32 @@ export const COVER = '\u001fcover';
 // The names of the faces of `cell` (`list`, by face of the cell), with COVER replaced by the names (`sets`, by replaced face) of the
 // replaced faces the cell lies against: those of which a point (`samples`: { p, n, at }, `at` the face's index), moved `eps` off the face
 // to the cell's side (`side`, 'outside' along the normal or 'inside'), lies in the cell (`within`: the cell's box holds it; then an exact
-// distance, counted). With one replaced face no point is asked. Naming that fails leaves the pieces unnamed (counted). -> the names.
+// distance, counted). With one replaced face no point is asked. A replaced face is asked about with at most COVER_TRIES of its points
+// (those the cell's box holds, in order): so a cell costs at most COVER_TRIES exact distances per replaced face, whatever the number of
+// points a face is sampled with. A face against the cell is found by its first point there in every case the tests measure (one
+// distance per face a piece covers, twelve replaced faces apart, side by side or one face's strips); one that is not found by then
+// gives the piece none of its names (fewer names, never another face's). Naming that fails leaves the pieces unnamed (counted). -> the
+// names.
+export const COVER_TRIES = 3;
 export const coverNames = timed(function coverNames(list, cell, { samples, sets, side, eps, within }) {
   if (!list?.some((set) => set?.includes(COVER))) return list;
   const tools = [];
+  namingCost.coverCells++;
   const given = (names) => list.map((set) => (set?.includes(COVER) ? nameSet([...set.filter((name) => name !== COVER), ...names]) : set));
   try {
     const against = new Set();
     if (sets.length === 1) against.add(0);
     else {
       const sign = side === 'outside' ? 1 : -1;
+      const tries = new Map();
       let distance = null;
       for (const { p, n, at } of samples) {
-        if (against.has(at)) continue;
+        if (against.has(at) || (tries.get(at) ?? 0) >= COVER_TRIES) continue;
         const q = p.map((value, axis) => value + sign * n[axis] * eps);
         if (!within(q)) continue;
+        tries.set(at, (tries.get(at) ?? 0) + 1);
         distance ??= distanceTool(cell, tools);
+        namingCost.cover++;
         if (distance(q).value === 0) against.add(at);
       }
     }

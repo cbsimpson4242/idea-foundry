@@ -16,7 +16,7 @@ import { shellFaceReference } from '../src/shell.js';
 import { exactFaceReference } from '../src/face-reference.js';
 import { applyFaceRefresh, storedFaceName } from '../src/face-names.js';
 import { featureOfSession, pickFace, pickPull, pickTool, planeRefOfFace, pullNameOfFace, newModifySession, toolOfFace } from '../src/modify-session.js';
-import { COVER, coverNames, faceEditNamingCost, partNames, startFaceEditNaming, withNames } from '../src/face-ops-names-kernel.js';
+import { COVER, COVER_TRIES, coverNames, faceEditNamingCost, partNames, startFaceEditNaming, withNames } from '../src/face-ops-names-kernel.js';
 import { canonicalPlane, frameOf } from '../src/frames.js';
 import { parseProject, serializeProject } from '../src/project.js';
 import { fieldOf, messageText } from '../src/messages.js';
@@ -487,4 +487,41 @@ test('a Replace Face piece whose naming fails is left unnamed and counted; the s
   const named = coverNames([[COVER], ['f1:+u']], broken, { samples, sets: [['a:+n'], ['b:+n']], side: 'outside', eps: 1e-3, within: () => true });
   assert.deepEqual(named, [null, ['f1:+u']]);
   assert.equal(faceEditNamingCost().failures, 1);
+});
+
+test('Replace Face of twelve faces asks at most COVER_TRIES exact distances per replaced face for each piece', () => {
+  // Twelve bosses apart on a block, their tops replaced by one plane above them (a piece over each), and a block's top split into
+  // twelve strips replaced together (one piece over all twelve). Each piece is asked about each replaced face with at most
+  // COVER_TRIES points; here each face a piece covers is found by its first point, and no other is asked at all.
+  const plane = { kind: 'plane', ref: { frame: { axis: 'z', sign: 1, offset: 22 } } };
+  const wide = rectangle(60, 44, { id: 'f1' });
+  const slab = [wide, { id: 'f2', type: 'profile-extrude', sketch: 'f1', profiles: profiles(wide), operation: 'new', distance: 15 }];
+  const bosses = [...slab];
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) bosses.push({ id: `b${i}${j}`, type: 'box', operation: 'join', placement: XY, u: 3 + 15 * i, v: 3 + 14 * j, length: 8, width: 8, height: 3, lift: 15 });
+  const tops = run(bosses).faces.filter((face) => face.body === 'f2' && face.normal === '+z' && face.bounds.min[2] > 17.9);
+  assert.equal(tops.length, 12);
+  const apart = run([...bosses, { id: 'f3', type: 'replace-face', body: 'f2', faces: tops.map(shellFaceReference), tool: plane }]);
+  let cost = faceEditNamingCost();
+  assert.equal(cost.failures, 0);
+  assert.equal(cost.coverCells, 12);
+  assert.ok(cost.cover <= COVER_TRIES * 12 * cost.coverCells, 'the bound');
+  assert.equal(cost.cover, 12, 'one distance for each piece');
+  const pieces = apart.faces.filter((face) => face.body === 'f2' && face.normal === '+z' && face.bounds.min[2] > 21.9);
+  assert.deepEqual(pieces.map((face) => face.name.faces.join('+')).sort(), tops.map((face) => face.name.faces.join('+')).sort(), 'each piece carries its own top\'s name');
+  let strips = [...slab];
+  for (let k = 1; k < 12; k++) {
+    const piece = run(strips).faces.filter((face) => face.body === 'f2' && face.normal === '+z').sort((a, b) => b.bounds.max[0] - a.bounds.max[0])[0];
+    strips.push({ id: `s${k}`, type: 'split-face', body: 'f2', faces: [shellFaceReference(piece)], tool: { kind: 'plane', ref: { frame: { axis: 'x', sign: 1, offset: 5 * k } } }, extend: true });
+  }
+  const split = run(strips).faces.filter((face) => face.body === 'f2' && face.normal === '+z');
+  assert.equal(split.length, 12);
+  const together = run([...strips, { id: 'f3', type: 'replace-face', body: 'f2', faces: split.map(shellFaceReference), tool: plane }]);
+  cost = faceEditNamingCost();
+  assert.equal(cost.failures, 0);
+  assert.equal(cost.coverCells, 1);
+  assert.ok(cost.cover <= COVER_TRIES * 12, 'the bound');
+  assert.equal(cost.cover, 12, 'one distance for each strip');
+  const over = together.faces.filter((face) => face.body === 'f2' && face.normal === '+z' && face.bounds.min[2] > 21.9);
+  assert.equal(over.length, 1);
+  assert.deepEqual(over[0].name.faces, [...new Set(split.flatMap((face) => face.name.faces))].sort(), 'the piece over all twelve carries all their names');
 });

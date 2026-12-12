@@ -2899,7 +2899,8 @@ export function createDocumentEvaluator(limits = {}) {
     if (body.shape) { try { total += (body.display?.faces?.[0]?.faceCount ?? faceCount(body.shape)) * FACE_BYTES; } catch { /* freed */ } }
     return total;
   };
-  const retainedParts = ({ steps = true } = {}) => {
+  // `also`: checkpoints an evaluation has made but not yet published (counted with the retained ones, each shape once).
+  const retainedParts = ({ steps = true, also = [] } = {}) => {
     const parts = new Map();
     const seen = new Set();
     const total = { brep: 0, drawn: 0, meshes: 0 };
@@ -2916,7 +2917,7 @@ export function createDocumentEvaluator(limits = {}) {
       if (!shapeBytes.has(hash)) shapeBytes.set(hash, (body.display?.faces?.[0]?.faceCount ?? faceCount(body.shape)) * FACE_BYTES);
       add(hash, 'brep', shapeBytes.get(hash));
     };
-    for (const checkpoint of [...entries, ...(session ? [session] : [])]) checkpoint.bodies.forEach(visit);
+    for (const checkpoint of [...entries, ...(session ? [session] : []), ...also]) checkpoint.bodies.forEach(visit);
     if (steps) reuse?.forEachBody(visit);
     if (steps) for (const hash of shapeBytes.keys()) if (!seen.has(hash)) shapeBytes.delete(hash);
     return total;
@@ -3024,8 +3025,15 @@ export function createDocumentEvaluator(limits = {}) {
       const reusing = options.stepReuse === false ? null : reuse;
       lastReused = 0;
       reusing?.begin({ preview: origin === 'preview', session: sessionId });
-      // What the retained checkpoints leave of the bound for step recordings while this evaluation runs.
-      const recordingRoom = reusing ? Math.max(0, retainedBytesLimit - ((parts) => parts.brep + parts.drawn + parts.meshes)(retainedParts({ steps: false }))) : 0;
+      // What the checkpoints leave of the bound for step recordings while this evaluation runs: the retained ones and those this
+      // evaluation makes (rungs, the end-prefix, the session input), measured again each time it makes one.
+      const room = () => {
+        if (!reusing) return { limit: 0, held: 0 };
+        const parts = retainedParts({ steps: false, also: [...made, prefix, sessionPrefix].filter((checkpoint) => checkpoint && !entries.includes(checkpoint)) });
+        const held = parts.brep + parts.drawn + parts.meshes;
+        return { limit: Math.max(0, retainedBytesLimit - held), held };
+      };
+      let recordingRoom = room();
       try {
         beginFacts(features, cached?.facts);
         const start = cached?.keys.length ?? 0;
@@ -3034,9 +3042,9 @@ export function createDocumentEvaluator(limits = {}) {
         if (start === keys.length) prefix = entries.find((checkpoint) => checkpoint.keys.length === keys.length - 1 && matches(checkpoint, keys, keys.length)) ?? null;
         let sinceMs = 0, sinceSteps = 0;
         for (let index = start; index < features.length; index++) {
-          if (index === lastIndex) { prefix = timed('checkpoint', () => snapshot(keys.slice(0, index), bodies)); sinceMs = 0; sinceSteps = 0; }
+          if (index === lastIndex) { prefix = timed('checkpoint', () => snapshot(keys.slice(0, index), bodies)); sinceMs = 0; sinceSteps = 0; recordingRoom = room(); reusing?.bound(recordingRoom.limit, recordingRoom.held, false); }
           // Replaying through the session's step means no retained checkpoint already holds its exact input.
-          if (keepSession && index === sessionIndex && (!session || cached !== session)) { sessionPrefix = snapshot(keys.slice(0, index), bodies, { id: sessionId }); sinceMs = 0; sinceSteps = 0; }
+          if (keepSession && index === sessionIndex && (!session || cached !== session)) { sessionPrefix = snapshot(keys.slice(0, index), bodies, { id: sessionId }); sinceMs = 0; sinceSteps = 0; recordingRoom = room(); reusing?.bound(recordingRoom.limit, recordingRoom.held, false); }
           const feature = features[index];
           onProgress?.({ phase: 'step', done: index - start, total: features.length - start, from: start, featureId: feature.id });
           const maps = { projected: new Map(projectedSketches), boundary: new Map(boundaryReports), joints: new Map(jointReports) };
@@ -3051,7 +3059,7 @@ export function createDocumentEvaluator(limits = {}) {
               const step = reusing.step({ features, index, bodies: input, history, historyIds, key: keys[index], run: () => replayStep(features, index, input, history) });
               bodies = step.bodies;
               if (step.reused) { reusedMs = step.ms ?? 0; lastReused++; }
-              reusing.bound(recordingRoom);
+              reusing.bound(recordingRoom.limit, recordingRoom.held);
             } else bodies = replayStep(features, index, bodies, history);
           } catch (error) {
             // The failed step's exact input (its reports as they were before it ran) is kept for the retry. Not after a classified
@@ -3072,6 +3080,7 @@ export function createDocumentEvaluator(limits = {}) {
             if (sinceMs >= rungMs || (sinceSteps >= rungSteps && sinceMs >= rungMinMs)) {
               made.push(timed('checkpoint', () => snapshot(keys.slice(0, index + 1), bodies, { rung: true })));
               sinceMs = 0; sinceSteps = 0;
+              if (reusing) { recordingRoom = room(); reusing.bound(recordingRoom.limit, recordingRoom.held, false); }
             }
           }
         }

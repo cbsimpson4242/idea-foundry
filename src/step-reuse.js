@@ -148,7 +148,9 @@ export function createStepReuse(access, limits = {}) {
   let stamp = 0;
   let origin = 'model';
   let sessionId = null;
-  const stats = { reused: 0, recorded: 0, refused: 0, peak: 0 }; // peak: the most bytes held after a step (bound)
+  // peak: the most bytes recordings held after a step, before the trim (bound); over: the most they were above what the checkpoints
+  // left them then (at most the step just recorded); held: the most bytes of checkpoints beside them; largest: the largest recording.
+  const stats = { reused: 0, recorded: 0, refused: 0, peak: 0, over: 0, held: 0, largest: 0 };
   // Per evaluation: step keys of history items (by object), skeleton strings of bodies (by object).
   let historyKeys = new WeakMap();
   const skeletonOf = new WeakMap();
@@ -434,6 +436,7 @@ export function createStepReuse(access, limits = {}) {
     };
     entry.bytes = entry.slots.reduce((sum, slot) => sum + (slot.made ? bytesOf(slot.made) : 0), 0);
     bytes += entry.bytes;
+    if (entry.bytes > stats.largest) stats.largest = entry.bytes;
     const list = memo.get(base) ?? [];
     // A recording of the same inputs replaces an older one.
     const twin = list.findIndex((other) => other.tokens === entry.tokens);
@@ -487,11 +490,15 @@ export function createStepReuse(access, limits = {}) {
       else next.forEach((body) => { if (!bodies.includes(body)) bodyTokens.set(body, fresh()); });
       return { bodies: next, reused: false, ms: entry?.ms };
     },
-    // During an evaluation: while the recordings' estimate is above `limit` (what the checkpoints leave of the evaluator's bound),
-    // drop the least useful, so a long replay never holds every intermediate shape until it ends.
-    bound(limit) {
-      while (size && bytes > limit) drop(oldestFirst(all()).slice(0, Math.max(1, Math.ceil(size / 16))));
+    // During an evaluation: while the recordings' estimate is above `limit` (what the checkpoints, `held` bytes, leave of the
+    // evaluator's bound), drop the least useful, so a long replay never holds every intermediate shape until it ends. `recorded`:
+    // called after a step (not after a new checkpoint shrank the room).
+    bound(limit, held = 0, recorded = true) {
+      // The true peak: what the step just recorded is held until this trim.
       if (bytes > stats.peak) stats.peak = bytes;
+      if (recorded) stats.over = Math.max(stats.over, bytes - limit);
+      stats.held = Math.max(stats.held, held);
+      while (size && bytes > limit) drop(oldestFirst(all()).slice(0, Math.max(1, Math.ceil(size / 16))));
     },
     // An edit session ended (Apply or Cancel): what its previews recorded and no evaluation since has used goes.
     endSession(id) { drop(all().filter((entry) => entry.origin === 'preview' && entry.session === id)); },

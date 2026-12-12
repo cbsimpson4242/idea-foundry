@@ -534,16 +534,22 @@ test('recordings stay within the memory bound and release their shapes; evaluati
     assert.ok(detail.steps.size <= 20, `at most stepCount recordings (${detail.steps.size})`);
     check(evaluator, features, 'back after eviction');
   } finally { evaluator.dispose(); }
-  // Within one evaluation: a cold open under a bound the recordings alone would pass keeps them within it after every step.
+  // Within one evaluation: a cold open under a bound the recordings alone would pass keeps them, with the checkpoints the
+  // evaluation makes (a rung after every step here), within it after every step; the peak is measured before each trim, so it
+  // can pass the bound by at most the one step just recorded.
   const bound = 64 * 6 * 1024;
-  const tight = kernel.createDocumentEvaluator({ retainedBytes: bound });
-  try {
-    check(tight, features, 'cold open under a tight bound');
-    const { steps } = tight.retainedDetail();
-    assert.ok(steps.recorded > 0 && steps.peak > 0 && steps.peak <= bound, `peak ${steps.peak} within ${bound}`);
-    assert.ok(steps.bytes <= bound);
-    check(tight, changed(features, 'c0a', { diameter: 7 }), 'an edit after it');
-  } finally { tight.dispose(); }
+  for (const limits of [{}, { rungSteps: 1, rungMinMs: 0, rungCount: 64 }]) {
+    const tight = kernel.createDocumentEvaluator({ retainedBytes: bound, ...limits });
+    try {
+      check(tight, features, 'cold open under a tight bound');
+      const { steps } = tight.retainedDetail();
+      assert.ok(steps.recorded > 0 && steps.peak > 0, JSON.stringify(steps));
+      assert.ok(steps.held > 0 || !limits.rungSteps, 'the checkpoints made during the evaluation count');
+      assert.ok(steps.over <= steps.largest, `the recordings passed what the checkpoints left them by at most one recording (${steps.largest}): ${steps.over}`);
+      assert.ok(steps.bytes <= bound);
+      check(tight, changed(features, 'c0a', { diameter: 7 }), 'an edit after it');
+    } finally { tight.dispose(); }
+  }
   // Ending an edit session drops what its previews recorded (and nothing the model's evaluations recorded).
   const sessions = kernel.createDocumentEvaluator();
   try {

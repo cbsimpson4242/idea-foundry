@@ -254,6 +254,19 @@ function sideOfLine(sketch, lineId, pointId) {
   const [a, b] = lineCoords(sketch, lineId), q = pointOf(sketch, pointId), d = [b[0] - a[0], b[1] - a[1]];
   return ((q.u - a[0]) * d[1] - (q.v - a[1]) * d[0]) / -Math.max(hypot(...d), 1e-300);
 }
+// The side of a line that a Tangent circle or arc keeps through a drag, as `{ side, ref }`: `side` (±1, the sign of
+// signedDistance) named against `ref`, the direction the line is measured in. `db` is the line's direction where the drag
+// began and `sb` the centre's signed distance from it there; `d0` the line's direction with the target written. The side is
+// the same half-plane of the infinite line, whichever way round its ends are: where the target turns the line by more than a
+// right angle (an end taken past the other, along the line or not), the line is named the other way round, which is the
+// same line turned by less, so the side is named the other way too. A line of no length where the drag began has no side
+// to keep (null: the side is read at the target); one of no length at the target is named as it was where the drag began.
+function keptSide(db, sb, d0) {
+  if (!(hypot(...db) > MIN_SIZE)) return null;
+  const side = sb >= 0 ? 1 : -1;
+  if (!(hypot(...d0) > MIN_SIZE)) return { side, ref: db };
+  return { side: db[0] * d0[0] + db[1] * d0[1] < 0 ? -side : side, ref: d0 };
+}
 // `before`: the sketch as it was before a drag wrote its target into `sketch` (same points); the side of a line that a Tangent
 // circle or arc keeps is read from it, so one pointer step that carries the centre across the line does not choose the other
 // side. Without it, the side is read from `sketch` itself.
@@ -417,14 +430,16 @@ function buildModel(sketch, held = new Map(), before = null) {
           const L = line(c.entities[kinds.indexOf('line')]), Rd = round(c.entities[1 - kinds.indexOf('line')]);
           // Signed: the circle stays on the side of the line it was on (or `side`), so a start with
           // the centre on the line still converges.
-          const x0 = Float64Array.from(values);
-          const side = c.side ?? ((before ? sideOfLine(before, c.entities[kinds.indexOf('line')], Rd.entity.c) : signedDistance(L, { x: x0, q: Rd.c(x0) })) >= 0 ? 1 : -1);
-          // The side is taken relative to the line's direction. Kept from `before`, it must not be met by the solve turning the
-          // line end for end (an end jumping past the other: a Horizontal line, say, put on the far side of a circle with its
-          // ends swapped): that is the circle on the other side, so the row is read against the direction the solve starts
-          // from. A drag that itself turns the line round (its end taken past the other) still turns the side with it.
-          const d0 = direction(L, x0);
-          const turned = (x) => (before && c.side === undefined ? (direction(L, x)[0] * d0[0] + direction(L, x)[1] * d0[1] < 0 ? -1 : 1) : 1);
+          const x0 = Float64Array.from(values), lineId = c.entities[kinds.indexOf('line')];
+          // Kept from `before` (keptSide): the same half-plane of the line in space, whichever way round the target puts its ends.
+          const [ba, bb] = before ? lineCoords(before, lineId) : [];
+          const kept = before && c.side === undefined ? keptSide([bb[0] - ba[0], bb[1] - ba[1]], sideOfLine(before, lineId, Rd.entity.c), direction(L, x0)) : null;
+          const side = c.side ?? kept?.side ?? (signedDistance(L, { x: x0, q: Rd.c(x0) }) >= 0 ? 1 : -1);
+          // Kept from `before`, the side is named against `ref`, and must not be met by the solve turning the line end for end
+          // (an end jumping past the other: a Horizontal line, say, put on the far side of a circle with its ends swapped): that
+          // is the circle on the other side, so the row is read against `ref` (the direction the solve starts from, unless the
+          // line has no length there).
+          const turned = kept ? (x) => (direction(L, x)[0] * kept.ref[0] + direction(L, x)[1] * kept.ref[1] < 0 ? -1 : 1) : () => 1;
           add(owner, [...L.vars, ...Rd.vars], (x) => side * turned(x) * signedDistance(L, { x, q: Rd.c(x) }) - Rd.r(x));
         } else {
           const [R1, R2] = c.entities.map(round);

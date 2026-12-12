@@ -275,13 +275,13 @@ const horizontalUnderFixedCircle = () => {
   for (const spec of [{ type: 'fix', entity: 'K' }, { type: 'horizontal', line: 'L' }, { type: 'tangent', entities: ['L', 'K'] }]) s = ok(addConstraint(s, spec));
   return s;
 };
-// Which side of its line a circle's centre is on, measured against the line's direction in `ref` (so a line turned end for
-// end does not count as the circle keeping its side). For a drag, `ref` is the sketch with the target written: a line end
-// dragged past the other end turns the line round, and the side with it, as small steps do.
+// Which side of its line a circle's centre is on in space: the half-plane of the infinite line it is in, named against the
+// line's direction turned, if need be, to point the way the line pointed in `s0` (where the drag began). A line whose end is
+// slid past its other end, or that is turned round, does not by that count as having the circle on its other side.
 const written = (s, id, target) => { const t = structuredClone(s); Object.assign(t.points.find((p) => p.id === id), { u: target[0], v: target[1] }); return t; };
-const geometricSide = (s, ref, L, round) => {
-  const e = entityOf(s, L), r = entityOf(ref, L), d = sub(P(s, e.b), P(s, e.a)), d0 = sub(P(ref, r.b), P(ref, r.a));
-  return sideOf(s, L, round) * Math.sign(d[0] * d0[0] + d[1] * d0[1]);
+const geometricSide = (s, s0, L, round) => {
+  const e = entityOf(s, L), r = entityOf(s0, L), d = sub(P(s, e.b), P(s, e.a)), d0 = sub(P(s0, r.b), P(s0, r.a));
+  return sideOf(s, L, round) * (d[0] * d0[0] + d[1] * d0[1] < 0 ? -1 : 1);
 };
 
 test('a Horizontal line Tangent to a fixed circle: its end dragged above the circle leaves the line where it is, below it', () => {
@@ -297,8 +297,7 @@ test('a Horizontal line Tangent to a fixed circle: its end dragged above the cir
   const check = (r, what) => {
     close(P(r, 'a')[1], 0, STORED, `${what}: a stays on v = 0`);
     close(P(r, 'b')[1], 0, STORED, `${what}: b stays on v = 0`);
-    assert.ok(P(r, 'b')[0] > P(r, 'a')[0], `${what}: the line is not turned end for end`);
-    assert.equal(sideOf(r, 'L', 'K'), 1, `${what}: the circle is above the line`);
+    assert.equal(geometricSide(r, s0, 'L', 'K'), 1, `${what}: the circle is above the line`);
     touches(r, 'L', 'K', what);
     assert.deepEqual(P(r, 'c'), [0, 5]);
     return r;
@@ -310,7 +309,8 @@ test('a Horizontal line Tangent to a fixed circle: its end dragged above the cir
   below([15, 10.5], 'unsnapped (15, 10.5)');
   // A sweep of targets, on snapped rows and between them, through and beyond the far side of the circle.
   let refused = 0;
-  for (const u of [-5, 5, 15, 25]) {
+  // Past a (u < -20) the line's ends change order: it stays where it is all the same.
+  for (const u of [-35, -25, -5, 5, 15, 25]) {
     for (let k = -12; k <= 32; k++) {
       for (const v of [k / 2, k / 2 + 0.37]) {
         const what = `(${u}, ${v})`, r = dragPoint(s0, 'b', [u, v]);
@@ -322,7 +322,7 @@ test('a Horizontal line Tangent to a fixed circle: its end dragged above the cir
       }
     }
   }
-  assert.ok(refused < 8, `${refused} of 360 refused`);
+  assert.ok(refused < 12, `${refused} of 540 refused`);
   // The other end is held where it was: the dragged end slides along v = 0.
   assert.deepEqual(P(ok(dragPoint(s0, 'b', [15, 10])), 'a'), [-20, 0]);
 });
@@ -336,7 +336,8 @@ test('drags compared with how they were before drags kept the side: everything t
     'fixed line, arc': lineAndArc({ fixLine: true }),
     'Horizontal line, fixed circle': horizontalUnderFixedCircle(),
   };
-  const targets = [[0, -8], [3, -12], [2, 3], [6, 9], [-6, -2], [15, 10], [15, 10.5], [25, -4]];
+  // The last ones take b past a (and a past b), along the line or off it.
+  const targets = [[0, -8], [3, -12], [2, 3], [6, 9], [-6, -2], [15, 10], [15, 10.5], [25, -4], [-30, 0], [-30, 0.3], [-30, -3], [30, 2]];
   let count = 0, allowedBefore = 0, keptSide = 0, crossedAsBefore = 0;
   for (const [name, s0] of Object.entries(sketches)) {
     for (const id of ['c', 'b', 'a']) {
@@ -349,7 +350,7 @@ test('drags compared with how they were before drags kept the side: everything t
         if (kept.ok) {
           keptSide++;
           assert.deepEqual(r, kept, `${what}: the side-keeping solve`);
-          assert.equal(geometricSide(r.sketch, written(s0, id, target), 'L', 'K'), sideOf(s0, 'L', 'K'), `${what}: the side is kept`);
+          assert.equal(geometricSide(r.sketch, s0, 'L', 'K'), sideOf(s0, 'L', 'K'), `${what}: the side is kept`);
           touches(r.sketch, 'L', 'K', what);
         } else {
           crossedAsBefore++;
@@ -358,7 +359,7 @@ test('drags compared with how they were before drags kept the side: everything t
       }
     }
   }
-  assert.equal(count, 88);
+  assert.equal(count, 132);
   // Both kinds occur.
   assert.ok(keptSide > 40 && crossedAsBefore > 5, `${keptSide} kept, ${crossedAsBefore} as before`);
   assert.ok(allowedBefore > 40);
@@ -430,4 +431,78 @@ test('a drag that cannot change which side of a line a Tangent circle is read on
   const crossing = counted(() => dragPoint(fixedLine, 'c', [0, -8])), before = counted(() => asBefore(fixedLine, 'c', [0, -8]));
   assert.deepEqual(crossing.result, before.result);
   assert.ok(crossing.solves > before.solves, `${crossing.solves} solves keeping the side first, ${before.solves} before`);
+});
+
+// A line Tangent to a circle of radius 5 about (0, 5), from (-20, 0) to (20, 0) below it: Horizontal or not, the circle free or
+// fixed.
+const lineUnderCircle = ({ horizontal = false, fixCircle = false } = {}) => {
+  let s = sketchOf({ points: { a: [-20, 0], b: [20, 0], c: [0, 5] }, lines: { L: ['a', 'b'] }, circles: { K: ['c', 5] } });
+  const specs = [...(fixCircle ? [{ type: 'fix', entity: 'K' }] : []), ...(horizontal ? [{ type: 'horizontal', line: 'L' }] : []), { type: 'tangent', entities: ['L', 'K'] }];
+  for (const spec of specs) s = ok(addConstraint(s, spec));
+  return s;
+};
+
+test('an end of a Tangent line dragged past its other end, along the line, leaves the circle on the same side of the line in space', () => {
+  // The line's ends change order, the line does not move: the circle is above it before and after. On main such a drag held
+  // the end at the target and moved nothing else (or, off the line, let the line give way along it).
+  const above = (s, what) => assert.equal(geometricSide(s, lineUnderCircle(), 'L', 'K'), 1, `${what}: the circle is above the line`);
+  // A free circle, a Horizontal line: nothing else moves.
+  const free = lineUnderCircle({ horizontal: true });
+  const slid = dragPoint(free, 'b', [-30, 0]);
+  assert.deepEqual(slid, asBefore(free, 'b', [-30, 0]), 'free circle: as on main');
+  assert.deepEqual([P(slid.sketch, 'a'), P(slid.sketch, 'b'), P(slid.sketch, 'c'), radiusOf(slid.sketch, 'K')], [[-20, 0], [-30, 0], [0, 5], 5], 'free circle: only b moves');
+  above(slid.sketch, 'free circle');
+  // A fixed circle: the line stays along v = 0, under it.
+  for (const horizontal of [true, false]) {
+    const s0 = lineUnderCircle({ horizontal, fixCircle: true });
+    for (const target of [[-30, 0], [-30, 0.3], [-30, -0.3], [-60, 0.2]]) {
+      const what = `${horizontal ? 'Horizontal' : 'free'} line, fixed circle, b to (${target})`;
+      const r = ok(dragPoint(s0, 'b', target));
+      assert.deepEqual(P(r, 'b'), horizontal ? [P(r, 'b')[0], 0] : target, `${what}: b at the pointer, or on v = 0 nearest it`);
+      if (horizontal) for (const id of ['a', 'b']) close(P(r, id)[1], 0, STORED, `${what}: ${id} on v = 0`);
+      assert.ok(Math.abs(P(r, 'a')[1]) < 0.5, `${what}: a stays near v = 0, not on the upper tangent`);
+      above(r, what);
+      touches(r, 'L', 'K', what);
+    }
+  }
+  // A free line: from (-30, -3) the line, held through b, could only be the circle's lower or upper tangent from there; the
+  // circle was above it, so it is the lower one.
+  const s0 = lineUnderCircle({ fixCircle: true });
+  const r = ok(dragPoint(s0, 'b', [-30, -3]));
+  assert.deepEqual(P(r, 'b'), [-30, -3]);
+  above(r, 'free line, fixed circle, b to (-30, -3)');
+  touches(r, 'L', 'K', 'free line, fixed circle, b to (-30, -3)');
+});
+
+test('a Tangent line turned round its end in one step, by any angle, keeps the circle on its side in space', () => {
+  // The line is named the way it points nearer to how it pointed before (an unoriented line turned by more than a right angle
+  // is the same line turned the other way by less), and the circle is kept on the side it was on, named that way.
+  for (const [name, s0] of [['free circle', lineUnderCircle()], ['fixed circle', lineUnderCircle({ fixCircle: true })]]) {
+    let accepted = 0;
+    for (let deg = 0; deg < 360; deg += 10) {
+      if (deg % 90 === 0 && deg % 180 !== 0) continue;
+      const t = deg * Math.PI / 180, target = [-20 + 40 * Math.cos(t), 40 * Math.sin(t)], what = `${name}: b turned ${deg} degrees`;
+      const r = dragPoint(s0, 'b', target);
+      if (!r.ok) { assert.equal(asBefore(s0, 'b', target).ok, false, `${what}: refused, as on main`); continue; }
+      accepted++;
+      const e = sub(P(r.sketch, 'b'), P(r.sketch, 'a')), w = sub(target, [-20, 0]);
+      // Checked against how the line was before only where the line ended up pointing within a right angle of the target.
+      if (e[0] * w[0] + e[1] * w[1] <= 0) continue;
+      const named = (w[0] * 40 < 0 ? -1 : 1) * (e[0] * w[0] + e[1] * w[1] < 0 ? -1 : 1);
+      assert.equal(sideOf(r.sketch, 'L', 'K') * named, 1, `${what}: the circle on its side`);
+      touches(r.sketch, 'L', 'K', what);
+    }
+    assert.ok(accepted > 20, `${name}: ${accepted} accepted`);
+  }
+});
+
+test('a Tangent line of no length where the drag begins, or made of no length by it, has no side to keep', () => {
+  // No length at the target: b dragged onto a. The side is named against how the line pointed before.
+  const s0 = lineUnderCircle();
+  const r = dragPoint(s0, 'b', [-20, 0]);
+  if (r.ok) { assert.equal(geometricSide(r.sketch, s0, 'L', 'K'), 1, 'onto the other end: the circle on its side'); touches(r.sketch, 'L', 'K', 'onto the other end'); }
+  // No length where the drag begins (a sketch that was never solved): nothing to keep, the side is read at the target, as on
+  // main.
+  const flat = sketchOf({ points: { a: [0, 0], b: [0, 0], c: [0, 5] }, lines: { L: ['a', 'b'] }, circles: { K: ['c', 5] }, constraints: [{ type: 'tangent', entities: ['L', 'K'] }] });
+  for (const target of [[10, 0], [10, 8], [-10, 3]]) assert.deepEqual(dragPoint(flat, 'b', target), asBefore(flat, 'b', target), `from no length, b to (${target})`);
 });

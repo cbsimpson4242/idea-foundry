@@ -1,0 +1,200 @@
+{
+ "format": "idea-foundry-project",
+ "version": 19,
+ "app": "Idea Foundry",
+ "name": "Sketch text",
+ "savedAt": "2026-12-01T12:00:00.000Z",
+ "summary": {
+  "steps": 4
+ },
+ "document": {
+  "features": [
+   {
+    "id": "f1",
+    "type": "sketch",
+    "placement": {
+     "origin": "XY"
+    },
+    "points": [
+     {
+      "id": "p1",
+      "u": 0,
+      "v": 0
+     },
+     {
+      "id": "p2",
+      "u": 60,
+      "v": 0
+     },
+     {
+      "id": "p3",
+      "u": 60,
+      "v": 20
+     },
+     {
+      "id": "p4",
+      "u": 0,
+      "v": 20
+     }
+    ],
+    "entities": [
+     {
+      "id": "e1",
+      "kind": "line",
+      "a": "p1",
+      "b": "p2",
+      "construction": false
+     },
+     {
+      "id": "e2",
+      "kind": "line",
+      "a": "p2",
+      "b": "p3",
+      "construction": false
+     },
+     {
+      "id": "e3",
+      "kind": "line",
+      "a": "p3",
+      "b": "p4",
+      "construction": false
+     },
+     {
+      "id": "e4",
+      "kind": "line",
+      "a": "p4",
+      "b": "p1",
+      "construction": false
+     }
+    ],
+    "constraints": [
+     {
+      "id": "c1",
+      "type": "horizontal",
+      "line": "e1"
+     },
+     {
+      "id": "c2",
+      "type": "horizontal",
+      "line": "e3"
+     },
+     {
+      "id": "c3",
+      "type": "vertical",
+      "line": "e2"
+     },
+     {
+      "id": "c4",
+      "type": "vertical",
+      "line": "e4"
+     }
+    ],
+    "next": 100
+   },
+   {
+    "id": "f2",
+    "type": "profile-extrude",
+    "sketch": "f1",
+    "profiles": [
+     "e1+e2+e3+e4"
+    ],
+    "operation": "new",
+    "distance": 10
+   },
+   {
+    "type": "sketch",
+    "placement": {
+     "origin": "XY"
+    },
+    "points": [
+     {
+      "id": "p1",
+      "u": 6,
+      "v": 6
+     },
+     {
+      "id": "p2",
+      "u": 31.97607318789585,
+      "v": 6
+     },
+     {
+      "id": "p5",
+      "u": 54,
+      "v": 14
+     },
+     {
+      "id": "p6",
+      "u": 61.8,
+      "v": 14
+     }
+    ],
+    "entities": [
+     {
+      "id": "e3",
+      "kind": "line",
+      "a": "p1",
+      "b": "p2",
+      "construction": true
+     },
+     {
+      "id": "e4",
+      "kind": "text",
+      "line": "e3",
+      "text": "ID 42",
+      "font": "Cantarell",
+      "height": 6,
+      "bold": true,
+      "halign": "left",
+      "valign": "bottom",
+      "construction": false,
+      "charIds": [
+       0,
+       1,
+       2,
+       4,
+       3
+      ],
+      "nextCharId": 5
+     },
+     {
+      "id": "e7",
+      "kind": "line",
+      "a": "p5",
+      "b": "p6",
+      "construction": true
+     },
+     {
+      "id": "e8",
+      "kind": "text",
+      "line": "e7",
+      "text": "rev\nB",
+      "font": "B612 Mono",
+      "height": 3,
+      "halign": "right",
+      "valign": "top",
+      "construction": false
+     }
+    ],
+    "constraints": [],
+    "next": 9,
+    "id": "f3",
+    "expressions": {
+     "text.e4.height": "3 mm * 2"
+    }
+   },
+   {
+    "id": "f4",
+    "type": "profile-extrude",
+    "sketch": "f3",
+    "profiles": [
+     "text:e4",
+     "text:e8"
+    ],
+    "operation": "cut",
+    "distance": 2
+   }
+  ],
+  "metadata": {},
+  "timelinePosition": 4
+ }
+}

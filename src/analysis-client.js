@@ -12,6 +12,8 @@
 // cancel() stops running or waiting work by replacing the worker; an idle worker (and its snapshot) is kept. reset() always replaces
 // it. drop(tag) forgets the waiting request of that caller only (a newer answer is already known) and keeps the worker. A worker
 // that sends nothing for `stallMs` while it starts is given up on, with a plain message, instead of waiting forever.
+import { answerFontRequest } from './sketch-text-font-provider.js';
+
 export const ENGINE_STALL_MS = 60000;
 export const ENGINE_STALLED = 'The analysis engine did not start. The model is unchanged; try again, or use Restart geometry engine.';
 const DOCUMENT_PHASES = new Set(['preparing', 'handover', 'rebuild']);
@@ -86,6 +88,8 @@ export function createAnalysisClient({ createWorker = () => new Worker(new URL('
       if (data.type === 'progress' || data.type === 'compiled') { if (!ready) { armStall(current); report(); } return; }
       if (data.type === 'ready') { clearStall(); ready = true; report(); drain(); return; }
       if (data.type === 'fatal') { reset(new Error(data.error)); return; }
+      // The engine needs fonts for sketch text: the page sends them (sketch-text-font-provider.js).
+      if (data.type === 'font-request') { answerFontRequest(worker, data.files); return; }
       if (!active || data.id !== active.id) return;
       if (data.progress) {
         if (!active.settled) tell(active, data.progress);

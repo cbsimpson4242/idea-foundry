@@ -1,9 +1,11 @@
 import wasmUrl from 'replicad-opencascadejs/wasm?url';
 import { getOC } from 'replicad';
 import { initializeKernel, createDocumentEvaluator } from './kernel.js';
+import { fetchFonts, fontsMissing, receiveFont } from './sketch-text-font-worker.js';
 import { brokenInstance, failureMessage, instanceHealthy } from './kernel-failure.js';
 import { readExactBodies, transferList, writeExactBodies } from './brep-transfer.js';
 import { createGeometryCache, createIndexedGeometryStore, engineKey } from './geometry-cache.js';
+import { FONT_URLS } from './sketch-text-font-urls.js';
 
 // Start-up reports its progress so the client can time out a stalled start, not a slow download (kernel-client.js):
 // { type: 'progress', loaded, total } while the engine file downloads, { type: 'compiled' } once it is compiled, then
@@ -85,14 +87,18 @@ try {
     // The cache it replaces lets go of its connection to the database first.
     void cache?.close();
     cache = null;
-    const engine = engineKey({ workerUrl: self.location.href, wasmUrl: parallel ? __OCCT_MULTI_WASM__ : wasmUrl, extra });
+    const engine = engineKey({ workerUrl: self.location.href, wasmUrl: parallel ? __OCCT_MULTI_WASM__ : wasmUrl, extra, fonts: Object.values(FONT_URLS) });
     let store = null;
     try { store = engine ? createIndexedGeometryStore() : null; } catch { store = null; }
     cache = store ? createGeometryCache({ evaluator, store, engine, brep: { write: writeExactBodies, read: readExactBodies }, ...(Number.isFinite(worthMs) ? { worthMs } : {}), readOnly: Boolean(readOnly), busy: () => handling || queue.length > 0, report: (note) => self.postMessage({ type: 'cache', note }) }) : null;
   };
   configure();
-  const handle = ({ id, kind, features, options, request, session, bodies, config }) => {
+  const handle = (message) => {
+    const { id, kind, features, options, request, session, bodies, config } = message;
     if (broken) return;
+    // Sketch text needs its fonts: the page sends each file once (sketch-text-font-worker.js), and this request waits for them.
+    const fonts = Array.isArray(features) ? fontsMissing(features) : [];
+    if (fonts.length) return fetchFonts(fonts, (ask) => self.postMessage(ask)).then(() => handle(message), (error) => { if (id !== undefined) self.postMessage({ id, error: error.message }); });
     if (kind === 'cache-config') {
       configure(config);
       // Said back (kernel-client.js keeps it for tests): whether this engine's cache is on, and whether it only reads.
@@ -212,6 +218,8 @@ try {
     if (!broken) cache?.idle();
   };
   self.onmessage = ({ data }) => {
+    // A font the page sent (sketch-text-font-worker.js): taken at once, since the request waiting for it holds the queue.
+    if (data?.kind === 'font') { receiveFont(data); return; }
     queue.push(data);
     cache?.interrupt();
     void pump();

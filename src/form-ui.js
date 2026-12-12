@@ -18,7 +18,8 @@ import { publishedMarks } from './construction-picks.js';
 import { axisCandidateLabel, axisSegment, patternAxisReference, pickAxisCandidate } from './axis-pick.js';
 import { edgeLineRef } from './move-pick.js';
 import { asLineReference, isParametricBodyReference } from './pattern.js';
-import { analyzeSketch } from './sketch-profiles.js';
+import { analyzeSketch, pickProfiles, profilePicked } from './sketch-profiles.js';
+import { textKey } from './sketch-text-model.js';
 import { curveOf } from './sketch-model.js';
 import { curveSamples } from './sketch-geometry.js';
 import { frameOf, planePoint } from './frames.js';
@@ -462,7 +463,7 @@ export function createFormUI({ editor, viewport, container, changed, canStart, p
     if (profile.face) return profile.face.center;
     const sketch = sketches().find((item) => item.id === profile.sketch);
     if (!sketch) return null;
-    const regions = analyzeSketch(sketch).profiles.filter((item) => profile.profiles.includes(item.key));
+    const regions = pickProfiles(analyzeSketch(sketch).profiles, profile.profiles).profiles;
     if (!regions.length) return null;
     const [u, v] = regions.reduce((sum, item) => [sum[0] + item.centroid[0] / regions.length, sum[1] + item.centroid[1] / regions.length], [0, 0]);
     return planePoint(sketch.plane, u, v, 0);
@@ -498,15 +499,20 @@ export function createFormUI({ editor, viewport, container, changed, canStart, p
       let analysis = { profiles: [] };
       try { analysis = analyzeSketch(sketch); } catch { /* the sketch reports its own problem */ }
       for (const profile of analysis.profiles) {
-        const selected = selectedKeys.includes(profile.key);
+        const selected = profilePicked(selectedKeys, profile);
         if (!pickProfiles && !selected) continue;
         const d = [profile.outer, ...profile.holes].map((loop) => pathOf(loop.polygon.map(world), true)).join(' ');
         const path = svg('path', { d, class: 'form-profile', 'fill-rule': 'evenodd', 'data-profile': profile.key, 'data-state': selected ? 'selected' : 'normal' });
+        // A Revolve or Sweep profile: a click on a letter of a sketch text picks the whole text (`text:<id>`, as Extrude does), Alt
+        // the one letter region. A Loft section is one region.
+        const whole = session.kind !== 'loft' && profile.ink === true && profile.text !== undefined;
+        if (whole) path.setAttribute('data-text', profile.text);
+        const sameTarget = () => (whole ? [...group.querySelectorAll(`path.form-profile[data-text="${CSS.escape(profile.text)}"]`)] : [path]);
         if (pickProfiles) {
           path.setAttribute('data-form-pick', 'profile');
-          path.addEventListener('pointerenter', () => { if (!selected) path.dataset.state = 'hover'; });
-          path.addEventListener('pointerleave', () => { path.dataset.state = selected ? 'selected' : 'normal'; });
-          path.addEventListener('pointerdown', (event) => { if (event.button !== 0) return; event.preventDefault(); event.stopPropagation(); pickProfile(sketch.id, profile.key); });
+          path.addEventListener('pointerenter', () => { for (const item of sameTarget()) if (item.dataset.state !== 'selected') item.dataset.state = 'hover'; });
+          path.addEventListener('pointerleave', () => { for (const item of sameTarget()) if (item.dataset.state === 'hover') item.dataset.state = 'normal'; });
+          path.addEventListener('pointerdown', (event) => { if (event.button !== 0) return; event.preventDefault(); event.stopPropagation(); pickProfile(sketch.id, whole && !event.altKey ? textKey(profile.text) : profile.key); });
         }
         group.append(path);
         if (session.kind === 'loft' && selected) labelOrder(group, world(profile.centroid), session.sections.findIndex((s) => s.value.sketch === sketch.id && s.value.profile === profile.key));

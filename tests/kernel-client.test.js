@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { createKernelClient } from '../src/kernel-client.js';
+import { setFontSource } from '../src/sketch-text-font-provider.js';
 
 // A scripted stand-in for the module worker: the test plays the worker's side of the protocol.
 class FakeWorker {
@@ -439,4 +440,33 @@ test('a worker replaced while it runs a check rejects the check as replaced inst
   third.reply({ id: third.sent[0].id, inspect: { ok: true } });
   assert.deepEqual(await queued, { ok: true });
   client.dispose();
+});
+
+test('a worker waiting for a font the page is still fetching is not hung: the grace period starts again until the page answers', async () => {
+  // The page's font loader, held: the fetch has not finished yet.
+  let answer = null;
+  const asked = [];
+  setFontSource((target, files) => { asked.push(files); return new Promise((resolve) => { answer = () => { for (const file of files) target.postMessage({ kind: 'font', file, error: 'stand-in' }); resolve(); }; }); });
+  try {
+    const { client, worker } = quick();
+    void settle(client.evaluate([{ id: 'text' }]));
+    worker.reply({ type: 'font-request', files: ['Cantarell-Regular.ttf'] });
+    assert.deepEqual(asked, [['Cantarell-Regular.ttf']]);
+    client.cancel();
+    const waiting = client.evaluate([{ id: 'next' }]);
+    await wait(120);
+    assert.equal(worker.terminated, false, 'four grace periods: still the same worker, which waits for its font');
+    assert.equal(FakeWorker.all.length, 1);
+    // The page answers (here with a failure): the worker is no longer waiting for the page, and the usual rule applies again.
+    answer();
+    await wait(0);
+    assert.deepEqual(worker.sent.at(-1), { kind: 'font', file: 'Cantarell-Regular.ttf', error: 'stand-in' });
+    await wait(80);
+    assert.equal(worker.terminated, true, 'still busy with the abandoned request a grace period after the font came: replaced');
+    const fresh = FakeWorker.all[1];
+    fresh.reply({ type: 'ready', execution: 'parallel-cpu' });
+    fresh.reply({ id: fresh.sent[0].id, mesh: { volume: 1 } });
+    assert.deepEqual(await waiting, { volume: 1 });
+    client.dispose();
+  } finally { setFontSource(null); }
 });

@@ -1,3 +1,4 @@
+import { textOfLine } from './sketch-text-model.js';
 import { allocate, constraintRefs, coordinates, curveOf, entityOf, entityPointIds, mapEntityPoints, MIN_SIZE, pointOf } from './sketch-model.js';
 import { solveSketch, validateSketch } from './sketch-solver.js';
 
@@ -206,6 +207,7 @@ export function createSketchPattern(sketch,spec) {
   const p=normalizeSketchPattern(spec);
   for(const id of p.entities)if(!entityOf(s,id))error('Selected pattern source no longer exists.');
   if(p.entities.some(id=>entityOf(s,id).projected!==undefined))error('Projected geometry follows its source body and cannot be patterned; pattern sketch geometry instead.');
+  if(p.entities.some(id=>entityOf(s,id).kind==='text'||textOfLine(s,id)))error('Sketch text cannot be patterned: copy it with Move/Copy instead.');
   const generated=new Set(s.patterns.flatMap(generatedIds));
   if(p.entities.some(id=>generated.has(id)||entityPointIds(entityOf(s,id)).some(q=>generated.has(q))))error('Generated geometry cannot be a pattern source.');
   p.id=allocate(s,'pattern');p.instances=[];s.patterns.push(p);reserve(s,p);return p.id;

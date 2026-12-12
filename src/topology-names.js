@@ -19,13 +19,23 @@ const meets = (x, y) => x.some((value) => y.includes(value));
 const isNameSet = (value) => Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === 'string' && item.length > 0 && item.length <= 200);
 
 // A copy's names (Move with Create Copy): each name of the source's faces under the Move that made the copy, `<move id>:copy#<name>`,
-// so a copy's faces are never taken for its source's (a reference names the source's faces; docs/TOPOLOGY_NAMING.md). A name has
-// one copy prefix at most: a copy of a copy replaces the inner prefix (`f5:copy#f2:end` copied by f6 is `f6:copy#f2:end`), so names
-// do not grow with each level. Each set is stored as any face's (nameSet: sorted, no repeats): a merged face of a body and its
-// copy joined on, [`f1:bottom`, `f3:copy#f1:bottom`], copied again by f5 is [`f5:copy#f1:bottom`] once. `sets`: the source's face
-// name sets by face index; `moveId`: the Move's feature id.
-// A name has one copy or instance prefix at most (below): a copy of a pattern's copy replaces the instance prefix too.
-export const copyNames = (sets, moveId) => sets.map((set) => (set ? nameSet(set.map((name) => `${moveId}:copy#${withoutPrefix(name)}`)) : null));
+// so a copy's faces are never taken for its source's (a reference names the source's faces; docs/TOPOLOGY_NAMING.md). A name version
+// 22 gave has one copy prefix at most, as version 22 gives it: a copy of a copy replaces the inner prefix (`f5:copy#f2:end` copied by
+// f6 is `f6:copy#f2:end`). Each set is stored as any face's (nameSet: sorted, no repeats): a merged face of a body and its copy
+// joined on, [`f1:bottom`, `f3:copy#f1:bottom`], copied again by f5 is [`f5:copy#f1:bottom`] once. `sets`: the source's face name sets
+// by face index; `moveId`: the Move's feature id.
+// A name version 22 did not give (INSTANCE_ONLY: a pattern's or a Mirror's copy's, below) keeps every prefix it has under the new
+// one (`f6:copy#p1#1,0:f2:end`, `f6:copy#f4:copy#p1#1,0:f2:end`), so every face of every nested copy keeps a name set of its own; where
+// one of a face's such names would pass 200 characters, the face takes none of them (it keeps the names version 22 gives it).
+export const copyNames = (sets, moveId) => sets.map((set) => {
+  if (!set) return null;
+  const given = [], added = [];
+  for (const name of set) {
+    if (isInstance(name)) added.push(`${moveId}:copy#${name}`);
+    else given.push(`${moveId}:copy#${withoutCopyPrefix(name)}`);
+  }
+  return nameSet(added.every((name) => fits(unmarked(name))) ? [...given, ...added] : given);
+});
 // The copy prefix: a feature id (no `:` or `#`) then `:copy#`, at the start of a name only.
 const COPY_PREFIX = /^[^#:]+:copy#/;
 export const withoutCopyPrefix = (name) => name.replace(COPY_PREFIX, '');
@@ -34,8 +44,10 @@ const isCopyName = (name) => COPY_PREFIX.test(name);
 // `#`: a pattern's `i` or `i,j`, a Mirror's `1`) and `:`, at the start of a name only.
 const INSTANCE_PREFIX = /^[^#:]+#[^#:]+:/;
 const isInstanceName = (name) => INSTANCE_PREFIX.test(name);
-// A name without its copy or instance prefix (it has one at most).
-export const withoutPrefix = (name) => name.replace(COPY_PREFIX, '').replace(INSTANCE_PREFIX, '');
+// A name without all of its copy and instance prefixes (copies of copies of instances nest them: `m1#1:p1#1,0:b2:+n` is `b2:+n`).
+const withoutPrefixes = (name) => { let rest = name, last; do { last = rest; rest = rest.replace(COPY_PREFIX, '').replace(INSTANCE_PREFIX, ''); } while (rest !== last); return rest; };
+// The longest name kept (a stored name longer than this is not valid, isNameSet).
+const fits = (name) => name.length <= 200;
 // ---- Two views of a body's names --------------------------------------------------------------------------------------------
 // A body's face names (topology-names-kernel.js) are kept so that both of these can be read from them:
 //   - the names as they are (the public view): what a face record of the mesh shows and a reference picked now stores;
@@ -93,13 +105,25 @@ export const instanceMarked = (set) => (set ? nameSet(set.filter((name) => !name
 // The names of a pattern's or a Mirror's copy (kernel.js patternBodies, mirrorBodies, applyRepeatedTool): each name of the source's
 // faces (public view) under the instance that made the copy, `<feature id>#<key>:<name>` (`p1#2,0:f2:end`; a Mirror's key is `1`),
 // so a copy never carries its source's names, and instance k is named the same whatever the count, the spacing or an upstream edit
-// (a suppressed instance takes no key from another). One copy or instance prefix at most (a copy of a copy replaces the inner one),
-// so names keep one length; a name that would pass 200 characters is left out. Every name is INSTANCE_ONLY: version 22 left a copy
-// unnamed (and gave a copy's faces fused into a body none of their own). `sets`: the source's face name sets by face index.
-export const instanceNames = (sets, featureId, key) => sets.map((set) => (set ? nameSet(set.filter((name) => !name.endsWith(EARLIER_ONLY)).map((name) => {
-  const named = `${featureId}#${key}:${withoutPrefix(unmarked(name))}`;
-  return named.length <= 200 ? `${named}${INSTANCE}` : null;
-}).filter(Boolean)) : null));
+// (a suppressed instance takes no key from another). A name keeps every copy or instance prefix it has (a Mirror of a body holding a
+// pattern's instances: `m1#1:p1#1,0:b2:+n` beside `m1#1:b2:+n`), so different faces of a copy never share a name set; where one of
+// a face's names would pass 200 characters (nesting is bounded by the steps of the timeline), the face takes none (unnamed: a
+// reference on it is found by its coordinates or today's guard, never among other faces). Every name is INSTANCE_ONLY: version 22
+// left a copy unnamed (and gave a copy's faces fused into a body none of their own). `sets`: the source's face name sets by face index.
+export const instanceNames = (sets, featureId, key) => {
+  const prefix = `${featureId}#${key}:`;
+  return sets.map((set) => {
+    if (!set) return null;
+    const names = [];
+    for (const name of set) {
+      if (name.endsWith(EARLIER_ONLY)) continue;
+      const named = `${prefix}${unmarked(name)}`;
+      if (!fits(named)) return null;
+      names.push(`${named}${INSTANCE}`);
+    }
+    return nameSet(names);
+  });
+};
 // ---- The prior view ----------------------------------------------------------------------------------------------------------
 // The names the version before the face edits (the release) gave a face are its names without the JOINED_ONLY ones (with their other
 // marks: the two views above are read from them as from any set). A stored name without the `full` mark is matched against these, by
@@ -140,7 +164,15 @@ const SHELL = /^[^#:]+:(?:inner|outer|rim):/;
 // Face builds between a changed face and a coplanar neighbour it leaves (after both), `<step id>:front:<root>` / `<step id>:back:<root>`
 // for the pieces Split Face (or a two-sided Draft) cuts a face into, on the side of the tool its normal points to or the other side.
 const FACE_EDIT = /^[^#:]+:(?:wall|front|back):/;
-const rootOf = (name) => { let root = unmarked(name), last; do { last = root; root = withoutPrefix(root).replace(BESIDE, '').replace(SHELL, '').replace(FACE_EDIT, ''); } while (root !== last); return root; };
+// A name version 22 gave loses its copy prefix (it has one at most), as there; a name it did not give (INSTANCE_ONLY) keeps its copy
+// and instance prefixes, so the sides, walls and rims beside two copies of one face in one body are named apart (`f9:beside:p1#1,0:
+// b2:+u`, `f9:beside:p1#2,0:b2:+u`). Role prefixes come off either way, so a face pushed again and again keeps names of one length.
+const rootOf = (name) => {
+  const instance = isInstance(name);
+  let root = unmarked(name), last;
+  do { last = root; root = (instance ? root : withoutCopyPrefix(root)).replace(BESIDE, '').replace(SHELL, '').replace(FACE_EDIT, ''); } while (root !== last);
+  return root;
+};
 // The side's name as the version before stable side names chose it: after the first root in sorted order. -> the name, or null
 // (the face has no names, or the name would be too long). Kept for the earlier view (besideNames).
 export function besideName(featureId, set) {
@@ -159,9 +191,12 @@ export function stableRoot(set, rank = () => undefined) {
   const usable = (name) => !name.endsWith(EARLIER_ONLY);
   const own = set?.some((name) => !isJoined(name) && usable(name)) ? set.filter((name) => !isJoined(name))
     : set?.some((name) => !isInstance(name) && usable(name)) ? set.filter((name) => !isInstance(name)) : set;
-  const roots = nameSet((publicNames(own) ?? []).map(rootOf));
+  // (Roots from the names with their marks: rootOf keeps a copy's prefixes on a name version 22 did not give.)
+  const roots = nameSet((own ?? []).filter((name) => !name.endsWith(EARLIER_ONLY)).map(rootOf));
   if (!roots) return null;
-  const order = (root) => { const at = rank(root.slice(0, root.indexOf(':') < 0 ? root.length : root.indexOf(':'))); return Number.isInteger(at) ? at : Infinity; };
+  // A root's step: the step that made the face its prefixes copy.
+  const stepOf = (root) => { const bare = withoutPrefixes(root); return bare.slice(0, bare.indexOf(':') < 0 ? bare.length : bare.indexOf(':')); };
+  const order = (root) => { const at = rank(stepOf(root)); return Number.isInteger(at) ? at : Infinity; };
   return roots.reduce((best, root) => (order(root) < order(best) ? root : best));
 }
 // A step id's position in the timeline (`history`: the steps before the one asking), for stableRoot. -> rank(id): the position, or
@@ -205,10 +240,11 @@ const isRoleName = (name) => BESIDE.test(name) || SHELL.test(name) || FACE_EDIT.
 const isNewName = (name) => isCopyName(name) || isRoleName(name);
 // A face's names as those versions gave them: copy prefixes taken off, side, Shell and face edit names left out (null: the face had
 // none).
-const earlier = (set) => nameSet(set.map(withoutCopyPrefix).filter((name) => !isRoleName(name)));
+const earlier = (set) => nameSet(set.map(withoutCopyPrefix).filter((name) => !isRoleName(name) && !isCopyName(name)));
 const earlierPair = (pair) => { const [a, b] = pair.map(earlier); return a && b ? edgePair(a, b) : null; };
 // A face's names as its edges are named by (edgeNames): its side names left out when it has a name of its own.
-const edgeFaceNames = (set) => { if (!set) return null; const own = set.filter((name) => !BESIDE.test(withoutPrefix(name))); return own.length ? own : set; };
+// (A side's name under any number of copy and instance prefixes is a side's name: a copy's face is named as its source's is.)
+const edgeFaceNames = (set) => { if (!set) return null; const own = set.filter((name) => !BESIDE.test(withoutPrefixes(name))); return own.length ? own : set; };
 // An edge name pair with no such name in it: what every edge name stored by those versions is, and what a pick on faces that are
 // neither a copy's nor a side's stores. Such a stored name is resolved as those versions resolved it (resolveEdge).
 const plainPair = (pair) => !pair.some((set) => set.some(isNewName));

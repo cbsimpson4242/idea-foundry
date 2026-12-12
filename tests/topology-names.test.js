@@ -2,7 +2,7 @@
 // resolved (name first, coordinates second, otherwise not at all), and how round.js validates and compares the stored name.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { EARLIER_ONLY, INSTANCE_ONLY, JOINED_ONLY, NEW_ONLY, besideNames, edgeNames, edgeNamesWithPrior, edgePair, mainEdgeNames, nameSet, priorEdgeNames, priorSets, refreshEdgeRefs, resolveEdge, storedEdgeNames, validEdgeName, withoutJoined } from '../src/topology-names.js';
+import { EARLIER_ONLY, INSTANCE_ONLY, JOINED_ONLY, NEW_ONLY, besideNames, copyNames, edgeNames, edgeNamesWithPrior, edgePair, instanceNames, mainEdgeNames, mainSets, nameSet, priorEdgeNames, priorSets, publicNames, refreshEdgeRefs, resolveEdge, stableRoot, storedEdgeNames, validEdgeName, withoutJoined } from '../src/topology-names.js';
 import { edgeMatches, roundEqual, validateRound } from '../src/round.js';
 
 const edge = (m, faces, extra = {}) => ({ a: m.map((value) => value - 1), m, b: m.map((value) => value + 1), faces, ...extra });
@@ -210,4 +210,55 @@ test('the names, prior names and version 22\'s names of a body\'s edges in one p
     assert.deepEqual(main, mainEdgeNames(records, sets), JSON.stringify(sets));
   }
   assert.deepEqual(edgeNamesWithPrior(records, null), { names: records.map(() => null), prior: null, main: null });
+});
+
+// ---- Nested copies (docs/TOPOLOGY_NAMING.md, Propagation: patterns and Mirror) -------------------------------------------------
+const INSTANCE = `${INSTANCE_ONLY}${JOINED_ONLY}${NEW_ONLY}`;
+test('a copy of a body holding copies keeps their prefixes: every face keeps a name set of its own', () => {
+  // A plate with a boss and two pattern instances of it (version 22 names the boss, every instance name is INSTANCE_ONLY).
+  const body = [['b1:+n'], ['b2:+n'], [`p1#1,0:b2:+n${INSTANCE}`], [`p1#2,0:b2:+n${INSTANCE}`], null];
+  const image = instanceNames(body, 'm1', '1');
+  assert.deepEqual(image.map(publicNames), [['m1#1:b1:+n'], ['m1#1:b2:+n'], ['m1#1:p1#1,0:b2:+n'], ['m1#1:p1#2,0:b2:+n'], null]);
+  assert.ok(image.every((set) => !set || set.every((name) => name.endsWith(INSTANCE))), 'all of them names version 22 did not give');
+  assert.equal(mainSets(image).filter(Boolean).length, 0, 'version 22 names none of the image');
+  // Again: a pattern of the image.
+  assert.deepEqual(instanceNames(image, 'p2', '1,0').map(publicNames)[3], ['p2#1,0:m1#1:p1#2,0:b2:+n']);
+  // A Move copy: a name version 22 gave keeps one copy prefix, as there (a copy of a copy replaces it); one it did not give keeps every
+  // prefix, so a copy of a body joined to its own copy, or of a copy, tells the halves apart.
+  const copied = copyNames([['b2:+n'], ['f4:copy#b2:+n'], [`p1#1,0:b2:+n${INSTANCE}`], [`f4:copy#p1#1,0:b2:+n${INSTANCE}`]], 'f6');
+  assert.deepEqual(copied.map(publicNames), [['f6:copy#b2:+n'], ['f6:copy#b2:+n'], ['f6:copy#p1#1,0:b2:+n'], ['f6:copy#f4:copy#p1#1,0:b2:+n']]);
+  assert.deepEqual(copied.slice(0, 2), [['f6:copy#b2:+n'], ['f6:copy#b2:+n']], 'version 22\'s copy names, unmarked, as it gives them');
+});
+
+test('a nested name that would pass 200 characters leaves the face unnamed among its copy\'s names, never named like another', () => {
+  const long = `b1:side:${'e'.repeat(190)}`;
+  // The whole set or none: a face with one name too long under the prefix takes none, so it cannot end with the names of another face.
+  const named = instanceNames([[long, 'b1:+n'], ['b1:+n']], 'p1', '1,0');
+  assert.deepEqual(named.map(publicNames), [null, ['p1#1,0:b1:+n']]);
+  // A copy of a face with such a name keeps only the names version 22 gives it (its other names are all or none, as above).
+  const shorter = `b1:side:${'e'.repeat(180)}`;
+  const deep = `p9#1,0:${shorter}${INSTANCE}`;
+  assert.deepEqual(copyNames([['b1:+n', deep]], 'f3').map(publicNames), [['f3:copy#b1:+n']]);
+  assert.ok(`p9#1,0:${shorter}`.length <= 200 && `f3:copy#p9#1,0:${shorter}`.length > 200);
+});
+
+test('a side, wall or rim beside a copy is named after the copy\'s own name, so two copies\' sides differ; a name version 22 gave as there', () => {
+  // A face with only names version 22 did not give: the root keeps its copy and instance prefixes (role prefixes come off).
+  assert.equal(stableRoot([`m1#1:p1#1,0:b2:+u${INSTANCE}`]), 'm1#1:p1#1,0:b2:+u');
+  assert.equal(stableRoot([`f9:beside:p1#1,0:b2:+u${INSTANCE}`]), 'p1#1,0:b2:+u', 'a side beside a side: one length');
+  assert.equal(stableRoot([`f6:copy#p1#1,0:b2:+u${INSTANCE}`]), 'f6:copy#p1#1,0:b2:+u');
+  const [one, two] = [besideNames('f9', [`p1#1,0:b2:+u${INSTANCE}`]), besideNames('f9', [`p1#2,0:b2:+u${INSTANCE}`])];
+  assert.deepEqual([one, two].map(publicNames), [['f9:beside:p1#1,0:b2:+u'], ['f9:beside:p1#2,0:b2:+u']]);
+  // A name version 22 gave: its copy prefix comes off, as version 22 takes it off (and it is the root while the face has one).
+  assert.equal(stableRoot(['f4:copy#b2:+u', `p1#1,0:b2:+u${INSTANCE}`]), 'b2:+u');
+  assert.deepEqual(besideNames('f9', ['f4:copy#b2:+u']), ['f9:beside:b2:+u']);
+  // Roots of several steps: the earliest step among them, read through the prefixes.
+  const rank = (id) => ({ b1: 0, b2: 1 })[id];
+  assert.equal(stableRoot([`m1#1:b2:+u${INSTANCE}`, `m1#1:p1#1,0:b1:+u${INSTANCE}`], rank), 'm1#1:p1#1,0:b1:+u');
+});
+
+test('an edge between nested copies\' faces is named by its faces\' own names: a side name under any prefixes is left out beside another', () => {
+  const sets = [[`m1#1:p1#1,0:b2:+n${INSTANCE}`, `m1#1:p1#1,0:f5:beside:b2:+n${INSTANCE}`], [`m1#1:p1#1,0:b2:-v${INSTANCE}`]];
+  const [name] = edgeNames([{ m: [0, 0, 0], faces: [0, 1] }], sets);
+  assert.deepEqual(name, { faces: [['m1#1:p1#1,0:b2:+n'], ['m1#1:p1#1,0:b2:-v']] });
 });

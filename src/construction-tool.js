@@ -24,6 +24,8 @@ const requiredSlots = (method) => slotsOf(method).filter(({ optional }) => !opti
 export function createConstructionTool() {
   let method = 'offset';
   let refs = {};
+  // The persistent names of faces picked for plane slots (face-names.js), by slot.
+  let names = {};
   let active = 0;
   let value = '';
   let option = null; // Point Along Path: 'fraction' | 'distance'
@@ -35,6 +37,7 @@ export function createConstructionTool() {
   const reset = (next) => {
     method = next;
     refs = {};
+    names = {};
     active = 0;
     option = spec().option?.initial ?? null;
     value = valueSpec() ? String(valueSpec().initial) : '';
@@ -72,6 +75,7 @@ export function createConstructionTool() {
       reset(feature.method);
       const pairs = spec().result === 'plane' ? referencesOf(feature) : axisPointReferences(feature);
       for (const [key, ref] of pairs) refs[key] = structuredClone(ref);
+      for (const [key, name] of Object.entries(feature.faceNames ?? {})) if (refs[key] !== undefined) names[key] = structuredClone(name);
       if (spec().option) option = feature[spec().option.key] ?? spec().option.initial;
       const key = valueSpec()?.key;
       value = key ? feature.expressions?.[key] ?? String(feature[key]) : '';
@@ -109,13 +113,16 @@ export function createConstructionTool() {
       if (slotIndex >= 0 && slotIndex < slotsOf(method).length) { active = slotIndex; return true; }
       return false;
     },
-    pick(kind, ref) {
+    // `name`: the picked face's persistent name ({ body, faces, ... }), for a plane slot filled from a face.
+    pick(kind, ref, name = null) {
       if (!CHECKS[kind]?.(ref)) return false;
       const slots = slotsOf(method);
       let at = slots[active]?.kind === kind ? active : slots.findIndex((slot) => slot.kind === kind && refs[slot.key] === undefined);
       if (at < 0) at = slots.findIndex((slot) => slot.kind === kind);
       if (at < 0) return false;
       refs[slots[at].key] = structuredClone(ref);
+      if (name && kind === 'plane' && (ref.face || ref.frame)) names[slots[at].key] = structuredClone(name);
+      else delete names[slots[at].key];
       const open = slots.findIndex((slot, position) => position > at && refs[slot.key] === undefined && !slot.optional);
       active = open >= 0 ? open : complete() ? -1 : firstEmpty();
       return true;
@@ -124,6 +131,7 @@ export function createConstructionTool() {
       const slot = slotsOf(method)[slotIndex];
       if (!slot) return false;
       delete refs[slot.key];
+      delete names[slot.key];
       active = slotIndex;
       return true;
     },
@@ -134,6 +142,8 @@ export function createConstructionTool() {
       const feature = { id: featureId, type: spec().result, method };
       if (method === 'threePoints') feature.points = ['p0', 'p1', 'p2'].map((key) => refs[key]);
       else for (const { key } of slotsOf(method)) if (refs[key] !== undefined) feature[key] = refs[key];
+      const named = Object.entries(names).filter(([key]) => feature[key] !== undefined);
+      if (named.length) feature.faceNames = Object.fromEntries(named.map(([key, name]) => [key, structuredClone(name)]));
       if (spec().option) feature[spec().option.key] = option;
       const key = valueSpec()?.key;
       if (key) {

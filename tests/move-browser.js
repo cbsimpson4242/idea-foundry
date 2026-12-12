@@ -295,7 +295,7 @@ export async function exerciseMoveTool(page) {
   await press(page, 'Enter');
   await accepted(page, 4);
   list = await features(page);
-  assert.deepEqual(list[3].placement, { frame: { axis: 'z', sign: 1, offset: 35 } }, 'a moved body\'s face is a fixed placement plane');
+  assert.deepEqual(list[3].placement, { frame: { axis: 'z', sign: 1, offset: 35 }, name: { faces: ['f2:+n'], body: 'f2' } }, 'a moved body\'s face is a placement plane with the face\'s name');
   const stackedBounds = await boundsOf(page, list[3].id);
   close(stackedBounds.min[2], 35, 1e-6, 'the new body stands on the moved face');
   close(stackedBounds.max[2], 60, 1e-6, 'default 25 mm height');

@@ -770,4 +770,52 @@ export async function exerciseExtrudeMixedOrder(page, mode) {
   await panel(page).waitFor({ state: 'hidden' });
   assert.deepEqual(await features(page), stored);
   console.log(`PASS ${mode}: a reopened profile Extrude offers its own sketch and not a later one`);
+
+  // ---- 5. A profile over a flat face in a face Extrude with faces and no profiles: a plain click takes the face, Shift the profile;
+  // once a profile is picked, a plain click takes profiles. The hover says the same. (The block's sketch lies under the block.) ----
+  const hovered = () => page.evaluate(() => ({ face: document.querySelector('#viewport').dataset.extrudeHover ?? '', profile: document.querySelector('#sketch-layer').dataset.hoverProfile ?? '' }));
+  const hoverIs = (want, what) => page.waitForFunction(({ face, profile }) => {
+    const shown = { face: document.querySelector('#viewport').dataset.extrudeHover ?? '', profile: document.querySelector('#sketch-layer').dataset.hoverProfile ?? '' };
+    return Boolean(shown.face) === face && Boolean(shown.profile) === profile;
+  }, want, { timeout: 10000 }).catch(async (error) => { throw new Error(`${what}: ${JSON.stringify(await hovered())}: ${error.message}`); });
+  await page.locator('.timeline-feature').nth(3).dblclick();
+  await pickIs(page, 'faces');
+  await waitChip(page, '1 face');
+  await ready(page);
+  await page.mouse.move(8, 8);
+  await frames(page);
+  assert.equal(await profileSketchAt(onEarly), early, 'the earlier sketch\'s profile lies under the pointer');
+  const q = await at(page, onEarly);
+  await page.mouse.move(q.x - 3, q.y - 3);
+  await page.mouse.move(q.x, q.y, { steps: 2 });
+  await hoverIs({ face: true, profile: false }, 'a plain hover shows the face under the profile');
+  await page.keyboard.down('Shift');
+  await hoverIs({ face: false, profile: true }, 'Shift shows the profile');
+  await page.keyboard.up('Shift');
+  await hoverIs({ face: true, profile: false }, 'Shift let go: the face again');
+  await page.mouse.click(q.x, q.y);
+  await waitChip(page, '2 faces');
+  assert.equal((await draft(page)).sketch, undefined, 'the face, not the profile');
+  await ready(page);
+  await page.mouse.click(q.x, q.y);
+  await waitChip(page, '1 face');
+  await ready(page);
+  await page.keyboard.down('Shift');
+  await page.mouse.click(q.x, q.y);
+  await page.keyboard.up('Shift');
+  await pickIs(page, 'mixed');
+  await waitChip(page, '1 sketch profile, 1 face');
+  assert.equal((await draft(page)).sketch, early, 'Shift took the profile');
+  await ready(page);
+  await page.mouse.move(q.x + 1, q.y + 1);
+  await hoverIs({ face: false, profile: true }, 'with a profile picked a plain hover shows the profile');
+  await page.mouse.click(q.x + 1, q.y + 1);
+  await pickIs(page, 'faces');
+  await waitChip(page, '1 face');
+  assert.equal((await draft(page)).sketch, undefined, 'with a profile picked a plain click took the profile off');
+  await shot('11-face-under-profile');
+  await page.keyboard.press('Escape');
+  await panel(page).waitFor({ state: 'hidden' });
+  assert.deepEqual(await features(page), stored);
+  console.log(`PASS ${mode}: a face under a profile: a plain click takes the face in a face Extrude, Shift the profile; with profiles picked, the profile`);
 }

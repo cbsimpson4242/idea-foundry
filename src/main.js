@@ -3122,6 +3122,9 @@ function render(state, { drag: dragging = false } = {}) {
   // A face Extrude tints its faces and the one under the pointer on the model before it (the preview has covered or cut them).
   const extrudeTint = extrudingEdit && !extrudePick ? extrudeFaceRecords(extrudeSession) : [];
   const extrudeHover = extrudingEdit && !extrudePick ? extrudeHoverRecord(extrudeSession) : null;
+  // The face a face Extrude pre-selects ("body:index", read-only).
+  const extrudeHoverMark = extrudeHover ? `${extrudeHover.body}:${extrudeHover.index}` : '';
+  if (container && (container.dataset.extrudeHover ?? '') !== extrudeHoverMark) container.dataset.extrudeHover = extrudeHoverMark;
   const extrudeTinting = extrudingEdit && !extrudePick && Boolean(extrudeSession.inputMesh);
   const signature = extrudeTinting ? JSON.stringify(['extrude', extrudeSession.inputRevision, extrudeTint.map(faceId), extrudeHover ? faceId(extrudeHover) : null]) : modifying ? modifyUI.faceSignature() : splitting ? splitUI.faceSignature() : panelUI ? panelUI.faceSignature() : pattering ? patternUI.faceSignature() : shelling ? JSON.stringify(['shell', shellSession.inputRevision, shellTint.map(faceId), shellHover ? faceId(shellHover) : null])
     : null; // the idle tints (selected faces and what is under the pointer) are drawn by renderHover
@@ -3819,6 +3822,15 @@ function extrudeFaceRecords(session) {
   return extrudeFaceList(session ?? {}).flatMap((entry) => faces.filter((face) => face.body === entry.body &&
     (entry.faceRef ? face.index === entry.faceRef.index : JSON.stringify(face.plane) === JSON.stringify(entry.plane))));
 }
+// A face Extrude pre-selects the face under the pointer on the model before it; over a sketch profile it takes (`data-mix`), only when a
+// click there would take the face (extrudeFaceFirst). `event`: a pointer event, or its position, target and Shift.
+function extrudeHoverAt(event) {
+  const navigating = Boolean(event.buttons);
+  const overProfile = event.target instanceof Element && event.target.hasAttribute('data-mix');
+  const face = navigating || !extrudeSession.inputMesh || editor.state.pending || (overProfile && !extrudeFaceFirst(event)) ? null : viewport.pickInputFace(event.clientX, event.clientY);
+  const hover = face?.plane ? { body: face.body, index: face.index } : null;
+  if (JSON.stringify(hover) !== JSON.stringify(extrudeSession.hover)) { extrudeSession.hover = hover; render(editor.state); }
+}
 const extrudeHoverRecord = (session) => (session?.hover && session.inputMesh ? session.inputMesh.faces.find((face) => face.body === session.hover.body && face.index === session.hover.index) ?? null : null);
 // Inside a face Extrude a click on a flat face of the model before the extrude adds it to the extrude, or removes it again
 // (the last face stays). Removing the first face moves the gizmo to the next one.
@@ -3880,6 +3892,17 @@ function extrudeToggleProfile(sketchId, key) {
   session.notice = '';
   previewFaceExtrude();
   render(editor.state);
+}
+// A closed profile lying over a flat face of the model before the step, in an open face Extrude: which one a click takes. While the
+// Extrude has faces and no profiles a plain click takes the face (a face Extrude picks faces; the profile would hide the face
+// otherwise), Shift takes the profile, as Shift puts the origin planes before a face elsewhere; once it has a profile, the profile (as
+// in a sketch-profile Extrude, and in the empty Extrude). A profile over no flat face is taken either way. Before the model before the
+// step has loaded, any face under the pointer counts (its click then says to click again in a moment). -> true: the face.
+function extrudeFaceFirst(event) {
+  const session = extrudeSession;
+  if (!session || session.profiles.length || event.shiftKey) return false;
+  if (!session.inputMesh) return Boolean(viewport.pickFace(event.clientX, event.clientY));
+  return Boolean(viewport.pickInputFace(event.clientX, event.clientY)?.plane);
 }
 // The sketch profiles of the open mixed Extrude as its instant preview needs them: { plane, profiles } of the sketch as the model
 // before the step has it, or null.
@@ -6016,7 +6039,9 @@ if (viewport) sketchUI = createSketchUI({
   // before the step: extrude-pick.js profileSketchesBefore), and the click on one.
   extrudeMix: {
     state: () => (extrudeSession && editor.state.draft?.type === 'extrude' && !extrudeObjectsPicking && !historicalEdit ? { sketch: extrudeSession.sketch, profiles: [...extrudeSession.profiles], sketches: profileSketchesBefore(editor.state) } : null),
-    toggle: (sketch, key) => extrudeToggleProfile(sketch, key),
+    // A click on a profile lying over a flat face takes the face while the Extrude has faces and no profiles (extrudeFaceFirst).
+    toggle: (sketch, key, event) => { if (extrudeFaceFirst(event)) extrudePickFace(event); else extrudeToggleProfile(sketch, key); },
+    faceFirst: (event) => extrudeFaceFirst(event),
   },
   // Hidden bodies never take part in a new Extrude's default Objects (extrude-targets.js).
   hiddenBodies: () => { const ids = [...new Set([...(editor.state.mesh?.bodies ?? []), ...(sketchUI?.extrudeInputMesh?.bodies ?? [])].map(({ id }) => id))]; return [...hiddenBodySet(assemblyOf(editor.state.metadata), ids)]; },
@@ -7928,11 +7953,7 @@ if (viewport) {
       const key = face?.plane ? faceKey(face) : null;
       if (key !== preselectKey) { preselectKey = key; updateHover(); }
     } else if (extrudeSession && !extrudePickSession()) {
-      // A face Extrude pre-selects the face under the pointer on the model before it.
-      const navigating = Boolean(event.buttons);
-      const face = navigating || !extrudeSession.inputMesh || editor.state.pending ? null : viewport.pickInputFace(event.clientX, event.clientY);
-      const hover = face?.plane ? { body: face.body, index: face.index } : null;
-      if (JSON.stringify(hover) !== JSON.stringify(extrudeSession.hover)) { extrudeSession.hover = hover; render(editor.state); }
+      extrudeHoverAt(event);
     } else if (shellSession) {
       // Shell pre-selects the exact face under the pointer on the frozen model (Faces field only), never the live preview.
       const navigating = Boolean(event.buttons & ~1);
@@ -7970,9 +7991,13 @@ if (viewport) {
     placePrompt();
     prompt.hidden = !currentPrompt();
   });
-  // Section Analysis picking: Shift pressed or released re-evaluates the hover (Shift picks a flat face behind a plane patch).
+  // Section Analysis picking: Shift pressed or released re-evaluates the hover (Shift picks a flat face behind a plane patch). So does
+  // a face Extrude's, over a sketch profile (Shift picks the profile over the face under it: extrudeFaceFirst).
   for (const type of ['keydown', 'keyup']) window.addEventListener(type, (event) => {
     if (event.key === 'Shift' && !event.repeat && solidAnalysisUI?.active && solidAnalysisUI.shiftChanged(event.shiftKey)) render(editor.state);
+    if (event.key === 'Shift' && !event.repeat && extrudeSession && !extrudePickSession() && lastPointer.inside) {
+      extrudeHoverAt({ clientX: lastPointer.x, clientY: lastPointer.y, shiftKey: event.shiftKey, buttons: 0, target: document.elementFromPoint(lastPointer.x, lastPointer.y) });
+    }
   });
   container.addEventListener('pointerleave', () => {
     inspectUI?.pointerLeave();

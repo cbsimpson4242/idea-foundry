@@ -824,6 +824,11 @@ click where its profile lies over a face reaches the face; a new step sits at th
 Extrude, each stored exactly as such a step always was; the same holds when a timeline tile is reopened, so a pure step can
 gain items of the other kind. (A selection made before Extrude starts it as before: profiles or faces; the other kind is
 then picked in the open command.) One feature, one timeline tile, one Undo step. The rules:
+- A profile lying over a flat face of the model before the step (drawn on it, or over it as seen): while the Extrude has faces
+  and no profiles, a plain click takes the face under the profile and **Shift**+click the profile (as Shift puts the origin
+  planes before a face elsewhere); once it has a profile, as in a sketch-profile Extrude and the empty Extrude, a click takes
+  the profile. A profile over no flat face is taken either way. The hover shows what a click would take and follows Shift
+  (`data-extrude-hover` on `#viewport`, the face; `data-hover-profile` on `#sketch-layer`, the profile).
 - Every item extrudes along its own normal by the same Distance and options: a face along its outward normal, a profile
   along its sketch plane's normal. Start (Profile Plane, Offset, From Object), Direction (One Side, Two Sides, Symmetric),
   Extent (Distance, To Object, All), Taper, Thin (closed profiles and faces) and the operation mean for each item what they
@@ -870,7 +875,7 @@ then picked in the open command.) One feature, one timeline tile, one Undo step.
   on shelled and threaded bodies, the names it gives), `tests/drawing-mixed.test.js` (file versions beside drawing sheets, a
   drawing view) and `npm run test:browser:extrude-mixed` (also the inferred Objects of a new mix, × clearing it, where
   its messages show, stored steps of either kind gaining the other, Enter right after a pick, the field at the arrow, and a
-  negative Join taken down to one kind, and a reopened step offering only the sketches before it).
+  negative Join taken down to one kind, a reopened step offering only the sketches before it, and a face under a profile).
 
 Objects are picked on the model as it was before the extrude, and are stored as references
 (origin/construction planes by id, faces as guarded exact references like Split's), so they

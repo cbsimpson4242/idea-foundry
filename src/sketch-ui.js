@@ -41,7 +41,8 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  // `extrudeMix` (main.js): a face Extrude open with sketch profiles picked beside its faces, or ready to take some (Fusion's mixed
  // Extrude): state() -> { sketch (null: any of `sketches`), profiles, sketches (the ids of the sketches before the step: no other
  // takes hover or clicks, so a later sketch's profile lets them through to the face under it) } or null, and toggle(sketchId, key)
- // when a profile is clicked.
+ // when a profile is clicked; faceFirst(event): whether a click (or hover) there takes the face under the profile instead (a face
+ // Extrude with faces and no profiles; Shift puts the profile first).
  // A click on a flat face inside this profile Extrude hands it over to the face Extrude (handOffExtrusion).
  const $=s=>document.querySelector(s);
  const panel=$('#sketch-panel'), layer=$('#sketch-layer'), tree=$('#browser-sketches');
@@ -859,11 +860,23 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  // The finished profile under the pointer ({sketch, key}): the paths are hidden, so the GPU draws the hover CSS gives the path
  // (`.sk-profile:hover`, styled as `.sk-profile.selected`). It follows the paths' own pointer events, and is looked up again
  // where the pointer is once the targets have followed a camera move.
- let hoverProfile=null;
+ // A profile an open face Extrude takes (`data-mix`) hovers only where a click on it would take it, not the face under it
+ // (extrudeMix.faceFirst): that is looked up again as the pointer moves over it and when Shift is pressed or let go.
+ // `data-hover-profile` on the layer is the hovered profile ("sketch key", read-only).
+ let hoverProfile=null,shiftHeld=false;
  const profileOf=node=>node instanceof Element&&node.matches('g[data-gpu] > .sk-profile')?{sketch:node.parentNode.dataset.sketch,key:node.dataset.profile}:null;
- function setHover(next){if((next?.sketch??null)===(hoverProfile?.sketch??null)&&(next?.key??null)===(hoverProfile?.key??null))return;hoverProfile=next;draw();}
- layer.addEventListener('pointerover',event=>setHover(profileOf(event.target)));
+ const hoverAt=(node,x,y)=>{const next=profileOf(node);return next&&node.hasAttribute('data-mix')&&extrudeMix?.faceFirst?.({clientX:x,clientY:y,shiftKey:shiftHeld})?null:next;};
+ const showHover=next=>{hoverProfile=next;const mark=next?`${next.sketch} ${next.key}`:'';if((layer.dataset.hoverProfile??'')!==mark)layer.dataset.hoverProfile=mark;};
+ function setHover(next){if((next?.sketch??null)===(hoverProfile?.sketch??null)&&(next?.key??null)===(hoverProfile?.key??null))return;showHover(next);draw();}
+ layer.addEventListener('pointerover',event=>{shiftHeld=event.shiftKey;setHover(hoverAt(event.target,event.clientX,event.clientY));});
+ layer.addEventListener('pointermove',event=>{if(!(event.target instanceof Element)||!event.target.hasAttribute('data-mix'))return;shiftHeld=event.shiftKey;setHover(hoverAt(event.target,event.clientX,event.clientY));});
  layer.addEventListener('pointerout',event=>{if(!profileOf(event.relatedTarget))setHover(null);});
+ for(const type of ['keydown','keyup'])window.addEventListener(type,event=>{
+  if(event.key!=='Shift'||event.repeat)return;
+  shiftHeld=type==='keydown';
+  const under=pointerAt?document.elementFromPoint(pointerAt.x,pointerAt.y):null;
+  if(under instanceof Element&&under.hasAttribute('data-mix'))setHover(hoverAt(under,pointerAt.x,pointerAt.y));
+ });
  const gpuSketches=typeof viewport?.setSketchLines==='function';
  // Computed styles of the SVG classes the GPU draws (style.css stays the one place they are set), read once per class list from
  // probes outside the layer.
@@ -882,7 +895,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   for(const entry of sketchGroups.values())reprojectGroup(entry,view);
   layer.removeAttribute('data-view-moving');
   const under=pointerAt?document.elementFromPoint(pointerAt.x,pointerAt.y):null;
-  hoverProfile=profileOf(under);if(hoverProfile)draw();
+  showHover(under?hoverAt(under,pointerAt.x,pointerAt.y):null);if(hoverProfile)draw();
  }
  // Settles the targets once a frame has passed with the view as it is (and no button held: the release settles them then).
  function requestSettle(){
@@ -937,6 +950,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
    const keyAt=event=>{if(!event.altKey||members.length<2)return key;const p=viewport.pointOnPlane(event.clientX,event.clientY,s.plane);return (p&&members.find(m=>m.contains(p))?.key)??key;};
    const path=el('path',{class:`sk-profile${selectedProfile?' selected':''}`,'fill-rule':'evenodd','data-profile':key});
    path.style.pointerEvents=mode.idle||mode.waiting||mode.extruding?'fill':'none';
+   if(mode.mixing)path.setAttribute('data-mix','');
    if(mode.waiting)path.addEventListener('pointerdown',event=>{
     if(event.button!==0)return;
     event.preventDefault();event.stopPropagation();
@@ -945,7 +959,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
    else if(mode.extruding)path.addEventListener('pointerdown',event=>{
     if(event.button!==0)return;
     event.preventDefault();event.stopPropagation();
-    if(mode.mixing)extrudeMix.toggle(s.id,keyAt(event));else toggleExtrusionProfile(keyAt(event));
+    if(mode.mixing)extrudeMix.toggle(s.id,keyAt(event),event);else toggleExtrusionProfile(keyAt(event));
    });
    else if(!mode.active)path.addEventListener('pointerdown',event=>{
     if(event.button!==0||!canStart())return;

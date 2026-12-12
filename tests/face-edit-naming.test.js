@@ -8,7 +8,7 @@ import { before, test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { evaluateDocument, initializeKernel } from '../src/kernel.js';
+import { createDocumentEvaluator, evaluateDocument, initializeKernel } from '../src/kernel.js';
 import { resolveFeatures, validateFeature } from '../src/document.js';
 import { analyzeSketch } from '../src/sketch-profiles.js';
 import { shellFaceReference } from '../src/shell.js';
@@ -276,6 +276,56 @@ test('the faces a face edit makes are named: the walls an offset builds, split p
   // Replace Face: the face on the target carries the replaced face's name; Delete Face: the neighbours that close the gap keep theirs.
   assert.ok(names(run([...base(), KINDS['Replace Face'](run(base()))])).includes('f2:end'));
   assert.deepEqual(names(run([...before_('Delete Face'), KINDS['Delete Face'](run(before_('Delete Face')))])), ['f2:end', 'f2:side:e1', 'f2:side:e2', 'f2:side:e3', 'f2:side:e4', 'f2:start']);
+});
+
+test('a two-sided draft names its halves by their side of the neutral plane: Flip does not move a reference to the other half', () => {
+  // A box centred on the XY plane, its right and left sides drafted Symmetric or Two Sides about that plane. A boss sketched on the
+  // upper half of its right side and a fillet on that half's edge with the back side, both picked by name. Flip leaves a Symmetric
+  // draft as it is and turns a Two Sides draft's angles over; either way the halves keep their names by side (`front`: above the
+  // plane, which its normal points to), so the sketch and the fillet stay on the upper half, warm (step reuse) and cold.
+  const centred = [{ id: 'f1', type: 'box', operation: 'new', placement: XY, u: 0, v: 0, length: 30, width: 20, height: 20, lift: -10 }];
+  const sides = run(centred).faces.filter((face) => face.normal === '+x' || face.normal === '-x').map(shellFaceReference);
+  const centre = (face) => [0, 1, 2].map((axis) => (face.bounds.min[axis] + face.bounds.max[axis]) / 2);
+  for (const [kind, rest] of [['Symmetric', { sides: 'symmetric', angle: 5 }], ['Two Sides', { sides: 'two', angle: 5, angle2: 10 }]]) {
+    const draft = { id: 'f3', type: 'draft', body: 'f1', faces: sides, pull: XY, ...rest };
+    validateFeature(draft);
+    const drafted = run([...centred, draft]);
+    const upper = named(drafted, ['f1:+u', 'f3:front:f1:+u'], 'f1');
+    assert.ok(centre(upper)[2] > 0, `${kind}: the front half is the upper half`);
+    const fillet = { id: 'f4', type: 'round', body: 'f1', kind: 'fillet', size: 1, edges: [edgeRef(edgeNamed(drafted, ['f1:+u', 'f3:front:f1:+u'], ['f1:+v']))] };
+    const onFace = named(run([...centred, draft, fillet]), ['f1:+u', 'f3:front:f1:+u'], 'f1');
+    const { right, up } = frameOf(onFace.plane);
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const sketch = sketchOf({ id: 'f5', placement: { frame: onFace.plane, name: storedFaceName(onFace.name, 'f1') }, ...rectParts(2, 2, dot([30, 8, 5], right) - 1, dot([30, 8, 5], up) - 1) });
+    const boss = { id: 'f6', type: 'profile-extrude', sketch: 'f5', profiles: profiles(sketch), operation: 'join', distance: 1 };
+    const steps = [...centred, draft, fillet, sketch, boss];
+    assert.ok(fillet.edges[0].name && sketch.placement.name, `${kind}: the picks store names`);
+    const flipped = steps.map((step) => (step.id === 'f3' ? { ...step, flip: true } : step));
+    const evaluator = createDocumentEvaluator({ stepReuse: true });
+    try {
+      const warm = [evaluator.evaluate(resolveFeatures(steps)), evaluator.evaluate(resolveFeatures(flipped))];
+      for (const [mode, model, unflipped] of [['cold', run(flipped), run(steps)], ['warm', warm[1], warm[0]]]) {
+        const what = `${kind}, Flip, ${mode}`;
+        // The halves keep their names by side.
+        assert.ok(centre(named(model, ['f1:+u', 'f3:front:f1:+u'], 'f1'))[2] > 0, `${what}: the front half is still the upper half`);
+        assert.ok(centre(named(model, ['f1:+u', 'f3:back:f1:+u'], 'f1'))[2] < 0, `${what}: the back half is still the lower half`);
+        // The fillet's blend and the boss stay on the upper half.
+        const blend = named(model, 'f4:blend:0.0', 'f1');
+        // (a blend runs on a little past its edge's end into the other half, so it is told by its ends: up to the top, not to the bottom)
+        assert.ok(blend.bounds.max[2] > 10 - 1e-3 && blend.bounds.min[2] > -9, `${what}: the fillet is on the upper half (z ${blend.bounds.min[2]} to ${blend.bounds.max[2]})`);
+        assert.ok(centre(named(model, 'f6:end', 'f1'))[2] > 0, `${what}: the boss is on the upper half`);
+        if (kind === 'Symmetric') {
+          // Flip changes nothing in a Symmetric draft: the same model (built about a splitting plane facing the other way, so to
+          // rounding, and its display in another order: every face of every name in the same place), and nothing is brought up to
+          // date.
+          assert.ok(Math.abs(model.volume - unflipped.volume) <= 1e-9 * unflipped.volume, `${what}: the volume`);
+          const placed = (mesh) => mesh.faces.map((face) => `${face.name?.faces.join('+')} ${[...face.bounds.min, ...face.bounds.max].map((value) => value.toFixed(4)).join(' ')}`).sort();
+          assert.deepEqual(placed(model), placed(unflipped), `${what}: every face, by name and place`);
+          assert.equal(model.faceRefresh, undefined, `${what}: nothing is brought up to date`);
+        }
+      }
+    } finally { evaluator.dispose(); }
+  }
 });
 
 test('names stay of one length over repeated face edits', () => {

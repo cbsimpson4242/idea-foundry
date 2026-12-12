@@ -970,7 +970,8 @@ function draftOnce(shape, items, origin, names = null) {
 }
 
 // A Two Sides or Symmetric draft cuts each face at the neutral plane first: each half keeps the face's names and gets
-// `<step id>:front:<root>` (the half along the pull direction) or `<step id>:back:<root>`.
+// `<step id>:front:<root>` (the half on the side the neutral plane's own normal points to, whether or not Flip turns the pull) or
+// `<step id>:back:<root>`; a half whose side its outline does not tell gets only the face's names.
 export function draftBodies(feature, bodies, history = []) {
   const target = targetOf(feature, bodies);
   const faces = target.shape.faces;
@@ -1000,7 +1001,9 @@ export function draftBodies(feature, bodies, history = []) {
           const c = centreOf(piece);
           const above = dot(pull, c.map((value, axis) => value - origin[axis])) >= 0;
           items.push(above ? { face: piece, direction: pull, angle: feature.angle, name: name(chosenIndices[at]) } : { face: piece, direction: pull.map((value) => -value), angle: second, name: name(chosenIndices[at]) });
-          if (naming) roles.push({ face: piece, name: naming.pieceName(naming.setOf(faces[chosenIndices[at]]), above ? 'front' : 'back') });
+          // The role is the piece's side of the neutral plane by the plane's own normal, as a Split Face by a plane reads it, never
+          // the pull: Flip leaves a Symmetric draft as it is and must not swap its halves' names.
+          if (naming) roles.push({ face: piece, name: naming.pieceName(naming.setOf(faces[chosenIndices[at]]), planeSide(piece, origin, normal)) });
         }
       });
       result = draftOnce(split.shape, items, origin, naming ? withNames(split.shape, split.names, roles) : null);

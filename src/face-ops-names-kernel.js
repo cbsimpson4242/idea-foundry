@@ -75,8 +75,8 @@ export const faceEditNaming = timed(function faceEditNaming(shape, sets, feature
       const name = faceEditName(featureId, 'wall', roots);
       return name ? [name] : null;
     },
-    // The name of a piece of a face cut in two on side `role` ('front' or 'back') of the tool, or null.
-    pieceName(set, role) { const root = stableRoot(set, rank); return root ? faceEditName(featureId, role, [root]) : null; },
+    // The name of a piece of a face cut in two on side `role` ('front' or 'back') of the tool, or null (also for no role).
+    pieceName(set, role) { const root = role ? stableRoot(set, rank) : null; return root ? faceEditName(featureId, role, [root]) : null; },
     dispose() { free(faces); },
   };
 });

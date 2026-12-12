@@ -224,6 +224,27 @@ export function pointInPolygon(point, polygon) {
   return inside;
 }
 
+// The middle of the widest stretch inside the loops (even-odd) along a few horizontal lines, or null.
+export function widestStretch(loops) {
+  let v0 = Infinity, v1 = -Infinity;
+  for (const loop of loops) for (const p of loop) { if (p[1] < v0) v0 = p[1]; if (p[1] > v1) v1 = p[1]; }
+  if (!(v1 > v0)) return null;
+  let best = null;
+  for (const f of [0.5, 0.37, 0.63, 0.25, 0.75, 0.13, 0.87]) {
+    const v = v0 + (v1 - v0) * f;
+    const xs = [];
+    for (const loop of loops) {
+      for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) {
+        const [xi, yi] = loop[i], [xj, yj] = loop[j];
+        if ((yi > v) !== (yj > v)) xs.push(xi + (xj - xi) * (v - yi) / (yj - yi));
+      }
+    }
+    xs.sort((a, b) => a - b);
+    for (let k = 0; k + 1 < xs.length; k += 2) if (!best || xs[k + 1] - xs[k] > best.width) best = { width: xs[k + 1] - xs[k], point: [(xs[k] + xs[k + 1]) / 2, v] };
+  }
+  return best && best.width > 0 ? best.point : null;
+}
+
 export const polygonCentroid = (points) => {
   const area = polygonArea(points);
   if (Math.abs(area) < 1e-12) return [points.reduce((s, p) => s + p[0], 0) / points.length, points.reduce((s, p) => s + p[1], 0) / points.length];

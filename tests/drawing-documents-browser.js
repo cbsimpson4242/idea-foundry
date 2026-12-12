@@ -237,7 +237,7 @@ export async function exerciseDrawingTiming(page, directory, { report = () => {}
   assert.ok(segments > 500, `the views have their line work (${segments} segments)`);
   // Pan and zoom stay smooth while the views compute: the work is in the worker and the page only draws results as they come, so
   // frames are about as quick as the same zoom with nothing computing, and the page's own work comes in short pieces.
-  assert.ok(timing.framesWhileComputing.median <= Math.max(50, 3 * timing.framesIdle.median), `frames while computing against idle: ${JSON.stringify(timing)}`);
+  assert.ok(timing.framesWhileComputing.median <= Math.max(25, 1.5 * timing.framesIdle.median), `frames while computing against idle: ${JSON.stringify(timing)}`);
   assert.ok(timing.longTasks.maxMs < 500, `no long stall of the page while computing: ${JSON.stringify(timing.longTasks)}`);
 
   // ---- Stop during the calculation: the same project in another tab computes its own views; Esc stops them ----------------------------

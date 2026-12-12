@@ -49,8 +49,9 @@ and the links every drawn line keeps to the model are already shaped for them (s
   next) while the sheet is zoomed by the wheel every other frame and panned with the middle button during that computation; the
   same zoom with nothing computing (this machine's own frame time for the sheet); and main-thread tasks over 50 ms. On a desktop
   machine the ten views take about 1.6 s, frames while computing have a median of 16.6 ms (p95 about 21 ms) against 16.7 ms idle,
-  and no task over 50 ms. The check allows a median frame of three times the idle median (at least 50 ms) and no task of 500 ms or
-  more: CI runners draw in software at a frame time many times a desktop's, and their timing varies from run to run.
+  and no task over 50 ms; on a CI runner (software rendering) 7.3 s, a median frame of 154 ms while computing against 148 ms idle,
+  and no task over 50 ms. The check compares with the same machine's idle frames rather than a fixed time: a median frame while
+  computing of at most 1.5 times the idle median (or 25 ms), and no task of 500 ms or more.
 - **Out of date until recomputed.** A view whose model state has no result yet keeps showing its last line work, faded, with an
   orange dashed frame and *Out of date*; while its sheet is open it is recomputed automatically. Stop leaves the views out of date
   until Update Views (or the next model change). An export always waits for every view it writes and refuses to write a view that is

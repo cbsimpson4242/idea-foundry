@@ -28,7 +28,8 @@ import { createFaceGizmo } from './face-gizmo.js';
 import { handleAxes } from './face-gizmo-layout.js';
 import { MAX_TILT, faceEditFaces, isIdentityFaceEdit, sameNormal } from './face-edit.js';
 import { faceGroupLines } from './modify-session.js';
-import { distanceFor, extrudeBodies, extrudeFaceList, isExtrude, sameExtrudeFace } from './extrude.js';
+import { distanceFor, extrudeBodies, extrudeFaceList, isExtrude, mixedFromProfiles, profilePartOf, sameExtrudeFace, withExtrudeProfiles } from './extrude.js';
+import { analyzeSketchCached, pickProfiles } from './sketch-profiles.js';
 import { TARGET_OPERATIONS, targetsText, toggleTarget, withTargets } from './extrude-targets.js';
 import { distanceForDirection, extrusionArrows, heightOnPlane, withOptions } from './extrude-options.js';
 import { createExtrudeOptions } from './extrude-panel.js';
@@ -51,7 +52,7 @@ import { refreshEdgeRefs } from './topology-names.js';
 import { createExactPacer, createProxyMemo, featureProvider, instantPreview } from './instant-preview.js';
 import { roundInstantProvider } from './round-proxy.js';
 import { buildFaceProxy, editedFaces } from './face-proxy.js';
-import { buildFaceExtrudeProxy, buildPrimitiveProxy, buildProfileExtrudeProxy } from './extrude-proxy.js';
+import { buildFaceExtrudeProxy, buildMixedExtrudeProxy, buildPrimitiveProxy, buildProfileExtrudeProxy } from './extrude-proxy.js';
 import { buildShellProxy } from './shell-proxy.js';
 import { buildHoleProxy } from './hole-preview.js';
 import { createEdgeLayer } from './edge-layer.js';
@@ -1039,7 +1040,7 @@ function toggleExtrudeObject(id) {
   extrudeSession.targets = toggleTarget(extrudeSession.targets ?? [], id);
   extrudeSession.autoTargets = false;
   extrudeSession.notice = '';
-  void editor.preview(candidateExtrude());
+  previewFaceExtrude();
   render(editor.state);
   return true;
 }
@@ -1207,7 +1208,10 @@ function extrudeInstant(state) {
   if (!extrudeSession || state.draft?.type !== 'extrude' || extrudeOptions.picking) return null;
   const candidate = candidateExtrude();
   return instantPreview({ provider: featureProvider({ kind: 'extrude', candidate: isFaceValid(candidate) ? candidate : null, base: lastStep(state) ? extrudeSession.inputMesh ?? null : null,
-    committed: committedStep(state), equal: featureEqual, build: proxyOf(buildFaceExtrudeProxy) }), state, memo: extrudeCommand.memo });
+    committed: committedStep(state), equal: featureEqual, build: proxyOf(extrudeSession.profiles.length ? (mesh, feature) => {
+      const source = extrudeProfileSource(extrudeSession);
+      return source ? buildMixedExtrudeProxy(mesh, feature, source) : null;
+    } : buildFaceExtrudeProxy) }), state, memo: extrudeCommand.memo });
 }
 // A new Box or Cylinder (extrude-proxy.js buildPrimitiveProxy): its prism drawn over the model, a Cut cut out of it.
 let primitiveConfirming = false;
@@ -1374,14 +1378,19 @@ const faceTexts = (edit) => ({ distance: fieldText(edit, 'distance', formatMm), 
 const isFaceValid = (edit) => { try { validateFeature(edit); return true; } catch { return false; } };
 const candidateExtrude = () => {
   const r = expressionRecorder();
-  return r.attach(withOptions(withTargets({
+  // Sketch profiles picked beside the faces make it a mixed Extrude (extrude.js); without them it is the face Extrude it always was.
+  return r.attach(withOptions(withTargets(withExtrudeProfiles({
     id: editor.state.draft.id, type: 'extrude', ...(extrudeSession.faceRef ? {faceRef:structuredClone(extrudeSession.faceRef)} : {}), body: extrudeSession.body, plane: extrudeSession.plane, pivot: [...extrudeSession.pivot],
     ...(extrudeSession.extraFaces.length ? { extraFaces: structuredClone(extrudeSession.extraFaces) } : {}),
     operation: extrudeSession.operation, distance: r.num('distance', extrudeSession.texts.distance),
-  }, extrudeSession.targets), extrudeOptions.fields(r.num)));
+  }, extrudeSession.sketch, extrudeSession.profiles), extrudeSession.targets), extrudeOptions.fields(r.num)));
 };
-// The plain one-sided Distance extrude keeps its old rule: Join pushes out, Cut pushes in.
-const plainFaceExtrude = () => !Object.keys(extrudeOptions.fields((_path, text, unit) => toNumber(text, unit))).length;
+// The plain one-sided Distance extrude keeps its old rule: Join pushes out, Cut pushes in. Not a mixed one: a sketch plane has no
+// inside or outside, so there the operation and the sign of the distance never change each other.
+const plainFaceExtrude = () => !extrudeSession?.profiles.length && !Object.keys(extrudeOptions.fields((_path, text, unit) => toNumber(text, unit))).length;
+// Where the face Extrude's arrow stands: on its first face, or on the sketch profiles when they were picked first (a profile Extrude
+// a face was added to). { pivot, plane }.
+const extrudeAnchor = (session = extrudeSession) => session.handle ?? { pivot: session.pivot, plane: session.plane };
 const combineFeature = (id) => ({ id, type: 'combine', target: combineSession.target, tools: [...combineSession.tools], operation: combineSession.operation, keep: combineSession.keep });
 const candidateCombine = () => combineFeature(editor.state.draft.id);
 const isCombineValid = () => Boolean(combineSession) && isValid(combineFeature('x'));
@@ -1399,7 +1408,7 @@ const selectionCentre = (mesh, ids) => {
 };
 // What the empty Extrude asks for (the pointer's prompt, the panel and the status line).
 const EXTRUDE_EMPTY_PROMPT = 'Select a closed sketch profile or a flat face to extrude';
-const currentPrompt = () => (solidAnalysisUI?.planePicking() ? solidAnalysisUI.prompt() : insertUI?.active ? insertUI.prompt() : patternUI?.active && (patternUI.session?.hover || patternUI.session?.featureHover) ? patternUI.prompt() : planeSession ? planeToolState.state.prompt : modifyUI?.active ? modifyUI.prompt() : splitUI?.active ? splitUI.prompt() : formUI?.active ? formUI.prompt() : createUI?.active ? createUI.prompt() : combineSession ? (combineSession.field === 'target' ? 'Select the target body' : 'Select the tool bodies') : shellSession ? (shellSession.field === 'body' ? 'Select the body to hollow' : 'Select faces to remove (click again to deselect)') : moveSession ? movePrompt(moveSession) || current().state.prompt : extrudeEmpty ? EXTRUDE_EMPTY_PROMPT : extrudeObjectsPicking && extrudeTargetsOf() ? 'Click bodies to add them to Objects (click again to remove)' : extrudeSession && !extrudeOptions.picking ? 'Click flat faces to add them to the extrude (click again to remove)' : current().state.prompt);
+const currentPrompt = () => (solidAnalysisUI?.planePicking() ? solidAnalysisUI.prompt() : insertUI?.active ? insertUI.prompt() : patternUI?.active && (patternUI.session?.hover || patternUI.session?.featureHover) ? patternUI.prompt() : planeSession ? planeToolState.state.prompt : modifyUI?.active ? modifyUI.prompt() : splitUI?.active ? splitUI.prompt() : formUI?.active ? formUI.prompt() : createUI?.active ? createUI.prompt() : combineSession ? (combineSession.field === 'target' ? 'Select the target body' : 'Select the tool bodies') : shellSession ? (shellSession.field === 'body' ? 'Select the body to hollow' : 'Select faces to remove (click again to deselect)') : moveSession ? movePrompt(moveSession) || current().state.prompt : extrudeEmpty ? EXTRUDE_EMPTY_PROMPT : extrudeObjectsPicking && extrudeTargetsOf() ? 'Click bodies to add them to Objects (click again to remove)' : extrudeSession && !extrudeOptions.picking ? 'Click flat faces or closed sketch profiles to add them to the extrude (click again to remove)' : current().state.prompt);
 const baseOf = (feature) => ({ id: feature.id, type: feature.type, operation: feature.operation, placement: feature.placement, u: feature.u, v: feature.v, ...(liftOf(feature) ? { lift: feature.lift } : {}) });
 function loadPosition(feature) {
   positionWorld = anchorWorld(feature, supportPlane);
@@ -1926,7 +1935,7 @@ function positionOverlay({ field = true } = {}) {
   gizmo?.update({ center: historicalEdit ? null : gizmoCentre });
   centerMarker?.update(centerMarkerState);
   centreMarkers?.draw();
-  const facing = faceSession ?? extrudeSession;
+  const facing = faceSession ?? (extrudeSession ? extrudeAnchor() : null);
   faceGizmo?.update({ center: historicalEdit ? null : faceGizmoCentre, frame: facing ? frameOf(facing.plane) : null, pushOnly: Boolean(extrudeSession) || Boolean(faceSession?.extraFaces.length) });
   extrudeGizmo2?.update(extrudeSession && !historicalEdit ? extrudeGizmo2State : null);
   edgeLayer?.update(edgeLayerState);
@@ -3017,7 +3026,7 @@ function render(state, { drag: dragging = false } = {}) {
   let viewMesh = mesh === state.mesh ? acceptedView : filterMeshBodies(mesh, hiddenBodySet(assembly, shownIds));
   // The model a command picks its input on (before the command), or null. Hidden bodies are never pickable, in it as on the
   // displayed model: the viewport strips them from both and from every record list a pick is handed (hidden-pick.js).
-  const bodyPickSource = extrudePick ? extrudePick.mesh : extrudeObjectsPicking && sketchUI?.extrudeTargets ? sketchUI.extrudeInputMesh : extrudingEdit ? extrudeSession.inputMesh : facingEdit ? faceSession.inputMesh : rounding ? roundSession.inputMesh : modifying ? modifyUI.pickMesh() : splitting ? splitUI.pickMesh() : panelUI ? panelUI.pickMesh() : shelling ? shellSession.inputMesh : threading ? threadUI.inputMesh : combining ? inputMesh : pattering ? patternUI.session.inputMesh : null;
+  const bodyPickSource = extrudePick ? extrudePick.mesh : (extrudeObjectsPicking && sketchUI?.extrudeTargets) || sketchUI?.extrusionPick ? sketchUI.extrudeInputMesh : extrudingEdit ? extrudeSession.inputMesh : facingEdit ? faceSession.inputMesh : rounding ? roundSession.inputMesh : modifying ? modifyUI.pickMesh() : splitting ? splitUI.pickMesh() : panelUI ? panelUI.pickMesh() : shelling ? shellSession.inputMesh : threading ? threadUI.inputMesh : combining ? inputMesh : pattering ? patternUI.session.inputMesh : null;
   viewport?.setHiddenBodies(hiddenPickBodies(assembly, state.mesh, mesh, bodyPickSource));
   const dragTarget = moveDragTarget(state);
   if (dragTarget && dragTarget.base === mesh) viewMesh = draggedMesh(viewMesh, dragTarget.ids, dragTarget.from, dragTarget.to);
@@ -3650,7 +3659,7 @@ function render(state, { drag: dragging = false } = {}) {
 // a face Extrude's side-1 push arrow is the face gizmo without the tilt arcs, side 2 has its own arrow.
 function renderExtrude(state, { unavailable, extrudingEdit, historical = false }) {
   const profilePick = sketchUI?.extrudeOptions ? sketchUI.extrusionPick : null;
-  const { pick, text } = extrudePickOf({ empty: Boolean(extrudeEmpty), profile: profilePick, faces: extrudeSession ? 1 + extrudeSession.extraFaces.length : 0 });
+  const { pick, text } = extrudePickOf({ empty: Boolean(extrudeEmpty), profile: profilePick, faces: extrudeSession ? 1 + extrudeSession.extraFaces.length : 0, mixed: extrudeSession?.profiles.length ?? 0 });
   extrudePanel.hidden = !pick;
   if (pick && extrudePanel.dataset.pick !== pick) extrudePanel.dataset.pick = pick;
   if (extrudeProfile.textContent !== text) extrudeProfile.textContent = text;
@@ -3676,17 +3685,18 @@ function renderExtrude(state, { unavailable, extrudingEdit, historical = false }
   if (!extrudeSession) { extrudeGizmo2State = null; extrudeGizmo2?.update(null); return; }
   extrudeOptions.render({ disabled: locked });
   const edit = extrudingEdit ? candidateExtrude() : null;
-  const { normal } = frameOf(extrudeSession.plane);
+  const anchor = extrudeAnchor();
+  const { normal } = frameOf(anchor.plane);
   if (edit && isFaceValid(edit)) extrudeSession.shown = edit;
   const shown = extrudeSession.shown;
   const start = shown ? faceExtrudeStart(shown) : 0;
   const arrows = shown && !extrudeOptions.picking ? extrusionArrows(shown, start) : [];
   extrudeSession.arrow = arrows.find((arrow) => arrow.side === 1) ?? null;
   extrudeSession.arrow2 = arrows.find((arrow) => arrow.side === 2) ?? null;
-  const at = (height) => extrudeSession.pivot.map((value, axis) => value + normal[axis] * height);
-  faceGizmoCentre = extrudeSession.arrow ? at(extrudeSession.arrow.height) : shown ? null : faceGizmoCentre ?? [...extrudeSession.pivot];
+  const at = (height) => anchor.pivot.map((value, axis) => value + normal[axis] * height);
+  faceGizmoCentre = extrudeSession.arrow ? at(extrudeSession.arrow.height) : shown ? null : faceGizmoCentre ?? [...anchor.pivot];
   if (historical || !faceGizmoCentre) faceGizmo?.update({ center: null, frame: null });
-  else faceGizmo?.update({ center: faceGizmoCentre, frame: frameOf(extrudeSession.plane), pushOnly: true, disabled: state.pending || unavailable, taper: extrudeSession.arrow ? extrudeOptions.texts.taper : undefined, fieldAt: extrudeSession.fieldHandle ?? null });
+  else faceGizmo?.update({ center: faceGizmoCentre, frame: frameOf(anchor.plane), pushOnly: true, disabled: state.pending || unavailable, taper: extrudeSession.arrow ? extrudeOptions.texts.taper : undefined, fieldAt: extrudeSession.fieldHandle ?? null });
   const second = extrudeSession.arrow2;
   extrudeGizmo2State = second ? { anchor: at(start), normal: normal.map((c) => -c), distance: start - second.height, value: second.value, scale: second.scale,
     raw: second.key === 'distance' ? extrudeSession.texts.distance : extrudeOptions.texts.distance2, taper: extrudeOptions.texts[extrudeOptions.texts.direction === 'two' ? 'taper2' : 'taper'], disabled: locked } : null;
@@ -3700,14 +3710,28 @@ function faceExtrudeStart(feature) {
   const object = feature.start.object;
   const plane = object?.kind === 'plane' ? editor.state.draftResolved?.start?.object?.plane
     : object?.kind === 'face' ? extrudeSession?.inputMesh?.faces.find((face) => face.body === object.body && face.index === object.index)?.plane : null;
-  return plane ? heightOnPlane(extrudeSession.pivot, frameOf(extrudeSession.plane).normal, plane) ?? 0 : 0;
+  const anchor = extrudeAnchor();
+  return plane ? heightOnPlane(anchor.pivot, frameOf(anchor.plane).normal, plane) ?? 0 : 0;
 }
 function previewFaceExtrude() {
   if (!extrudeSession || !editor.state.draft || editor.state.pending) return;
   // While an object field waits for its pick there is nothing new to build.
   if (extrudeOptions.picking && !extrudeOptions.texts[extrudeOptions.picking]) { render(editor.state); return; }
-  void editor.preview(candidateExtrude());
+  void requestFaceExtrude();
 }
+// The exact preview of the face Extrude. A mixed one whose Objects are still the default has them worked out by the kernel with
+// every preview, as a sketch-profile Extrude has: the faces' own bodies, then the shown bodies its tools reach.
+function requestFaceExtrude() {
+  const session = extrudeSession;
+  const feature = candidateExtrude();
+  if (!session.profiles.length || !session.autoTargets || !TARGET_OPERATIONS.includes(feature.operation)) return editor.preview(feature);
+  return editor.preview(feature, { inferProfileOperation: feature.id, keepOperation: true, inferTargets: { hidden: hiddenExtrudeBodies() } }).then((ok) => {
+    const shown = editor.state.previewFeature;
+    if (ok && extrudeSession === session && session.autoTargets && shown?.id === feature.id && Array.isArray(shown.targets)) { session.targets = [...shown.targets]; render(editor.state); }
+    return ok;
+  });
+}
+const hiddenExtrudeBodies = () => { const ids = [...new Set([...(editor.state.mesh?.bodies ?? []), ...(extrudeSession?.inputMesh?.bodies ?? []), ...(sketchUI?.extrudeInputMesh?.bodies ?? [])].map(({ id }) => id))]; return [...hiddenBodySet(assemblyOf(editor.state.metadata), ids)]; };
 function faceExtrudeOptionChanged(name) {
   if (!extrudeSession || !editor.state.draft || editor.state.pending) { render(editor.state); return; }
   const value = toNumber(extrudeSession.texts.distance);
@@ -3776,6 +3800,8 @@ function extrudePickFace(event) {
   const entry = flatFaceEntry(face, session.inputMesh, true);
   const faces = extrudeFaceList(session);
   const at = faces.findIndex((other) => sameExtrudeFace(other, entry));
+  // The last face of a mixed Extrude taken away: its profiles go on as a sketch-profile Extrude.
+  if (at >= 0 && faces.length === 1 && session.profiles.length) { extrudeProfilesOnly(); return; }
   if (at >= 0 && faces.length === 1) { session.notice = 'An extrude needs at least one face.'; render(editor.state); return; }
   const next = at >= 0 ? faces.filter((_, index) => index !== at) : [...faces, entry];
   const [first, ...rest] = next;
@@ -3785,11 +3811,78 @@ function extrudePickFace(event) {
   }
   session.extraFaces = structuredClone(rest);
   // Objects follow the faces while they are the default; a list the user picked gains the body of a newly added face.
-  if (session.autoTargets) session.targets = extrudeBodies(session);
+  if (session.autoTargets) session.targets = session.profiles.length ? [...new Set([...extrudeBodies(session), ...(session.targets ?? [])])] : extrudeBodies(session);
   else if (session.targets && at < 0 && !session.targets.includes(entry.body)) session.targets = [...session.targets, entry.body];
   session.notice = '';
-  void editor.preview(candidateExtrude());
+  previewFaceExtrude();
   render(editor.state);
+}
+// ---- Sketch profiles and faces in one Extrude (extrude.js isMixedExtrude) ----------------------------------------------------
+// Inside a face Extrude a click on a closed profile of a shown sketch adds it, a click on a picked one removes it (sketch-ui.js draws
+// them and routes the click here). The profiles come from one sketch, as in a sketch-profile Extrude: once one is picked, only that
+// sketch's profiles take clicks. The last profile taken away leaves the face Extrude it was.
+function extrudeToggleProfile(sketchId, key) {
+  const session = extrudeSession;
+  if (!session || !editor.state.draft || editor.state.pending || session.drag || extrudeOptions.picking) return;
+  if (session.sketch && session.sketch !== sketchId) return;
+  const profiles = session.profiles.includes(key) ? session.profiles.filter((other) => other !== key) : [...session.profiles, key];
+  session.profiles = profiles;
+  session.sketch = profiles.length ? sketchId : null;
+  session.profileSource = undefined;
+  if (!profiles.length) {
+    // Back to the faces alone: the arrow goes to the first face, Objects (still the default) to the faces' own bodies.
+    if (session.handle) { session.handle = null; session.shown = null; faceGizmoCentre = null; }
+    if (session.autoTargets) session.targets = extrudeBodies(session);
+  }
+  session.notice = '';
+  previewFaceExtrude();
+  render(editor.state);
+}
+// The sketch profiles of the open mixed Extrude as its instant preview needs them: { plane, profiles } of the sketch as the model
+// before the step has it, or null.
+function extrudeProfileSource(session) {
+  if (!session?.profiles.length) return null;
+  if (session.profileSource !== undefined) return session.profileSource;
+  let source = null;
+  try { source = resolveFeatures(featuresBefore(editor.state, editor.state.draftIndex ?? Infinity)).find((feature) => feature.id === session.sketch && feature.type === 'sketch') ?? null; } catch { source = null; }
+  const projected = source ? editor.state.mesh?.sketchProjections?.[source.id] : null;
+  const live = projected ? { ...source, ...structuredClone(projected) } : source;
+  session.profileSource = live ? { plane: live.plane, profiles: pickProfiles(analyzeSketchCached(live).profiles, session.profiles).profiles } : null;
+  return session.profileSource;
+}
+// A flat face clicked inside a sketch-profile Extrude: the Extrude continues here as a mixed one, the profiles beside the face, with
+// the same draft position, options, operation and Objects (the face's body joins a list the user picked). The arrow stays on the
+// profiles, which were picked first.
+function extrudeFaceIntoProfiles(event) {
+  if (!sketchUI?.extrusionPick || editor.state.pending || kernelState !== 'ready') return false;
+  const input = sketchUI.extrudeInputMesh;
+  if (!input) return true;
+  const face = viewport.pickInputFace(event.clientX, event.clientY);
+  if (!face) return false;
+  if (!face.plane) { sketchUI.extrusionNotice('Only flat faces can be extruded.'); return true; }
+  const handed = sketchUI.handOffExtrusion();
+  if (!handed || handed.error) return true;
+  const entry = flatFaceEntry(face, input, true);
+  const listed = handed.feature.targets ?? null;
+  const targets = handed.autoTargets ? [...new Set([entry.body, ...(listed ?? [])])] : listed && !listed.includes(entry.body) ? [...listed, entry.body] : listed;
+  beginExtrude(handed.index, mixedFromProfiles(handed.feature, [entry]), { targets, autoTargets: handed.autoTargets, handle: handed.handle?.plane ? handed.handle : null, inputMesh: handed.inputMesh });
+  return true;
+}
+// The last face of a mixed Extrude taken away: it goes on as the sketch-profile Extrude of its profiles, in the same draft position.
+function extrudeProfilesOnly() {
+  const session = extrudeSession;
+  const feature = profilePartOf(candidateExtrude());
+  const index = editor.state.draftIndex;
+  faceGizmo?.cancelDrag();
+  extrudeGizmo2?.release();
+  extrudeOptions.stopPicking();
+  extrudeObjectsPicking = false;
+  extrudeSession = null;
+  extrudeCommand.end();
+  editor.cancel();
+  // Objects still the default: the profile Extrude works them out again (the shown bodies its profiles reach).
+  if (session.autoTargets) delete feature.targets;
+  if (!sketchUI?.continueExtrusion(feature, index, { explicitOperation: true, autoTargets: session.autoTargets })) render(editor.state);
 }
 
 // Move/Copy panel and gizmo placement.
@@ -5872,6 +5965,11 @@ if (viewport) sketchUI = createSketchUI({
   extrudeOptions,
   extrudeWaiting: () => Boolean(extrudeEmpty) && kernelState === 'ready' && !editor.state.pending,
   extrudePick: (sketch, key) => extrudeEmptyProfile(sketch, key),
+  // A face Extrude takes closed sketch profiles too (a mixed Extrude): what it has picked, and the click on one.
+  extrudeMix: {
+    state: () => (extrudeSession && editor.state.draft?.type === 'extrude' && !extrudeObjectsPicking && !historicalEdit ? { sketch: extrudeSession.sketch, profiles: [...extrudeSession.profiles] } : null),
+    toggle: (sketch, key) => extrudeToggleProfile(sketch, key),
+  },
   // Hidden bodies never take part in a new Extrude's default Objects (extrude-targets.js).
   hiddenBodies: () => { const ids = [...new Set([...(editor.state.mesh?.bodies ?? []), ...(sketchUI?.extrudeInputMesh?.bodies ?? [])].map(({ id }) => id))]; return [...hiddenBodySet(assemblyOf(editor.state.metadata), ids)]; },
   editor, viewport, container,
@@ -6911,13 +7009,16 @@ function rememberedExtrude(initial) {
   if (Object.keys(expressions).length) next.expressions = expressions; else delete next.expressions;
   return next;
 }
-function beginExtrude(index, initial) {
-  if (index === null) initial = rememberedExtrude(initial);
+// `carried`: the state of a sketch-profile Extrude a face was just added to ({ targets, autoTargets, handle, inputMesh }).
+function beginExtrude(index, initial, carried = null) {
+  if (index === null && !carried) initial = rememberedExtrude(initial);
   // Objects (extrude-targets.js): a new face Extrude acts on the faces' own bodies (`autoTargets`: it follows the faces until the
   // user picks a body); a re-edited step keeps its list, or has none (every body) when it was made before the list existed.
-  const targets = index === null ? extrudeBodies(initial) : initial.targets ? [...initial.targets] : null;
+  const targets = carried ? carried.targets : index === null ? extrudeBodies(initial) : initial.targets ? [...initial.targets] : null;
   extrudeObjectsPicking = false;
-  extrudeSession = { faceRef: initial.faceRef ? structuredClone(initial.faceRef) : undefined, body: initial.body, plane: initial.plane, pivot: [...initial.pivot], extraFaces: structuredClone(initial.extraFaces ?? []), hover: null, notice: '', operation: initial.operation, targets, autoTargets: index === null, texts: { distance: fieldText(initial, 'distance', formatMm) }, drag: null, inputMesh: null, shown: null, arrow: null, arrow2: null };
+  // `sketch` / `profiles`: the sketch profiles picked beside the faces (a mixed Extrude); `handle`: where the arrow stands when not
+  // on the first face (extrudeAnchor).
+  extrudeSession = { faceRef: initial.faceRef ? structuredClone(initial.faceRef) : undefined, body: initial.body, plane: initial.plane, pivot: [...initial.pivot], extraFaces: structuredClone(initial.extraFaces ?? []), sketch: initial.sketch ?? null, profiles: [...(initial.profiles ?? [])], handle: carried?.handle ?? null, hover: null, notice: '', operation: initial.operation, targets, autoTargets: carried ? carried.autoTargets : index === null, texts: { distance: fieldText(initial, 'distance', formatMm) }, drag: null, inputMesh: carried?.inputMesh ?? null, shown: null, arrow: null, arrow2: null };
   extrudeOptions.load(initial);
   selectedKeys = [];
   preselectKey = null;
@@ -6931,7 +7032,7 @@ function beginExtrude(index, initial) {
   // To Object / From Object are picked on the model before this extrude.
   const session = extrudeSession;
   void editor.inputMesh().then((mesh) => { if (extrudeSession === session) { session.inputMesh = mesh; session.inputRevision = ++extrudeInputSerial; render(editor.state); } });
-  void editor.preview(candidateExtrude());
+  previewFaceExtrude();
   // The Distance is ready to type: in the field at the arrow when it opened there (openGizmoField focuses it just after this),
   // otherwise (a step that later steps move: no gizmo) in the panel.
   if (!gizmoField?.shown) { extrudeDistance.focus(); extrudeDistance.select(); }
@@ -7838,6 +7939,8 @@ if (viewport) {
     if (event.button === 0 && extrudePickSession()) { event.stopImmediatePropagation(); pickExtrudeObject(event); return; }
     // An Extrude's active Objects field takes a click on a body (of the model before the step); empty space changes nothing.
     if (event.button === 0 && extrudeObjectsPicking && extrudeTargetsOf()) { event.stopImmediatePropagation(); toggleExtrudeObject(viewport.pickBody(event.clientX, event.clientY)); return; }
+    // A flat face clicked inside a sketch-profile Extrude joins its profiles (a mixed Extrude).
+    if (event.button === 0 && sketchUI?.extrusionPick && current().state.phase === 'idle') { if (extrudeFaceIntoProfiles(event)) event.stopImmediatePropagation(); return; }
     if (sketchUI?.active) return;
     if (event.button !== 0 || event.pointerType === 'touch' && !event.isPrimary) return;
     if (assetUI?.picking) { assetUI.pointerDown(event); return; }

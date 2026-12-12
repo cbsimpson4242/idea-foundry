@@ -10,7 +10,7 @@ import { moveEqual, validateMove } from './move-math.js';
 import { moveExtrasEqual, movedSketch, sketchMoveProblem, validateMoveExtras } from './move-refs.js';
 import { validateAlign } from './align.js';
 import { faceEditEqual, isFaceEdit, validateFaceEdit } from './face-edit.js';
-import { extrudeEqual, isExtrude, validateExtrude } from './extrude.js';
+import { extrudeEqual, isExtrude, isMixedExtrude, validateExtrude } from './extrude.js';
 import { describeRound, isRound, roundEqual, validateRound } from './round.js';
 import { combineEqual, describeCombine, isCombine, validateCombine } from './combine.js';
 import { NAMED_PLANES, canonicalPlane, frameOf, isValidPlane, liftPlane, planeFromNormal, planePoint, samePlane, toPlaneCoordinates } from './frames.js';
@@ -146,7 +146,13 @@ export function resolveFeatureStep(feature, resolved, ids) {
   if (isDisplayFeature(feature)) { resolved.push(resolveDisplayFeature(feature, { before: resolved, ids })); return; }
   if (isSplit(feature)) { resolved.push(resolveSplit(feature, { before: resolved, ids })); return; }
   if (isFaceOp(feature)) { resolved.push(resolveFaceOp(feature, { before: resolved, ids })); return; }
-  if (isExtrude(feature)) { resolved.push(resolveExtrudeObjects(feature, { before: resolved, ids })); return; }
+  if (isExtrude(feature)) {
+    // A mixed Extrude (sketch profiles beside its faces) reads its sketch as a sketch-profile Extrude does.
+    const source = isMixedExtrude(feature) ? resolved.find((item) => item.id === feature.sketch && isSketch(item)) : null;
+    if (isMixedExtrude(feature) && !source) throw new Error('The sketch this extrude uses no longer exists.');
+    resolved.push({ ...resolveExtrudeObjects(feature, { before: resolved, ids }), ...(source ? { source } : {}) });
+    return;
+  }
   if (isForm(feature)) { resolved.push(resolveFormObjects(feature, { before: resolved, ids })); return; }
   if (isMirror(feature)) { resolved.push(resolveMirrorPlane(feature, { before: resolved, ids })); return; }
   if (isHole(feature) && (feature.at !== undefined || (feature.extent === 'object' && feature.object?.kind === 'plane'))) {
@@ -284,6 +290,10 @@ export function describeFeature(feature) {
   if (isAxisOrPoint(feature)) return describeAxisPoint(feature, formatMm);
   if (isDisplayFeature(feature)) return describeDisplayFeature(feature, formatMm);
   if (isCombine(feature)) return describeCombine(feature);
+  if (isMixedExtrude(feature)) {
+    const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    return `Extrude · ${OPERATION_LABELS[feature.operation]} · ${formatMm(feature.distance)} mm · ${count(feature.profiles.length, 'profile', 'profiles')} + ${count((feature.extraFaces?.length ?? 0) + 1, 'face', 'faces')}${describeExtrudeOptions(feature, formatMm)}`;
+  }
   if (isExtrude(feature)) return `Extrude · ${OPERATION_LABELS[feature.operation]} · ${formatMm(feature.distance)} mm${feature.extraFaces?.length ? ` · ${feature.extraFaces.length + 1} faces` : ''}${describeExtrudeOptions(feature, formatMm)}`;
   if (isRound(feature)) return describeRound(feature, formatMm);
   if (isFaceEdit(feature) && feature.extraFaces?.length) {

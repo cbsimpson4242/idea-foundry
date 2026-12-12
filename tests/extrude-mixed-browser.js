@@ -1,0 +1,264 @@
+// Sketch profiles and flat faces in one Extrude (Fusion's mixed Extrude), by real pointer and keyboard input only: a profile Extrude
+// takes a face clicked on the model (the chip and data-pick say so), the exact preview shows both prisms, the arrow drags them
+// together, OK makes one timeline step and one Undo step; reopening the tile restores the mix, and clicks take items of either kind
+// off and on again (the last face off leaves a profile Extrude, the last profile off a face Extrude); an upstream edit that moves the
+// face is followed; a step inserted before it that takes the face away turns it into the repairable error, never into an Extrude of
+// the profile alone. State is read from the data-* hooks on #status, #viewport and #extrude-panel. Screenshots land in
+// .cache/extrude-mixed-<mode>-<name>.png.
+import assert from 'node:assert/strict';
+import { createProjector } from './projection.js';
+import { planePoint } from '../src/frames.js';
+import { originPlane } from './origin-pick.js';
+
+const status = (page) => page.locator('#status');
+const panel = (page) => page.locator('#extrude-panel');
+const read = async (page, name, fallback = null) => { const text = await status(page).getAttribute(`data-${name}`); return text === null ? fallback : JSON.parse(text); };
+const ready = (page) => page.waitForFunction(() => document.querySelector('#status').dataset.state === 'ready', null, { timeout: 60000 });
+const features = (page) => read(page, 'features', []);
+const states = (page) => read(page, 'feature-states', []);
+const draft = (page) => read(page, 'extrude-draft');
+const pickIs = (page, pick) => page.locator(`#extrude-panel[data-pick="${pick}"]`).waitFor({ state: 'visible', timeout: 15000 });
+const waitChip = (page, text) => page.waitForFunction((value) => document.querySelector('#extrude-profile').textContent === value, text, { timeout: 15000 });
+const frames = (page, count = 3) => page.evaluate((n) => new Promise((done) => { const tick = (left) => (left ? requestAnimationFrame(() => tick(left - 1)) : done()); tick(n); }), count);
+const waitVolume = (page, expected, what) => page.waitForFunction((volume) => {
+  const s = document.querySelector('#status');
+  return s.dataset.state === 'ready' && !s.dataset.extruding && s.dataset.editing === 'false' && Math.abs(Number(s.dataset.volume) - volume) < 0.5;
+}, expected, { timeout: 30000 }).catch(async (error) => { throw new Error(`${what}: volume ${await status(page).getAttribute('data-volume')} (expected ${expected}) ${error.message}`); });
+const waitPreview = (page, expected, what) => page.waitForFunction((volume) => {
+  const s = document.querySelector('#status');
+  return s.dataset.state === 'ready' && Math.abs(Number(s.dataset.previewVolume) - volume) < 0.5;
+}, expected, { timeout: 30000 }).catch(async (error) => { throw new Error(`${what}: preview volume ${await status(page).getAttribute('data-preview-volume')} (expected ${expected}) ${error.message}`); });
+const at = async (page, p) => (await createProjector(page))(p);
+async function sketchClick(page, uv) {
+  const q = await at(page, planePoint('XY', ...uv));
+  await page.keyboard.down('Alt');
+  await page.mouse.move(q.x, q.y, { steps: 2 });
+  await page.mouse.click(q.x, q.y);
+  await page.keyboard.up('Alt');
+}
+async function sketchRectangle(page, a, b) {
+  await page.getByRole('button', { name: 'Create Sketch', exact: true }).click();
+  await originPlane(page, 'XY').click();
+  await page.locator('#sketch-panel[data-phase="draw"]').waitFor();
+  await page.getByRole('button', { name: 'Rectangle', exact: true }).click();
+  await sketchClick(page, a);
+  await sketchClick(page, b);
+}
+// A click on the model at a 3D point (a face), the pointer arriving the way a person's does.
+async function clickAt(page, p, modifiers = []) {
+  const q = await at(page, p);
+  await page.mouse.move(q.x - 4, q.y - 2);
+  await page.mouse.move(q.x, q.y, { steps: 2 });
+  for (const key of modifiers) await page.keyboard.down(key);
+  await page.mouse.click(q.x, q.y);
+  for (const key of modifiers.slice().reverse()) await page.keyboard.up(key);
+}
+// The closed profile drawn under a 3D point of its sketch plane, and a click on it.
+async function clickProfile(page, p) {
+  const q = await at(page, p);
+  await page.mouse.move(q.x, q.y, { steps: 3 });
+  const key = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.dataset?.profile ?? null, q);
+  assert.ok(key, `a closed profile is under the pointer at ${p}`);
+  await page.mouse.click(q.x, q.y);
+  return key;
+}
+async function arrowHead(page) {
+  return page.evaluate(() => {
+    const element = document.querySelector('#face-gizmo [data-handle="push"] .gz-shape');
+    const rect = element.getBoundingClientRect();
+    const x = rect.x + rect.width / 2; const y = rect.y + rect.height / 2;
+    return { x, y, owner: document.elementFromPoint(x, y)?.closest('[data-handle]')?.dataset.handle };
+  });
+}
+
+export async function exerciseExtrudeMixed(page, mode) {
+  const shot = (name) => page.screenshot({ path: `.cache/extrude-mixed-${mode}-${name}.png` });
+
+  // ---- 1. The part: a 30 x 20 rectangle extruded 10 (the base, its top face named), and a 10 x 10 rectangle beside it -------
+  await sketchRectangle(page, [0, 0], [30, 20]);
+  await page.keyboard.press('e');
+  await pickIs(page, 'profiles');
+  await ready(page);
+  await page.locator('#extrude-distance').fill('10');
+  await ready(page);
+  await page.locator('#extrude-distance').press('Enter');
+  await panel(page).waitFor({ state: 'hidden' });
+  await waitVolume(page, 6000, 'the base');
+  await sketchRectangle(page, [40, 0], [50, 10]);
+  await page.getByRole('button', { name: 'Fit view' }).click().catch(() => {});
+
+  // ---- 2. E lands in the profile Extrude of the new sketch; a click on the base's top face adds the face -----------------------
+  await page.keyboard.press('e');
+  await pickIs(page, 'profiles');
+  await waitChip(page, '1 sketch profile');
+  await ready(page);
+  await page.mouse.move(8, 8);
+  await frames(page);
+  await clickAt(page, [15, 10, 10]);
+  await pickIs(page, 'mixed');
+  await waitChip(page, '1 sketch profile, 1 face');
+  assert.equal(await panel(page).getAttribute('data-pick'), 'mixed');
+  let candidate = await draft(page);
+  assert.equal(candidate.type, 'extrude');
+  assert.equal(candidate.sketch, (await features(page))[2].id, 'the profiles of the second sketch');
+  assert.equal(candidate.profiles.length, 1);
+  assert.equal(candidate.operation, 'new', 'the operation shown in the profile Extrude stays (apart from the model: New Body)');
+  // The exact preview: the base, the face's prism (30 x 20 x 10) and the profile's (10 x 10 x 10) as new bodies.
+  await waitPreview(page, 6000 + 6000 + 1000, 'the exact preview of both items');
+  // The arrow stays on the profile, picked first: its head over the profile's centre, 10 mm up.
+  const head = await arrowHead(page);
+  assert.equal(head.owner, 'push', 'the arrow is the face gizmo\'s push arrow');
+  // (The head's shape reaches past its tip, so it is compared with where it would stand on the face.)
+  const onProfile = await at(page, [45, 5, 10]), onFace = await at(page, [15, 10, 20]);
+  const gap = (q) => Math.hypot(head.x - q.x, head.y - q.y);
+  assert.ok(gap(onProfile) < 100 && gap(onProfile) < gap(onFace) / 2, `the arrow stands on the profile (${JSON.stringify(head)} vs ${JSON.stringify(onProfile)}, the face ${JSON.stringify(onFace)})`);
+  await page.mouse.move(8, 8);
+  await shot('1-mixed-preview');
+  console.log(`PASS ${mode}: a face clicked in a profile Extrude joins it; chip and data-pick say so; the exact preview shows both`);
+
+  // ---- 3. A typed distance and a drag of the arrow move both items together ------------------------------------------------------
+  await page.locator('#extrude-distance').fill('5');
+  await waitPreview(page, 6000 + 3000 + 500, 'typed 5 mm');
+  const grip = await arrowHead(page);
+  const project = await createProjector(page);
+  const a = project([45, 5, 5]), b = project([45, 5, 6]);
+  const perMm = { x: b.x - a.x, y: b.y - a.y };
+  await page.mouse.move(grip.x, grip.y);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + perMm.x * 3, grip.y + perMm.y * 3, { steps: 6 });
+  await frames(page, 2);
+  await page.mouse.up();
+  await ready(page);
+  candidate = await draft(page);
+  assert.ok(candidate.distance > 5.5, `the drag lengthened both (${candidate.distance} mm)`);
+  await waitPreview(page, 6000 + 700 * candidate.distance, 'both prisms follow the drag');
+  await page.locator('#extrude-distance').fill('5');
+  await waitPreview(page, 6000 + 3500, 'typed back to 5 mm');
+  console.log(`PASS ${mode}: the typed Distance and the dragged arrow move the profile and the face together`);
+
+  // ---- 4. OK: one timeline step, one Undo step ----------------------------------------------------------------------------------
+  const before = (await features(page)).length;
+  await page.locator('#extrude-ok').click();
+  await panel(page).waitFor({ state: 'hidden' });
+  await waitVolume(page, 9500, 'committed');
+  let list = await features(page);
+  assert.equal(list.length, before + 1, 'one step');
+  const made = list.at(-1);
+  assert.equal(made.type, 'extrude');
+  assert.equal(made.profiles.length, 1);
+  assert.equal(made.body, list[1].id, 'the face of the base');
+  assert.equal(await page.locator('.timeline-feature').count(), list.length, 'one tile');
+  await page.locator('#undo').click();
+  await waitVolume(page, 6000, 'undone');
+  assert.equal((await features(page)).length, before);
+  await page.locator('#redo').click();
+  await waitVolume(page, 9500, 'redone');
+  assert.deepEqual((await features(page)).at(-1), made);
+  console.log(`PASS ${mode}: OK makes one timeline step; one Undo takes it away and Redo brings it back`);
+
+  // ---- 5. Reopen: the mix is restored; the last face off leaves a profile Extrude, the last profile off a face Extrude -----------
+  await page.locator('.timeline-feature').last().dblclick();
+  await pickIs(page, 'mixed');
+  await waitChip(page, '1 sketch profile, 1 face');
+  await ready(page);
+  await page.mouse.move(8, 8);
+  await frames(page);
+  await clickAt(page, [15, 10, 10]);
+  await pickIs(page, 'profiles');
+  await waitChip(page, '1 sketch profile');
+  await waitPreview(page, 6000 + 500, 'the profile alone');
+  assert.equal(await page.locator('#viewport').evaluate((node) => node.dataset.sketchPhase), 'extrude', 'a sketch-profile Extrude again');
+  assert.equal(await draft(page), null, 'no face Extrude draft');
+  await clickAt(page, [15, 10, 10]);
+  await pickIs(page, 'mixed');
+  await ready(page);
+  const key = await clickProfile(page, [45, 5, 0]);
+  await pickIs(page, 'faces');
+  await waitChip(page, '1 face');
+  await waitPreview(page, 6000 + 3000, 'the face alone');
+  assert.equal((await draft(page)).sketch, undefined, 'a face Extrude again');
+  await clickProfile(page, [45, 5, 0]);
+  await pickIs(page, 'mixed');
+  await waitChip(page, '1 sketch profile, 1 face');
+  assert.deepEqual((await draft(page)).profiles, [key]);
+  await page.locator('#extrude-distance').fill('4');
+  await waitPreview(page, 6000 + 700 * 4, 'edited to 4 mm');
+  await page.locator('#extrude-distance').press('Enter');
+  await panel(page).waitFor({ state: 'hidden' });
+  await waitVolume(page, 6000 + 2800, 'the edit');
+  list = await features(page);
+  assert.equal(list.length, before + 1, 'the edit replaced the step');
+  assert.equal(list.at(-1).distance, 4);
+  assert.equal(list.at(-1).sketch, made.sketch);
+  await shot('2-edited');
+  console.log(`PASS ${mode}: reopening restores the mix; items of either kind come off and on again; the edit is the same step`);
+
+  // ---- 6. An upstream edit that moves the face: the step follows it --------------------------------------------------------------
+  await page.locator('.timeline-feature').nth(1).dblclick();
+  await pickIs(page, 'profiles');
+  await ready(page);
+  await page.locator('#extrude-distance').fill('15');
+  await ready(page);
+  await page.locator('#extrude-distance').press('Enter');
+  await panel(page).waitFor({ state: 'hidden' });
+  // The base 15 high, the face's prism 4 mm on its top (new body), the profile's 4 mm on XY.
+  await waitVolume(page, 9000 + 2400 + 400, 'the face followed the taller base');
+  assert.ok((await states(page)).every((item) => item.status === 'active'), 'every step builds');
+  list = await features(page);
+  assert.equal(list.at(-1).plane.offset, 15, 'the stored face is brought up to date');
+  console.log(`PASS ${mode}: an upstream edit moves the face and the mixed step follows it`);
+
+  // ---- 7. A step inserted before it takes the face away: the repairable error, never the profile alone -------------------------
+  const marker = page.locator('.timeline-marker');
+  await marker.focus();
+  await page.keyboard.press('ArrowLeft');
+  await waitVolume(page, 9000, 'rolled back before the mixed step');
+  // Push the base's top in by 3 mm (a face Extrude Cut): its top face is now the cut's floor.
+  await page.mouse.move(8, 8);
+  await clickAt(page, [15, 10, 15]);
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#viewport').dataset.selection || '[]').length === 1, null, { timeout: 10000 });
+  await page.mouse.move(8, 8);
+  await page.keyboard.press('e');
+  await pickIs(page, 'faces');
+  await ready(page);
+  await page.locator('#extrude-distance').fill('-3');
+  await ready(page);
+  await page.locator('#extrude-distance').press('Enter');
+  await panel(page).waitFor({ state: 'hidden' });
+  await waitVolume(page, 9000 - 1800, 'the base cut down');
+  await marker.focus();
+  await page.keyboard.press('End');
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#status').dataset.featureStates || '[]').at(-1)?.status === 'error', null, { timeout: 60000 });
+  const failed = (await states(page)).at(-1);
+  assert.match(failed.error, /face/i, `the error names the face (${failed.error})`);
+  console.log(`  the error: ${failed.error}`);
+  await waitVolume(page, 7200, 'the mixed step is not built from its profile alone');
+  await shot('3-repairable');
+  // Undo the inserted cut: the step builds again.
+  await page.locator('#undo').click();
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#status').dataset.featureStates || '[]').every((item) => item.status === 'active' || item.status === 'future'), null, { timeout: 60000 });
+  console.log(`PASS ${mode}: a face taken away upstream makes the mixed step a repairable error that names the face`);
+
+  // ---- 8. Open sketch curves extrude thin on their own: a face clicked in that Extrude is refused, and the panel says why --------
+  await page.mouse.move(8, 8);
+  await ready(page);
+  const onLine = await at(page, planePoint('XY', 45, 0));
+  await page.mouse.move(onLine.x, onLine.y, { steps: 2 });
+  await page.waitForFunction(() => /^sketch:/.test(document.querySelector('#viewport').dataset.preselectEntity || ''), null, { timeout: 5000 });
+  await page.mouse.click(onLine.x, onLine.y);
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#viewport').dataset.selectState || '{}').sketch?.length === 1, null, { timeout: 5000 });
+  await page.mouse.move(8, 8);
+  await page.keyboard.press('e');
+  await pickIs(page, 'curves');
+  await ready(page);
+  const count = (await features(page)).length;
+  await clickAt(page, [15, 10, 19]);
+  await page.waitForFunction(() => /a face cannot be added/.test(document.querySelector('#extrude-error').textContent), null, { timeout: 10000 });
+  assert.equal(await panel(page).getAttribute('data-pick'), 'curves', 'still the Thin Extrude of the curve');
+  assert.equal(await page.locator('#extrude-thin').isDisabled(), true);
+  await shot('4-curves-refuse-face');
+  await page.keyboard.press('Escape');
+  await panel(page).waitFor({ state: 'hidden' });
+  assert.equal((await features(page)).length, count);
+  console.log(`PASS ${mode}: a Thin Extrude of open sketch curves refuses a face and says why`);
+}

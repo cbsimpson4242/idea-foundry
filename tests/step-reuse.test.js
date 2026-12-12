@@ -136,6 +136,31 @@ test('split pieces: a step inserted before a Bodies pattern makes a piece coinci
   } finally { evaluator.dispose(); }
 });
 
+// A Cut marks the pieces it leaves sound and gives them their parent's reach box (kernel.js cut). A reused step's bodies and a resumed
+// checkpoint's are new handles on those shapes: they must keep both marks, or a later Cut checks them again and, with a checker that
+// faults the piece, refuses what a full replay cuts. The test checker faults every solid under 1500 mm³ it is asked about.
+test('reused and resumed pieces keep their reach box and sound mark: a later Cut decides as a full replay does', () => {
+  const A = box('a', 0, 0, 20, 10, 10);
+  const hole = (diameter) => cylinder('k', 'cut', 15, 5, diameter, 30);
+  const document = [A, slab('s', 9), hole(4), box('z', 100, 0, 5, 5, 5)];
+  kernel.setSoundnessCheck((shape, volume) => volume >= 1500);
+  const reusing = kernel.createDocumentEvaluator();
+  const resuming = kernel.createDocumentEvaluator({ stepReuse: false, rungSteps: 1, rungMinMs: 0 });
+  try {
+    assert.ifError(fresh(document).error);
+    check(reusing, document, 'first');
+    let result = check(reusing, changed(document, 'k', { diameter: 5 }), 'the hole in the piece edited');
+    assert.ok(result.reused > 0 && !result.ran.has('s') && result.ran.has('k'), 'the split is reused, the hole runs on its pieces');
+    check(reusing, changed(document, 'z', { height: 6 }), 'a later step edited');
+    // Main's resume path: the hole runs on a checkpoint's clones of the pieces.
+    run(resuming, document, { accepted: true });
+    const got = run(resuming, changed(document, 'k', { diameter: 5 }), { accepted: true });
+    assert.ok(got.cached >= 2 && got.ran.has('k') && !got.ran.has('s'), `resumed after the split: ${JSON.stringify({ cached: got.cached, ran: [...got.ran] })}`);
+    assert.ifError(got.error);
+    assert.deepEqual(got.mesh, fresh(changed(document, 'k', { diameter: 5 })).mesh);
+  } finally { kernel.setSoundnessCheck(null); reusing.dispose(); resuming.dispose(); }
+});
+
 test('a body the Cut reached but left whole is read: changing it replays the Cut', () => {
   const evaluator = kernel.createDocumentEvaluator();
   // The cutter's reach box overlaps A's but the cutter misses A's material; it cuts the corner of B.

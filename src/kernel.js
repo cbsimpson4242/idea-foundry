@@ -256,12 +256,24 @@ const apart = (a, b) => { const result = boxesApart(a, b); reachWatch?.apart(a, 
 // out), or one OpenCascade's checker finds faults in (BRepCheck_Analyzer: a reversed face, faces that do not close it up), gives a
 // Cut undefined results: a piece of no or negative volume, a body that vanishes, a wrong volume. Kept per shape.
 const soundness = new WeakMap();
+// Tests: `check(shape, volume)` in place of OpenCascade's checker (true: sound); null restores it.
+let soundCheck = null;
+export function setSoundnessCheck(check = null) { soundCheck = check; }
 function unsoundReason(shape, volume) {
   if (soundness.has(shape)) return soundness.get(shape);
   const reason = !Number.isFinite(volume) || volume <= EMPTY_VOLUME ? 'its faces enclose no volume (it is empty or inside out)'
-    : !isValidShape(shape) ? 'OpenCascade finds faults in its faces or edges (for example a reversed face, or faces that do not close it up)' : '';
+    : !(soundCheck ? soundCheck(shape, volume) : isValidShape(shape)) ? 'OpenCascade finds faults in its faces or edges (for example a reversed face, or faces that do not close it up)' : '';
   soundness.set(shape, reason);
   return reason;
+}
+// A new handle on the same shape (a checkpoint resumed, a step result reused) knows what the old one was known to be: the reach box it
+// inherited (a piece keeps its parent's) and whether it is sound, so the steps after it decide exactly as they do on the original.
+function cloneShape(shape) {
+  if (!shape) return shape;
+  const copy = shape.clone();
+    if (reachBoxes.has(shape)) reachBoxes.set(copy, reachBoxes.get(shape));
+  if (soundness.has(shape)) soundness.set(copy, soundness.get(shape));
+  return copy;
 }
 // The least and the greatest value of `direction` · point over a shape, from its exact bounding box (turned so the direction is +Z
 // when it is not a world axis). `boxes` keeps the world-axis boxes of the shapes already measured.
@@ -2460,7 +2472,7 @@ function cloneBodies(bodies) {
   try {
     for (const body of bodies) {
       const display = body.display ??= {};
-      cloned.push(carryToken(body, { ...body, shape: body.shape?.clone(), display }));
+      cloned.push(carryToken(body, { ...body, shape: cloneShape(body.shape), display }));
     }
     return cloned;
   } catch (error) {
@@ -2718,7 +2730,7 @@ function historyBefore(features, index) {
 // What step reuse (step-reuse.js) may use of a replay: the step itself (replayStep), its reports and pattern records, and the reach
 // tests it watches.
 const stepReuseAccess = {
-  stepKey, now, free, copyFact, releaseFact, patternKept,
+  stepKey, now, free, copyFact, releaseFact, patternKept, clone: cloneShape,
   reachBox: measuredReach, apart: boxesApart,
   watch(watcher) { reachWatch = watcher; },
   projected: () => projectedSketches,

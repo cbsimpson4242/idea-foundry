@@ -238,7 +238,7 @@ export function createStepReuse(access, limits = {}) {
     try {
       for (const slot of entry.slots) {
         if (slot.made) {
-          const body = { ...slot.made, shape: slot.made.shape?.clone(), display: slot.made.display };
+          const body = { ...slot.made, shape: access.clone(slot.made.shape), display: slot.made.display };
           made.push(body);
           bodyTokens.set(body, slot.token);
           out.push(body);
@@ -426,7 +426,7 @@ export function createStepReuse(access, limits = {}) {
       slots: slots.map((slot) => {
         if (!slot.body) return slot.decorated ? { at: slot.at, decorated: true } : { at: slot.at };
         const display = slot.body.display ??= {};
-        return { made: { ...slot.body, shape: slot.body.shape?.clone(), display }, token: bodyTokens.get(slot.body) };
+        return { made: { ...slot.body, shape: access.clone(slot.body.shape), display }, token: bodyTokens.get(slot.body) };
       }),
       fact: result.fact ? carryFactToken(result.fact, access.copyFact(result.fact)) : null,
       moveFact: result.moveFact ? carryFactToken(result.moveFact, { ...result.moveFact }) : null,

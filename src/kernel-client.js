@@ -1,5 +1,6 @@
 import { createAnalysisClient } from './analysis-client.js';
 import { dropGeometryCache } from './geometry-cache.js';
+import { answerFontRequest } from './sketch-text-font-provider.js';
 
 // The modeling worker. Its checkpoints (kernel.js createDocumentEvaluator) exist only inside it, so it is replaced only when it
 // is in the way:
@@ -13,6 +14,8 @@ import { dropGeometryCache } from './geometry-cache.js';
 //   in the same way (abandoned, the worker kept unless something waits behind it after GRACE_MS), never by cancel(). It is never
 //   sent again to a replacement worker (it would start over from cold unseen): a replacement while it runs rejects it with `replaced`.
 //   While a request still wanted is ahead of every abandoned one, the worker is busy with it, so the grace period starts again.
+//   So it does while the worker waits for a font file the page is still fetching (sketch-text-font-loader.js): it is not hung, and
+//   a new worker would only wait for the same file. The fetch gives up by itself when it stalls (sketch-text-font-fetch.js).
 // - stop() replaces the worker at once (the user asked to stop a long operation); requests sent while it starts wait for it.
 // - A crash after start-up (an `error` event, or `fatal`: the instance is unusable, kernel-failure.js) rejects what was waiting
 //   and restarts the worker once by itself. If that fails too, or the restarted worker crashes before it answers anything, the
@@ -53,6 +56,8 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
   let restarting = '';
   let crashRestarts = 0; // automatic restarts since the engine last answered a request
   let startupTimer, graceTimer = null;
+  // Font requests of the current worker the page has not answered yet (sketch-text-font-provider.js).
+  let fontWaits = 0;
   // An abandoned request outlived the grace period while nothing was waiting: the worker goes when the next request needs it.
   let overdue = false;
   let nextId = 0;
@@ -75,6 +80,7 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
     graceTimer = null;
     overdue = false;
     abandoned.clear();
+    fontWaits = 0;
     generation++;
     ready = false;
     worker?.terminate();
@@ -162,6 +168,12 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
         return;
       }
       if (data.type === 'fatal') return lost(current, data.error.replace(/^The geometry engine failed: /, ''));
+      // The engine needs fonts for sketch text: the page sends them (sketch-text-font-provider.js).
+      if (data.type === 'font-request') {
+        fontWaits++;
+        void answerFontRequest(worker, data.files).then(() => { if (current === generation) fontWaits--; });
+        return;
+      }
       // What the geometry cache did (geometry-cache.js), kept for benchmarks and tests only.
       if (data.type === 'cache') { if (timed || cacheOptions) (globalThis.__geometryCacheLog ??= []).push({ at: performance.now(), ...data.note }); return; }
       // How far a running evaluation is: it has not finished (an abandoned one is still running), so this answers nothing.
@@ -186,7 +198,7 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
     if (signal?.aborted) return Promise.reject(Object.assign(new Error(CANCELLED), { cancelled: true }));
     if (!ready && !queueing) return Promise.reject(new Error(NOT_READY));
     // The worker is still busy with a request abandoned more than a grace period ago: this one does not wait for it.
-    if (overdue && abandoned.size) replace();
+    if (overdue && abandoned.size && !fontWaits) replace();
     return new Promise((resolve, rejectRequest) => {
       const id = ++nextId;
       // A queued message is copied now: the caller may change its document before the new worker is ready.
@@ -214,6 +226,7 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
     graceTimer = setTimeout(() => {
       graceTimer = null;
       if (!abandoned.size) return;
+      if (fontWaits > 0) { graceOver(); return; }
       if (!requests.size) { overdue = true; return; }
       if (Math.min(...requests.keys()) < Math.min(...abandoned)) graceOver();
       else replace();

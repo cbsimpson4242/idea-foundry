@@ -469,7 +469,7 @@ SOLID. The right panel contains options and properties only.
 - **Create**: Line (chains), 2-Point / 3-Point / Center Rectangle, Center / 2-Point /
   3-Point Circle, 3-Point / Center Point / Tangent Arc, Circumscribed / Inscribed / Edge
   Polygon (3–64 sides), Center to Center / Overall / Center Point Slot, Ellipse, Fit Point
-  Spline, Point and **Project** (P).
+  Spline, Point, **Text** (see *Sketch Text*) and **Project** (P).
   A Center Point Arc sweeps the way the pointer travels (a typed sweep is signed); a
   Tangent Arc starts on the end of a line or arc and stays tangent to it.
 - **Fit Point Spline**: click fit points (typed Local X/Y works too); Enter, a double-click or Esc
@@ -1115,6 +1115,76 @@ body, with the same placement, flip, rotation and opacity values; Chain Faces is
 the face's own triangles (so it stops at the face's edges), follows a primitive's face symbolically, and is a repairable error
 when its face is gone (checked by the kernel). Other curved faces are refused. Browser ▸ Decals lists them. Canvases and decals
 keep their picture in the project file (file version 8).
+
+## Sketch Text
+
+**Sketch ▸ Create ▸ Text** (the Text button in the SKETCH ribbon's Create group, or the Create menu) writes text into the sketch,
+as Fusion's Text does, so a label or part number can be engraved (Extrude **Cut**) or embossed (Extrude **Join**). Design notes:
+`docs/SKETCH_TEXT.md`.
+
+- **Placing**: with the Text tool, click where the text goes (or type Local X / Y and Enter point). That point is the text's
+  **anchor**; object snaps apply (on an existing point the text shares it; on a curve, a midpoint or an intersection it is held
+  there). The **Text** panel opens with a live preview; another click moves the new text. Placing by dragging a frame is not
+  offered: the text's frame follows from its height and alignment.
+- **The panel**: the string (several lines: Enter starts a new line), **Font**, **Height** (mm, the height of a capital letter;
+  numbers, parameters and expressions like every dimension field, kept with the sketch and listed as *Text Height* in Change
+  Parameters), **Angle** (of the baseline, degrees), **Bold** / **Italic** (offered only where the family has that style),
+  **Horizontal** (Left / Center / Right of the anchor) and **Vertical** alignment (Bottom: the last line's baseline on the anchor;
+  Top: the first line's capital height; Middle: halfway) and **Mirror** (reads backwards, flipped about the anchor). **OK**
+  (Ctrl+Enter, or Enter in any other field) adds the text, or its changes, as one draft Undo step; **Cancel** (Esc) leaves the
+  sketch as it was.
+- **Fonts**: two families are bundled (SIL Open Font License, see `THIRD_PARTY.md`): **Cantarell** (sans-serif: Regular, Bold,
+  Italic, Bold Italic) and **B612 Mono** (monospaced, Regular). No system fonts and no network fonts are used. Characters the
+  font lacks are refused with a message that names them (*The font Cantarell has no "क": remove them or choose another font.*).
+  The font files are separate assets loaded on first use (the Text tool opens, or a document with text is shown or built), each
+  once per page; the engine workers get the page's bytes. A page with no text loads no font. A document with text is built only
+  once its font is there, never without its letters. A font that cannot be loaded is reported where the text is: *did not arrive
+  (nothing received for 20 s). Check the connection; it is tried again with the next change.*, or, when the server no longer has
+  the file (the app has been updated since the page was loaded), *… Save your work, then reload the page.*
+- **Editing**: double-click a text (in the Select tool), or right-click it and choose **Edit Text**, to reopen the panel;
+  Delete removes a text with its baseline. A double-click on a text of a finished sketch (construction text included) opens the
+  sketch with the panel on it.
+- **Constraints**: a text is kept as text (not exploded into curves) and placed by its **baseline**, a construction line from the
+  anchor along the writing direction, which it owns. Coincident, Fix, Horizontal / Vertical, distances from the anchor and an
+  Angle dimension on the baseline constrain and dimension the text like any other point and line; dragging the baseline's end
+  turns it. The text is fully constrained when its baseline is. When constraints hold the angle, the panel's Angle refuses to
+  turn it and says which line holds it. The baseline is the text's frame, not geometry to cut: Trim, Break, Extend, Fillet and
+  Chamfer do not act on it (a pick passes to the nearest other curve, or says so) and do not cut or extend other curves at it, so
+  the text never jumps.
+- **Profiles**: every letter outline is an exact closed loop of the font's lines and Bézier curves (TrueType quadratics raised
+  to exact cubics; nothing is approximated by polylines) and nests like other closed geometry: the inside of an "O", "A" or "8" is
+  a hole in its letter and a region of its own. A single click on a letter picks the **whole text** for Extrude; Alt+click picks
+  one letter region, and Ctrl/Shift add and remove as usual. An Extrude of the whole text
+  stores `text:<id>`, so it follows the string when the text is edited later (Edit Sketch, change the string, Finish: the body
+  follows). Revolve and Sweep pick the whole text the same way (Alt+click for one region); Loft takes one region per section.
+  A picked letter keeps its identity through string edits: in "AB" a picked "B" is still "B" after typing "X" in front. A picked
+  region also keeps its meaning through a change of font or style: the dot of an "i" stays the dot, the lower counter of a "B"
+  the lower counter. When the picked letter (or counter) is deleted or replaced, or the new font draws the letter without that
+  region (another number of holes or pieces, or a split counter such as "ø"'s, whose halves cannot be matched across fonts), the
+  feature reports *The picked letter is no longer in this text: select the letter again.* instead of using another region. Text inside a closed profile makes holes in it (the plate around
+  engraved letters).
+- **Touching letters** (bold and italic pairs such as "fï", or a row of dashes) are united into one exact profile: the kernel fuses
+  their faces (OCCT Boolean union, exact curves kept) when the profile is built, so they extrude as one region, and the plate
+  around them gets one hole. Letters that meet only at a point, or a pair that cannot be united exactly, are refused naming the
+  characters, as is a letter that reaches into another letter's counter.
+- **Refused, not repaired**: a text whose outlines cross or touch other sketch curves or another text, or a glyph drawn with
+  overlapping outlines: the message names the text and where. Construction text (Normal /
+  Construction) is drawn but makes no profiles. Mirror and Sketch Pattern refuse text (copy it with Move/Copy, and tick Mirror
+  in its panel); Move/Copy moves or copies it with its baseline.
+- **Not offered**: text on a path (along a curve), fitting text to a frame, letter spacing and explode-to-curves are out of scope.
+- Sketches with text are project file version 19 (`src/project.js`); others keep their version.
+- Performance: a sketch with a few hundred characters stays responsive, also inside a round plate (letters are tested only
+  against the parts of other curves whose boxes they meet). Letter outlines are laid out once per string, font and height and
+  only moved as a whole when the anchor moves; finished sketches draw them on the GPU path like other sketch curves.
+
+Tests: `tests/sketch-text.test.js` (fonts, layout, exact outlines, holes, profiles, refusals, draft operations, constraints,
+parameters, file version), `tests/sketch-text-kernel.test.js` (engraved and embossed volumes against the real kernel, a changed
+string, the version-19 fixture, letter keys, united touching letters, Revolve of a text), `tests/sketch-text-edits.test.js`
+(letter identities, regions through font and style changes, the baseline and the modify tools, touching letters, a few hundred
+characters in a circle, the worker's font requests), `tests/sketch-text-font-fetch.test.js` (stalls, 404, messages),
+`tests/sketch-text-dependency.test.js` (the OpenType parser that comes with replicad) and the sketch tools
+browser runner (`npm run test:browser:sketch-tools`: fonts loaded on first use, once; place, edit, engrave, change the string
+through Edit Sketch; a construction text opened by double-click; saved and opened in a cold page, first built with its text).
 
 ## Insert SVG and Insert DXF
 
@@ -1921,7 +1991,7 @@ Design choices, line work rules and file formats are in [DRAWINGS.md](DRAWINGS.m
   drawn as paper over the canvas: drag the paper (or the middle or right button) to pan, the wheel zooms, F or Fit fits the sheet.
   The modeling ribbon, timeline and model Browser rows step aside; **Finish Drawing** (or Design) returns to the model. Undo and
   Redo work in the workspace and share the model's history.
-- **Sheets** are stored in the project (version 20; a project without sheets is written as before) and listed in the Browser under
+- **Sheets** are stored in the project (version 20, also when it has sketch text; a project without sheets is written as before) and listed in the Browser under
   **Drawings** (click to open). A4–A0 and ANSI A–D, landscape or portrait, first- or third-angle projection with the symbol in the
   title block; title block fields Title, Part number, Material (automatic from Physical Material), Scale (automatic from the first
   base view), Date, Drawn by and Sheet n of m. New Sheet, Sheet Settings, Rename, Duplicate and Delete Sheet; each change is one

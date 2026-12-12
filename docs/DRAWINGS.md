@@ -10,11 +10,12 @@ and the links every drawn line keeps to the model are already shaped for them (s
   (`src/drawing-sheet.js`). It stores what the user chose (paper, projection, title block fields, views and their settings), never
   line work: views are computed from the model in the same project whenever it changes, so a drawing is never out of step with a
   saved model.
-- **Project format version 20** (`src/project.js`; 18 and 19 are other additions). A project with at least one sheet is written as
-  version 20; one without sheets is written exactly as before (no `drawings` key, the lowest version that describes it). An older
-  app opening a version 20 file refuses it as newer, as for every version bump. Version 19 (sketch text, another branch) is not
-  known to this build: a version-19 file is refused with a message naming it (`UNKNOWN_VERSIONS`), never opened with its sketch text
-  dropped. The drawings check is the first in `projectVersionFor`, so a project with sheets is 20 whatever else it uses.
+- **Project format version 20** (`src/project.js`; 19 is sketch text). A project with at least one sheet is written as version
+  20; one without sheets is written exactly as before (no `drawings` key, the lowest version that describes it: 19 when it has
+  sketch text). The drawings check is the first in `projectVersionFor`, so a project with sheets is 20 whatever else it uses,
+  sketch text included, and reopens with its text and its sheets (`tests/drawing-text.test.js`). An older app opening a version 20
+  file refuses it as newer, as for every version bump. Views of bodies made from sketch text (engraved or embossed letters) are
+  drawn like any other exact body: the letters' edges are projected from the kernel's BREP.
 - **The timeline stays the model's.** Sheets are not timeline steps and do not change the model's geometry token. Every sheet edit
   (new, rename, duplicate, delete, settings, a view placed, moved, edited or deleted) is one Undo step of the metadata
   (`editor.setMetadata`), in the same history as model steps: Undo in the Drawing workspace undoes the last step, whichever it was.

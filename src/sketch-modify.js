@@ -1,3 +1,4 @@
+import { textOfLine, withTextBaselines } from './sketch-text-model.js';
 import { allocate, constraintRefs, coordinates, curveOf, entityOf, entityPointIds, isDimension, mapEntityPoints, pointOf } from './sketch-model.js';
 import { patternOwnedIds } from './sketch-patterns.js';
 import { solveSketch, validateSketch } from './sketch-solver.js';
@@ -52,6 +53,13 @@ const guard = (s, ids) => {
   const owned = patternOwnedIds(s);
   if (ids.some((id) => owned.has(id))) refuse('Sketch pattern sources and copies cannot be modified; edit the source after removing the pattern.');
 };
+// A text's baseline (sketch-text.js) is its frame, not geometry to cut: Trim, Break, Extend, Fillet and Chamfer neither change it nor
+// cut or extend other curves to it (it stays available to dimensions and constraints).
+export const isTextBaseline = (s, id) => Boolean(textOfLine(s, id));
+const noBaseline = (s, ids, tool) => {
+  const id = ids.find((item) => isTextBaseline(s, item));
+  if (id) refuse(`${id} is the baseline of text ${textOfLine(s, id).id}: it places the text and is not cut by ${tool}. Dimension or constrain it to move the text.`);
+};
 const curveEntity = (s, id, kinds = CURVES) => {
   const entity = entityOf(s, id);
   if (!entity) refuse('That sketch entity no longer exists.');
@@ -105,7 +113,7 @@ export function cutParams(s, id) {
   const extent = extentOf(curve);
   const params = [];
   for (const other of s.entities) {
-    if (other.id === id || !CUTTABLE.includes(other.kind)) continue;
+    if (other.id === id || !CUTTABLE.includes(other.kind) || isTextBaseline(s, other.id)) continue;
     const otherCurve = curveOf(s, other);
     for (const hit of intersections(curve, otherCurve)) {
       if (hit.overlap) continue;
@@ -159,7 +167,7 @@ function genericPiece(curve, t0, t1) {
 // What Trim would remove: { curve (the piece), whole } for hover previews.
 export function trimPreview(sketch, id, pick) {
   const entity = entityOf(sketch, id);
-  if (!entity || !CUTTABLE.includes(entity.kind)) return null;
+  if (!entity || !CUTTABLE.includes(entity.kind) || isTextBaseline(sketch, id)) return null;
   const curve = curveOf(sketch, entity);
   const span = spanAround(curve, cutParams(sketch, id), pick);
   return span.whole ? { curve, whole: true } : { curve: pieceCurve(curve, span.lower, span.upper), whole: false };
@@ -245,6 +253,7 @@ export function removeEntities(s, ids) {
 export function trimSketch(sketch, id, pick) {
   return run(sketch, (s, notes) => {
     guard(s, [id]);
+    noBaseline(s, [id], 'Trim');
     const entity = curveEntity(s, id, CUTTABLE);
     const curve = curveOf(s, entity);
     const span = spanAround(curve, cutParams(s, id), pick);
@@ -260,6 +269,7 @@ export function trimSketch(sketch, id, pick) {
 export function breakSketch(sketch, id, pick) {
   return run(sketch, (s, notes) => {
     guard(s, [id]);
+    noBaseline(s, [id], 'Break');
     const entity = curveEntity(s, id, CUTTABLE);
     const curve = curveOf(s, entity);
     const span = spanAround(curve, cutParams(s, id), pick);
@@ -287,7 +297,7 @@ const usersOf = (s, pointId) => s.entities.filter((e) => entityPointIds(e).inclu
 // Nearest place along the curve's continuation beyond its end where another curve meets it.
 function extension(s, entity, curve, fromStart) {
   const end = fromStart ? (entity.kind === 'line' ? curve.a : curve.s) : (entity.kind === 'line' ? curve.b : curve.e);
-  const others = s.entities.filter((e) => e.id !== entity.id && CURVES.includes(e.kind)).map((e) => curveOf(s, e));
+  const others = s.entities.filter((e) => e.id !== entity.id && CURVES.includes(e.kind) && !isTextBaseline(s, e.id)).map((e) => curveOf(s, e));
   if (entity.kind === 'line') {
     const direction = unit(fromStart ? sub(curve.a, curve.b) : sub(curve.b, curve.a));
     const reach = 1e6;
@@ -309,6 +319,7 @@ function extension(s, entity, curve, fromStart) {
 export function extendSketch(sketch, id, pick) {
   return run(sketch, (s, notes) => {
     guard(s, [id]);
+    noBaseline(s, [id], 'Extend');
     const entity = curveEntity(s, id, ['line', 'arc']);
     const curve = curveOf(s, entity);
     const ends = entity.kind === 'line' ? [entity.a, entity.b] : [entity.s, entity.e];
@@ -334,14 +345,16 @@ export function extendSketch(sketch, id, pick) {
 
 // ---- Fillet and Chamfer -----------------------------------------------------------------------------
 // An "arm" is the part of a curve kept beside a corner: from the corner X to its far end.
-function armsAt(s, id1, id2, picks = []) {
+function armsAt(s, id1, id2, picks = [], tool = 'Fillet or Chamfer') {
   if (id1 === id2) refuse('Select two different curves.');
+  noBaseline(s, [id1, id2], tool);
   const e1 = curveEntity(s, id1, ['line', 'arc']), e2 = curveEntity(s, id2, ['line', 'arc']);
   const ends = (e) => (e.kind === 'line' ? [e.a, e.b] : [e.s, e.e]);
   for (const p of ends(e1)) for (const q of ends(e2)) {
     if (p === q || distance(coordinates(s, p), coordinates(s, q)) < NEAR) {
       const corner = coordinates(s, p);
-      if (new Set([...usersOf(s, p), ...usersOf(s, q)].map((e) => e.id)).size > 2) refuse(`More than two curves meet at ${at(corner)}; fillet or chamfer needs exactly two.`);
+      // A text anchored at the corner stays where it is (its baseline keeps the corner point), so its baseline does not count.
+      if (new Set([...usersOf(s, p), ...usersOf(s, q)].filter((e) => !isTextBaseline(s, e.id)).map((e) => e.id)).size > 2) refuse(`More than two curves meet at ${at(corner)}; fillet or chamfer needs exactly two.`);
       return { corner, cornerIds: [...new Set([p, q])], arms: [arm(s, e1, p === ends(e1)[0]), arm(s, e2, q === ends(e2)[0])] };
     }
   }
@@ -394,7 +407,7 @@ export function filletGeometry(sketch, id1, id2, radius, picks = []) {
 }
 function filletParts(s, id1, id2, radius, picks) {
   if (!(Number.isFinite(radius) && radius > NEAR)) refuse('Fillet radius must be greater than zero.');
-  const { corner, cornerIds, arms } = armsAt(s, id1, id2, picks);
+  const { corner, cornerIds, arms } = armsAt(s, id1, id2, picks, 'Fillet');
   const info = arms.map((a) => armFrom(a, corner));
   if (Math.abs(cross2(info[0].direction, info[1].direction)) < 1e-9) refuse(`${id1} and ${id2} are tangent or collinear at ${at(corner)}; there is no corner to fillet.`);
   // Which side of each arm the other lies on, from a point a little way along it.
@@ -461,7 +474,7 @@ export function chamferGeometry(sketch, id1, id2, d1, d2 = d1, picks = []) {
 }
 function chamferParts(s, id1, id2, d1, d2, picks) {
   for (const d of [d1, d2]) if (!(Number.isFinite(d) && d > NEAR)) refuse('Chamfer distances must be greater than zero.');
-  const parts = armsAt(s, id1, id2, picks);
+  const parts = armsAt(s, id1, id2, picks, 'Chamfer');
   if (parts.arms.some((a) => a.entity.kind !== 'line')) refuse('Chamfer joins two lines; use Fillet for arcs.');
   const info = parts.arms.map((a) => armFrom(a, parts.corner));
   if (Math.abs(cross2(info[0].direction, info[1].direction)) < 1e-9) refuse(`${id1} and ${id2} are collinear; there is no corner to chamfer.`);
@@ -713,7 +726,8 @@ function copyEntities(s, entities, mapPoint, { flip = false, share = () => false
   };
   const entityMap = new Map();
   const existing = s.entities.map((e) => curveOf(s, e));
-  for (const source of entities) {
+  // A text follows its baseline: baselines are copied first and a text's copy takes its baseline's copy (or is left out).
+  for (const source of [...entities.filter((e) => e.kind !== 'text'), ...entities.filter((e) => e.kind === 'text')]) {
     const copy = clone(source);
     copy.id = allocate(s, 'e');
     mapEntityPoints(copy, pointCopy);
@@ -726,6 +740,7 @@ function copyEntities(s, entities, mapPoint, { flip = false, share = () => false
       copy.tangents = Object.fromEntries(Object.entries(copy.tangents).map(([k, v]) => [k, turn(v)]));
     }
     if (copy.kind === 'line' && copy.a === copy.b) continue;
+    if (copy.kind === 'text') { copy.line = entityMap.get(source.line); if (!copy.line) continue; }
     const shape = curveOf({ points: s.points }, copy);
     if (shape && existing.some((e) => sameCurve(e, shape))) { notes?.push(`the copy of ${source.id} would lie on existing geometry and was skipped`); continue; }
     if (copy.kind === 'point' && s.entities.some((e) => e.kind === 'point' && e.p === copy.p)) continue;
@@ -761,6 +776,7 @@ export function mirrorSketch(sketch, ids, lineId) {
     const a = coordinates(s, axis.a), b = coordinates(s, axis.b);
     const entities = ids.filter((id) => id !== lineId).map((id) => entityOf(s, id)).filter(Boolean);
     if (!entities.length) refuse('Select the entities to mirror, then the mirror line.');
+    if (entities.some((e) => e.kind === 'text' || textOfLine(s, e.id))) refuse('Mirror does not take sketch text: copy the text with Move/Copy and tick Mirror in its panel.');
     const d = unit(sub(b, a));
     const onAxis = (p) => Math.abs(cross2(d, sub(p, a))) < NEAR;
     const axisHV = Math.abs(d[0]) < 1e-12 || Math.abs(d[1]) < 1e-12;
@@ -802,7 +818,8 @@ export function selectionCentre(sketch, ids) {
 }
 export function moveSketch(sketch, ids, transform, { copy = false } = {}) {
   return run(sketch, (s, notes) => {
-    const entities = ids.map((id) => entityOf(s, id)).filter(Boolean);
+    // A text moves (and is copied) with its baseline, which holds its anchor and direction.
+    const entities = withTextBaselines(s, ids).map((id) => entityOf(s, id)).filter(Boolean);
     const loosePoints = ids.filter((id) => pointOf(s, id) && !entityOf(s, id));
     if (!entities.length && !loosePoints.length) refuse('Select the sketch entities or points to move.');
     const angle = mod(transform.angle ?? 0, 360);

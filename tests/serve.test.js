@@ -24,6 +24,8 @@ const files = {
   'cad/replicad_multi-0123456789ab.wasm': Buffer.concat([Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]), Buffer.alloc(20000, 7)]),
   'assets/notes.txt': 'unhashed file under assets/ '.repeat(50),
   'icon.png': Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]),
+  // A sketch-text font as Vite emits it (sketch-text-font-loader.js fetches it on demand): a TrueType header, then stand-in tables.
+  'assets/Cantarell-Regular-BJ9z7FfV.ttf': Buffer.concat([Buffer.from([0, 1, 0, 0, 0, 12]), Buffer.alloc(8000, 3)]),
   // An optional pre-compressed variant; the server only selects it, so any bytes do.
   'assets/index-B-x2_aQ9.js.br': Buffer.from('stand-in brotli bytes'),
 };
@@ -127,6 +129,20 @@ test('identity and gzip responses carry the right bodies and headers', { skip },
   assert.equal(png.headers.vary, undefined);
   assert.equal(png.headers['content-type'], 'image/png');
   assert.equal((await get('/assets/index-B-x2_aQ9.js')).headers['content-type'], 'text/javascript');
+});
+
+test('a bundled font is served as font/ttf, immutable, and gzipped when asked for', { skip }, async () => {
+  const font = files['assets/Cantarell-Regular-BJ9z7FfV.ttf'];
+  const plain = await get('/assets/Cantarell-Regular-BJ9z7FfV.ttf');
+  assert.equal(plain.status, 200);
+  assertFixedHeaders(plain);
+  assert.equal(plain.headers['content-type'], 'font/ttf');
+  assert.equal(plain.headers['cache-control'], 'public, max-age=31536000, immutable');
+  assert.deepEqual(plain.body, font);
+  const zipped = await get('/assets/Cantarell-Regular-BJ9z7FfV.ttf', { 'Accept-Encoding': 'gzip' });
+  assert.equal(zipped.headers['content-encoding'], 'gzip');
+  assert.equal(zipped.headers['content-type'], 'font/ttf');
+  assert.deepEqual(gunzipSync(zipped.body), font);
 });
 
 test('If-None-Match answers 304 per representation and 200 on a mismatch', { skip }, async () => {

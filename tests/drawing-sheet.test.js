@@ -169,13 +169,11 @@ test('a project with sheets is version 20 and round-trips; one without is writte
   assert.throws(() => serializeProject({ name: 'Bracket', features, metadata: bad }), /drawings are invalid/);
 });
 
-test('a version-19 file is refused with a clear message, and sheets keep a project at version 20 whatever else it uses', () => {
+test('sheets keep a project at version 20 whatever else it uses; versions up to 20 open and newer ones are refused', () => {
   const features = [{ id: 'f1', type: 'box', operation: 'new', placement: { origin: 'XY' }, u: 0, v: 0, length: 20, width: 10, height: 5 }];
   const text = serializeProject({ name: 'Bracket', features, metadata: {} }, { now });
-  // Version 19 is another addition (sketch text) this build does not know: its entities would be lost, so the file is not opened.
-  assert.throws(() => parseProject(text.replace('"version":1,', '"version":19,')), /file version 19\), which this one cannot read\. Update the app/);
   assert.throws(() => parseProject(text.replace('"version":1,', `"version":${PROJECT_VERSION + 1},`)), /newer Idea Foundry/);
-  for (const version of [1, 18, 20]) assert.equal(parseProject(text.replace('"version":1,', `"version":${version},`)).features.length, 1, `version ${version} opens`);
+  for (const version of [1, 18, 19, 20]) assert.equal(parseProject(text.replace('"version":1,', `"version":${version},`)).features.length, 1, `version ${version} opens`);
   // The drawings check comes first: a project with sheets and an Extrude with targets (18) is 20.
   const extrude = { id: 'f2', type: 'extrude', targets: ['f1'] };
   assert.equal(projectVersionFor([...features, extrude], {}), 18);

@@ -305,12 +305,16 @@ export function buildFaceExtrudeProxy(mesh, feature) {
 // ---- Sketch profile Extrude ---------------------------------------------------------------------------------------------------
 // `plane`: the sketch's resolved plane; `profiles`: [{ outer: { polygon }, holes: [{ polygon }] }] of the chosen profiles; `infer`:
 // the operation is the geometry's default (overlap: Cut, touching: Join, apart: New Body), worked out from the face under the
-// profiles when there is one.
+// profiles when there is one. A profile of touching letters the kernel unites (sketch-text.js: `parts`) is drawn as every one of
+// its letters' outlines (their prisms overlap where the letters do). A region around touching letters has holes that overlap (the
+// kernel cuts their union, `unite` on the holes); a cap cannot be laid over them, so that one waits for the exact preview.
 export function buildProfileExtrudeProxy(mesh, feature, { plane, profiles, infer = false }) {
   const range = extrudeRange(feature);
   if (!range || !profiles?.length) return null;
+  const loops = profiles.flatMap((profile) => (profile.parts?.length ? profile.parts : [profile]));
+  if (loops.some((profile) => (profile.holes ?? []).some((hole) => hole.unite))) return null;
   const frame = frameOf(plane);
-  const sections = profiles.map((profile) => loopSection(profile.outer.polygon, (profile.holes ?? []).map((hole) => hole.polygon)));
+  const sections = loops.map((profile) => loopSection(profile.outer.polygon, (profile.holes ?? []).map((hole) => hole.polygon)));
   const centre = centroidOf(sections);
   const support = supportSide(mesh, frame, centre);
   let operation = feature.operation;

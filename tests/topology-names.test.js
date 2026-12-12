@@ -2,7 +2,7 @@
 // resolved (name first, coordinates second, otherwise not at all), and how round.js validates and compares the stored name.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { JOINED_ONLY, NEW_ONLY, besideNames, edgeNames, edgePair, nameSet, priorEdgeNames, priorSets, refreshEdgeRefs, resolveEdge, validEdgeName, withoutJoined } from '../src/topology-names.js';
+import { EARLIER_ONLY, JOINED_ONLY, NEW_ONLY, besideNames, edgeNames, edgeNamesWithPrior, edgePair, nameSet, priorEdgeNames, priorSets, refreshEdgeRefs, resolveEdge, validEdgeName, withoutJoined } from '../src/topology-names.js';
 import { edgeMatches, roundEqual, validateRound } from '../src/round.js';
 
 const edge = (m, faces, extra = {}) => ({ a: m.map((value) => value - 1), m, b: m.map((value) => value + 1), faces, ...extra });
@@ -176,4 +176,23 @@ test('a re-edited round finds a name that version stored as it did, keeps it whe
   const [follows] = refreshEdgeRefs([picked], away, edgeMatches);
   assert.deepEqual(follows.m, away[0].m);
   assert.deepEqual(follows.name, records[0].name, 'a name stored now keeps its names');
+});
+
+test('the names and prior names of a body\'s edges in one pass are edgeNames and priorEdgeNames', () => {
+  const E = (name) => `${name}${EARLIER_ONLY}`;
+  // Every kind of face: unmarked, of the public view alone, of the earlier view alone, JOINED_ONLY only (a face-edited face), both.
+  const kinds = [
+    [['a:+n'], ['a:-v'], ['a:-v'], ['a:+u'], ['b:end']],
+    [[N('s:inner:a:+n')], [N('s:inner:a:-v')], ['a:+n', N('s:rim:a:+n')], [E('x:beside:a:+u'), N('x:beside:a:-v')], ['b:end']],
+    [[J('a:+n')], [J('a:-v')], [J('a:-v')], [J('a:+u')], [J('b:end')]],
+    [[J('a:+n')], ['a:-v'], [J('a:-v'), N('a:+u')], ['a:+u'], [N('b:end'), J('c:+n')]],
+    [null, ['a:-v'], [J('a:-v')], null, [E('a:+u')]],
+  ];
+  const records = [[0, 1], [0, 2], [1, 3], [2, 3], [3, 4], [0, 4], [1, 2], [2, 4]].map((faces, at) => edge([at * 3, at % 2, 5], faces));
+  for (const sets of kinds) {
+    const { names, prior } = edgeNamesWithPrior(records, sets);
+    assert.deepEqual(names, edgeNames(records, sets), JSON.stringify(sets));
+    assert.deepEqual(prior, priorEdgeNames(records, sets), JSON.stringify(sets));
+  }
+  assert.deepEqual(edgeNamesWithPrior(records, null), { names: records.map(() => null), prior: null });
 });

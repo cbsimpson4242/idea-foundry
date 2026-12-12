@@ -64,9 +64,12 @@ export function threadSupportFaces(feature,mesh) {
   const found=(mesh?.faces??[]).filter(face=>face.body===ref.body&&
    face.cylinder?.internal===internal&&Array.isArray(face.center)&&
    Math.hypot(...face.center.map((v,i)=>v-ref.center[i]))<1e-4);
-  // A name the version before the face edits stored is matched against the names it gave (a record's priorName, where they differ)
-  // first, then against the names as they are (topology-names.js resolveEdge).
-  const given=face=>(face.priorName!==undefined?face.priorName?.faces:face.name?.faces);
-  return (found.length>1&&ref.name?found.find(face=>same(given(face),ref.name.faces))??found.find(face=>same(face.name?.faces,ref.name.faces)):null)??found[0];
+  // Among the faces at the stored centre: the one whose names the version before the face edits gave (a record's priorName, where
+  // they differ) are exactly the stored ones, else the one whose names as they are (a record's fullName, where a pick stores another
+  // name, else its name) are, else the first. That is the two-way match's order for an exact match (topology-names.js resolveEdge);
+  // a Thread face has no partial match and no order to go by, so it needs none of its other steps.
+  const full=face=>(face.fullName!==undefined?face.fullName?.faces:face.name?.faces);
+  const given=face=>(face.priorName!==undefined?face.priorName?.faces:full(face));
+  return (found.length>1&&ref.name?found.find(face=>same(given(face),ref.name.faces))??found.find(face=>same(full(face),ref.name.faces)):null)??found[0];
  }).filter(Boolean);
 }

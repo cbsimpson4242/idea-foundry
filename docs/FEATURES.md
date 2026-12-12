@@ -124,7 +124,9 @@ local files exactly as follows:
   history is unchanged. This computer's kept shapes of the document are replaced by the new build,
   nothing more is fetched from the store for that project in this page, and the new build replaces
   the store's shapes when the saved document's are sent (the only way shapes in the store are
-  replaced from a computer). Use it when you doubt the shapes on screen.
+  replaced from a computer). Drawing views are computed again from the rebuilt model (the drawing
+  worker's copy of the bodies and the document's view results are let go). Use it when you doubt the
+  shapes on screen.
 - **Export 3MF…** writes every solid body in millimetres; **Export STL…** writes a binary STL
   of the selected bodies or the whole model, in a chosen unit. Both export the complete model
   (every step, whatever the timeline marker shows), reached from the File menu or the command
@@ -2127,7 +2129,8 @@ Design choices, line work rules and file formats are in [DRAWINGS.md](DRAWINGS.m
   progress in the status line (Esc or Stop Updating stops; Update Views resumes or retries) and cached per document and model state
   (each document tab keeps its own results; they are let go when the tab closes); a view the model has changed under is shown faded
   and marked *Out of date* until it is recomputed, automatically while its sheet is open. Mesh bodies are left out with a note under
-  the view naming them (as are chosen bodies no longer in the model); fitted curves are counted in the same note. Every drawn line
+  the view naming them (as are chosen bodies no longer in the model); fitted curves are counted in the same note. A view with no
+  body to draw says *No bodies to draw* in its note, on screen and in exports alike. Every drawn line
   keeps a link to its model edge or face (topology names where available).
 - **Which model**: views draw the model as the timeline shows it (as the canvas does). When that is not the complete model, a note
   at the sheet's top left says so: *Drawn with the timeline rolled back to <step>: …* with the marker rolled back, *<step> failed

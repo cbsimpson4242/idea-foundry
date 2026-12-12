@@ -37,6 +37,8 @@ and the links every drawn line keeps to the model are already shaped for them (s
   from its own results at once, and settings that only change how lines are drawn (hidden lines, tangent edges, centre marks,
   position, sheet) never recompute. The cache is bounded by count (200) and by an estimate of the results' size in memory (64 MB),
   least recently used first; a document's results are released when its tab closes or another project is opened in its place.
+  Engine > Rebuild From Scratch also lets go of the drawing worker's copy of the bodies and of the document's view results (their
+  keys do not change with a rebuild), so every view is computed again from the rebuilt model.
   Results that are needed together are held out of eviction (`drawing-compute.js hold`): the views of the sheet on screen while it
   is shown, and every view an export writes until the export has collected them (taken their results into the sheets it plots,
   before it writes any file; the hold ends there, and the plots keep what they took), so a sheet or an export with more views than the cache
@@ -52,7 +54,11 @@ and the links every drawn line keeps to the model are already shaped for them (s
   machine the ten views take about 1.6 s, frames while computing have a median of 16.6 ms (p95 about 21 ms) against 16.7 ms idle,
   and no task over 50 ms; on a CI runner (software rendering) 7.3 s, a median frame of 154 ms while computing against 148 ms idle,
   and no task over 50 ms. The check compares with the same machine's idle frames rather than a fixed time: a median frame while
-  computing of at most 1.5 times the idle median (or 25 ms), and no task of 500 ms or more.
+  computing of at most 1.5 times the idle median (or 25 ms), and no task of 500 ms or more. It takes three samples (the
+  computation in three fresh tabs of the project), each with its own idle zoom in the same tab right after the views are done, since
+  a shared runner's frame time drifts by several times from one moment to the next; the frame check passes when the best of the
+  three samples holds against its own idle median, and the stall check takes the sample with the shortest longest task, so one slow
+  moment of a shared runner does not fail them. The TIMING line lists every sample.
 - **Out of date until recomputed.** A view whose model state has no result yet keeps showing its last line work, faded, with an
   orange dashed frame and *Out of date*; while its sheet is open it is recomputed automatically. Stop leaves the views out of date
   until Update Views (or the next model change). An export always waits for every view it writes and refuses to write a view that is
@@ -65,7 +71,9 @@ and the links every drawn line keeps to the model are already shaped for them (s
   that are no longer in the model; curves fitted within 1e-4 mm are counted in the same note. The note is part of the sheet, not
   only of the screen: the plot (`drawing-plot.js`) writes it under the view as small text (2.5 mm, wrapped to the view's width,
   at least 70 mm; a name too long for a line is cut short with an ellipsis), so the PDF, the SVG (group `notes`) and the DXF
-  (layer NOTES) carry it too. A view whose every body is gone draws no lines but still has its note, under its position. A note
+  (layer NOTES) carry it too. A view whose every body is gone draws no lines but still has its note, under its position; a view
+  with no body to draw at all (none of the visible bodies showing, the timeline at its start) has the note *No bodies to draw*,
+  the same words on screen (where it has no other label) and in every export. A note
   stays inside the border and off the title block: when there is no room under the view it is written above it. The notes are the
   sheet's content, not messages: the status line only counts the views that have one, and the message after an export says how many
   notes the drawing carries. A view whose projection fails is marked *Failed* (the failure in its tooltip) and the canvas notice says

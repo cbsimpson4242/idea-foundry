@@ -397,6 +397,9 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
       crashRestarts = 0;
       start();
       scratch = true;
+      // The drawing worker's copy of the bodies came from the engine before: it goes, and the next view takes the rebuilt ones.
+      drawing?.dispose();
+      drawing = null;
     },
     dispose() { disposed = true; terminate(); rejectRequests(CANCELLED, { cancelled: true }); analysis.dispose(); drawing?.dispose(); },
   };

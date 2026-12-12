@@ -98,4 +98,13 @@ test('a file holding a marked name is version 22; without one it is written as b
   ];
   for (const place of places) assert.ok(usesFullNames(place), JSON.stringify(place));
   assert.ok(!usesFullNames({ type: 'shell', faces: [{ name: { faces: ['a:x'] } }] }), 'an unmarked name');
+  // A name marked `full: 23` (a pick on a pattern's or a Mirror's copy) needs version 23 in every one of those places; `full: true`
+  // stays 22. A name in a pattern's axis or direction reference needs none (no released version reads it there).
+  const { fullNamesVersion } = await import('../src/face-names.js');
+  const later = JSON.parse(JSON.stringify(places, (key, value) => (key === 'full' ? 23 : value)));
+  for (const place of later) assert.equal(fullNamesVersion(place), 23, JSON.stringify(place));
+  for (const place of places) assert.equal(fullNamesVersion(place), 22, JSON.stringify(place));
+  const axis = { body: 'f1', face: { center: [0, 0, 0], index: 0, n: 3, axis: { point: [0, 0, 0], dir: [0, 0, 1] }, name: { faces: ['f2#1:f1:side'], full: 23 } } };
+  assert.equal(fullNamesVersion({ type: 'pattern', kind: 'circular', axis }), 0);
+  assert.equal(fullNamesVersion({ type: 'pattern', kind: 'rectangular', directions: [{ reference: axis, count: 2, spacing: 5 }] }), 0);
 });

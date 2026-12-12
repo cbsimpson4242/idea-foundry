@@ -351,7 +351,7 @@ test('a document with a mixed step is file version 21; one without keeps its ver
   assert.ok(before < 20, 'pure steps keep their version');
   const features = [...base(), circle, mixed(top, { targets: ['f2', 'f8'] })];
   assert.equal(projectVersionFor(features), 21);
-  assert.equal(PROJECT_VERSION, 22);
+  assert.equal(PROJECT_VERSION, 23);
   const text = serializeProject({ name: 'Mixed', features, timelinePosition: features.length }, { now: new Date(0) });
   assert.equal(JSON.parse(text).version, 21);
   const project = parseProject(text);

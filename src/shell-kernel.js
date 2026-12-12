@@ -499,8 +499,13 @@ function shellNamesOf(featureId, input, sets, removedIndices, result, inside, ou
       // A face OpenCascade kept as it was: the input face itself.
       const same = (byHash.get(face.hashCode) ?? []).find((index) => source[index].wrapped.IsSame(face.wrapped));
       if (same !== undefined && !removed.has(same)) return newOnly(sets[same]);
-      // Points inside the face: one to start with, more only for the full rule.
-      const onFace = distanceTool(face, tools);
+      // Points inside the face: one to start with, more only for the full rule. The face's own distance tool is released as soon
+      // as the face is named (`own`), so no more than one is alive at a time.
+      const own = [];
+      try { return nameMade(face, distanceTool(face, own)); } finally { free(own); }
+    });
+    return out.some(Boolean) ? out : null;
+    function nameMade(face, onFace) {
       const [p] = innerPoints(face, onFace, 1);
       if (!p) return null;
       const onTolerance = 1e-6 * Math.max(1, Math.hypot(...p));
@@ -548,8 +553,7 @@ function shellNamesOf(featureId, input, sets, removedIndices, result, inside, ou
       }
       const flat = removedPlanes().find(({ c, n, box }) => Math.abs(n.reduce((sum, value, axis) => sum + value * (p[axis] - c[axis]), 0)) <= Math.max(1e-6, onTolerance) && boxDistance(box, p) === 0);
       return flat ? rim(flat.index) : null;
-    });
-    return out.some(Boolean) ? out : null;
+    }
   } finally { free(tools); free(held); free(source); free(made); }
 }
 // Up to `count` points inside a face (on it, within its boundary; `onFace(p)`: the face's distance tool): the middle of its

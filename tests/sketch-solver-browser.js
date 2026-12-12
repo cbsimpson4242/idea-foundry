@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { createProjector } from './projection.js';
 import { planePoint } from '../src/frames.js';
 import { splineModel, splinePoint } from '../src/sketch-curves.js';
+import { dimensionGeometry, labelPoint } from '../src/sketch-dimension.js';
 
 import { armFileChooser } from './file-chooser.js';
 import { originPlane } from './origin-pick.js';
@@ -192,6 +193,40 @@ export async function exerciseSketchSolver(page, mode) {
   assert.equal((await draft(page)).constraints.find((c) => c.id === d.id).value, 8, 'undo the typed value');
   await page.getByRole('button', { name: 'Draft Redo', exact: true }).click();
   assert.equal((await draft(page)).constraints.find((c) => c.id === d.id).value, 9);
+  // An obtuse angle: lines at 0° and 120° from (10, 10), the label placed inside the 120° sector near the first line measures
+  // 120° (not the 60° beside it), and a typed value sets that angle. Dragged into the 60° sector beside it, the label measures
+  // 60° less what was typed there, the geometry unchanged, as one Undo step.
+  await fresh(page); await create(page);
+  await tool(page, 'Line'); await typedPoint(page, 10, 10); await typedSize(page, 20, 0); await page.keyboard.press('Escape');
+  await typedPoint(page, 10, 10); await typedSize(page, 20, 120); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+  {
+    const polar = (deg, r) => [10 + r * Math.cos(deg * Math.PI / 180), 10 + r * Math.sin(deg * Math.PI / 180)];
+    d = await dimensionAt(page, [polar(0, 10), polar(120, 10)], polar(10, 14));
+    s = await draft(page);
+    assert.equal(d.type, 'angle');
+    near(d.value, 120, 1e-6, 'the obtuse sector');
+    const [e1, e2] = d.lines.map((id) => entity(s, id)), angleOf = (t) => { const [u, v] = [lineDir(t, entity(t, e1.id)), lineDir(t, entity(t, e2.id))]; return Math.acos((u[0] * v[0] + u[1] * v[1]) / Math.hypot(...u) / Math.hypot(...v)) * 180 / Math.PI; };
+    near(angleOf(s), 120, 1e-5, 'the lines as drawn');
+    const edit = page.getByLabel('Edit dimension value', { exact: true });
+    await edit.waitFor({ state: 'visible' }); await edit.fill('100'); await edit.press('Enter'); await edit.waitFor({ state: 'detached' });
+    s = await draft(page);
+    near(angleOf(s), 100, 1e-5, 'typed 100° sets the obtuse sector');
+    // Drag the label into the 60° sector beside it (between 120° and 180° from the first line).
+    const text = page.locator(`.sk-dimension[data-dimension="${d.id}"]`), box = await boxOf(text);
+    // Towards the middle of that sector (between the second line and the first one's other way), 14 from where they meet.
+    const shown = s.constraints.find((c) => c.id === d.id), g = dimensionGeometry(s, shown);
+    const [u1, u2] = [lineDir(s, entity(s, e1.id)), lineDir(s, entity(s, e2.id))].map((v) => v.map((k) => k / Math.hypot(...v)));
+    const mid = [u2[0] - u1[0], u2[1] - u1[1]].map((k, i, m) => k / Math.hypot(...m));
+    const from = await at(page, labelPoint(s, shown)), to = await at(page, [g.anchor[0] + 14 * mid[0], g.anchor[1] + 14 * mid[1]]);
+    const grab = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.mouse.move(...grab); await page.mouse.down();
+    await page.mouse.move(grab[0] + (to.x - from.x), grab[1] + (to.y - from.y), { steps: 8 }); await page.mouse.up();
+    const after = await draft(page), turned = after.constraints.find((c) => c.id === d.id);
+    near(turned.value, 80, 1e-9, 'the 60° sector beside it now measures 180° less 100°');
+    assert.deepEqual(after.points, s.points, 'the label drag moves no geometry');
+    await page.getByRole('button', { name: 'Draft Undo', exact: true }).click();
+    assert.deepEqual((await draft(page)).constraints.find((c) => c.id === d.id), shown, 'one Undo step back');
+  }
   // Fully constrained state: the rectangle anchored at the origin with its two sizes.
   await fresh(page); await create(page);
   await rect(page, [5, 5], [20, 10]);

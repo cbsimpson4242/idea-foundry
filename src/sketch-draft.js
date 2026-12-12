@@ -4,6 +4,7 @@ import { editHandle } from './sketch-handles.js';
 import { buildShape } from './sketch-create.js';
 import { addConstraint, dragPoint, setDimension, setDriven, settleTangentKinds, validateSketch } from './sketch-solver.js';
 import { breakProjection } from './sketch-project.js';
+import { relabel } from './sketch-dimension.js';
 import { pruneExpressions, withExpression } from './parameters.js';
 import { createText, updateText } from './sketch-text-edit.js';
 import { textOfLine } from './sketch-text-model.js';
@@ -29,8 +30,9 @@ export function createSketchDraft(initial) {
   // `text`: what was typed, when it is an expression (stored with the dimension); a plain number clears the expression.
   dimension(id,value,text=null){const r=setDimension(current(),id,value);if(r.ok)r.sketch.expressions=withExpression(r.sketch,`dim.${id}`,text??'').expressions??{};return result(r);},
   driven(id,flag){return result(setDriven(current(),id,flag));},
-  // Where a dimension's label sits (display only): one Undo step.
-  label(id,offset){const s=structuredClone(current()),c=s.constraints.find(c=>c.id===id);if(!c)return {ok:false,error:'That dimension no longer exists.'};c.label=offset.map(v=>Math.round(v*1e6)/1e6);accept(s);return {ok:true};},
+  // Where a dimension's label sits: one Undo step. An angle's label dragged into a sector beside the one it measured measures
+  // the angle there instead (sketch-dimension.js relabel), in the same step; the geometry does not change.
+  label(id,offset){const s=structuredClone(current()),i=s.constraints.findIndex(c=>c.id===id);if(i<0)return {ok:false,error:'That dimension no longer exists.'};s.constraints[i]=relabel(s,s.constraints[i],offset.map(v=>Math.round(v*1e6)/1e6));accept(s);return {ok:true};},
   // Project: a new link whose geometry the kernel computes (adopt() fills it in, in the same Undo step).
   project(source){const s=structuredClone(current());s.projections=[...(s.projections??[])];const id=allocate(s,'j');s.projections.push({id,source});accept(s);return {ok:true,id};},
   adopt(data){const s={...structuredClone(current()),...structuredClone(data)};validateSketch(s);history[cursor]=s;return {ok:true};},

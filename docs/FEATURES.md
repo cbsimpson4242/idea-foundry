@@ -694,10 +694,20 @@ SOLID. The right panel contains options and properties only.
   vertical instead when the label is dragged beside it), a circle (diameter), an arc (radius), an
   ellipse (the radius of the nearer axis), two points (aligned, horizontal or vertical distance by
   where the label is), a point and a line, two parallel lines (their distance) or two other lines
-  (the angle in the label's quadrant); circles and arcs stand for their centres in distances. Click
+  (the angle of the sector the label is in); circles and arcs stand for their centres in distances. Click
   where the label goes; the value editor opens on it (Enter applies). Labels drag, double-click to
   edit, and select for Delete; a selected radius can be shown as a diameter and back, and any
-  dimension can be made driven. Arc length and offset distances are dimensions too. The panel's
+  dimension can be made driven. An angle between two lines (or their extensions, where the lines do not reach each
+  other) measures the sector, of the four the two lines make, that the label is in, at any angle between the lines (a
+  label just inside the 120° sector of lines at 120° measures 120°, not the 60° beside it), as the drawing dimension
+  tool does; its arc and text are drawn in that sector and a typed value sets that sector's angle. A label exactly on a
+  line counts as in the sector on the side of the other line's direction; one on the intersection, or none (two lines
+  selected and dimensioned from the panel), measures the sector between the two lines' directions. Dragging an angle's
+  label into a sector beside the one it measures makes it measure the angle there (180° less the angle, so the geometry
+  does not move; a driven angle measures it), in the same Undo step as the drag; into the opposite sector only the label
+  moves. An angle set by an expression, one typed over 180°, or a label dragged onto the intersection keeps its angle and
+  only the label moves. An angle is stored as before (whether the second line is taken the other way round, the turn's
+  sense, the value and the label's offset), so a sketch saved before opens, solves and is drawn exactly as it was. Arc length and offset distances are dimensions too. The panel's
   **Set dimension** still dimensions the selection with the typed value.
 - **Over-constraint**: a constraint or driving dimension that conflicts with what is there, or that
   is already determined by it, is refused with a message naming those constraints, and the last

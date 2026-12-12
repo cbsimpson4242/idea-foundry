@@ -16,7 +16,7 @@ import { EXACT_DEGREES, exactInference, exactTangents, inferArcThrough, inferDir
 import { createGizmoField, formatFieldValue } from './gizmo-field.js';
 import { CLICKS, OPEN_ENDED, polygonSides } from './sketch-create.js';
 import { constraintStatus, fixedPoints, NAMES } from './sketch-solver.js';
-import { CONSTRAINT_PICKS, constraintFor, dimensionFor, dimensionGeometry, dimensionText, GLYPHS, glyphAnchors, labelPoint } from './sketch-dimension.js';
+import { CONSTRAINT_PICKS, constraintFor, dimensionFor, dimensionGeometry, dimensionText, GLYPHS, glyphAnchors, labelPoint, relabel } from './sketch-dimension.js';
 import { breakSketch, chamferGeometry, chamferSketch, extendSketch, filletGeometry, filletSketch, mirrorSketch, moveSketch, offsetGeometry, offsetSide, offsetSketch, selectionCentre, trimPreview, trimSketch } from './sketch-modify.js';
 import { analyzeSketchCached, pickProfiles, profilePicked, sketchAnalysisKey } from './sketch-profiles.js';
 import { profileTargets, textGeometry, textOfLine } from './sketch-text.js';
@@ -1200,7 +1200,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  // constraint glyphs beside the geometry. Labels drag; double-click edits; both select for Delete.
  function drawAnnotations(group,s){
   const project=p=>viewport.project(planePoint(plane,...p));
-  const shown=labelDrag?{...s,constraints:s.constraints.map(c=>c.id===labelDrag.id?{...c,label:labelDrag.label}:c)}:s;
+  const shown=labelDrag?{...s,constraints:s.constraints.map(c=>c.id===labelDrag.id?relabel(s,c,labelDrag.label):c)}:s;
   const list=[...shown.constraints];
   if(tool==='dimension'&&picks.length&&cursor){const r=dimensionFor(s,picks,cursor);if(r.spec){const g=dimensionGeometry(s,{...r.spec,value:r.value});if(g)list.push({...r.spec,value:r.value,id:'preview',preview:true,label:[cursor[0]-g.anchor[0],cursor[1]-g.anchor[1]]});}}
   const arrow=(at,toward)=>{const d=[toward.x-at.x,toward.y-at.y],l=Math.hypot(...d)||1,u=[d[0]/l,d[1]/l],n=[-u[1],u[0]];return `M${at.x},${at.y}L${at.x+u[0]*8+n[0]*3},${at.y+u[1]*8+n[1]*3}L${at.x+u[0]*8-n[0]*3},${at.y+u[1]*8-n[1]*3}Z`;};

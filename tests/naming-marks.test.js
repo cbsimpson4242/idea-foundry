@@ -1,0 +1,128 @@
+// The two views of a body's names (topology-names.js, "Two views") are told apart inside the kernel by a mark at the end of a name
+// (NEW_ONLY, EARLIER_ONLY). The marks never leave the kernel: everything the page receives for a shelled, threaded and pushed model
+// (meshes with their face and edge names, refresh patches, drawing views, Inspect answers, a model opened from kept shapes) and
+// everything a pick stores in the document holds no string with either mark. The exact bodies handed from one engine to another
+// (brep-transfer.js) and the geometry cache's entries are the kernel's own records and keep them, so both views read back exactly.
+import assert from 'node:assert/strict';
+import { before, test } from 'node:test';
+import { readFile } from 'node:fs/promises';
+import { createDocumentEvaluator, initializeKernel } from '../src/kernel.js';
+import { resolveFeatures } from '../src/document.js';
+import { analyzeSketch } from '../src/sketch-profiles.js';
+import { shellFaceReference } from '../src/shell.js';
+import { defaultThread, threadFaceReference } from '../src/thread.js';
+import { faceObject } from '../src/extrude-options.js';
+import { exactFaceReference } from '../src/face-reference.js';
+import { applyFaceRefresh, storedFaceName } from '../src/face-names.js';
+import { EARLIER_ONLY, NEW_ONLY } from '../src/topology-names.js';
+import { orientationFrame, viewRequest } from '../src/drawing-views.js';
+import { serializeProject } from '../src/project.js';
+import { checkpointOf, entryOf } from '../src/geometry-cache.js';
+import { readExactBodies, writeExactBodies } from '../src/brep-transfer.js';
+import { rectangle } from './sketch-fixtures.js';
+
+before(async () => initializeKernel({ wasmBinary: await readFile(new URL(import.meta.resolve('replicad-opencascadejs/wasm'))) }));
+
+const XY = { origin: 'XY' };
+const BREP = { write: writeExactBodies, read: readExactBodies };
+const profiles = (sketch) => analyzeSketch(sketch).profiles.map((profile) => profile.key);
+// Every string in a value (objects, arrays, Maps, Sets), with where it was found.
+function strings(value, path = '$', out = [], seen = new Set()) {
+  if (typeof value === 'string') { out.push([path, value]); return out; }
+  if (!value || typeof value !== 'object' || ArrayBuffer.isView(value) || seen.has(value)) return out;
+  seen.add(value);
+  if (value instanceof Map) { for (const [key, item] of value) { strings(key, `${path}<key>`, out, seen); strings(item, `${path}<${String(key)}>`, out, seen); } return out; }
+  if (value instanceof Set) { [...value].forEach((item, index) => strings(item, `${path}{${index}}`, out, seen)); return out; }
+  for (const [key, item] of Object.entries(value)) { strings(key, `${path}.<key>`, out, seen); strings(item, `${path}.${key}`, out, seen); }
+  return out;
+}
+const marked = (value) => strings(value).filter(([, text]) => text.includes(NEW_ONLY) || text.includes(EARLIER_ONLY));
+const noMarks = (value, what) => assert.deepEqual(marked(value).slice(0, 5), [], `${what} holds no marked string`);
+
+// A block (f1, f2) with a box (f10) Joined behind it, low, so the block's right wall carries `f10:+u` too, a New Body push of the
+// block's top (f11: its right side gets one name of each view), a Shell of the block's top (f3), a Hole on the inner floor (f4), a
+// fillet on an edge of the rim (f5), a face Extrude of the rim (f6), and a cylinder (f20) with a modeled thread (f21). Each step picked
+// on the model it sees, as the interface picks.
+function model(width = 30) {
+  const sketch = rectangle(width, 20, { id: 'f1' });
+  const steps = [sketch, { id: 'f2', type: 'profile-extrude', sketch: 'f1', profiles: profiles(sketch), operation: 'new', distance: 15 },
+    { id: 'f10', type: 'box', operation: 'join', placement: XY, u: 10, v: 20, length: 20, width: 10, height: 5 }];
+  const mesh = (list) => { const evaluator = createDocumentEvaluator({ stepReuse: false }); try { return evaluator.evaluate(resolveFeatures(list)); } finally { evaluator.dispose(); } };
+  const named = (shown, name) => shown.faces.find((face) => JSON.stringify(face.name?.faces) === JSON.stringify([name]));
+  let shown = mesh(steps);
+  const top = named(shown, 'f2:end');
+  steps.push({ id: 'f11', type: 'extrude', body: 'f2', plane: top.plane, pivot: [...top.center], faceRef: exactFaceReference(top, { named: true }), distance: 5, operation: 'new' });
+  shown = mesh(steps);
+  steps.push({ id: 'f3', type: 'shell', body: 'f2', faces: [shellFaceReference(named(shown, 'f2:end'))], direction: 'inside', insideThickness: 2, outsideThickness: 0, kind: 'sharp', tangentChain: false });
+  shown = mesh(steps);
+  steps.push({ id: 'f4', type: 'hole', placement: 'point', face: faceObject(named(shown, 'f3:inner:f2:start')), point: [10, 8, 2], holeType: 'simple', tap: 'simple', diameter: 4, extent: 'distance', depth: 1, drillPoint: 'flat' });
+  shown = mesh(steps);
+  const edge = shown.edges.find((item) => item.body === 'f2' && item.name?.faces.some((set) => set.includes('f3:rim:f2:end')));
+  steps.push({ id: 'f5', type: 'round', body: 'f2', kind: 'fillet', size: 0.5, edges: [{ a: edge.a, m: edge.m, b: edge.b, d: edge.d, name: edge.name }] });
+  shown = mesh(steps);
+  const rim = named(shown, 'f3:rim:f2:end');
+  steps.push({ id: 'f6', type: 'extrude', body: 'f2', plane: rim.plane, pivot: [...rim.center], faceRef: exactFaceReference(rim, { named: true }), distance: 3, operation: 'join' });
+  steps.push({ id: 'f20', type: 'cylinder', operation: 'new', placement: XY, u: 60, v: 0, diameter: 10, height: 20 });
+  shown = mesh(steps);
+  const wall = shown.faces.find((face) => face.body === 'f20' && face.cylinder && !face.cylinder.internal);
+  steps.push({ ...defaultThread(wall.cylinder), id: 'f21', faces: [threadFaceReference(wall)], fullLength: false, offset: 2, length: 12, modeled: true });
+  return steps;
+}
+
+test('no string the page receives or a pick stores carries a mark of the two views', async () => {
+  const features = model();
+  // The picks stored in the document (and the document as a file).
+  noMarks(features, 'the picked steps');
+  assert.deepEqual(features.find((step) => step.id === 'f3').faces[0].name, { faces: ['f2:end'] });
+  noMarks(serializeProject({ name: 'Marks', features, metadata: {}, timelinePosition: features.length }), 'the project file');
+
+  const evaluator = createDocumentEvaluator();
+  const drawer = createDocumentEvaluator();
+  try {
+    const resolved = resolveFeatures(features);
+    const mesh = evaluator.evaluate(resolved, { accepted: true });
+    // Inside the kernel the names do carry both marks (so the test looks at something): the bodies handed to another engine.
+    const handed = evaluator.exactBodies(resolved);
+    assert.ok(handed, 'the bodies are handed over');
+    const inner = strings(handed.bodies.map((item) => item.body.names)).map(([, text]) => text);
+    assert.ok(inner.some((text) => text.endsWith(NEW_ONLY)) && inner.some((text) => text.endsWith(EARLIER_ONLY)), 'the kernel keeps both views');
+    // The mesh: face records, edges, selection edges, bodies; every face of the shelled and threaded bodies named.
+    noMarks(mesh, 'the mesh');
+    const shown = new Set(mesh.faces.flatMap((face) => face.name?.faces ?? []));
+    assert.ok(shown.has('f3:inner:f2:start') && shown.has('f3:inner:f10:+v') && shown.has('f6:beside:f2:side:e1'), 'the shelled body is named');
+    assert.ok(shown.has('f11:beside:f2:side:e2'), 'the side shows its public name');
+    // Drawing views, drawn in another engine from the handed bodies as the drawing worker draws them.
+    for (const orientation of ['front', 'top', 'right', 'iso-top-right']) {
+      const view = drawer.analyze(resolved, viewRequest(orientationFrame(orientation), null), () => {}, handed.bodies);
+      noMarks(view, `the ${orientation} view`);
+      const sources = view.curves.map((curve) => curve.s).filter(Boolean);
+      assert.ok(sources.some((source) => source.n), `the ${orientation} view links named sources`);
+      assert.ok(sources.filter((source) => Number.isInteger(source.f)).every((source) => !source.n || source.n.every((name) => typeof name === 'string')), 'a silhouette names its face with plain names');
+    }
+    // Inspect answers about faces of the shelled body.
+    const face = mesh.faces.find((item) => item.name?.faces[0] === 'f3:inner:f2:start');
+    noMarks(evaluator.inspect(resolved, { op: 'face-chain', face: { body: face.body, index: face.index, center: face.center } }), 'an Inspect face chain');
+    noMarks(evaluator.inspect(resolved, { op: 'topology' }), 'Inspect\'s topology');
+    // An upstream edit: the steps brought up to date (the refresh patches) and the recipe they make.
+    const wider = features.map((step) => (step.id === 'f1' ? rectangle(36, 20, { id: 'f1' }) : step));
+    const edited = evaluator.evaluate(resolveFeatures(wider), { accepted: true });
+    assert.ok(edited.faceRefresh?.f3 && edited.faceRefresh?.f4, 'the Shell and the Hole are brought up to date');
+    noMarks(edited, 'the mesh after an upstream edit, with its refresh patches');
+    noMarks(applyFaceRefresh(wider, edited.faceRefresh), 'the recipe brought up to date');
+    // A face and an edge picked on the edited model, stored as the interface stores them.
+    const floor = edited.faces.find((item) => item.name?.faces[0] === 'f3:inner:f2:start');
+    noMarks([storedFaceName(floor.name, floor.body), faceObject(floor), exactFaceReference(floor, { named: true }), edited.edges.map((item) => item.name)], 'references picked now');
+    // Opened from kept shapes (the geometry cache): the entry keeps the kernel's records; the model shown from it has no marks and
+    // is exactly the model built.
+    const source = evaluator.cacheSource(resolved);
+    let entry;
+    try { entry = structuredClone(await entryOf(source, { engine: 'test-engine', brep: BREP, pause: async () => {} })); } finally { source.release(); }
+    const opened = createDocumentEvaluator();
+    try {
+      opened.seedCheckpoint(checkpointOf(entry, BREP));
+      const reopened = opened.evaluate(resolveFeatures(features));
+      noMarks(reopened, 'the model opened from kept shapes');
+      assert.deepEqual(reopened, mesh, 'the model opened from kept shapes is the model built');
+    } finally { opened.dispose(); }
+  } finally { evaluator.dispose(); drawer.dispose(); }
+});

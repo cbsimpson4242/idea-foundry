@@ -1,4 +1,9 @@
 import {threadDimensions} from './thread-profile.js';
+import {checkFaceName,storedFaceName} from './face-names.js';
+// A face reference is { body, center, name? }: the cylindrical face's exact centre and, when it was picked on a named face, its
+// persistent name (face-names.js, docs/TOPOLOGY_NAMING.md). The kernel finds the face by its name first and brings the stored body
+// and centre up to date with it; without a name it is found by its cylinder at the stored centre, as before.
+export const threadFaceReference = face => ({body:face.body,center:[...face.center],...(face.name?{name:storedFaceName(face.name)}:{})});
 // All catalogue dimensions are millimetres, including inch-series threads.
 export const THREAD_TYPES = ['ISO Metric profile', 'Unified Screw Threads'];
 const metric = [[2,[.4,.25]],[2.5,[.45,.35]],[3,[.5,.35]],[4,[.7,.5]],[5,[.8,.5]],[6,[1,.75,.5]],[8,[1.25,1,.75]],[10,[1.5,1.25,1]],[12,[1.75,1.5,1.25]],[16,[2,1.5]],[20,[2.5,2]],[24,[3,2]],[27,[3,2]],[30,[3.5,3,2]],[33,[3.5,3,2]],[36,[4,3,2]],[39,[4,3,2]],[42,[4.5,4,3,2]],[45,[4.5,4,3,2]],[48,[5,4,3,2]],[52,[5,4,3,2]],[56,[5.5,4,3,2]],[60,[5.5,4,3,2]],[64,[6,4,3,2]]];
@@ -17,7 +22,9 @@ export function validateThread(f) {
  const seen=new Set();
  for(const ref of f.faces){
   if(typeof ref.body!=='string'||!ref.body||!Array.isArray(ref.center)||ref.center.length!==3||!ref.center.every(Number.isFinite))throw new Error('Invalid cylindrical face reference.');
-  const key=JSON.stringify(ref);if(seen.has(key))throw new Error('A face can only be selected once.');seen.add(key);
+  checkFaceName(ref.name,'thread face',{body:false});
+  // Two faces at one centre (a tube's bore and its outside) are told apart by their names where they have them.
+  const key=JSON.stringify([ref.body,ref.center,ref.name?.faces??null]);if(seen.has(key))throw new Error('A face can only be selected once.');seen.add(key);
  }
  if(!threadDefinition(f))throw new Error('Choose a supported thread type, size and designation.');
  if(!['6g','6H','2A','2B'].includes(f.class))throw new Error('Choose a thread class.');
@@ -49,9 +56,14 @@ export const describeThread = f => 'Thread · '+f.designation+' · '+f.class+' �
 
 // Resolve supports from the input mesh, including concentric annular nut faces
 // whose centers coincide. Keep the same gender distinction used by the kernel.
+// Where several faces are at a reference's centre, the one of its stored name.
 export function threadSupportFaces(feature,mesh) {
  const internal=['6H','2B'].includes(feature.class);
- return feature.faces.map(ref=>mesh?.faces.find(face=>face.body===ref.body&&
-  face.cylinder?.internal===internal&&Array.isArray(face.center)&&
-  Math.hypot(...face.center.map((v,i)=>v-ref.center[i]))<1e-4)).filter(Boolean);
+ const same=(a,b)=>Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((name,i)=>name===b[i]);
+ return feature.faces.map(ref=>{
+  const found=(mesh?.faces??[]).filter(face=>face.body===ref.body&&
+   face.cylinder?.internal===internal&&Array.isArray(face.center)&&
+   Math.hypot(...face.center.map((v,i)=>v-ref.center[i]))<1e-4);
+  return (found.length>1&&ref.name?found.find(face=>same(face.name?.faces,ref.name.faces)):null)??found[0];
+ }).filter(Boolean);
 }

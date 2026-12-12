@@ -1,5 +1,9 @@
 // Shell modifies one exact solid. Face references belong to the input body, before this
 // feature: index plus exact centre and bounds guard against a stale/reordered face list.
+// A face picked on a named face also stores the face's persistent name (face-names.js, docs/TOPOLOGY_NAMING.md):
+// `{ index, center, plane?, source?, name? }`. The kernel finds the face by that name first and brings the stored index and
+// centre up to date with it, so the Shell follows upstream edits; without a name it is found exactly as before.
+import { checkFaceName, storedFaceName } from './face-names.js';
 export const isShell = feature => feature?.type === 'shell';
 export const SHELL_DIRECTIONS = ['inside', 'outside', 'both'];
 export const SHELL_KINDS = ['sharp', 'rounded'];
@@ -9,7 +13,7 @@ const SOURCE_NORMALS = new Set(['+x', '-x', '+y', '-y', '+z', '-z', '+r', '-r', 
 const vector = value => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
 export function shellFaceReference(face) {
   if (!face || !Number.isInteger(face.index) || !vector(face.center)) throw new Error('Select an exact solid face.');
-  return { index: face.index, center: [...face.center], ...(face.plane ? { plane: structuredClone(face.plane) } : {}), ...(face.ref ? { source: structuredClone(face.ref) } : {}) };
+  return { index: face.index, center: [...face.center], ...(face.plane ? { plane: structuredClone(face.plane) } : {}), ...(face.ref ? { source: structuredClone(face.ref) } : {}), ...(face.name ? { name: storedFaceName(face.name) } : {}) };
 }
 export function validateShell(feature) {
   if (!feature || typeof feature.body !== 'string' || !feature.body) throw new Error('Select a solid body or faces to shell.');
@@ -20,6 +24,7 @@ export function validateShell(feature) {
     // Axis faces use ±x/±y/±z. A primitive on a tilted plane uses ±r/±u/±n
     // (sketch right, sketch up, extrusion normal). `free` is an unmatched planar normal.
     if (face.source && (typeof face.source.feature !== 'string' || !SOURCE_NORMALS.has(face.source.normal))) throw new Error('A Shell source face is invalid.');
+    checkFaceName(face.name, 'Shell face', { body: false });
     indices.add(face.index);
   }
   if (!SHELL_DIRECTIONS.includes(feature.direction)) throw new Error('Choose Inside, Outside, or Both.');

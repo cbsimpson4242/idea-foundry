@@ -2294,7 +2294,9 @@ function applyFeatureGeometry(feature, bodies, history = []) {
   return [...applySolidFeatureGeometry(feature,exact,history),...other];
 }
 function applySolidFeatureGeometry(feature, bodies, history = []) {
-  if (feature.type === 'thread') return threadBodies(feature, bodies);
+  // A modeled Thread cuts the body's own shape, and a Shell cuts its walls out of it (with names carried through both): they work on
+  // independent copies of the bodies they change (onCopies). A cosmetic thread makes no Boolean and keeps the body's shape.
+  if (feature.type === 'thread') return feature.modeled ? onCopies(bodies, (body) => feature.faces.some((face) => face.body === body.id), (working) => threadBodies(feature, working)) : threadBodies(feature, bodies);
   if (isPattern(feature)) return patternBodies(feature, bodies, history);
   if (isConstruction(feature)) return bodies; // reference geometry: resolved by the document, never a body
   if (isDisplayFeature(feature)) { checkDisplayFeature(feature, bodies); return bodies; } // a canvas or decal: display only
@@ -2309,7 +2311,7 @@ function applySolidFeatureGeometry(feature, bodies, history = []) {
   if (isExtrude(feature)) return extrudeFace(feature, bodies, history);
   if (feature.type === 'face') return editFaceOfBody(feature, bodies);
   if (feature.type === 'round') return roundBodies(feature, bodies);
-  if (feature.type === 'shell') return shellBodies(feature, bodies, history);
+  if (feature.type === 'shell') return onCopies(bodies, (body) => body.id === feature.body, (working) => shellBodies(feature, working, history));
   if (feature.type === 'offset-face') return offsetFaceBodies(feature, bodies, history);
   if (feature.type === 'delete-face') return deleteFaceBodies(feature, bodies, history);
   if (feature.type === 'replace-face') return replaceFaceBodies(feature, bodies, history);

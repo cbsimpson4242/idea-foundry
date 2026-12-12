@@ -21,6 +21,7 @@ import { analyzeSketch } from '../src/sketch-profiles.js';
 import { emptySketch } from '../src/sketch-model.js';
 import { checkpointOf, entryOf } from '../src/geometry-cache.js';
 import { readExactBodies, writeExactBodies } from '../src/brep-transfer.js';
+import { shellFaceReference } from '../src/shell.js';
 
 before(async () => kernel.initializeKernel({ wasmBinary: await readFile(new URL(import.meta.resolve('replicad-opencascadejs/wasm'))) }));
 
@@ -716,9 +717,10 @@ test('recordings stay within the memory bound and release their shapes; evaluati
 });
 
 // OpenCascade's Booleans may raise the tolerance of their arguments' edges in place: a face Extrude's tool shares its source face's
-// edges, and any Join, Cut or Intersect fuses or cuts the bodies it reaches. The bodies a checkpoint holds (and resumes the next
-// evaluation from) must stay exactly as they were built: written losslessly before and after (tolerances included), whatever the
-// step did, so a later document that resumes there (the step since edited or deleted) is still the fresh rebuild.
+// edges, any Join, Cut or Intersect fuses or cuts the bodies it reaches, and a Shell cuts its walls out of its body. The bodies a
+// checkpoint holds (and resumes the next evaluation from) must stay exactly as they were built: written losslessly before and after
+// (tolerances included), whatever the step did, so a later document that resumes there (the step since edited or deleted) is still
+// the fresh rebuild.
 test('a Boolean step leaves the held bodies it starts from exactly as they were', () => {
   const top = { axis: 'z', sign: 1, offset: 10 };
   const block = [box('b', 0, 0, 40, 40, 10), cylinder('c', 'cut', 11, 8, 6, 12), box('d', 60, 0, 20, 20, 10)];
@@ -730,6 +732,10 @@ test('a Boolean step leaves the held bodies it starts from exactly as they were'
     { id: 'x2', type: 'box', operation: 'cut', placement: { face: { feature: 'b2', normal: '+z' } }, u: 168, v: 28, length: 8, width: 8, height: -4, plane: top },
     { id: 'm', type: 'move', bodies: ['b2'], t: [11, -7, 0], r: [0, 0, 0], pivot: [0, 0, 0], copy: true },
   ];
+  // A Shell (open at the top) of a block with a hole through it: its walls are cut out of the block.
+  const shellable = [box('s', 0, 0, 30, 20, 15), cylinder('h', 'cut', 15, 10, 4, 40)];
+  const opening = fresh(shellable).mesh.faces.find((face) => face.body === 's' && face.normal === '+z');
+  const shell = { id: 'sh', type: 'shell', body: 's', faces: [shellFaceReference(opening)], direction: 'inside', insideThickness: 2, outsideThickness: 0, kind: 'sharp', tangentChain: false };
   const wall = { id: 'p', type: 'extrude', body: 'm:copy:b2', plane: { axis: 'y', sign: 1, offset: 21 }, pivot: [183, 21, 8], distance: 5, operation: 'join' };
   const cases = [
     [block, extrude({}), 'face Extrude join'],
@@ -737,8 +743,9 @@ test('a Boolean step leaves the held bodies it starts from exactly as they were'
     [block, extrude({ operation: 'new' }), 'face Extrude new body'],
     [block, extrude({ extraFaces: [{ body: 'd', plane: top, pivot: [70, 10, 10] }], distance: 4 }), 'face Extrude of two faces'],
     [copied, wall, 'a Join that reaches another body'],
+    [shellable, shell, 'Shell of a block with a hole', { ...shell, insideThickness: 1.5 }],
   ];
-  for (const [held, step, what] of cases) {
+  for (const [held, step, what, edited = { ...step, distance: step.distance + 1 }] of cases) {
     const evaluator = kernel.createDocumentEvaluator();
     try {
       check(evaluator, held, `${what}: before it`);
@@ -749,7 +756,7 @@ test('a Boolean step leaves the held bodies it starts from exactly as they were'
       // (Compared without a diff: one of these written bodies is too large for assert's.)
       assert.ok(isDeepStrictEqual(evaluator.exactBodies(resolveFeatures(held)), before), `${what}: the held bodies are unchanged`);
       // Resuming there again (the step edited) is the fresh rebuild.
-      check(evaluator, [...held, { ...step, distance: step.distance + 1 }], `${what}, edited`);
+      check(evaluator, [...held, edited], `${what}, edited`);
     } finally { evaluator.dispose(); }
   }
 });

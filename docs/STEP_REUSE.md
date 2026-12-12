@@ -31,19 +31,20 @@ only when it is shown to read nothing that changed. Anything that cannot be show
 
   Nor may a step change a body's shape. OpenCascade's Booleans (replicad's and `namedBoolean`, in their default destructive
   mode) may raise the tolerance of their arguments' edges and vertices in place: a face Extrude's tool shares its source face's
-  edges, and a Join, Cut or Intersect fuses or cuts every body it reaches. Checkpoints and recordings hold the bodies a step was
-  given, so an evaluation that resumes there would start from a body changed by a step that may since have been edited or
-  deleted, and its next Boolean can come out differently from a fresh rebuild (found by the randomized run: a face Extrude
-  joined after one that was deleted gave the same solid with its faces' triangles in another order). So Join, Cut, Intersect
-  (`join`, `cut`, `intersectBodies`: what primitives, Extrudes, Revolve / Sweep / Loft, Holes, Mirror, Rib and Features
-  patterns do with their tools) and face
-  Extrude work on independent copies of the bodies they may change (kernel.js `onCopies`: the same topology in the same order,
-  the face names carried over), and a body passed through is handed back as it was. Their Booleans run on the copies in the same
-  order, so the result is the solid the bodies give; it differs from what earlier versions built only where a Boolean that left
-  a body in place (a Join test that found no contact, a Cut that removed nothing) used to raise that body's tolerances, at the
-  level of rounding (a face centre in its last digits, the order of a face's triangles). Combine, Shell, Thread, Rib's trim,
-  the extents of Extrude, Revolve, Sweep and Loft that run to a body, and Features patterns' own intersect still do their own
-  Booleans on the bodies they are given.
+  edges, a Join, Cut or Intersect fuses or cuts every body it reaches, a Shell cuts its walls out of its body and a modeled
+  Thread cuts the body's own shape. Checkpoints and recordings hold the bodies a step was given, so an evaluation that resumes
+  there would start from a body changed by a step that may since have been edited or deleted, and its next Boolean can come
+  out differently from a fresh rebuild (found by the randomized run: a face Extrude joined after one that was deleted gave the
+  same solid with its faces' triangles in another order). So Join, Cut, Intersect (`join`, `cut`, `intersectBodies`: what
+  primitives, Extrudes, Revolve / Sweep / Loft, Holes, Mirror, Rib and Features patterns do with their tools), face Extrude,
+  Shell and modeled Thread work on independent copies of the bodies they may change (kernel.js `onCopies`: the same topology
+  in the same order, the face names carried over), and a body passed through is handed back as it was. Their Booleans run on
+  the copies in the same order, so the result is the solid the bodies give; it differs from what earlier versions built only
+  where a Boolean that left a body in place (a Join test that found no contact, a Cut that removed nothing) used to raise that
+  body's tolerances, at the level of rounding (a face centre in its last digits, the order of a face's triangles). A cosmetic
+  thread makes no Boolean, and a tapped Hole threads the bore its own cut just made. Combine, Rib's trim, the extents of
+  Extrude, Revolve, Sweep and Loft that run to a body, and Features patterns' own intersect still do their own Booleans on the
+  bodies they are given.
 - **The body list's skeleton**: every body's id, kind, whether it has a shape, its lineage and its pattern layouts, in order.
   This decides id allocation, Boolean targets found by lineage and the layouts every new body inherits. Any change of the
   skeleton before a step means the step replays.
@@ -115,7 +116,7 @@ documents are every project fixture, generated multi-part assemblies (`tests/ass
 with no target, a body reached but whole, Combine, Move of several bodies, Mirror, Features and Bodies patterns, joints, a step
 that fails after an early edit, parameters used by many steps, and the editor's edit, preview, Undo, Redo, suppress, unsuppress,
 delete, reorder and marker moves. A Boolean step (face Extrude join, cut, new body and two faces; a Join that reaches another
-body) leaves the bodies of the checkpoint it resumed from exactly as they were, written losslessly before and after. Further cases: the pieces of a split body (a Move inserted before a later Cut that reaches
+body; a Shell) leaves the bodies of the checkpoint it resumed from exactly as they were, written losslessly before and after. Further cases: the pieces of a split body (a Move inserted before a later Cut that reaches
 one piece, and a Fillet inserted on a piece ahead of a Bodies pattern), inserting new steps (a body, a Move carrying an unnamed
 body into a later Boolean's reach), Intersect, Join and Extrude limited to listed bodies (the Objects list, by id and lineage),
 tapped Holes (cosmetic and modelled, Through All), imports and linked parts (including an update of the linked part), a sketch

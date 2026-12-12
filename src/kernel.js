@@ -1830,9 +1830,16 @@ function transformedPatternShape(shape, transform) {
 // cached or cold replay) draws a copy this way, so they all agree. The source's own record is made by the pattern step, once (the
 // record the source is drawn with too); a copy's record is filled when the copy is drawn (displayBody), so a copy a later step
 // consumes costs nothing more. A source drawn only provisionally (a Move preview's carried record) gives its copies carried records,
-// which any exact evaluation rebuilds by tessellation, as it does the source's. Exact solids only; null when there is no record.
+// which any exact evaluation rebuilds by tessellation, as it does the source's. Exact solids only, whatever made them: a body with
+// no kind and a `kind: 'solid'` body (an imported STEP / BRep solid, a linked or library part, a fastener, a mesh converted to a
+// solid) are drawn by the same displayBody path, so the carried record is the one tessellating the copy gives (to rounding). Surface
+// and mesh bodies never get here (a pattern refuses them); null for them, and when there is no record.
+// `setPatternInstancing(false)` (tests only; the app never calls it) tessellates every copy instead, the record a carried one is
+// compared with (tests/pattern-instances.test.js).
+let patternInstancing = true;
+export function setPatternInstancing(on = true) { patternInstancing = on !== false; }
 function sourceDisplay(body) {
-  if (body.kind || !body.shape) return null;
+  if (!patternInstancing || (body.kind && body.kind !== 'solid') || !body.shape) return null;
   try { const display = displayBody(body); return display?.mesh ? display : null; } catch { return null; }
 }
 // Fill a copy's record from its source's; false (and the copy is tessellated) when that record is a provisional one here.

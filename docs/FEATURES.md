@@ -650,23 +650,38 @@ SOLID. The right panel contains options and properties only.
   Horizontal, Vertical, Parallel, Perpendicular, Tangent (line–circle/arc; while the pointer drags geometry (a point
   such as a centre or a line end, or a handle such as a circle's or arc's centre handle, a rectangle's corner or edge, an
   arc's radius or curvature), a circle or arc Tangent to a line is kept on the side of the line, in space, that it was on
-  when the drag began. Each pointer move is solved again from where the drag began. The side is a half-plane of the
-  infinite line, whichever way round the line's ends are: a line end dragged past the other end, along the line or not,
-  does not by that change the side, and a line turned by more than a right angle in one move counts as the same line
-  turned the other way by less. The side is kept only where the move would otherwise change it: where the dragged point
-  or handle, put at the pointer, would have the centre on the other side, or where the move solved as before would end
-  with it there (a Horizontal line under a fixed circle, its end dragged past the other end and up, was turned end for
-  end over the circle). Every other move is solved exactly as before, refusals included: a circle of set size moved by its
-  centre handle part way into a line, without crossing it, is refused where it would have to change size. Keeping the
-  side, a free line is pushed ahead of the circle; against a fixed line a circle of set size whose centre point is
-  dragged stops at the line, and one moved by its centre handle slides along it; a line end dragged to where the line
-  could only be on the circle's other side stays on the line, at the point of it nearest the pointer. Where the side
-  cannot be kept (a circle or arc of free size whose centre is dragged across a line that cannot move; moved by its centre
-  handle, which keeps its size, one of free size only exactly one radius beyond such a line), the move is solved as before
-  and the circle comes out on the other side; a move refused that way leaves the last accepted move shown. A handle that
-  holds its geometry at the pointer (a corner, an edge, a radius) keeps the side where that can be solved, and otherwise
-  is solved as before. Typed edits (a typed Sketch Move, a text's typed angle, a typed size or dimension) read the side
-  where they put the geometry; circle/arc–circle/arc,
+  when the drag began. Each pointer move is solved again from where the drag began, and reads the side from the move
+  shown before it. The side is a half-plane of the infinite line, whichever way round the line's ends are, and the line
+  counts as turned from the move before by less than a right angle: a line turned slowly round, by any angle, carries the
+  circle round with it. A line turned by more than a right angle in one move (the first move of a drag, say, or the move
+  in which one end passes the other) counts as the same line turned the other way by less. So where a drag ends can
+  depend on the way the pointer went there: an end slid past the other end, along the line or off it (a free line under
+  a fixed circle, its end taken in small steps to the far side of the other end and a little below), leaves the circle on
+  the side it was on, as one move there does, but an end taken slowly round the other end in a wide arc to the same place
+  carries the circle round to the other side. A move whose target turns the line exactly square to how it was (an end
+  dragged straight above or below the other end of a level line) has no side to read: it is solved as before, and the side
+  is kept only where that puts the circle on the other side (an end of a Horizontal line, dragged so, is not turned over
+  its circle) or is refused. The side is kept only where the move would otherwise change it: where the dragged point or
+  handle, put at the pointer, would have the centre on the other side, or where the move solved as before would end with it
+  there (a Horizontal line under a fixed circle, its end dragged past the other end and up, was turned end for end over the
+  circle), and, for a circle or arc Tangent to a line moved by its centre handle, where the move as before is refused; such
+  a move then slides the circle only where that follows the pointer, and is refused, as before, where the circle would stay
+  where the drag began (held there by its other constraints, say). Every other move is solved exactly as before, refusals
+  included: a centre-handle move of a shape with no Tangent line (an ellipse, a circle Tangent to another circle or
+  Concentric with one, a circle with no Tangent line held by a dimension) is refused as it was, and a circle of free size moved by its centre
+  handle part way into a fixed line, without crossing it, is refused (the move keeps its size, and the line cannot move).
+  Keeping the side, a free line is pushed ahead of the circle (or pulled after it, moved away by its centre handle);
+  against a fixed line a circle of set size whose centre point is dragged stays against the line, under the pointer along
+  it, and one moved by its centre handle slides along it under the pointer from the start of the drag, whether or not the
+  pointer has crossed the line (moved straight towards the line before anything has moved, it has nowhere to slide and
+  the move is refused); a line end dragged to where the line could only be on the circle's other side stays on the
+  line, at the point of it nearest the pointer. Where the side cannot be kept (a circle or arc of free size whose centre
+  point is dragged across a line that cannot move, wherever the pointer is beyond it and whatever else the sketch holds;
+  moved by its centre handle, which keeps its size, one of free size only exactly one radius beyond such a line), the move
+  is solved as before and the circle comes out on the other side, which the moves after it then keep where they can; a
+  move refused that way leaves the last accepted move shown. A handle that holds its geometry at the pointer (a corner, an
+  edge, a radius) keeps the side where that can be solved, and otherwise is solved as before. Typed edits (a typed Sketch
+  Move, a text's typed angle, a typed size or dimension) read the side where they put the geometry; circle/arc–circle/arc,
   inside or outside; where an end of one is held on the other by a point-on-curve Coincident, tangent at that point,
   inside or outside as they touch, which follows the curves while they are dragged; deleting the Coincident, or a
   Modify tool such as Extend dropping it, leaves a Tangent of the kind they touch with at that moment, even in a sketch
@@ -1161,7 +1176,10 @@ ambiguous faces ask for a timeline tile instead of substituting the owning body.
   redraws no other body. Copies are exact transformed solids. The coincidence test, which compares every copy with
   every body, measures each body's exact bounding box and volume once per step rather than once per comparison. Each
   copy is drawn with its source's tessellation, face and edge records carried through the copy's rigid transform,
-  rather than tessellating every copy and reading its faces and edges from OCCT again. Preview, OK, reopening and the
+  rather than tessellating every copy and reading its faces and edges from OCCT again. This holds for any exact solid,
+  whatever made it: a modelled body, an imported STEP / BRep solid, a linked or library part, a fastener or a converted
+  mesh; the drawn copy is the same as tessellating it (same faces, edges, names, picks and measures; the mesh to its
+  single-precision rounding). Mirror still tessellates its copies. Preview, OK, reopening and the
   geometry cache all draw copies this way, so they give the same model. A copy that a later step consumes is never
   drawn. One exception: a source shown only provisionally (a Move preview's carried record) gives its copies
   provisional records, which OK rebuilds by tessellation. Quantities typed while a preview builds are coalesced: the
@@ -1170,6 +1188,9 @@ ambiguous faces ask for a timeline tile instead of substituting the owning body.
   Measured with `npm run bench:pattern-preview` (production build, a slat patterned about Z beside two filleted, drilled
   bodies, on a loaded development machine): Quantity 35 went from about 2.5 s to 0.24 s from keystroke to exact preview
   on screen, and Quantity 100 from 6.6 s to 0.47 s. `npm run bench:pattern-speed` gives the kernel's own phases in Node.
+  `npm run bench:pattern-import` (Node, kernel time; a drilled, filleted cylinder through STEP export and import, Rectangular
+  Quantity 11 and 51): 10 copies went from about 3.3 s to 0.6 s to preview and from 3.5 s to 0.9 s to reopen; 50 copies
+  from about 16 s to 2.4 s to preview and from 16 s to 2.6 s to reopen (a loaded development machine).
   Features patterns repeat a Boolean per instance and re-mesh the bodies they change, so they are not faster (Combined
   Booleans is the faster mode there).
 - Booleans (Features only): **Combined** applies every instance that changes a body in one Boolean, the same solid built much

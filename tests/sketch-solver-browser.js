@@ -290,7 +290,8 @@ export async function exerciseSketchSolver(page, mode) {
   // ---- A circle Tangent to a line, dragged by its centre handle across the line: it keeps its side ----------------------
   // Real pointer events on the circle's move handle (every pointer move solves again from where the drag began). Against a
   // free line the line is pushed ahead of the circle; against a fixed line a circle of set size slides along it, also where
-  // the pointer is exactly one radius beyond the line (where the circle used to jump across).
+  // the pointer is exactly one radius beyond the line (where the circle used to jump across). Both also where the pointer
+  // goes towards the line without crossing it (where the move used to be refused until the pointer was across).
   await fresh(page); await create(page);
   await tool(page, 'Line'); await typedPoint(page, -20, 0); await typedSize(page, 40, 0); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
   await tool(page, 'Circle'); await typedPoint(page, 0, 5); await typedSize(page, 10);
@@ -324,6 +325,15 @@ export async function exerciseSketchSolver(page, mode) {
   assert.equal(entity(s, tc.id).r, 5);
   await page.getByRole('button', { name: 'Draft Undo', exact: true }).click();
   s = await draft(page); assert.deepEqual(pt(s, tc.c), [0, 5], 'the drag is one draft step');
+  // Towards the free line, not across it: the line is pushed all the same.
+  s = await dragCentre(snapped([4, 2]));
+  pt(s, tc.c).forEach((v, i) => near(v, snapped([4, 2])[i], 1e-6, 'towards the free line: the centre followed the pointer'));
+  assert.equal(side(s), 1, 'towards the free line: the circle is above it');
+  tangencyHolds(s);
+  assert.ok(pt(s, tl.a)[1] < 0 && pt(s, tl.b)[1] < 0, 'towards the free line: pushed down ahead of the circle');
+  assert.equal(entity(s, tc.id).r, 5);
+  await page.getByRole('button', { name: 'Draft Undo', exact: true }).click();
+  s = await draft(page); assert.deepEqual(pt(s, tc.c), [0, 5], 'the drag is one draft step');
   // Fix the line and set the circle's size.
   await tool(page, 'Fix/Unfix'); await click(page, [12, 0], { alt: false });
   const size = await dimensionAt(page, [[5, 5]], [12, 12], 10);
@@ -334,8 +344,14 @@ export async function exerciseSketchSolver(page, mode) {
   assert.deepEqual(pt(s, tc.c), [5, 5], 'fixed line: the circle slid along it with the pointer, one radius above it');
   assert.equal(side(s), 1, 'fixed line: still above it');
   tangencyHolds(s);
+  // Towards the fixed line and along it, not across it: the circle slides under the pointer.
+  s = await dragCentre(snapped([-6, 2]));
+  assert.deepEqual([pt(s, tl.a), pt(s, tl.b)], [[-20, 0], [20, 0]], 'the fixed line has not moved');
+  near(pt(s, tc.c)[0], snapped([-6, 2])[0], 1e-6, 'towards the fixed line: the circle slid along it under the pointer');
+  near(pt(s, tc.c)[1], 5, 1e-6, 'towards the fixed line: one radius above it');
+  tangencyHolds(s);
   await page.keyboard.press('Escape'); await finish(page);
-  console.log(`PASS ${mode}: a circle Tangent to a line, dragged by its centre across it, keeps its side (free line pushed, fixed line slid along)`);
+  console.log(`PASS ${mode}: a circle Tangent to a line, dragged by its centre across it, keeps its side (free line pushed, fixed line slid along), also moved towards the line`);
 
   // ---- A Horizontal line Tangent to a fixed circle, its end dragged by its handle: the line stays under the circle -------
   // Real pointer events on the line's end handle. Dragged above the circle, where the line could only be on the circle's
@@ -378,6 +394,53 @@ export async function exerciseSketchSolver(page, mode) {
   }
   await page.keyboard.press('Escape'); await finish(page);
   console.log(`PASS ${mode}: a Horizontal line Tangent to a fixed circle, its end dragged above the circle and past the other end, stays under the circle`);
+
+  // ---- A free line turned slowly round its end by its end handle: its Tangent circle is carried round, never jumps ---------
+  // Real pointer moves of 5 degrees each (Alt: no snapping), half a turn. Each move is solved from where the drag began, the
+  // side read from the move shown before it, so past a right angle the circle does not jump to the line's other side.
+  await fresh(page); await create(page);
+  await tool(page, 'Line'); await typedPoint(page, -10, 0); await typedSize(page, 20, 0); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+  await tool(page, 'Circle'); await typedPoint(page, -5, -5); await typedSize(page, 10);
+  s = await draft(page);
+  const rl = s.entities.find((e) => e.kind === 'line'), rc = s.entities.find((e) => e.kind === 'circle');
+  const [ra, rb] = pt(s, rl.a)[0] < pt(s, rl.b)[0] ? [rl.a, rl.b] : [rl.b, rl.a];
+  await tool(page, 'Tangent'); await click(page, [6, 0], { alt: false }); await click(page, [-5, -10], { alt: false });
+  s = await draft(page); assert.equal(s.constraints.at(-1).type, 'tangent'); tangencyHolds(s);
+  assert.equal(s.constraints.filter((c) => ['fix', 'horizontal'].includes(c.type)).length, 0, 'a free line');
+  // Which side of the line, named from the turned end's other end towards it, the circle's centre is on.
+  const turnSide = (s) => { const a = pt(s, ra), b = pt(s, rb), c = pt(s, rc.c); return Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])); };
+  const turnStart = turnSide(s);
+  {
+    await tool(page, 'Select'); await click(page, [6, 0], { alt: false });
+    const box = await boxOf(page.locator(`[data-sketch-handle="point:${rb}"] .sk-handle-hit`));
+    const from = await at(page, pt(s, rb)), x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await page.mouse.move(x, y); await page.mouse.down(); await page.keyboard.down('Alt');
+    let last = pt(s, rc.c), most = 0, accepted = 0;
+    for (let deg = 5; deg <= 180; deg += 5) {
+      const t = deg * Math.PI / 180, dest = await at(page, [-10 + 20 * Math.cos(t), 20 * Math.sin(t)]);
+      await page.mouse.move(x + dest.x - from.x, y + dest.y - from.y);
+      const now = await draft(page), c = pt(now, rc.c);
+      if (Math.hypot(c[0] - last[0], c[1] - last[1]) > 0 || deg === 5) accepted++;
+      most = Math.max(most, Math.hypot(c[0] - last[0], c[1] - last[1]));
+      assert.equal(turnSide(now), turnStart, `turned ${deg} degrees: the circle on its side of the line`);
+      tangencyHolds(now);
+      last = c;
+    }
+    await page.keyboard.up('Alt'); await page.mouse.up();
+    // The radius is 5: a jump across the line is about two radii.
+    assert.ok(most < 2, `the centre moved at most ${most} in one move`);
+    assert.ok(accepted > 30, `${accepted} moves shown`);
+  }
+  s = await draft(page);
+  near(pt(s, rb)[0], -30, 0.2, 'the end half way round'); near(pt(s, rb)[1], 0, 0.2, 'the end half way round');
+  assert.equal(turnSide(s), turnStart, 'half way round: the circle on the side it began on, named the way the line now points');
+  { const a = pt(s, ra), b = pt(s, rb), c = pt(s, rc.c), under = a[1] + (b[1] - a[1]) * (c[0] - a[0]) / (b[0] - a[0]);
+    assert.ok(c[1] > under, `the circle, below the line when it pointed right, is above it now that it points left: centre ${c}, a ${a}, b ${b}`); }
+  tangencyHolds(s);
+  await page.getByRole('button', { name: 'Draft Undo', exact: true }).click();
+  s = await draft(page); assert.deepEqual(pt(s, rb), [10, 0], 'the drag is one draft step');
+  await page.keyboard.press('Escape'); await finish(page);
+  console.log(`PASS ${mode}: a free line turned half way round its end in small pointer moves carries its Tangent circle round with it`);
 
   // ---- A project saved before this change opens and rebuilds identically ---------------------------------
   await page.evaluate(() => { delete window.showSaveFilePicker; delete window.showOpenFilePicker; });

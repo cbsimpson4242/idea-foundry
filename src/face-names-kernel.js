@@ -230,11 +230,13 @@ export function refreshStep(feature, bodies, history, { namedLine = null } = {})
   const refs = namedReferences(raw);
   if (!refs.length) return null;
   let next = raw;
-  // A face Extrude's faces stored without an order are taken by name together: every face that carries the name now.
+  // A face Extrude's faces stored without an order are taken by name together: every face that carries the name now. Faces of one
+  // name stored under different marks are different groups: each is looked for by the names its own mark says (one stored by the
+  // release among the release's names, one marked among all of the names), never by the first one's.
   const groups = new Map();
   for (const ref of refs) {
     if (ref.position === undefined || ref.name.of !== undefined) continue;
-    const key = JSON.stringify([ref.body, ref.name.faces]);
+    const key = JSON.stringify([ref.body, ref.name.faces, ref.name.full ?? null]);
     (groups.get(key) ?? groups.set(key, []).get(key)).push(ref);
   }
   for (const group of groups.values()) {

@@ -10,7 +10,8 @@ import { fileURLToPath } from 'node:url';
 import { initializeKernel } from '../src/kernel.js';
 import { storedFaceName } from '../src/face-names.js';
 import { circleSketch } from './sketch-fixtures.js';
-import { laterJoin, run, threeBlocks, topOver } from './naming-models.js';
+import { laterJoin, pressPull, run, threeBlocks, topOver } from './naming-models.js';
+import { exactFaceReference } from '../src/face-reference.js';
 
 before(async () => initializeKernel({ wasmBinary: await readFile(fileURLToPath(import.meta.resolve('replicad-opencascadejs/wasm'))) }));
 
@@ -107,4 +108,41 @@ test('a file holding a marked name is version 22; without one it is written as b
   const axis = { body: 'f1', face: { center: [0, 0, 0], index: 0, n: 3, axis: { point: [0, 0, 0], dir: [0, 0, 1] }, name: { faces: ['f2#1:f1:side'], full: 23 } } };
   assert.equal(fullNamesVersion({ type: 'pattern', kind: 'circular', axis }), 0);
   assert.equal(fullNamesVersion({ type: 'pattern', kind: 'rectangular', directions: [{ reference: axis, count: 2, spacing: 5 }] }), 0);
+});
+
+// ---- A face Extrude whose faces carry one name under two marks -----------------------------------------------------------------
+test('a face Extrude takes faces of one name stored under different marks apart: each is found by the names its mark says', () => {
+  // Two blocks of a box cut through (A, x 0 to 9; B, x 11 to 20), A's top pushed up (its names are this version's alone), a box beside
+  // B (f4, x 20 to 26, its side pushed: names this version's alone) and a bar joined under all: B's top and f4's merge into one face,
+  // [`f1:+n`, `f4:+n`], which the release names [`f1:+n`]. So the release's [`f1:+n`] is the merged top, and all of the names'
+  // [`f1:+n`] is A's top. A face Extrude of both, the merged top stored as the release stores it (unmarked) and A's top marked, must
+  // look for each by its own mark: grouped under the first one's, A's top was not found and dropped from the Extrude.
+  const XY = { origin: 'XY' };
+  const model = (push = 5) => {
+    const steps = [{ id: 'f1', type: 'box', operation: 'new', placement: XY, u: 0, v: 0, length: 20, width: 10, height: 10 },
+      { id: 'f2', type: 'box', operation: 'cut', placement: { frame: { axis: 'z', sign: 1, offset: -1 } }, u: 9, v: -1, length: 2, width: 12, height: 12 }];
+    const cut = run(steps);
+    steps.push(pressPull('f3', topOver(cut, 4), cut, push));
+    steps.push({ id: 'f4', type: 'box', operation: 'new', placement: XY, u: 20, v: 0, length: 6, width: 10, height: 10 });
+    const four = run(steps);
+    steps.push(pressPull('f5', four.faces.find((face) => face.body === 'f4' && face.normal === '+x'), four, 1));
+    steps.push({ id: 'f6', type: 'box', operation: 'join', placement: { frame: { axis: 'z', sign: 1, offset: -2 } }, u: 2, v: 2, length: 22, width: 6, height: 2 });
+    return steps;
+  };
+  const mesh = run(model());
+  const top = (z) => mesh.faces.find((face) => face.normal === '+z' && Math.abs(face.center[2] - z) < 1e-6);
+  const [merged, a] = [top(10), top(15)];
+  assert.deepEqual([merged.name, merged.priorName, a.name, a.priorName], [{ faces: ['f1:+n', 'f4:+n'], full: true }, { faces: ['f1:+n'] }, { faces: ['f1:+n'], full: true }, null]);
+  const ref = (face, name) => ({ ...exactFaceReference(face, { named: true }), name });
+  const push = { id: 'f7', type: 'extrude', body: 'f1', plane: merged.plane, pivot: [...merged.center], faceRef: ref(merged, { faces: ['f1:+n'] }), distance: 2, operation: 'new',
+    extraFaces: [{ body: 'f1', plane: a.plane, pivot: [...a.center], faceRef: ref(a, { faces: ['f1:+n'], full: true }) }] };
+  const tops = (out) => out.faces.filter((face) => face.body.startsWith('f7') && face.normal === '+z').map((face) => round6(face.center[2])).sort((x, y) => x - y);
+  const plain = run([...model(), push]);
+  assert.deepEqual(tops(plain), [12, 17], 'both faces pushed');
+  assert.equal(plain.faceRefresh?.f7, undefined, 'nothing brought up to date');
+  // A's top 3 mm higher: its reference follows it; the merged top's stays.
+  const higher = run([...model(8), push]);
+  assert.deepEqual(tops(higher), [12, 20]);
+  assert.equal(higher.faceRefresh.f7.extraFaces[0].faceRef.center[2], 18);
+  assert.equal(higher.faceRefresh.f7.faceRef, undefined);
 });

@@ -15,13 +15,15 @@ import { resolveFeatures, validateFeature } from '../src/document.js';
 import { analyzeSketch } from '../src/sketch-profiles.js';
 import { shellFaceReference } from '../src/shell.js';
 import { defaultThread, threadFaceReference } from '../src/thread.js';
+import { shellNames, shellNamingCost } from '../src/shell-kernel.js';
+import { makeBox, makeCompound } from 'replicad';
 import { faceObject } from '../src/extrude-options.js';
 import { exactFaceReference } from '../src/face-reference.js';
 import { applyFaceRefresh, faceCandidates, storedFaceName, validFaceName } from '../src/face-names.js';
 import { EARLIER_ONLY, NEW_ONLY, besideName, besideNames, earlierNames, edgeNames, publicNames, shellName, stableRoot, timelineRank } from '../src/topology-names.js';
 import { dependencyGraph } from '../src/timeline.js';
 import { parseProject, projectVersionFor, serializeProject } from '../src/project.js';
-import { circleSketch, rectangle } from './sketch-fixtures.js';
+import { circleSketch, multi, rectangle } from './sketch-fixtures.js';
 
 before(async () => {
   await initializeKernel({ wasmBinary: await readFile(fileURLToPath(import.meta.resolve('replicad-opencascadejs/wasm'))) });
@@ -360,4 +362,61 @@ test('a face picked on the side of a face Extrude follows a reordered recipe and
     assert.ok(model.bodies.find((body) => body.id === 'f11').volume > width * 20 * 8, `the boss stands on the side at ${width}`);
     if (width !== 30) assert.ok(model.faceRefresh?.f12, 'the sketch is brought up to date');
   }
+});
+
+// ---- The cost of Shell names, the rim's extent, curved removed faces, two walls sharing a centre --------------------------------
+
+// A plate with a grid of through holes (pitch 6 mm, holes 2 mm), 4 mm thick (tests/shell-naming-benchmark.js measures larger ones).
+const holePlate = (columns, rows) => {
+  const shapes = [{ rect: [columns * 6, rows * 6, 0, 0] }];
+  for (let i = 0; i < columns; i++) for (let j = 0; j < rows; j++) shapes.push({ circle: [1, 3 + 6 * i, 3 + 6 * j] });
+  const sketch = multi(shapes, { id: 'f1' });
+  return [sketch, { id: 'f2', type: 'profile-extrude', sketch: 'f1', profiles: [analyzeSketch(sketch).profiles.find((profile) => profile.holes?.length === columns * rows).key], operation: 'new', distance: 4 }];
+};
+
+test('naming a Shell\'s faces makes a bounded number of exact distance computations', () => {
+  // A 2 x 7 plate (20 faces) shelled 0.5 mm Inside with its top removed: 53 faces. The faces OpenCascade kept as they were need no
+  // distance; a wall needs a point inside it and one distance to the face it is the offset of; a rim a point inside it and the
+  // removed face's pieces it may lie on. The version before this one made 345 here (several points per face, each against every
+  // nearby face, and a distance to the whole input solid per face).
+  const before = holePlate(2, 7);
+  const shelled = run([...before, shellOn(run(before), ['f2:end'], { insideThickness: 0.5 })]);
+  const cost = shellNamingCost();
+  assert.equal(shelled.faces.length, 53);
+  assert.ok(cost.distances <= 2 * shelled.faces.length, `${cost.distances} exact distances for ${shelled.faces.length} faces (bound: two per face)`);
+  // And the names are the full rule's: every face named, each hole's tube after its hole, each rim after the top.
+  const names = shelled.faces.map((face) => face.name?.faces.join('+'));
+  assert.ok(names.every(Boolean), 'every face is named');
+  for (let at = 1; at <= 14; at++) assert.ok(names.includes(`f3:inner:f2:side:s${at}e`), `the tube of hole ${at}`);
+  assert.equal(names.filter((name) => name === 'f3:rim:f2:end').length, 15, 'a rim round each hole and one round the plate');
+});
+
+test('a face on a removed face\'s plane is its rim only within the removed face\'s extent grown by the thickness', () => {
+  // The names of a constructed result read against a U-shaped block: two tops at z 15 (left, removed, x 0 to 12; right, kept, x 18
+  // to 30) either side of a slot. Outside 1 mm. The result holds a strip on the plane beside the opening (x 12.2 to 12.8), a plate
+  // far from it on the same plane (x 50 to 60) and a plate lying on the kept top.
+  const input = makeBox([0, 0, 0], [30, 20, 15]).cut(makeBox([12, -1, 10], [18, 21, 16]));
+  const result = makeCompound([makeBox([12.2, 0, 14], [12.8, 20, 15]), makeBox([50, 0, 14], [60, 20, 15]), makeBox([20, 2, 14], [28, 18, 15])]);
+  const centres = (shape) => { const faces = shape.faces; try { return faces.map((face) => { const point = face.center; try { return point.toTuple(); } finally { point.delete(); } }); } finally { faces.forEach((face) => face.delete()); } };
+  const inputCentres = centres(input), resultCentres = centres(result);
+  const at = (list, x) => list.findIndex((c) => Math.abs(c[0] - x) < 1e-6 && Math.abs(c[2] - 15) < 1e-6);
+  const left = at(inputCentres, 6), right = at(inputCentres, 24);
+  assert.ok(left >= 0 && right >= 0);
+  const sets = inputCentres.map((_, index) => [`u:face${index}`]);
+  try {
+    const names = shellNames('s', input, sets, [left], result, 0, 1, () => undefined);
+    assert.deepEqual(publicNames(names[at(resultCentres, 12.5)]), [`s:rim:u:face${left}`], 'the strip beside the opening is its rim');
+    assert.equal(names[at(resultCentres, 55)], null, 'a face on the plane far from the opening is not');
+    assert.deepEqual(publicNames(names[at(resultCentres, 24)]), [`u:face${right}`], 'a face on the kept top keeps its names');
+  } finally { input.delete(); result.delete(); }
+  // A real Outside Shell of such a block (the left top removed): the kept right top keeps its names, and every rim lies within the
+  // removed top's extent grown by the thickness.
+  const block = { id: 'f1', type: 'box', operation: 'new', placement: XY, u: 0, v: 0, length: 30, width: 20, height: 15 };
+  const slot = { id: 'f2', type: 'box', operation: 'cut', placement: XY, u: 12, v: -1, length: 6, width: 22, height: 6, lift: 10 };
+  const model = run([block, slot]);
+  const top = model.faces.find((face) => face.plane && Math.abs(face.center[0] - 6) < 1e-6 && Math.abs(face.center[2] - 15) < 1e-6);
+  const shelled = run([block, slot, { id: 'f3', type: 'shell', body: 'f1', faces: [shellFaceReference(top)], direction: 'outside', insideThickness: 0, outsideThickness: 1, kind: 'sharp', tangentChain: false }]);
+  const rims = shelled.faces.filter((face) => face.name?.faces.some((name) => name.startsWith('f3:rim:')));
+  assert.ok(rims.length > 0 && rims.every((face) => face.bounds ? face.bounds.max[0] <= 13 + 1e-6 : face.center[0] <= 13 + 1e-6), 'every rim is within the opening\'s extent');
+  assert.ok(shelled.faces.some((face) => face.plane && Math.abs(face.center[0] - 24) < 1e-6 && Math.abs(face.center[2] - 15) < 1e-6 && face.name?.faces.includes('f1:+n')), 'the kept right top keeps its name');
 });

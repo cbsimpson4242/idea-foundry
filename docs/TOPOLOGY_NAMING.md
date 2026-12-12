@@ -65,10 +65,12 @@ stored before face Extrude sides were named (`[['b:+u'], ['x:end']]`) still find
   exact fallbacks: the intersection pass, Sharp from Rounded plus corner regions, small blends deleted first, walls built directly),
   and which one succeeds can change with an upstream edit; reading the result geometrically gives the same faces the same names
   whichever way built them. A face on a kept face keeps its names; one on a removed face (or, Outside, on a removed flat face's
-  plane) is its rim; one whose points lie at exactly the thickness from the kept faces (and no nearer to any) is the wall offset
-  from the face at that distance (from several: a rounded corner); any other face is left unnamed. The roots have their Shell
-  prefixes taken off, so a Shell of a body a Shell made gives names of one length (`s2:inner:f2:start`, never
-  `s2:inner:s1:inner:...`).
+  plane within that face's extent: its exact box grown by the thickness, so a face on the same plane away from the opening is not
+  its rim) is its rim; one whose points lie at exactly the thickness from the kept faces (and no nearer to any) is the wall offset
+  from the face at that distance (from several: a rounded corner); any other face is left unnamed: a face that cannot be matched
+  with certainty has no name. The roots have their Shell prefixes taken off, so a Shell of a body a Shell made gives names of one
+  length (`s2:inner:f2:start`, never `s2:inner:s1:inner:...`). This runs on every Shell, also of a document saved before names, so
+  it is made cheap without changing what it decides (*Cost* below): surfaces are compared before any distance is asked.
 - Thread: a cosmetic thread does not change the body, which keeps its names (as before). A modeled thread's Booleans (the blank
   resized to the thread's diameter, then the grooves cut) are named through OpenCascade's history as every Boolean is
   (`namedBoolean`, unsimplified as replicad's `{ simplify: false }` for the grooves): the faces it does not replace keep their names,
@@ -307,6 +309,28 @@ timing phase, the face-name work alone, median of 9 rebuilds; preview frames of 
 | every reference brought up to date (all boxes taller) | 14.9 ms | 5.3 ms |
 
 against 150–200 ms for the rebuild itself (the same document without names: 0.1 ms of face-name work).
+
+Shell names are read from the finished Shell (`shell-kernel.js shellNames`), on every Shell. The version that introduced them
+asked, for each face of the result, several points inside it (four checks), whether one lies on any nearby input face, the distance
+to the whole input solid (which side), and distances from three points to every nearby kept face. Now, without changing what is
+decided: a face OpenCascade handed through unchanged is the input face itself (no distance); a point is looked for on an input
+face only when the face's surface (an analytic plane, cylinder or sphere; any other surface is always looked at) passes through it
+and its box holds it; a flat input face with several holes is asked in pieces (its outer outline, and only the holes whose box
+holds the point), since one distance to the whole face classifies the point against every hole's edges; a wall is settled at once
+when it lies on the offset of the surface of exactly the input face nearest its point, at the thickness, with no other face as
+near and the side read from that face's normal at the nearest point; only a face this does not settle (a rounded corner) goes
+through the full rule, with the distance to the input solid. One distance tool is kept per face for all its points.
+`tests/shell-naming-benchmark.js` (a plate with a grid of through holes shelled 0.5 mm Inside, its top removed; the Shell step's
+time, and the naming inside it, which is what turning names off saves; Node, one machine shared with other work and without a GPU,
+so the times are indicative):
+
+| Body (input / result faces) | Shell step | Naming before | Naming now | Exact distances before / now |
+| --- | --- | --- | --- | --- |
+| 2 x 7 holes (20 / 53) | 0.5–1.1 s | 109 ms (14.5%) | 24 ms (5%) | 345 / 103 |
+| 8 x 12 holes (102 / 299) | 4.1–6.3 s | 659 ms (13.5%) | 118 ms (2.9%) | 1909 / 597 |
+| 26 x 19 holes (500 / 1493) | 60–80 s | 8.3 s (12%) | 0.66 s (1.1%) | 9471 / 2985 |
+
+`tests/shell-thread-naming.test.js` bounds the count for the small plate (at most two exact distances per face of the result).
 
 ## Stage 2: the other references
 

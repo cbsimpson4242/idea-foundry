@@ -13,8 +13,8 @@ and the links every drawn line keeps to the model are already shaped for them (s
 - **Project format version 20** (`src/project.js`; 19 is sketch text). A project with at least one sheet is written as version
   20; one without sheets is written exactly as before (no `drawings` key, the lowest version that describes it: 19 when it has
   sketch text). A project with sheets is 20 whatever else up to version 20 it uses, sketch text included, and reopens with its
-  text and its sheets (`tests/drawing-text.test.js`); a stored face or edge name marked `full` makes any project 21
-  (`docs/TOPOLOGY_NAMING.md`). An older app opening a version 20
+  text and its sheets (`tests/drawing-text.test.js`); an Extrude of sketch profiles and faces together
+  makes any project 21, and a stored face or edge name marked `full` makes it 22 (`docs/TOPOLOGY_NAMING.md`). An older app opening a version 20
   file refuses it as newer, as for every version bump. Views of bodies made from sketch text (engraved or embossed letters) are
   drawn like any other exact body: the letters' edges are projected from the kernel's BREP.
 - **The timeline stays the model's.** Sheets are not timeline steps and do not change the model's geometry token. Every sheet edit

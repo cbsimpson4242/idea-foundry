@@ -1064,7 +1064,7 @@ let projectError = null;
 // and the source that said it; cleared by that source's next message or any change of the shown document.
 let projectNote = '';
 let projectNoteOwner = '';
-// The source of the status line's file information while it is `notice`: { owner, text }.
+// The source of the status line's file information while it is `notice`: { owner, text, doc }.
 let noticeFrom = null;
 let lastDocumentId = null;
 let projectUI;
@@ -5868,7 +5868,7 @@ function fileNotify(owner) {
     if (kind === true && text) projectError = { text, doc, at: doc?.editor?.state.documentId, owner };
     else if (projectError?.owner === owner && projectError.doc === doc) projectError = null;
     if (kind === 'note' && text) { projectNote = text; projectNoteOwner = owner; } else if (projectNoteOwner === owner) projectNote = '';
-    if (!kind && text) { notice = text; noticeFrom = { owner, text }; } else if (noticeFrom?.owner === owner && notice === noticeFrom.text) notice = '';
+    if (!kind && text) { notice = text; noticeFrom = { owner, text, doc }; } else if (noticeFrom?.owner === owner && noticeFrom.doc === doc && notice === noticeFrom.text) notice = '';
     render(editor.state);
   };
 }
@@ -5876,8 +5876,9 @@ function fileNotify(owner) {
 function fileErrorText() {
   const item = projectError;
   if (!item) return '';
-  // A tab made for a project that then did not arrive is closed again: its failure stays with the tab the user is back on.
-  if (item.doc?.closed && activeDoc) Object.assign(item, { doc: activeDoc, at: activeDoc.editor.state.documentId });
+  // A tab made for a project that then did not arrive is closed again: its failure stays with the tab the user is back on (as does
+  // one said before any tab was shown).
+  if ((!item.doc || item.doc.closed) && activeDoc) Object.assign(item, { doc: activeDoc, at: activeDoc.editor.state.documentId });
   if (item.doc && item.doc.editor?.state.documentId !== item.at) { projectError = null; return ''; }
   if (!item.doc || item.doc === activeDoc) return item.text;
   const name = projectUI?.nameOf(item.doc) ?? '';

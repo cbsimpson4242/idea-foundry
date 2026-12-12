@@ -21,7 +21,8 @@
 //   - Angles are measured in the view's plane, between the drawn lines, in the sector (of the four the two lines make) the label is in.
 //   - A diameter or radius is the exact circle's: of a circle seen along its axis (drawn as a circle), or of a cylinder seen from the
 //     side (its two silhouettes); a circle seen at a slant (an ellipse on the paper) is not dimensioned. A full circle or a full cylinder
-//     is given its diameter, an arc or a part of a cylinder (a fillet's face) its radius (drawing-dimension-tool.js).
+//     is given its diameter, an arc or a part of a cylinder (a fillet's face) its radius (drawing-dimension-tool.js), full counting all of
+//     the body's pieces of the circle or cylinder together (drawing-kernel.js modelTable `t`).
 import { edgeResolver, resolveEdgeIn } from './topology-names.js';
 import { faceCandidates, faceRecordIndex, pickCandidate, storedFaceName } from './face-names.js';
 import { EDGE_MATCH, edgeMatches } from './round.js';

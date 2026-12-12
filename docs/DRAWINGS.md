@@ -254,8 +254,8 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
 | Length | a straight edge (label along it) | the edge's true length (TL where it is drawn foreshortened) |
 | Horizontal / Vertical / Aligned distance | two points: edge ends, the centres of circles and arcs (a picked circle or arc stands for its centre); or one straight edge with the label dragged beside it | the distance in the view's plane, along the sheet's x, y or the line between them, chosen by where the label is as the sketch's Dimension tool chooses (`sketch-dimension.js orientFor`) |
 | Distance between parallel edges | two straight edges parallel in the view | their distance in the view's plane |
-| Diameter (Ø) | a full circle seen along its axis, or a silhouette of a full cylinder seen from the side (the pair's distance) | 2 r of the exact circle or cylinder |
-| Radius (R) | an arc seen along its axis, or a silhouette of a part of a cylinder under a full turn (a fillet's face) seen from the side | r (from the axis to the silhouette on the face's side) |
+| Diameter (Ø) | a full circle seen along its axis, or a silhouette of a full cylinder seen from the side (the pair's distance); full counts all of the body's arcs of the circle (the same centre, axis and radius), or faces of the cylinder (the same axis line and radius), together, connected or not: a hole made of two half faces (as some STEP files and Booleans give one) is full from either half or either semicircle | 2 r of the exact circle or cylinder |
+| Radius (R) | an arc seen along its axis, or a silhouette of a part of a cylinder under a full turn (a fillet's face) seen from the side, counted as for Ø (two coaxial quarter faces of one radius are half a turn: R) | r (from the axis to the silhouette on the face's side) |
 | Angle | two straight edges not parallel in the view | the angle between the drawn lines, in the sector of the two lines the label is in (the arc, its extension lines and the value all in that sector) |
 | Note | an optional leader target (a line or a point), then where the text goes | one line of text, at most 500 characters |
 

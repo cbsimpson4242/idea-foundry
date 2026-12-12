@@ -5,10 +5,10 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { readFile } from 'node:fs/promises';
-import { drawPolysides, makeCylinder } from 'replicad';
+import { drawPolysides, makeBox, makeCylinder } from 'replicad';
 import { resolveFeatures } from '../src/document.js';
-import { createDocumentEvaluator, initializeKernel } from '../src/kernel.js';
-import { orientationFrame, viewRequest } from '../src/drawing-views.js';
+import { createDocumentEvaluator, evaluateDocument, initializeKernel } from '../src/kernel.js';
+import { orientationFrame, sheetFrames, viewRequest } from '../src/drawing-views.js';
 import { EMPTY_DRAWINGS, addAnnotation, addSheet, addView } from '../src/drawing-sheet.js';
 import { measureSheet, refFromSource, resolveRef } from '../src/drawing-measure.js';
 import { plotSheet } from '../src/drawing-plot.js';
@@ -115,4 +115,45 @@ test('a note\'s leader to a flat face is lost when that face goes, never moved t
   delete unnamed.n;
   assert.equal(resolveRef(without, unnamed).lost, 'its face is gone from the model');
   assert.equal(resolveRef(top, unnamed).index, disc, 'and while the disc is there it is found by its surface');
+});
+
+test('a hole made of two half faces gives Ø from either half and either semicircle; quarters that do not close a turn give R', async () => {
+  const { dimensionFor } = await import('../src/drawing-dimension-tool.js');
+  const part = (solid) => { const geometry = solid.serialize(); solid.delete(); return [{ id: 'f1', type: 'import', name: 'Part', geometry: [geometry], source: { format: 'STEP' } }]; };
+  // A 30 x 20 x 10 block with a hole of diameter 10 through it, made of its two halves joined without merging faces (as some STEP
+  // files and Booleans give a hole): two half cylinders, and two semicircles at each end.
+  const left = makeBox([0, 0, 0], [15, 20, 10]).cut(makeCylinder(5, 40, [15, 10, -10]));
+  const right = makeBox([15, 0, 0], [30, 20, 10]).cut(makeCylinder(5, 40, [15, 10, -10]));
+  const halves = part(left.fuse(right, { simplify: false }));
+  // A cylinder of diameter 10 with two opposite quarters cut away (a core 2 across keeps it one body): two quarter faces of one axis
+  // and radius, half a turn together.
+  const quarters = part(makeCylinder(5, 10).cut(makeBox([0, 0, -1], [6, 6, 11])).cut(makeBox([-6, -6, -1], [0, 0, 11])).fuse(makeBox([-1, -1, 0], [1, 1, 10])));
+  const kindOf = (orientation, result, source) => {
+    const sheet = sheetWith(orientation, []);
+    const v1 = sheet.views[0];
+    const made = dimensionFor(sheet, v1, result, sheetFrames(sheet).get('v1'), [{ kind: 'curve', view: 'v1', source }], [v1.at[0] + 30, v1.at[1] + 30]).annotation;
+    const [item] = measured({ ...sheet, annotations: [{ ...made, id: 'a1' }] }, result);
+    return [made.kind, item.state, item.text];
+  };
+  for (const [what, features, expected] of [['the halves', halves, ['diameter', 'ok', 'Ø10']], ['the quarters', quarters, ['radius', 'ok', 'R5']]]) {
+    const front = view(features, 'front');
+    const body = onlyBody(front);
+    const walls = front.model[body].faces.map((face, index) => ({ face, index })).filter(({ face }) => face.y && Math.abs(face.y.r - 5) < 1e-9);
+    assert.equal(walls.length, 2, `${what}: two faces`);
+    for (const { face, index } of walls) {
+      assert.ok(face.y.w < Math.PI + 1e-9, `${what}: each covers half a turn or less`);
+      assert.deepEqual(kindOf('front', front, { b: body, f: index }), expected, `${what}: face ${index}`);
+    }
+    const top = view(features, 'top');
+    const arcs = top.model[body].edges.map((edge, index) => ({ edge, index })).filter(({ edge }) => edge.k === 'circle' && Math.abs(edge.r - 5) < 1e-9 && Math.abs(edge.c[2] - 10) < 1e-9);
+    assert.equal(arcs.length, 2, `${what}: two arcs at the top`);
+    for (const { index } of arcs) assert.deepEqual(kindOf('top', top, { b: body, e: index }), expected, `${what}: edge ${index}`);
+  }
+  // A fillet's face alone (a quarter turn) still gives R.
+  const plate = { id: 'f1', type: 'box', operation: 'new', placement: XY, u: 0, v: 0, length: 40, width: 30, height: 5 };
+  const corner = evaluateDocument(resolveFeatures([plate])).edges.find((edge) => edge.m[0] === 40 && edge.m[1] === 30 && edge.a[2] !== edge.b[2]);
+  const filleted = [plate, { id: 'f2', type: 'round', body: 'f1', kind: 'fillet', size: 6, edges: [{ a: corner.a, m: corner.m, b: corner.b, d: corner.d }] }];
+  const front = view(filleted, 'front');
+  const fillet = front.model.f1.faces.findIndex((face) => face.y);
+  assert.deepEqual(kindOf('front', front, { b: 'f1', f: fillet }), ['radius', 'ok', 'R6']);
 });

@@ -488,12 +488,13 @@ function mergeCentres(centres, tolerance) {
 // model and find their edges and faces again after the model changes, by name first (topology-names.js resolveEdge, face-names.js
 // faceCandidates on the names here), without another kernel request (docs/DRAWINGS.md, Dimensions and notes).
 //   edges[i] (the body's edge index i): { a, m, b: start, middle and end, k: 'line' | 'circle' | 'curve', c?, x?, r?, w?: a circle's
-//              centre, axis, radius and sweep, name?, priorName?: its names as the mesh's edge records have them (topology-names.js
+//              centre, axis, radius and sweep, t?: the sweep of all of the body's arcs of that circle together, name?, priorName?: its names as the mesh's edge records have them (topology-names.js
 //              edgeRecordNames: what a pick stores, marked `full` where the release names it otherwise, and the release's name where
 //              it differs) }
 //   faces[i]: { c: centre of its box, k: 'plane' | 'cylinder' | 'other' (its surface), s: its box's size along x, y and z, name?,
 //              priorName?: as the mesh's face records have them (face-names.js faceRecordNames: its public names and order),
-//              y?: { x: axis, p: a point on it, r, w: the turn it covers about its axis } for a cylinder,
+//              y?: { x: axis, p: a point on it, r, w: the turn it covers about its axis, t: the turn all of the body's faces of that
+//              cylinder cover together } for a cylinder,
 //              pl?: { x: normal, p: a point of it } for a plane }
 function modelTable(source) {
   const edges = source.edges.map((record) => {
@@ -510,7 +511,34 @@ function modelTable(source) {
     if (record.plane) item.pl = { x: record.plane.normal, p: record.plane.at };
     return item;
   });
+  // `t`: the turn all of the body's pieces of one cylinder (the same axis line and radius) or of one circle (the same centre, axis and
+  // radius) cover together, connected or not: a hole made of two half faces (as some STEP files and Booleans give one) is a full
+  // turn, though each half is half of one; a fillet's face alone a quarter.
+  totalTurns(faces.filter((face) => face.y).map((face) => face.y), (u, v) => sameRadius(u.r, v.r) && parallel(u.x, v.x) && onAxisLine(v.p, u.p, u.x));
+  totalTurns(edges.filter((edge) => edge.k === 'circle'), (u, v) => sameRadius(u.r, v.r) && parallel(u.x, v.x) && samePoint(u.c, v.c));
   return { edges, faces };
+}
+const SAME = 1e-9;
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const size3 = (a) => Math.hypot(a[0], a[1], a[2]);
+const scaleOf = (...points) => Math.max(1, ...points.flat().map(Math.abs));
+const sameRadius = (r, s) => Math.abs(r - s) <= SAME * Math.max(1, r, s);
+const parallel = (u, v) => size3(cross3(u, v)) <= SAME * size3(u) * size3(v);
+const onAxisLine = (q, p, x) => size3(cross3([q[0] - p[0], q[1] - p[1], q[2] - p[2]], x)) / size3(x) <= SAME * scaleOf(q, p);
+const samePoint = (p, q) => size3([p[0] - q[0], p[1] - q[1], p[2] - q[2]]) <= SAME * scaleOf(p, q);
+// Sets `t` on each of `items` (each with `r` and `w`): the sum of `w` over the items `same` says are one with it. Bucketed by radius.
+function totalTurns(items, same) {
+  const buckets = new Map();
+  for (const item of items) { const key = item.r.toPrecision(8); (buckets.get(key) ?? buckets.set(key, []).get(key)).push(item); }
+  for (const bucket of buckets.values()) {
+    const left = new Set(bucket);
+    for (const item of bucket) {
+      if (!left.has(item)) continue;
+      const group = [...left].filter((other) => other === item || same(item, other));
+      const total = group.reduce((sum, other) => sum + other.w, 0);
+      for (const other of group) { other.t = total; left.delete(other); }
+    }
+  }
 }
 
 // ---- The view ---------------------------------------------------------------------------------------------------------------------------

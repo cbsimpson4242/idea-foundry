@@ -109,8 +109,9 @@ export function dimensionFor(sheet, view, result, frame, picks, label) {
     if (!g) return { error: 'That line has no model edge to measure.' };
     if (pick.source.f !== undefined) {
       // A full cylinder has a diameter; a part of one (a fillet's face, any face under a full turn about its axis) a radius, never
-      // the diameter of a cylinder that is not there.
-      if (g.y) return finish({ kind: !(g.y.w < TAU - 1e-9) ? 'diameter' : 'radius', refs: [asRef(result, pick)] });
+      // the diameter of a cylinder that is not there. Full counts all of the body's faces of the cylinder together (`t`: a hole made
+      // of two half faces is full).
+      if (g.y) return finish({ kind: !((g.y.t ?? g.y.w) < TAU - 1e-9) ? 'diameter' : 'radius', refs: [asRef(result, pick)] });
       return { error: 'Only a cylinder\'s silhouettes have a diameter or a radius.' };
     }
     if (g.k === 'line') {
@@ -121,7 +122,8 @@ export function dimensionFor(sheet, view, result, frame, picks, label) {
     }
     if (g.k === 'circle') {
       if (!seenAlongAxis(g, frame)) return { error: 'This circle is seen at a slant here: dimension it in a view along its axis.' };
-      return finish({ kind: g.w >= TAU - 1e-9 ? 'diameter' : 'radius', refs: [asRef(result, pick)] });
+      // A full circle (all of the body's arcs of it together: two semicircles of a hole of two half faces) a diameter, an arc a radius.
+      return finish({ kind: (g.t ?? g.w) >= TAU - 1e-9 ? 'diameter' : 'radius', refs: [asRef(result, pick)] });
     }
     return { error: 'This curve has no dimension of its own: pick its end points.' };
   }

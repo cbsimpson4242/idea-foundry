@@ -337,6 +337,48 @@ export async function exerciseSketchSolver(page, mode) {
   await page.keyboard.press('Escape'); await finish(page);
   console.log(`PASS ${mode}: a circle Tangent to a line, dragged by its centre across it, keeps its side (free line pushed, fixed line slid along)`);
 
+  // ---- A Horizontal line Tangent to a fixed circle, its end dragged by its handle: the line stays under the circle -------
+  // Real pointer events on the line's end handle. Dragged above the circle, where the line could only be on the circle's
+  // other side, the end stays on the line, under the pointer; dragged past the other end, along the line or below it, the
+  // line still has the circle above it (the side is a half-plane of the line, whichever way round its ends are).
+  await fresh(page); await create(page);
+  await tool(page, 'Line'); await typedPoint(page, -20, 0); await typedSize(page, 40, 0); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+  await tool(page, 'Circle'); await typedPoint(page, 0, 5); await typedSize(page, 10);
+  s = await draft(page);
+  const hl = s.entities.find((e) => e.kind === 'line'), hc = s.entities.find((e) => e.kind === 'circle');
+  const [ha, hb] = pt(s, hl.a)[0] < pt(s, hl.b)[0] ? [hl.a, hl.b] : [hl.b, hl.a];
+  await tool(page, 'Tangent'); await click(page, [12, 0], { alt: false }); await click(page, [0, 10], { alt: false });
+  if (!(await draft(page)).constraints.some((c) => c.type === 'horizontal' && c.line === hl.id)) { await tool(page, 'Horizontal'); await click(page, [12, 0], { alt: false }); }
+  await tool(page, 'Fix/Unfix'); await click(page, [-5, 5], { alt: false });
+  s = await draft(page);
+  assert.deepEqual(s.constraints.map((c) => c.type).filter((t) => ['tangent', 'horizontal', 'fix'].includes(t)).sort(), ['fix', 'horizontal', 'tangent']);
+  tangencyHolds(s);
+  // Which side of the line, in space, the circle's centre is on: against the line's direction, turned to point as it did.
+  const hd0 = lineDir(s, entity(s, hl.id));
+  const sideInSpace = (s) => { const d = lineDir(s, entity(s, hl.id)), a = pt(s, entity(s, hl.id).a), c = pt(s, hc.c); return Math.sign(d[0] * (c[1] - a[1]) - d[1] * (c[0] - a[0])) * Math.sign(d[0] * hd0[0] + d[1] * hd0[1]); };
+  const start = sideInSpace(s);
+  const dragEnd = async (to) => {
+    s = await draft(page);
+    await tool(page, 'Select'); await click(page, [12, 0], { alt: false });
+    const box = await boxOf(page.locator(`[data-sketch-handle="point:${hb}"] .sk-handle-hit`));
+    const from = await at(page, pt(s, hb)), dest = await at(page, to), x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + dest.x - from.x, y + dest.y - from.y, { steps: 12 }); await page.mouse.up();
+    return draft(page);
+  };
+  for (const [to, end] of [[[15, 10], [15, 0]], [[-30, 0], [-30, 0]], [[-30, -5], [-30, 0]]]) {
+    const what = `end dragged to (${to})`;
+    s = await dragEnd(to);
+    near(pt(s, ha)[0], -20, 1e-6, `${what}: the other end stays`); near(pt(s, ha)[1], 0, 1e-6, `${what}: the other end stays`);
+    near(pt(s, hb)[0], end[0], 1e-6, `${what}: the end under the pointer`); near(pt(s, hb)[1], end[1], 1e-6, `${what}: on v = 0`);
+    assert.deepEqual(pt(s, hc.c), [0, 5], `${what}: the fixed circle has not moved`);
+    assert.equal(sideInSpace(s), start, `${what}: the circle is above the line`);
+    tangencyHolds(s);
+    await page.getByRole('button', { name: 'Draft Undo', exact: true }).click();
+    s = await draft(page); assert.deepEqual(pt(s, hb), [20, 0], `${what}: the drag is one draft step`);
+  }
+  await page.keyboard.press('Escape'); await finish(page);
+  console.log(`PASS ${mode}: a Horizontal line Tangent to a fixed circle, its end dragged above the circle and past the other end, stays under the circle`);
+
   // ---- A project saved before this change opens and rebuilds identically ---------------------------------
   await page.evaluate(() => { delete window.showSaveFilePicker; delete window.showOpenFilePicker; });
   page.once('dialog', (dialog) => dialog.accept());

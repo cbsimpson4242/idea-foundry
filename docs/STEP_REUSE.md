@@ -104,9 +104,11 @@ the geometry cache and then editing early steps.
 `tests/step-reuse-fuzz.test.js` (`tests/step-reuse-fuzz.js`) runs seeded random sequences on generated assemblies: edits of
 sizes, Move distances, pattern counts and Extrude distances; inserted Moves, Cuts and bodies; cuts that sever a block in two and
 Moves of the pieces (half of them onto another part, into the reach of the Cuts after them); Moves with Create Copy, Bodies
-patterns, Mirrors, Intersects and Extrudes limited to listed bodies, all on the bodies the current document really has;
-deletions, suppressions, reorders, Undo and Redo. Each result is compared with a fresh rebuild. The unit suite runs two seeds of
-70 operations (in its own file, about a minute); `FUZZ_SEED` and `FUZZ_OPERATIONS` run one seed, and a failure prints the
+patterns, Mirrors, Intersects, Extrudes limited to listed bodies and Fillets / Chamfers on a block's edges, all on the bodies
+the current document really has; resized rounds; deletions, suppressions, reorders, Undo and Redo. Each result is compared with a
+fresh rebuild. A new or resized round is previewed or applied as being edited (`edited`), and compared with a fresh evaluator's
+cold replay given the same edited set; later evaluations rebuild it without. The unit suite runs two seeds of 70 operations (in
+its own file, about a minute and a half, with a time limit of five minutes a seed); `FUZZ_SEED` and `FUZZ_OPERATIONS` run one seed, and a failure prints the
 command that replays it. `FUZZ=300 FUZZ_SEED=100 FUZZ_SEEDS=6 node tests/step-reuse-benchmark.js` runs the long version on a
 larger model, one process per seed, prints its own replay command and writes a failing seed's documents to
 `.cache/step-reuse/`.

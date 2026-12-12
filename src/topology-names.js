@@ -64,6 +64,16 @@ export const newOnly = (set) => (set ? nameSet(set.filter((name) => !name.endsWi
 export const joinedOnly = (names, given = []) => { const have = new Set((given ?? []).map(unmarked)); return nameSet((names ?? []).map(unmarked).filter((name) => !have.has(name)).map((name) => `${name}${JOINED}`)); };
 // Every name of the public view of a face, of that view alone and choosing no root (a face edit's result).
 export const joinedNames = (set) => (set ? nameSet(set.filter((name) => !name.endsWith(EARLIER_ONLY)).map((name) => `${unmarked(name)}${JOINED}`)) : null);
+// ---- The prior view ----------------------------------------------------------------------------------------------------------
+// The names the version before the face edits gave a face are its names without the JOINED_ONLY ones (with their other marks: the
+// two views above are read from them as from any set). A name that version stored is matched against these, by that version's rules,
+// so it resolves as it did then (resolveEdge, face-names.js faceCandidates); a name stored now is matched against all of a face's
+// names. -> the set (null: that version gave the face none).
+const hasJoined = (set) => Boolean(set) && set.some(isJoined);
+export const withoutJoined = (set) => (hasJoined(set) ? nameSet(set.filter((name) => !isJoined(name))) : set);
+// A body's face name sets (by face index) as that version gave them, or null where they are the same as this version's (no face has a
+// JOINED_ONLY name).
+export const priorSets = (sets) => (sets?.some(hasJoined) ? sets.map(withoutJoined) : null);
 
 // A face Extrude's side face: `<face Extrude id>:beside:<root>`, after the face beside the edge of the source face it was swept
 // from. `root` is one name of that face once copy prefixes, earlier side names (`<id>:beside:`) and Shell prefixes (`<id>:inner:`,
@@ -156,9 +166,6 @@ export function edgePair(first, second) {
 }
 const pairKey = (pair) => pair.map((names) => names.join('\u0001')).join('\u0000');
 const samePair = (x, y) => (sameSet(x[0], y[0]) && sameSet(x[1], y[1])) || (sameSet(x[0], y[1]) && sameSet(x[1], y[0]));
-// Does pair `x` contain pair `y` (each name set of `y` within one of `x`'s, the two crosswise or straight)?
-const within = (outer, inner) => inner.every((value) => outer.includes(value));
-const coveringPair = (x, y) => (within(x[0], y[0]) && within(x[1], y[1])) || (within(x[0], y[1]) && within(x[1], y[0]));
 const meetingPair = (x, y) => (meets(x[0], y[0]) && meets(x[1], y[1])) || (meets(x[0], y[1]) && meets(x[1], y[0]));
 
 // The axis along which points spread the most (ties: the lower axis).
@@ -187,6 +194,12 @@ export function edgeNames(edges, sets) {
     return then.map((name, index) => name ?? now[index]);
   }
   return viewEdgeNames(edges, sets);
+}
+// The names the version before the face edits gave a body's roundable edges (edgeNames of its prior sets), or null where they are
+// this version's (no face has a JOINED_ONLY name). A list parallel to `edges`, as edgeNames.
+export function priorEdgeNames(edges, sets) {
+  const prior = priorSets(sets);
+  return prior ? edgeNames(edges, prior) : null;
 }
 function viewEdgeNames(edges, sets) {
   // An edge is named by its faces' own names: a face Extrude side's name is left out of a face that has a name of its own (a side
@@ -228,60 +241,66 @@ export function validEdgeName(name) {
 }
 
 // Which of `candidates` (the body's roundable edges: [{ a, m, b }]) a stored edge reference `ref` ({ a, m, b, name? }) is.
-// `names`: the candidates' names (edgeNames), or null when the body's faces are not named. `matches(candidate, ref)`: today's exact
-// coordinate test (round.js edgeMatches). -> { index, by } or null. `by` says how
-// it was found: 'name' (its two face names, with the stored order among edges of the same names), 'name-near' (several edges carry
-// matching names and one is clearly the nearest to where the reference was), 'coordinates' (today's exact match of its ends and
-// midpoint). Null: the edge no longer exists (or cannot be told apart from another), which the caller reports as before.
-export function resolveEdge(ref, candidates, names, matches) {
-  if (ref?.name && names) {
-    const wanted = edgePair(ref.name.faces[0], ref.name.faces[1]);
-    // A plain stored name (no copy or side name in it: every name stored by versions before them) is compared with the candidates'
-    // names as those versions gave them (copy prefixes off, face Extrude side names left out), so a round saved then is found among
-    // the same edges, by the same stored order, as it was then; any other name with the names as they are.
-    const plain = plainPair(wanted);
-    const exact = [], meeting = [], seen = [];
-    names.forEach((name, index) => {
-      if (!name) return;
-      const faces = plain ? earlierPair(name.faces) : name.faces;
-      if (!faces) return;
-      seen[index] = faces;
-      if (samePair(faces, wanted)) exact.push(index);
-      else if (meetingPair(faces, wanted)) meeting.push(index);
-    });
-    // Stored with an order among `of` edges and fewer of them now have exactly the stored names, while other edges' names contain
-    // them: a face of the pair has since taken more names (a Shell face over several kept faces of one surface, which the version
-    // before named after one of them, carries all their names; a face-edited face merged into it carries its own). Those edges are
-    // the stored pair's edges too: with them, as many as when it was picked give the stored one in order, as it was found then.
-    // Otherwise an edge left with exactly the stored names is not taken alone: of them all, the one at the stored coordinates, else
-    // the clearly nearest, else the coordinates below. (With none left exactly, the rules below, as before.)
-    if (ref.name.of !== undefined && exact.length < ref.name.of) {
-      const covering = meeting.filter((index) => coveringPair(seen[index], wanted));
-      const pool = [...exact, ...covering];
-      if (covering.length && pool.length === ref.name.of) return { index: along(pool.map((index) => ({ index, m: candidates[index].m })), ref.name.axis)[ref.name.index].index, by: 'name' };
-      if (covering.length && exact.length) {
-        const exactly = pool.filter((index) => matches(candidates[index], ref));
-        if (exactly.length === 1) return { index: exactly[0], by: 'name' };
-        const near = nearest(pool, candidates, ref.m);
-        if (near !== null) return { index: near, by: 'name-near' };
-        return coordinatesOf(ref, candidates, matches);
-      }
-    }
-    if (exact.length === 1) return { index: exact[0], by: 'name' };
-    if (exact.length > 1 && ref.name.of === exact.length) {
-      const ordered = along(exact.map((index) => ({ index, m: candidates[index].m })), ref.name.axis);
-      return { index: ordered[ref.name.index].index, by: 'name' };
-    }
-    const pool = exact.length ? exact : meeting;
-    if (pool.length === 1) return { index: pool[0], by: 'name' };
-    if (pool.length > 1) {
-      const exactly = pool.filter((index) => matches(candidates[index], ref));
-      if (exactly.length === 1) return { index: exactly[0], by: 'name' };
-      const near = nearest(pool, candidates, ref.m);
-      if (near !== null) return { index: near, by: 'name-near' };
-    }
+// `names`: the candidates' names (edgeNames), or null when the body's faces are not named. `prior`: the names the version before the
+// face edits gave them (priorEdgeNames), or null where they are `names`. `matches(candidate, ref)`: today's exact coordinate test
+// (round.js edgeMatches). -> { index, by } or null. `by` says how it was found: 'name' (its two face names, with the stored order among
+// edges of the same names), 'name-near' (several edges carry matching names and one is clearly the nearest to where the reference
+// was), 'coordinates' (today's exact match of its ends and midpoint). Null: the edge no longer exists (or cannot be told apart from
+// another), which the caller reports as before.
+//
+// The stored name is matched in two ways, each by the rules below and nothing else (docs/TOPOLOGY_NAMING.md):
+//   (ii) against `prior`, the names that version gave: how it found the name, so a name it stored resolves exactly as it did then;
+//   (i)  against `names`, all of each edge's names: how a name this version stored (its faces' names now) is found.
+// (ii) decides when some edge has exactly the stored names there; otherwise (i) when some edge has them there; otherwise, with no edge
+// of exactly the stored names either way, (i) when a stored name is one this version alone gives (it is in `names` and in no edge's
+// `prior`: that version cannot have stored it), else (ii).
+export function resolveEdge(ref, candidates, names, matches, prior = null) {
+  if (!ref?.name || !names) return coordinatesOf(ref, candidates, matches);
+  const then = byName(ref, candidates, prior ?? names, matches);
+  let chosen = then;
+  if (prior && !then.exact) {
+    const now = byName(ref, candidates, names, matches);
+    if (now.exact || storesNewName(ref.name, names, prior)) chosen = now;
   }
-  return coordinatesOf(ref, candidates, matches);
+  return chosen.found ?? coordinatesOf(ref, candidates, matches);
+}
+// Does a stored edge name hold a name that is on some edge's faces in `names` and on none in `prior`?
+function storesNewName(name, names, prior) {
+  const given = new Set(prior.flatMap((item) => item?.faces.flat() ?? []));
+  const shown = new Set(names.flatMap((item) => item?.faces.flat() ?? []));
+  return name.faces.flat().some((value) => shown.has(value) && !given.has(value));
+}
+// The rules by name over one list of edge names: -> { exact (some edge has exactly the stored names), found ({ index, by }, or null
+// when the name decides nothing and the coordinates below do) }.
+function byName(ref, candidates, names, matches) {
+  const wanted = edgePair(ref.name.faces[0], ref.name.faces[1]);
+  // A plain stored name (no copy or side name in it: every name stored by versions before them) is compared with the candidates'
+  // names as those versions gave them (copy prefixes off, face Extrude side names left out), so a round saved then is found among
+  // the same edges, by the same stored order, as it was then; any other name with the names as they are.
+  const plain = plainPair(wanted);
+  const exact = [], meeting = [];
+  names.forEach((name, index) => {
+    if (!name) return;
+    const faces = plain ? earlierPair(name.faces) : name.faces;
+    if (!faces) return;
+    if (samePair(faces, wanted)) exact.push(index);
+    else if (meetingPair(faces, wanted)) meeting.push(index);
+  });
+  const result = (found) => ({ exact: exact.length > 0, found });
+  if (exact.length === 1) return result({ index: exact[0], by: 'name' });
+  if (exact.length > 1 && ref.name.of === exact.length) {
+    const ordered = along(exact.map((index) => ({ index, m: candidates[index].m })), ref.name.axis);
+    return result({ index: ordered[ref.name.index].index, by: 'name' });
+  }
+  const pool = exact.length ? exact : meeting;
+  if (pool.length === 1) return result({ index: pool[0], by: 'name' });
+  if (pool.length > 1) {
+    const exactly = pool.filter((index) => matches(candidates[index], ref));
+    if (exactly.length === 1) return result({ index: exactly[0], by: 'name' });
+    const near = nearest(pool, candidates, ref.m);
+    if (near !== null) return result({ index: near, by: 'name-near' });
+  }
+  return result(null);
 }
 // Today's exact match of a reference's ends and midpoint over all candidates: -> { index, by: 'coordinates' } or null.
 function coordinatesOf(ref, candidates, matches) {
@@ -303,13 +322,17 @@ function nearest(pool, candidates, point) {
 export function refreshEdgeRefs(refs, records, matches) {
   if (!records?.length) return refs;
   const names = records.map((record) => record.name ?? null);
+  // The names the version before the face edits gave the edges, where a record says they differ (`priorName`, kernel.js meshBodies).
+  const prior = records.some((record) => record.priorName !== undefined) ? records.map((record) => (record.priorName !== undefined ? record.priorName : record.name ?? null)) : null;
   return refs.map((ref) => {
-    const found = ref.name ? resolveEdge(ref, records, names, matches) : null;
+    const found = ref.name ? resolveEdge(ref, records, names, matches, prior) : null;
     if (!found) return ref;
     const record = records[found.index];
-    // Where it was stored, under the same name: the reference itself (nothing moved).
+    // Where it was stored, under the same name (the edge's name now, or the one that version gave it): the reference itself (nothing
+    // moved). Otherwise it takes the edge's place and its name now, as a pick on it would store.
     const same = (p, q) => p.length === q.length && p.every((value, axis) => value === q[axis]);
-    if (same(ref.a, record.a) && same(ref.m, record.m) && same(ref.b, record.b) && JSON.stringify(ref.name) === JSON.stringify(record.name ?? ref.name)) return ref;
+    const named = (value) => Boolean(value) && JSON.stringify(ref.name) === JSON.stringify(value);
+    if (same(ref.a, record.a) && same(ref.m, record.m) && same(ref.b, record.b) && (!record.name || named(record.name) || named(record.priorName))) return ref;
     return { ...ref, a: [...record.a], m: [...record.m], b: [...record.b], ...(record.d ? { d: [...record.d] } : {}), ...(record.name ? { name: structuredClone(record.name) } : {}) };
   });
 }

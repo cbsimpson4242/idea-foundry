@@ -1,5 +1,6 @@
 // The two views of a body's names (topology-names.js, "Two views") are told apart inside the kernel by a mark at the end of a name
-// (NEW_ONLY, EARLIER_ONLY). The marks never leave the kernel: everything the page receives for a shelled, threaded and pushed model
+// (NEW_ONLY, EARLIER_ONLY), and the names only this version gives by a third (JOINED_ONLY, "The prior view"). The marks never leave
+// the kernel (a record hands the names the version before the face edits gave as a plain `priorName`): everything the page receives for a shelled, threaded and pushed model
 // and face-edited models (meshes with their face and edge names, refresh patches, drawing views, Inspect answers, a model opened
 // from kept shapes) and everything a pick stores in the document holds no string with either mark. The exact bodies handed from one engine to another
 // (brep-transfer.js) and the geometry cache's entries are the kernel's own records and keep them, so both views read back exactly.
@@ -14,7 +15,7 @@ import { defaultThread, threadFaceReference } from '../src/thread.js';
 import { faceObject } from '../src/extrude-options.js';
 import { exactFaceReference } from '../src/face-reference.js';
 import { applyFaceRefresh, storedFaceName } from '../src/face-names.js';
-import { EARLIER_ONLY, NEW_ONLY } from '../src/topology-names.js';
+import { EARLIER_ONLY, JOINED_ONLY, NEW_ONLY } from '../src/topology-names.js';
 import { orientationFrame, viewRequest } from '../src/drawing-views.js';
 import { serializeProject } from '../src/project.js';
 import { checkpointOf, entryOf } from '../src/geometry-cache.js';
@@ -36,7 +37,7 @@ function strings(value, path = '$', out = [], seen = new Set()) {
   for (const [key, item] of Object.entries(value)) { strings(key, `${path}.<key>`, out, seen); strings(item, `${path}.${key}`, out, seen); }
   return out;
 }
-const marked = (value) => strings(value).filter(([, text]) => text.includes(NEW_ONLY) || text.includes(EARLIER_ONLY));
+const marked = (value) => strings(value).filter(([, text]) => text.includes(NEW_ONLY) || text.includes(EARLIER_ONLY) || text.includes(JOINED_ONLY));
 const noMarks = (value, what) => assert.deepEqual(marked(value).slice(0, 5), [], `${what} holds no marked string`);
 
 // A block (f1, f2) with a box (f10) Joined behind it, low, so the block's right wall carries `f10:+u` too, a New Body push of the
@@ -176,7 +177,12 @@ test('no string the page receives or a pick stores carries a mark after face edi
     // (The fillet's blend, made after the face edits, is named as that version named it: a fillet names its blends on any body.)
     const faceNames = inner.filter((text) => text.includes(':') && !text.startsWith('f10:'));
     assert.ok(faceNames.length && faceNames.every((text) => text.endsWith(NEW_ONLY)), 'the kernel keeps the face-edited body\'s names of the public view alone');
+    assert.ok(faceNames.every((text) => text.endsWith(`${JOINED_ONLY}${NEW_ONLY}`)), 'and of this version alone (JOINED_ONLY)');
     noMarks(mesh, 'the mesh');
+    // The names the version before gave (none, on a face-edited body) come as plain `priorName`s, beside the names shown.
+    assert.ok(mesh.faces.some((item) => item.body === 'f2' && item.name && item.priorName === null), 'a face record says that version gave it no name');
+    assert.ok(mesh.edges.some((item) => item.body === 'f2' && item.name && item.priorName === null), 'an edge record says that version gave it no name');
+    assert.ok(mesh.faces.filter((item) => item.body === 'f5').every((item) => item.priorName === undefined), 'a body without such names has none');
     const shown = new Set(mesh.faces.flatMap((face) => face.name?.faces ?? []));
     assert.ok(shown.has('f3:front:f2:end') && shown.has('f4:wall:f2:end') && shown.has('f2:side:e2'), [...shown].join(', '));
     for (const orientation of ['front', 'top', 'iso-top-right']) noMarks(drawer.analyze(resolved, viewRequest(orientationFrame(orientation), null), () => {}, handed.bodies), `the ${orientation} view`);

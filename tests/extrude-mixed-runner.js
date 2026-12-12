@@ -1,6 +1,6 @@
 import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
-import { exerciseExtrudeMixed, exerciseExtrudeMixedConfirm, exerciseExtrudeMixedCost, exerciseExtrudeMixedHandover, exerciseExtrudeMixedOrder, exerciseExtrudeMixedPanel, extrudeMixedInitScript } from './extrude-mixed-browser.js';
+import { exerciseExtrudeMixed, exerciseExtrudeMixedConfirm, exerciseExtrudeMixedCost, exerciseExtrudeMixedFar, exerciseExtrudeMixedHandover, exerciseExtrudeMixedOrder, exerciseExtrudeMixedPanel, exerciseExtrudeMixedPressAfterView, extrudeMixedInitScript } from './extrude-mixed-browser.js';
 import { browserModes } from './browser-modes.js';
 
 // Sketch profiles and flat faces in one Extrude (a mixed Extrude), in the development server and the
@@ -40,6 +40,14 @@ try {
       await page.goto(`http://127.0.0.1:${server.httpServer.address().port}`);
       await page.waitForSelector('#status[data-state="ready"]', { timeout: 120000 });
       await exerciseExtrudeMixedOrder(page, mode);
+      // A fresh page for a profile drawn on a face far from the origin, seen steeply.
+      await page.goto(`http://127.0.0.1:${server.httpServer.address().port}`);
+      await page.waitForSelector('#status[data-state="ready"]', { timeout: 120000 });
+      await exerciseExtrudeMixedFar(page, mode);
+      // A fresh page for a press with no move just after the view changed or while it animates.
+      await page.goto(`http://127.0.0.1:${server.httpServer.address().port}`);
+      await page.waitForSelector('#status[data-state="ready"]', { timeout: 120000 });
+      await exerciseExtrudeMixedPressAfterView(page, mode);
       // A fresh page with the main-thread counters (?timing) for what a sketch-profile Extrude builds.
       await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?timing`);
       await page.waitForSelector('#status[data-state="ready"]', { timeout: 120000 });

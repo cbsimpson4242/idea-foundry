@@ -120,3 +120,22 @@ test('a session that closed with its commit is left as it is', async () => {
   await commitOnce(session, async () => {}, { open: () => false, settled: () => { settled++; } });
   assert.equal(settled, 0, 'nothing is drawn for a session that is gone');
 });
+
+// An OK that arrives while the first commit is still in its first synchronous stretch (before its first await) waits for that
+// commit like any other second OK: the commit's promise is on the session before `run()` starts.
+test('an OK re-entered before the first commit awaits waits for it', async () => {
+  const session = {};
+  let ran = 0;
+  let inner;
+  const options = { open: () => true, settled: () => {} };
+  const first = commitOnce(session, () => {
+    ran++;
+    inner = commitOnce(session, async () => { ran++; }, options);
+    return tick();
+  }, options);
+  assert.ok(inner instanceof Promise, 'the re-entered OK returns a promise');
+  await first;
+  await inner;
+  assert.equal(ran, 1, 'the re-entered OK starts no second commit');
+  assert.equal(session.confirming, false);
+});

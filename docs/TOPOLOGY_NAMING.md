@@ -93,7 +93,12 @@ version stored is still read as it gave it, a body's names keep both views (`top
 *public* view: what a face record of the mesh shows and a reference picked now stores) and the names that version gave (the
 *earlier* view). A name of one view only carries a mark at its end inside the kernel (`NEW_ONLY`, `EARLIER_ONLY`); the marks are
 part of the name string, so they travel through every step that carries names (Booleans, rounds, Moves, copies, the B-rep
-hand-over) exactly as names do, and they never leave the kernel: the mesh and every reference get the views. A Shell and a modeled
+hand-over) exactly as names do, and they never leave the kernel: the mesh, a drawing view's line sources (a silhouette names its
+face by its public names, `drawing-kernel.js`), Inspect's answers, the refresh patches and every reference get the views. Only
+the kernel's own body records keep them: the exact bodies one engine hands another (`brep-transfer.js`: the page passes them on
+and reads nothing in them) and the geometry cache's entries (kept shapes, read back only by an engine), so both views read back
+exactly. `tests/naming-marks.test.js` walks everything the page receives for a shelled, pushed and threaded model, and every
+reference a pick stores, for strings with a mark. A Shell and a modeled
 Thread mark every name of their result new-only (`newOnly`: that version left the body unnamed); a side whose name differs between
 the views gets one name of each.
 

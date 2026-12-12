@@ -42,6 +42,8 @@ const isNewName = (name) => isCopyName(name) || BESIDE.test(name);
 // A face's names as those versions gave them: copy prefixes taken off, side names left out (null: the face had none).
 const earlier = (set) => nameSet(set.map(withoutCopyPrefix).filter((name) => !BESIDE.test(name)));
 const earlierPair = (pair) => { const [a, b] = pair.map(earlier); return a && b ? edgePair(a, b) : null; };
+// A face's names as its edges are named by (edgeNames): its side names left out when it has a name of its own.
+const edgeFaceNames = (set) => { if (!set) return null; const own = set.filter((name) => !BESIDE.test(withoutCopyPrefix(name))); return own.length ? own : set; };
 // An edge name pair with no such name in it: what every edge name stored by those versions is, and what a pick on faces that are
 // neither a copy's nor a side's stores. Such a stored name is resolved as those versions resolved it (resolveEdge).
 const plainPair = (pair) => !pair.some((set) => set.some(isNewName));
@@ -76,8 +78,12 @@ const along = (items, axis) => [...items].sort((x, y) => x.m[axis] - y.m[axis] |
 
 // The names of a body's roundable edges. `edges`: [{ m, faces: [i, j] }] (face indices of the body), `faceNames`: the body's face
 // names by face index (null entries for unnamed faces). -> a list parallel to `edges` of `{ faces, index?, of?, axis? }` or null.
-export function edgeNames(edges, faceNames) {
-  if (!faceNames) return edges.map(() => null);
+export function edgeNames(edges, sets) {
+  if (!sets) return edges.map(() => null);
+  // An edge is named by its faces' own names: a face Extrude side's name is left out of a face that has a name of its own (a side
+  // merged into a wall of the body is that wall), so every edge earlier versions named has the name they gave it, and a pick stores
+  // that name. A face that is only a side keeps its side name.
+  const faceNames = sets.map(edgeFaceNames);
   const pairs = edges.map((edge) => (Array.isArray(edge.faces) && edge.faces.length === 2 ? edgePair(faceNames[edge.faces[0]] ?? null, faceNames[edge.faces[1]] ?? null) : null));
   // A plain pair's order is counted among every edge with the same names as earlier versions gave them (copy prefixes off, side
   // names left out), as resolveEdge reads a plain stored name and as those versions counted it; any other pair among edges of the

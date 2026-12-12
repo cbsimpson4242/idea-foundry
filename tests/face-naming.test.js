@@ -427,7 +427,8 @@ test('a face pushed ten times over keeps side names of one length: a side face a
     names.push(...pushed.faces.flatMap((face) => face.name?.faces ?? []));
     assert.ok(names.every((name) => name.length <= 40), `names stay short after ${push + 1} pushes`);
     const tab = { ...circleSketch(1, [5, 3], { id: 'f90' }), placement: placementOn(side) };
-    const edge = pushed.edges.find((item) => item.body === 'f2' && item.name?.faces.some((set) => set.includes(`${id}:beside:f2:side:e2`)) && Math.abs(item.m[2] - (10 + 2 * push + 2)) < 1e-9);
+    // The side merged into f2's right wall: its edges are named by the wall's own name (as before sides were named).
+    const edge = pushed.edges.find((item) => item.body === 'f2' && item.name?.faces.some((set) => JSON.stringify(set) === JSON.stringify(['f2:side:e2'])) && Math.abs(item.m[2] - (10 + 2 * push + 2)) < 1e-9);
     assert.ok(edge, `an edge of ${id}'s side at its top`);
     const round = { id: 'f91', type: 'round', body: 'f2', kind: 'fillet', size: 0.5, edges: [{ a: edge.a, m: edge.m, b: edge.b, d: edge.d, name: edge.name }] };
     assert.doesNotThrow(() => { validateFeature(tab); validateFeature(round); }, `picks after ${push + 1} pushes are valid`);
@@ -449,4 +450,24 @@ test('sketch text placed on a face follows the face, and its letters are embosse
   assert.deepEqual(taller.faceRefresh.f3.placement.frame, { axis: 'z', sign: 1, offset: 14 });
   near(boundsOf(taller, 'f2').max[2], 15, 'the letters stand on the taller top');
   near(taller.volume, 2800 + letters, 'the same letters', 1e-9);
+});
+
+test('ten New Body pushes, each of the one before: edges between two sides are named by the sides, and stay short', () => {
+  const features = base();
+  let body = 'f2';
+  for (let push = 0; push < 10; push++) {
+    const id = `f${3 + push}`;
+    const mesh = run(features);
+    const top = mesh.faces.filter((face) => face.body === body && face.plane?.axis === 'z' && face.plane.sign === 1).sort((a, b) => b.plane.offset - a.plane.offset)[0];
+    features.push({ id, type: 'extrude', body, plane: top.plane, pivot: [...top.center], faceRef: exactFaceReference(top, { named: true }), distance: 2, operation: 'new' });
+    body = id;
+    const pushed = run(features);
+    // A vertical edge of the new body between its sides beside the sketch's right and top sides (e2, e3).
+    const edge = pushed.edges.find((item) => item.body === id && JSON.stringify(item.name?.faces) === JSON.stringify([[`${id}:beside:f2:side:e2`], [`${id}:beside:f2:side:e3`]]));
+    assert.ok(edge, `${id}: the edge between two sides, named by them`);
+    assert.ok(pushed.faces.flatMap((face) => face.name?.faces ?? []).every((name) => name.length <= 40), `names stay short after ${push + 1} pushes`);
+    const round = { id: 'f91', type: 'round', body: id, kind: 'fillet', size: 0.5, edges: [{ a: edge.a, m: edge.m, b: edge.b, d: edge.d, name: edge.name }] };
+    assert.doesNotThrow(() => validateFeature(round));
+    assert.ok(run([...features, round]).faces.some((face) => face.round === 'f91' && face.body === id), `the fillet after ${push + 1} pushes`);
+  }
 });

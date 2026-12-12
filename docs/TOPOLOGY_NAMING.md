@@ -59,7 +59,9 @@ stored before face Extrude sides were named (`[['b:+u'], ['x:end']]`) still find
 - Combine records only its target in the result's lineage and keeps no face names: its results are unnamed until a later stage
   (see the table at the end).
 
-**Edges.** An edge is named by the unordered pair of its two faces' name sets. Where several edges of the body have the same pair
+**Edges.** An edge is named by the unordered pair of its two faces' name sets. A face Extrude side's name is left out of a face
+that has a name of its own (a side merged into a wall of the body is that wall): every edge that versions before stage 2 named has
+the name they gave it, and a pick on it stores that name; a face that is only a side (a New Body push's side) keeps its side name. Where several edges of the body have the same pair
 (a rib whose top meets a cylinder on both sides of the cylinder's seam, a face split in two), the edge also stores its order among
 them: `index` of `of` edges, sorted by their midpoints along the world axis `axis` along which those midpoints spread the most.
 A plain pair (no copy name and no face Extrude side name in it) is counted among every edge with the same names as versions before

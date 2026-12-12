@@ -119,17 +119,13 @@ test('a fillet after a targeted Join resolves by name and follows an upstream re
   for (const targets of [['b'], ['b', 'a']]) {
     const step = extrude({ targets });
     const mesh = run([A, B, step]);
-    // B's +u side also carries the name of the prism side swept beside it (`x:side:b:+u`, face Extrude side names).
-    const edges = mesh.edges.filter((edge) => edge.body === 'b' && JSON.stringify(edge.name?.faces) === JSON.stringify([['b:+u', 'x:side:b:+u'], ['x:end']]));
+    const edges = mesh.edges.filter((edge) => edge.body === 'b' && JSON.stringify(edge.name?.faces) === JSON.stringify([['b:+u'], ['x:end']]));
     assert.equal(edges.length, 1, `targets ${targets}: the named edge`);
     const { a, m, b, d, name } = edges[0];
-    // The name as it was stored before face Extrude sides were named still finds the edge (its names meet the edge's).
-    for (const stored of [name, { faces: [['b:+u'], ['x:end']] }]) {
-      const fillet = { id: 'r1', type: 'round', body: 'b', kind: 'fillet', size: 1, edges: [{ a, m, b, d, name: stored }] };
-      for (const length of [10, 14, 8]) {
-        const [made] = blend(run([A, box('b', { u: 10, length }), step, fillet]));
-        assert.ok(made && Math.abs(made[0] - (10 + length)) < 1 && Math.abs(made[2] - 15) < 1, `targets ${targets}, length ${length}: fillet at ${made}`);
-      }
+    const fillet = { id: 'r1', type: 'round', body: 'b', kind: 'fillet', size: 1, edges: [{ a, m, b, d, name }] };
+    for (const length of [10, 14, 8]) {
+      const [made] = blend(run([A, box('b', { u: 10, length }), step, fillet]));
+      assert.ok(made && Math.abs(made[0] - (10 + length)) < 1 && Math.abs(made[2] - 15) < 1, `targets ${targets}, length ${length}: fillet at ${made}`);
     }
   }
 });

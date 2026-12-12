@@ -2740,8 +2740,8 @@ function recordProvenance(feature, step, before, input, next, tools, entries, ow
 }
 // The replay itself, from the first step (no checkpoint holds what each step made). Owns and returns the final bodies and every
 // recorded shape (`owned`); the caller frees both (releaseProvenance).
-function provenanceReplay(input) {
-  const features = [...input];
+function provenanceReplay(list) {
+  const features = [...list];
   let bodies = [];
   const owned = [];
   const own = (shape) => { owned.push(shape); return shape; };
@@ -3132,12 +3132,12 @@ export function createDocumentEvaluator(limits = {}) {
             // Steps from `staleFrom` on were resolved again: each is keyed once, as the replay reaches it.
             if (index >= staleFrom) keys[index] = keysOf([features[index]], true)[0];
             const history = historyBefore(features, index);
-            if (index === inferIndex) bodies = replayStep(features, index, bodies, history, (step, input) => (isForm(step) ? formBodies : isPipe(step) ? pipeBodies : extrudeProfiles)(step, input, inference, history), false);
+            if (index === inferIndex) bodies = replayStep(features, index, bodies, history, (step, given) => (isForm(step) ? formBodies : isPipe(step) ? pipeBodies : extrudeProfiles)(step, given, inference, history), false);
             else if (reusing) {
               // The step's recorded result when its own inputs are unchanged; otherwise it runs (and is recorded).
-              const input = bodies;
+              const stepInput = bodies;
               // A round being edited (`edited`) always runs: its stricter checks may refuse what a recording kept.
-              const step = reusing.step({ features, index, bodies: input, history, historyIds, key: keys[index], run: () => replayStep(features, index, input, history), force: editedFeatures.has(feature.id) });
+              const step = reusing.step({ features, index, bodies: stepInput, history, historyIds, key: keys[index], run: () => replayStep(features, index, stepInput, history), force: editedFeatures.has(feature.id) });
               bodies = step.bodies;
               if (step.reused) { reusedMs = step.ms ?? 0; lastReused++; }
               reusing.bound(recordingRoom.limit, recordingRoom.held);

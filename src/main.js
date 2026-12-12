@@ -4279,7 +4279,8 @@ function gizmoFieldView() {
   }
   if (extrudeSession) {
     if (state.draft?.type !== 'extrude' || historicalEdit || extrudeOptions.picking) return null;
-    const axes = handleAxes(frameOf(extrudeSession.plane));
+    // The field stands at the arrow, which a mix whose profiles were picked first has on the profiles (extrudeAnchor).
+    const axes = handleAxes(frameOf(extrudeAnchor().plane));
     const taperInput = $('#extrude-taper');
     const key = ['push', 'taper'].includes(extrudeSession.fieldHandle) ? extrudeSession.fieldHandle : null;
     return { gizmo: faceGizmo, session: extrudeSession, key, order: ['push', 'taper'], live: Boolean(extrudeSession.drag), labelled: true, choose: (next) => { extrudeSession.fieldHandle = next; },

@@ -63,6 +63,11 @@ attribute from being read as "apart": a test between two boxes that both belong 
 makes both near, and an input whose box was measured during the step but never appeared in a recorded test is near when the
 step ends (`settle`).
 
+A Cut gives the pieces it leaves their parent's reach box and marks them sound (`cut`, `unsoundReason`). Every new handle on a
+shape keeps both marks (`cloneShape`): the bodies of a reused step, those of a resumed checkpoint (`cloneBodies`; on main they
+lost them too) and those read back from the geometry cache (each kept body's record carries `shapeMarks`; `CACHE_FORMAT` 2). So
+a later Cut measures and checks a piece exactly as in a full replay, and never refuses a piece a full replay cuts.
+
 ### Checks on every recording
 
 A recording is refused (the step then simply runs every time) when the step broke its declaration:
@@ -97,10 +102,14 @@ that projects model edges and the extrude of its profile, a Move preview and App
 the geometry cache and then editing early steps.
 
 `tests/step-reuse-fuzz.test.js` (`tests/step-reuse-fuzz.js`) runs seeded random sequences on generated assemblies: edits of
-sizes, Move distances and pattern counts, inserted Moves, Cuts and bodies, deletions, suppressions, reorders, Undo and Redo,
-each result compared with a fresh rebuild; a failure names the seed and the operation. The unit suite runs two seeds of 80
-operations (about 45 s, in its own file). `FUZZ=300 FUZZ_SEED=100 FUZZ_SEEDS=6 node tests/step-reuse-benchmark.js` runs the
-long version, one process per seed, and writes a failing seed's documents to `.cache/step-reuse/`.
+sizes, Move distances, pattern counts and Extrude distances; inserted Moves, Cuts and bodies; cuts that sever a block in two and
+Moves of the pieces (half of them onto another part, into the reach of the Cuts after them); Moves with Create Copy, Bodies
+patterns, Mirrors, Intersects and Extrudes limited to listed bodies, all on the bodies the current document really has;
+deletions, suppressions, reorders, Undo and Redo. Each result is compared with a fresh rebuild. The unit suite runs two seeds of
+70 operations (in its own file, about a minute); `FUZZ_SEED` and `FUZZ_OPERATIONS` run one seed, and a failure prints the
+command that replays it. `FUZZ=300 FUZZ_SEED=100 FUZZ_SEEDS=6 node tests/step-reuse-benchmark.js` runs the long version on a
+larger model, one process per seed, prints its own replay command and writes a failing seed's documents to
+`.cache/step-reuse/`.
 
 ## What still replays in full
 
@@ -112,18 +121,28 @@ long version, one process per seed, and writes a failing seed's documents to `.c
 - **The first edit after an open from kept shapes** (`src/geometry-cache.js`): nothing was recorded yet, so it replays from the
   edited step once, as before; from then on edits reuse.
 - **The step a preview infers its operation for** (`inferProfileOperation`) is never recorded.
+- **A Fillet / Chamfer being edited** (`edited`, editor.js) always runs: it gets stricter checks than one rebuilt from the
+  document and may be refused where a recording made without them was kept. It is recorded as usual.
 - **Inspect analyses** rebuild in their own worker (`analysis-client.js`) without recordings.
 
 ## Turning it off and checking it
 
 - **Engine > Rebuild Only What Changed** (also in the command palette) turns step reuse off without rebuilding the app. The
-  setting is kept in the browser (`idea-foundry.step-reuse` in local storage), the engine restarts, and every evaluation then
-  replays every step, as before step reuse. Use it to check a suspected wrong result against a plain replay.
+  setting is kept in the browser (`idea-foundry.step-reuse` in local storage) and every engine of the page restarts: every
+  document tab's and the hidden ones that build linked parts (a part being built then stops and can be inserted again). Each
+  engine keeps the setting it started with until it restarts (`kernel-client.js`), so none keeps checkpoints or recordings of the
+  other setting. With it off every evaluation replays as before step reuse (checkpoints work as they always did). Use it to check
+  a suspected wrong result against a plain replay.
+- Kept shapes (`geometry-cache.js`) are kept apart by the setting: an engine with reuse off has its own engine key (`plain`), so
+  it never reads or writes shapes kept by engines with reuse on, and the other way round. The switch leaves the kept shapes
+  in place (Restart Geometry Engine still deletes them all).
 - `?stepReuse=off` (or `?stepReuse=on`) in the page address overrides the setting for that page load; tests use it.
 - In development builds, `?stepReuseCheck` (or `idea-foundry.step-reuse-check` set to `on`) makes the worker, once it is idle,
   rebuild every result that reused steps with a plain `evaluateDocument` and compare the two meshes. A difference is reported to
   the console with the path of the first differing value; every check is also listed in `globalThis.__stepReuseChecks`.
-  Production builds never check.
+  A preview carries the verdicts of its Features patterns (`patternBooleans`; a pattern resumed from a checkpoint has none):
+  each one it has must be the full replay's for that pattern, and the rest of the two meshes must be the same
+  (`checkAgainstReplay`). Production builds never check.
 - `evaluate(features, { stepReuse: false })` turns reuse off for one evaluation; `createDocumentEvaluator({ stepReuse: false })`
   for an evaluator.
 
@@ -134,13 +153,26 @@ They are counted in the evaluator's retained estimate (each shape once, by hash 
 (`retainedBytes`, 256 MiB by default): first recordings the latest evaluation did not use, then checkpoints as before, then any
 recording, least recently used first. At most `stepCount` recordings (8192) are kept. Recordings made by previews are dropped
 at the end of the next evaluation that does not use them, and all of an edit session's preview recordings when the session
-ends. The bound also holds during an evaluation: after each step, while recordings take more than the room the bound leaves
-next to the checkpoints, display meshes and other retained shapes, the least recently used recordings are evicted. The geometry
-cache format is unchanged: it stores the complete document's checkpoint, not recordings.
+ends. The bound also holds during an evaluation: the room for recordings is what the bound leaves next to the retained
+checkpoints and those the evaluation has made so far (rungs, the end-prefix, the session input), measured again each time it
+makes one; after each step, and after each new checkpoint, the least recently used recordings are evicted down to it. The
+statistics (`retainedDetail().steps`) record the peak before each trim (`peak`), how far the recordings passed their room
+(`over`: at most the step just recorded), the checkpoint bytes beside them (`held`) and the largest recording. The geometry cache
+stores the complete document's checkpoint, not recordings.
 
-Peak WebAssembly heap of a cold open of the 294-step benchmark assembly (Node, the real kernel, one process each): 286.7 MiB on
-main, 286.7 MiB on this branch, 286.7 MiB with step reuse off; the recordings of all 294 steps took 19.4 MiB of the retained
-estimate. The heap only grows, so the recordings live in room the evaluation had already used.
+Peak WebAssembly heap of a cold open (Node, the real kernel, one process each, the same document on main and on this branch;
+the heap never shrinks, so its size after the open is the peak):
+
+| Document | Bound | main | this branch | recordings (peak, at the end) |
+| --- | --- | --- | --- | --- |
+| 294-step benchmark assembly | 256 MiB | 286.7 MiB | 286.7 MiB | 19.4 MiB, all kept |
+| same | 8 MiB (recordings exceed the room) | 286.7 MiB | 286.7 MiB | 5.8 MiB, none |
+| one plate, 200 separate hole steps | 256 MiB | 412.9 MiB | 412.9 MiB | 124.8 MiB, all kept |
+| one plate, 300 hole steps (recordings exceed the room) | 256 MiB | 1135.1 MiB | 1135.1 MiB | 165.2 MiB, 53.0 MiB |
+| one plate, 400 hole steps (the checkpoints alone exceed it) | 256 MiB | 1079.1 MiB | 1079.1 MiB | 165.3 MiB, none |
+
+In the 300 and 400 hole cases the room left for recordings shrinks as the evaluation makes checkpoints, and they are trimmed to
+it; before that fix the branch kept 241.7 and 227.9 MiB of recordings at the end of those opens.
 
 ## Measuring
 

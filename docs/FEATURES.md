@@ -1247,8 +1247,10 @@ exactly a full rebuild's. Steps that read every body (Mirror, joints, Split, any
 extent of All, imports) run again after any change before them, and suppressing or deleting a
 step that makes a body replays everything after it, as before. **Engine > Rebuild Only What
 Changed** (also in the command palette) turns this off, so a result can be checked against a
-plain replay of every step; the setting is kept in the browser and `?stepReuse=off` in the address
-does the same for one page load. See `docs/STEP_REUSE.md`.
+plain replay of every step: the setting is kept in the browser, every geometry engine of the page
+restarts (every tab's, and those building linked parts), and shapes kept on this PC with the
+setting on are never read with it off (each setting keeps its own). `?stepReuse=off` in the
+address does the same for one page load. See `docs/STEP_REUSE.md`.
 
 Names, suppression, parameter edits and deletion are undoable transactions. Pattern instance
 suppression remains independent of whole-feature suppression. Names, suppression and the marker are saved with the project file.

@@ -863,6 +863,12 @@ then picked in the open command.) One feature, one timeline tile, one Undo step.
   taken where the profile does not cover it. The hover shows what a click would take and follows Shift,
   a pick that changes the rule (the last profile taken off) and the model before the step arriving, with the pointer at rest
   (`data-extrude-hover` on `#viewport`, the face; `data-hover-profile` on `#sketch-layer`, the profile).
+- A click or a touch tap on a profile reaches the profile even the moment the view changes: during a camera animation (a
+  view-cube turn, Fit, Home) and in the frames right after any view change (Finish Sketch, a wheel step), with the pointer at
+  rest. (Profiles of finished sketches follow the camera lazily and take no pointer while the view moves; a left press on the
+  canvas then puts them where they are drawn and is handed to the one under the pointer, with its release and click.) So in a
+  sketch-profile Extrude it toggles the profile rather than adding the face under it, and with nothing open it selects the
+  profile rather than that face. Orbit and pan (the middle button) are unaffected.
 - Every item extrudes along its own normal by the same Distance and options: a face along its outward normal, a profile
   along its sketch plane's normal. Start (Profile Plane, Offset, From Object), Direction (One Side, Two Sides, Symmetric),
   Extent (Distance, To Object, All), Taper, Thin (closed profiles and faces) and the operation mean for each item what they
@@ -915,7 +921,7 @@ then picked in the open command.) One feature, one timeline tile, one Undo step.
   on shelled and threaded bodies, the names it gives), `tests/drawing-mixed.test.js` (file versions beside drawing sheets, a
   drawing view) and `npm run test:browser:extrude-mixed` (also the inferred Objects of a new mix, × clearing it, where
   its messages show, stored steps of either kind gaining the other, Enter right after a pick, the field at the arrow, and a
-  negative Join taken down to one kind, a reopened step offering only the sketches before it, a face under a profile and a profile floating in front of one, a profile drawn on a face about 10 m from the origin seen steeply, the hover after a toggle and when the model arrives, the note on a face clicked before the model has loaded, and the pick work a profile Extrude does).
+  negative Join taken down to one kind, a reopened step offering only the sketches before it, a face under a profile and a profile floating in front of one, a profile drawn on a face about 10 m from the origin seen steeply, a press on a profile with no move during or just after a view change, the hover after a toggle and when the model arrives, the note on a face clicked before the model has loaded, and the pick work a profile Extrude does).
 
 Objects are picked on the model as it was before the extrude, and are stored as references
 (origin/construction planes by id, faces as guarded exact references like Split's), so they

@@ -15,7 +15,15 @@ import { armFileChooser } from './file-chooser.js';
 
 // The page's kernel workers hold their evaluation replies (meshes) while `window.__holdMeshes` is set, in arrival order, until the
 // test lets them through (releaseMeshes): an Extrude then waits for the model before its step. Install with page.addInitScript.
+// It also notes every real press and key press before the page's own handlers see it (`window.__presses`: whether the sketch layer's
+// targets were off then, data-view-moving, and when; `window.__lastKey`: when the last key went down).
 export function extrudeMixedInitScript() {
+  window.__presses = [];
+  window.addEventListener('pointerdown', (event) => {
+    if (!event.isTrusted) return;
+    window.__presses.push({ at: performance.now(), type: event.pointerType, moving: Boolean(document.querySelector('#sketch-layer')?.hasAttribute('data-view-moving')), target: event.target?.id || event.target?.nodeName });
+  }, true);
+  window.addEventListener('keydown', (event) => { if (event.isTrusted) window.__lastKey = performance.now(); }, true);
   const Native = window.Worker;
   window.__heldMeshes = [];
   window.Worker = class extends Native {
@@ -1223,4 +1231,178 @@ export async function exerciseExtrudeMixedFar(page, mode) {
   await page.keyboard.press('Escape');
   await panel(page).waitFor({ state: 'hidden' });
   console.log(`PASS ${mode}: a profile drawn on a face 10 m from the origin, seen ${angle.toFixed(0)} degrees off square-on, lets the face take the plain click`);
+}
+
+// A press with no pointer move before it, just after the view changed or while the camera animates: the sketch layer's targets are
+// off then (sketch-ui.js data-view-moving) and the browser has already chosen the canvas for the press, yet the press goes to the
+// profile under the pointer, as it does once the view is still. In a sketch-profile Extrude it toggles that profile (the face under
+// it is not added: no mixed Extrude); with nothing open it selects the profile, not the face. A touch tap does the same. A middle
+// button orbit or pan that starts over the profile then still orbits or pans. Runs on a fresh page.
+export async function exerciseExtrudeMixedPressAfterView(page, mode) {
+  const shot = (name) => page.screenshot({ path: `.cache/extrude-mixed-${mode}-${name}.png` });
+  const worldClick = async (p) => {
+    const q = await at(page, p);
+    await page.keyboard.down('Alt');
+    await page.mouse.move(q.x, q.y, { steps: 2 });
+    await page.mouse.click(q.x, q.y);
+    await page.keyboard.up('Alt');
+  };
+  // ---- 1. A plate (60 x 40 x 4); on its top a sketch with a small profile A and a large one B around the plate's centre ----------
+  await sketchRectangle(page, [0, 0], [60, 40]);
+  await page.keyboard.press('e');
+  await pickIs(page, 'profiles');
+  await ready(page);
+  await page.locator('#extrude-distance').fill('4');
+  await ready(page);
+  await page.locator('#extrude-distance').press('Enter');
+  await panel(page).waitFor({ state: 'hidden' });
+  await waitVolume(page, 9600, 'the plate');
+  await page.getByRole('button', { name: 'Create Sketch', exact: true }).click();
+  await clickAt(page, [30, 20, 4]);
+  await page.locator('#sketch-panel[data-phase="draw"]').waitFor();
+  await page.getByRole('button', { name: 'Rectangle', exact: true }).click();
+  await worldClick([3, 3, 4]);
+  await worldClick([11, 11, 4]);
+  await worldClick([16, 8, 4]);
+  await worldClick([44, 32, 4]);
+  await page.waitForFunction(() => /2 closed profiles/.test(document.querySelector('#sketch-panel')?.textContent ?? ''), null, { timeout: 10000 });
+  await page.getByRole('button', { name: 'Finish Sketch', exact: true }).click();
+  await page.locator('#sketch-panel').waitFor({ state: 'hidden' });
+  await ready(page);
+  await page.getByRole('button', { name: 'Fit view' }).click().catch(() => {});
+  await page.mouse.move(8, 8);
+  const sketch = (await features(page)).at(-1).id;
+
+  // The camera's target (the plate's centre, which a view-cube turn keeps in place on the screen) and the profile under it.
+  const target = async () => { const [, aim] = JSON.parse(await page.locator('canvas').getAttribute('data-camera')); return at(page, aim); };
+  const profileAt = (q) => page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.dataset?.profile ?? null, q);
+  // The pointer brought to rest at `q` with profile B under it (the targets settled).
+  const restAt = async (q) => {
+    let key = null;
+    for (const end = Date.now() + 10000; !key && Date.now() <= end;) { await page.mouse.move(q.x + 2, q.y + 1); await page.mouse.move(q.x, q.y); await frames(page, 3); key = await profileAt(q); }
+    assert.ok(key, 'profile B lies under the plate\'s centre');
+    return key;
+  };
+  const presses = () => page.evaluate(() => window.__presses.splice(0));
+  const touch = await page.context().newCDPSession(page);
+  const tap = async (q) => {
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: q.x, y: q.y }] });
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
+  const press = async (q, kind) => { if (kind === 'touch') await tap(q); else { await page.mouse.down(); await page.mouse.up(); } };
+  let zoomSign = -1;
+  // The view changed at once (a wheel step zooms about the point under the pointer, so B stays there), or a camera animation
+  // started (Top and Home in turn, about the camera's target).
+  let turn = 0;
+  // (A touch tap goes through its own channel, which takes longer than the two frames: the wheel step is sent through the same one,
+  // with the tap's start right behind it.)
+  const changeView = async (q, how, kind) => {
+    if (how === 'wheel' && kind === 'touch') { zoomSign = -zoomSign; await Promise.all([touch.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: q.x, y: q.y, deltaX: 0, deltaY: 60 * zoomSign }), touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: q.x, y: q.y }] })]); return; }
+    if (how === 'wheel') { zoomSign = -zoomSign; await page.mouse.wheel(0, 60 * zoomSign); return; }
+    // (Not typed into the panel's Distance field, which an Extrude focuses.)
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press(turn++ % 2 ? 'Numpad0' : 'Numpad7');
+    await page.waitForFunction(() => document.querySelector('#sketch-layer').hasAttribute('data-view-moving'), null, { timeout: 5000, polling: 5 });
+  };
+  // Presses at `q` right after `how` changed the view, until one lands while the targets are off (data-view-moving, and for an
+  // animation within its 280 ms), then checks `landed()`; a press that came too late (its effect is the ordinary one) is undone by
+  // `undo()` first and tried again.
+  async function pressWhileMoving(q, how, kind, landed, undo, what) {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      await restAt(q);
+      await presses();
+      await changeView(q, how, kind);
+      if (how === 'wheel' && kind === 'touch') await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      else await press(q, kind);
+      const [first] = await presses();
+      const keyAt = await page.evaluate(() => window.__lastKey ?? 0);
+      const inTime = first?.moving && (how === 'wheel' || first.at - keyAt < 280);
+      assert.equal(first?.type, kind, `the ${kind} press was seen`);
+      if (inTime) {
+        assert.equal(first.target, 'CANVAS', 'the browser chose the canvas for the press (the targets were off)');
+        await landed();
+        return attempt;
+      }
+      await undo();
+    }
+    assert.fail(`${what}: no press landed while the view was moving`);
+  }
+
+  // ---- 2. A profile Extrude of A; B pressed with no move, after a wheel step and during a view-cube turn, by mouse and by touch ---
+  await clickProfile(page, [7, 7, 4]);
+  await page.keyboard.press('e');
+  await pickIs(page, 'profiles');
+  await waitChip(page, '1 sketch profile');
+  await ready(page);
+  for (const how of ['wheel', 'animation']) {
+    for (const kind of ['mouse', 'touch']) {
+      const q = await target();
+      const b = await restAt(q);
+      const tries = await pressWhileMoving(q, how, kind, async () => {
+        await waitChip(page, '2 sketch profiles').catch(async (error) => { throw new Error(`${how} ${kind}: ${await page.locator('#extrude-profile').textContent()} (${await panel(page).getAttribute('data-pick')}): ${error.message}`); });
+        assert.equal(await panel(page).getAttribute('data-pick'), 'profiles', 'no face was added');
+      }, async () => { await waitChip(page, '2 sketch profiles'); await ready(page); await restAt(q); await page.mouse.click(q.x, q.y); await waitChip(page, '1 sketch profile'); }, `${how} ${kind}`);
+      await ready(page);
+      // B off again (an ordinary press, the view still).
+      await restAt(q);
+      await page.mouse.click(q.x, q.y);
+      await waitChip(page, '1 sketch profile');
+      await ready(page);
+      console.log(`PASS ${mode}: a ${kind} press with no move ${how === 'wheel' ? 'right after a wheel step' : 'during a view-cube turn'} toggles profile ${b} in a profile Extrude (${tries + 1} tries)`);
+    }
+  }
+  await shot('14-press-while-moving');
+
+  // ---- 3. An orbit and a pan (middle button) started over B while the view is moving still orbit and pan; nothing is picked ------
+  // (The modifier goes down before the wheel step, so the middle press follows it at once.)
+  for (const keys of [['Shift'], []]) {
+    let started = null;
+    for (let attempt = 0; attempt < 10 && !started?.moving; attempt++) {
+      const q = await target();
+      await restAt(q);
+      const before = await page.locator('canvas').getAttribute('data-camera');
+      for (const key of keys) await page.keyboard.down(key);
+      await presses();
+      await page.mouse.wheel(0, 60);
+      await page.mouse.down({ button: 'middle' });
+      await page.mouse.move(q.x + 40, q.y + 25, { steps: 6 });
+      await page.mouse.up({ button: 'middle' });
+      for (const key of keys.slice().reverse()) await page.keyboard.up(key);
+      [started] = await presses();
+      const [eye, aim] = JSON.parse(await page.locator('canvas').getAttribute('data-camera'));
+      const [eye0, aim0] = JSON.parse(before);
+      const moved = Math.hypot(...aim.map((v, i) => v - aim0[i]));
+      const d = eye.map((v, i) => v - aim[i]), d0 = eye0.map((v, i) => v - aim0[i]);
+      const turned = Math.acos(Math.min(1, Math.max(-1, d.reduce((t, v, i) => t + v * d0[i], 0) / Math.hypot(...d) / Math.hypot(...d0)))) * 180 / Math.PI;
+      if (keys.length) assert.ok(turned > 5, `Shift+middle drag over B orbits (${turned.toFixed(1)} degrees)`);
+      else assert.ok(moved > 1, `a middle drag over B pans (${moved.toFixed(2)} mm)`);
+    }
+    assert.ok(started?.moving, `the ${keys.length ? 'orbit' : 'pan'} started while the view was moving`);
+    await frames(page, 3);
+    assert.equal(await page.locator('#extrude-profile').textContent(), '1 sketch profile', 'the drag picked nothing');
+    assert.equal(await panel(page).getAttribute('data-pick'), 'profiles');
+  }
+  console.log(`PASS ${mode}: an orbit and a pan started over a profile while the view moves still orbit and pan`);
+  await page.keyboard.press('Escape');
+  await panel(page).waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: 'Fit view' }).click().catch(() => {});
+  await page.mouse.move(8, 8);
+
+  // ---- 4. Nothing open: B pressed with no move after a wheel step selects B, not the face under it ------------------------------
+  const selected = () => page.evaluate(() => ({ profiles: JSON.parse(document.querySelector('#viewport').dataset.profileSelection || 'null'), faces: JSON.parse(document.querySelector('#viewport').dataset.selection || '[]').length }));
+  const clear = async () => { await page.mouse.move(8, 8); await page.keyboard.press('Escape'); await page.waitForFunction(() => !JSON.parse(document.querySelector('#viewport').dataset.profileSelection || 'null')?.keys?.length && !JSON.parse(document.querySelector('#viewport').dataset.selection || '[]').length, null, { timeout: 10000 }); };
+  for (const kind of ['mouse', 'touch']) {
+    await clear();
+    const q = await target();
+    const b = await restAt(q);
+    await pressWhileMoving(q, 'wheel', kind, async () => {
+      await page.waitForFunction(() => JSON.parse(document.querySelector('#viewport').dataset.profileSelection || 'null')?.keys?.length === 1, null, { timeout: 10000 })
+        .catch(async (error) => { throw new Error(`idle ${kind}: ${JSON.stringify(await selected())}: ${error.message}`); });
+      const now = await selected();
+      assert.deepEqual(now.profiles, { sketch, keys: [b] }, 'profile B is selected');
+      assert.equal(now.faces, 0, 'not the face under it');
+    }, clear, `idle ${kind}`);
+    console.log(`PASS ${mode}: with nothing open a ${kind} press with no move right after a wheel step selects the profile, not the face`);
+  }
+  await clear();
 }

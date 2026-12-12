@@ -124,7 +124,10 @@ export function besideNames(featureId, set, rank) {
   const now = root && `${featureId}:beside:${root}`.length <= 200 ? `${featureId}:beside:${root}` : null;
   const then = besideName(featureId, earlierNames(set));
   if (now === then) return now ? [now] : null;
-  return nameSet([now && `${now}${NEW_ONLY}`, then && `${then}${EARLIER_ONLY}`]);
+  // Beside a face the version before the face edits left unnamed (its names are all JOINED_ONLY: a face-edited face), that version
+  // left the side unnamed: the side's name is this version's alone (the prior view, above).
+  const mark = publicNames(withoutJoined(set)) ? NEW_ONLY : JOINED;
+  return nameSet([now && `${now}${mark}`, then && `${then}${EARLIER_ONLY}`]);
 }
 // A Shell face's name: `<shell id>:<role>:<root>` (role `inner`, `outer` or `rim`) after the roots of the faces it comes from, joined
 // by `&` (sorted, without repeats, each root's own `&` parts taken apart, so a face offset again does not add to it). -> the name

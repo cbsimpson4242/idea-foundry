@@ -1817,6 +1817,16 @@ const DELTA_REPLAY = {
   'boundary-fill': (feature, bodies) => boundaryBodies(feature, bodies),
   web: (feature, bodies, history) => ribBodies(feature, bodies, history),
 };
+// The face edits among them: they find their faces by index and centre (or a primitive's face), and the names of their result are
+// all the copies' names are for. The replay keeps only the material a step adds and removes and its marks, so a face edit's copies
+// are handed on unnamed (naming them costs exact distances on every face; a step on an unnamed body names nothing). A Fillet's copies
+// keep their names: it finds its edges by them.
+const UNNAMED_REPLAY = new Set(['face', 'offset-face', 'delete-face', 'replace-face', 'move-face', 'draft']);
+// The copies of `bodies` a Features pattern replays `feature` on (each with its own shape and marks).
+export function deltaReplayInput(feature, bodies) {
+  const input = clonePatternBodies(bodies);
+  return UNNAMED_REPLAY.has(feature.type) ? input.map(({ names: _unused, ...body }) => body) : input;
+}
 const PATTERN_SOURCE_LABELS = { round: 'This fillet or chamfer', face: 'This face edit', 'offset-face': 'Offset Face', 'delete-face': 'Delete Face', 'replace-face': 'Replace Face', 'move-face': 'Move Face', draft: 'Draft', mirror: 'This Mirror', rib: 'This Rib', web: 'This Web', 'boundary-fill': 'This Boundary Fill' };
 const patternSourceLabel = (feature) => PATTERN_SOURCE_LABELS[feature.type] ?? feature.type;
 function featurePatternTools(feature, bodies, history = []) {
@@ -1922,7 +1932,7 @@ function featurePatternTools(feature, bodies, history = []) {
     // Dress-ups, the face steps and Mirror repeat their exact added and removed BRep material (Fusion's Identical compute): the
     // step runs once on a copy of the bodies before it, and each body's change is the exact Boolean difference of before and after.
     // Never an owning-body copy and never a triangulated approximation.
-    const input = clonePatternBodies(bodies);
+    const input = deltaReplayInput(feature, bodies);
     let output = input;
     const shapes = [];
     try {

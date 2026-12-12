@@ -1,7 +1,7 @@
 import wasmUrl from 'replicad-opencascadejs/wasm?url';
 import { getOC } from 'replicad';
-import { initializeKernel, createDocumentEvaluator, evaluateDocument } from './kernel.js';
-import { firstDifference } from './step-reuse-setting.js';
+import { initializeKernel, createDocumentEvaluator, evaluateDocument, patternBooleanReport } from './kernel.js';
+import { checkAgainstReplay } from './step-reuse-setting.js';
 import { brokenInstance, failureMessage, instanceHealthy } from './kernel-failure.js';
 import { readExactBodies, transferList, writeExactBodies } from './brep-transfer.js';
 import { createGeometryCache, createIndexedGeometryStore, engineKey } from './geometry-cache.js';
@@ -89,20 +89,23 @@ try {
       const started = performance.now();
       let path = null, error = '';
       try {
-        const full = evaluateDocument(features);
-        delete full.timing; delete mesh.timing;
-        path = firstDifference(mesh, full);
+        path = checkAgainstReplay(features, mesh, { evaluateDocument, patternBooleanReport });
       } catch (cause) { error = cause?.message ?? String(cause); path = '(the full replay failed)'; }
       self.postMessage({ type: 'step-reuse-check', ok: !path, path, error, steps: features.length, reused, ms: Math.round(performance.now() - started) });
     }
   };
   // `readOnly`: an engine of a hidden document (linked parts) reads kept shapes but never writes or evicts any (geometry-cache.js).
-  const configure = ({ worthMs, engine: extra = '', readOnly = false } = {}) => {
+  // `plain`: this engine runs with step reuse off (step-reuse-setting.js): it reads and writes only kept shapes built the same way
+  // (its own engine key), and evaluations of the other setting neither read nor write any.
+  let plain = false;
+  const cacheFor = (options) => ((options?.stepReuse === false) === plain ? cache : null);
+  const configure = ({ worthMs, engine: extra = '', readOnly = false, plain: plainReplay = false } = {}) => {
     if (!modeling) return;
     // The cache it replaces lets go of its connection to the database first.
     void cache?.close();
     cache = null;
-    const engine = engineKey({ workerUrl: self.location.href, wasmUrl: parallel ? __OCCT_MULTI_WASM__ : wasmUrl, extra });
+    plain = Boolean(plainReplay);
+    const engine = engineKey({ workerUrl: self.location.href, wasmUrl: parallel ? __OCCT_MULTI_WASM__ : wasmUrl, extra: [extra, plain ? 'plain' : ''].filter(Boolean).join('|') });
     let store = null;
     try { store = engine ? createIndexedGeometryStore() : null; } catch { store = null; }
     cache = store ? createGeometryCache({ evaluator, store, engine, brep: { write: writeExactBodies, read: readExactBodies }, ...(Number.isFinite(worthMs) ? { worthMs } : {}), readOnly: Boolean(readOnly), busy: () => handling || queue.length > 0, report: (note) => self.postMessage({ type: 'cache', note }) }) : null;
@@ -113,7 +116,7 @@ try {
     if (kind === 'cache-config') {
       configure(config);
       // Said back (kernel-client.js keeps it for tests): whether this engine's cache is on, and whether it only reads.
-      self.postMessage({ type: 'cache', note: { configured: { on: Boolean(cache), readOnly: Boolean(cache && config?.readOnly) } } });
+      self.postMessage({ type: 'cache', note: { configured: { on: Boolean(cache), readOnly: Boolean(cache && config?.readOnly), plain } } });
       return;
     }
     if (kind === 'end-session') { evaluator.endSession(session); return; }
@@ -183,7 +186,7 @@ try {
     // A long operation's progress (evaluation-progress.js): one small message as each replayed step starts, then one for meshing.
     const progress = options?.progress ? (update) => self.postMessage({ id, progress: update }) : null;
     // An evaluation with a long replay ahead looks for the document's shapes in the cache first (geometry-cache.js).
-    if (cache?.wanted(features, options)) {
+    if (cacheFor(options)?.wanted(features, options)) {
       return cache.restore(features, { onProgress: progress }).catch(() => null).then((found) => {
         if (broken) return;
         if (found?.failure) { self.postMessage({ id, featureId: found.failure.featureId, error: found.failure.error }); return; }
@@ -211,12 +214,12 @@ try {
       if (mesh?.timing) { mesh.timing.postedAt = performance.timeOrigin + performance.now(); if (kept) mesh.timing.kept = kept; }
       // A STEP export (step-export-kernel.js) answers with the file's bytes instead of a mesh, its body list with no arrays at all.
       self.postMessage({ id, mesh: result }, mesh?.step ? [mesh.step.bytes.buffer] : mesh?.vertices ? [mesh.vertices.buffer, mesh.normals.buffer, mesh.triangles.buffer] : []);
-      if (options?.accepted && options.preview !== true && !options.inferProfileOperation) cache?.noteResult(features);
+      if (options?.accepted && options.preview !== true && !options.inferProfileOperation) cacheFor(options)?.noteResult(features);
     } catch (error) {
       if (unusable(error)) return;
       const message = failureMessage(error, { features, oc });
       self.postMessage({ id, featureId: error?.featureId, error: message });
-      if (error?.featureId && options?.accepted && options.preview !== true && !options.inferProfileOperation) cache?.noteFailure(features, { featureId: error.featureId, error: message }, performance.now() - started);
+      if (error?.featureId && options?.accepted && options.preview !== true && !options.inferProfileOperation) cacheFor(options)?.noteFailure(features, { featureId: error.featureId, error: message }, performance.now() - started);
     }
   };
   const pump = async () => {

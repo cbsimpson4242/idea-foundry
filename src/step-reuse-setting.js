@@ -9,6 +9,8 @@ const CHECK_KEY = 'idea-foundry.step-reuse-check';
 const params = () => (typeof location !== 'undefined' ? new URLSearchParams(location.search) : null);
 const stored = (key) => { try { return globalThis.localStorage?.getItem(key) ?? null; } catch { return null; } };
 
+// Read by the kernel client when it starts an engine (kernel-client.js): an engine keeps the setting it started with until it is
+// restarted, and the switch restarts every engine of the page (restartEngines).
 export function stepReuseEnabled() {
   const flag = params()?.get('stepReuse');
   if (flag === 'off') return false;
@@ -24,10 +26,42 @@ export function stepReuseCheck(development) {
   return Boolean(params()?.has('stepReuseCheck')) || stored(CHECK_KEY) === 'on';
 }
 // The options of one evaluation with the switch applied: `stepReuse: false` when it is off, `stepReuseCheck: true` when checking.
-export function withStepReuse(options, development) {
-  if (!stepReuseEnabled()) return { ...(options ?? {}), stepReuse: false };
+// `enabled`: the setting the engine started with.
+export function withStepReuse(options, development, enabled = stepReuseEnabled()) {
+  if (!enabled) return { ...(options ?? {}), stepReuse: false };
   if (stepReuseCheck(development)) return { ...(options ?? {}), stepReuseCheck: true };
   return options;
+}
+
+// The switch turned to `on`: stored, then every engine of the page restarted, so none keeps checkpoints, step results or kept-shape
+// writes of the other setting. `engines`: [{ kernel, abort }] (main.js: every document's engine and editor, and the hidden documents
+// that build linked parts). The kept shapes stay: they are kept apart by setting (kernel-client.js cache-config `plain`).
+export function restartEngines(on, engines) {
+  setStepReuse(on);
+  for (const engine of engines) {
+    engine.kernel.restart({ keepCache: true });
+    engine.abort?.();
+  }
+}
+
+// The self-check's comparison of an incremental result with a full replay of the same document: the first difference, or null. A
+// preview carries the verdict of each Features pattern that combined its Booleans or not (mesh.patternBooleans); a pattern resumed
+// from a checkpoint has none, so each verdict the preview has must be the full replay's for that pattern (`verdicts`), and the rest
+// of the two meshes must be the same.
+export function replayDifference(mesh, full, verdicts = {}) {
+  if (!mesh || !full) return firstDifference(mesh, full);
+  for (const [id, verdict] of Object.entries(mesh.patternBooleans ?? {})) if (verdicts[id] !== verdict) return `.patternBooleans.${id}`;
+  const a = { ...mesh }, b = { ...full };
+  delete a.patternBooleans; delete b.patternBooleans; delete a.timing; delete b.timing;
+  return firstDifference(a, b);
+}
+
+// The self-check itself (kernel.worker.js): `features` replayed in full with the kernel's `evaluateDocument`, its Features patterns'
+// verdicts read with `patternBooleanReport` (cleared first of what earlier evaluations logged), compared with the incremental `mesh`.
+export function checkAgainstReplay(features, mesh, { evaluateDocument, patternBooleanReport }) {
+  patternBooleanReport();
+  const full = evaluateDocument(features);
+  return replayDifference(mesh, full, patternBooleanReport());
 }
 
 // The first place two results differ, as a path ("bodies[3].volume"), or null when they are the same. Plain data and typed arrays.

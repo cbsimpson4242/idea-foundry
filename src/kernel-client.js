@@ -1,6 +1,6 @@
 import { createAnalysisClient } from './analysis-client.js';
 import { dropGeometryCache } from './geometry-cache.js';
-import { withStepReuse } from './step-reuse-setting.js';
+import { stepReuseEnabled, withStepReuse } from './step-reuse-setting.js';
 
 // The modeling worker. Its checkpoints (kernel.js createDocumentEvaluator) exist only inside it, so it is replaced only when it
 // is in the way:
@@ -55,6 +55,8 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
   let overdue = false;
   let nextId = 0;
   let generation = 0;
+  // The step reuse switch as this engine started with it (step-reuse-setting.js): it changes only with restart().
+  let reuse = stepReuseEnabled();
   const requests = new Map();
   const abandoned = new Set();
   const reject = (request, message, extra) => request.reject(Object.assign(new Error(message), extra));
@@ -149,7 +151,8 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
         ready = true;
         // The geometry cache's settings (geometry-cache.js): read-only for a hidden document's engine; tests also set the threshold
         // and an engine key of their own. Sent before any request, so the first evaluation already sees them.
-        if (cacheOptions || !cacheWrites) worker.postMessage({ kind: 'cache-config', config: { ...cacheOptions, ...(cacheWrites ? {} : { readOnly: true }) } });
+        // With step reuse off the engine keeps its kept shapes apart from those built with it (`plain`).
+        if (cacheOptions || !cacheWrites || !reuse) worker.postMessage({ kind: 'cache-config', config: { ...cacheOptions, ...(cacheWrites ? {} : { readOnly: true }), ...(reuse ? {} : { plain: true }) } });
         const sending = outbox;
         outbox = [];
         queueing = false;
@@ -229,6 +232,8 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
   onState('loading', '', {});
   start();
   return {
+    // Whether this engine reuses step results (the switch as it was when the engine last started).
+    get stepReuse() { return reuse; },
     // `features` is the resolved document (each feature carries its concrete `plane`). `options` pass through to the worker's
     // evaluator as they are: `preview`, `session`, `inferProfileOperation` (with `inferTargets` and `keepOperation`), `export`, and `accepted` (the editor's accepted document,
     // whose result the worker keeps for Inspect and Export until the next accepted one; kernel.js createDocumentEvaluator).
@@ -238,7 +243,7 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
       if (timed && (ready || queueing)) { options = { ...options, timing: true }; globalThis.__kernelRequests = (globalThis.__kernelRequests ?? 0) + 1; (globalThis.__kernelRequestLog ??= []).push({ at: performance.now(), stack: new Error().stack }); }
       if (onProgress) options = { ...options, progress: true };
       // The step reuse switch, read now: turning it off needs no rebuild of the app (step-reuse-setting.js).
-      options = withStepReuse(options, Boolean(import.meta.env?.DEV));
+      options = withStepReuse(options, Boolean(import.meta.env?.DEV), reuse);
       return send({ features, options }, onProgress ? { onProgress } : {});
     },
     // Inspect > Measure: an exact query about `features` (the resolved accepted document). It shares the worker with
@@ -294,10 +299,12 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
     // Start a fresh engine (the Restart geometry engine command), from any state. The shapes kept on this computer go too
     // (geometry-cache.js): if one of them ever misled the engine, a restart is what the user reaches for. The new engine opens the
     // cache only after the deletion has finished (IndexedDB runs them in order).
-    restart() {
+    // `keepCache` (the step reuse switch, step-reuse-setting.js restartEngines): the kept shapes stay.
+    restart({ keepCache = false } = {}) {
       if (disposed) return;
       terminate();
-      void dropGeometryCache();
+      if (!keepCache) void dropGeometryCache();
+      reuse = stepReuseEnabled();
       rejectRequests('The geometry engine was restarted.', { cancelled: true });
       queueing = false;
       crashRestarts = 0;

@@ -241,3 +241,27 @@ test('an end dragged past the other end off the line, slowly or in one move, lea
   P(arc.at(-1).sketch, 'b').forEach((v, i) => close(v, [-30, -3][i], 1e-9, 'round the arc, b at (-30, -3)'));
   assert.equal(inSpace(arc.at(-1).sketch), -1, 'round the arc, the line over the circle');
 });
+
+test('moves refused on the way are not read: the next accepted move is read against the last one shown', () => {
+  // A Horizontal line under a fixed circle, b taken round a close by (3 from it): the line cannot turn, so the moves that
+  // would put b over or under a are refused, and b passes a across them (a turn of half a turn against the last move shown,
+  // the same line). The line stays under the circle at every accepted move, and each is what one move from the last one
+  // shown gives. (A line that can turn, turned by more than a right angle across refused moves, reads as after one fast
+  // move: see the drag's fast move of 120 degrees above.)
+  let s0 = sketchOf({ points: { a: [-20, 0], b: [20, 0], c: [0, 5] }, lines: { L: ['a', 'b'] }, circles: { K: ['c', 5] } });
+  for (const spec of [{ type: 'fix', entity: 'K' }, { type: 'horizontal', line: 'L' }, { type: 'tangent', entities: ['L', 'K'] }]) s0 = ok(addConstraint(s0, spec));
+  const targets = Array.from({ length: 72 }, (_, k) => { const t = (k + 1) * 5 * Math.PI / 180; return [-20 + 3 * Math.cos(t), 3 * Math.sin(t)]; });
+  const moves = frames(s0, 'b', targets);
+  const refused = moves.filter((m) => !m.ok);
+  assert.ok(refused.length >= 2, `${refused.length} moves refused`);
+  for (const { target, ok: accepted, sketch: s, before } of moves) {
+    if (!accepted) { assert.equal(s, before, `(${target}): refused, the last accepted move still shown`); continue; }
+    const what = `b to (${target.map((v) => v.toFixed(3))})`;
+    for (const id of ['a', 'b']) close(P(s, id)[1], 0, STORED, `${what}: ${id} on v = 0, under the circle`);
+    touches(s, what);
+    assert.deepEqual(s, ok(dragPoint(s0, 'b', target, { drag: true, previous: before })), `${what}: one move from the last shown`);
+  }
+  // Over a, b passes the other end across refused moves.
+  const passes = moves.filter((m, k) => k && m.ok && moves[k - 1].ok === false && Math.sign(P(m.sketch, 'b')[0] - P(m.sketch, 'a')[0]) !== Math.sign(P(m.before, 'b')[0] - P(m.before, 'a')[0]));
+  assert.ok(passes.length >= 1, `${passes.length} passes across refused moves`);
+});

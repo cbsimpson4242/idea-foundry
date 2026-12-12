@@ -732,6 +732,10 @@ function refreshDriven(sketch) {
 // line by more than that against the step before (the step that puts the ends together is refused), so it counts as the same
 // line, as from where the drag began. Without `previous` (the first step), `sketch` itself.
 // A `previous` with every point where it was in `sketch` (the drag's first step) is `sketch`.
+// A refused step is not shown, so the step after it is read against the last one accepted, as one move from there: turned by
+// more than a right angle across refused steps, the line counts as the same line turned the other way by less, as after one
+// fast move. The steps refused while a line turns are those that would put its ends together, or that a line which cannot
+// turn (Horizontal, say) cannot follow; across them an end passes the other end, which is meant to count as the same line.
 // `moving`: the ids of the points the drag moves (the dragged point, the points a handle places), for turnedLine.
 const dragStarts = new WeakMap();
 export function dragReference(sketch, previous = null, moving = []) {

@@ -317,7 +317,8 @@ test('no string the page receives or a pick stores carries a mark after Delete F
 });
 
 // Patterns and Mirror: a box patterned as a body, a boss patterned into it with combined Booleans and mirrored, a Fillet and a sketch
-// picked on a copy. The copies' names carry INSTANCE_ONLY inside the kernel; nothing the page receives or a pick stores does.
+// picked on a copy. The copies' names carry INSTANCE_ONLY inside the kernel; nothing the page receives or a pick stores does: the mesh,
+// a drawing view's model table, the drawing references picked on it (`full: 23` on the copies' names) and a file holding them.
 test('no string the page receives or a pick stores carries a mark: patterns and Mirror', async () => {
   const steps = [
     { id: 'f40', type: 'box', operation: 'new', placement: XY, u: 0, v: 0, length: 40, width: 10, height: 10 },
@@ -327,6 +328,7 @@ test('no string the page receives or a pick stores carries a mark: patterns and 
     { id: 'f44', type: 'pattern', kind: 'circular', objectType: 'bodies', objects: ['f40'], axis: { origin: 'Z' }, count: 3, angle: 360 },
   ];
   const evaluator = createDocumentEvaluator();
+  const drawer = createDocumentEvaluator();
   try {
     let mesh = evaluator.evaluate(resolveFeatures(steps), { accepted: true });
     const edge = mesh.edges.find((item) => item.body === 'f44:1:f40' && item.name);
@@ -347,9 +349,17 @@ test('no string the page receives or a pick stores carries a mark: patterns and 
     // The circular pattern's copies keep the Combined pattern's and the Mirror's prefixes under their own (nested copies).
     for (const name of ['f44#1:f42#1,0:f41:-n', 'f44#2:f42#2,0:f41:-n', 'f44#1:f43#1:f41:-n']) assert.ok(shown.has(name), `${name} is shown`);
     noMarks(evaluator.inspect(resolved, { op: 'topology' }), 'Inspect\'s topology');
+    // Drawing views, drawn in another engine from the handed bodies as the drawing worker draws them; every edge and face picked.
+    for (const orientation of ['top', 'iso-top-right']) {
+      const view = drawer.analyze(resolved, viewRequest(orientationFrame(orientation), null), () => {}, handed.bodies);
+      noMarks(view, `the ${orientation} view`);
+      const refs = drawingPicks(view, orientation, `the ${orientation} view`);
+      assert.ok(refs.some((ref) => ref.n?.full === 23 && ref.e !== undefined) && refs.some((ref) => ref.n?.full === 23 && ref.f !== undefined), 'the copies\' edges and faces are picked with their names, marked full: 23');
+      assert.ok(refs.some((ref) => ref.n?.faces.flat().includes('f44#1:f42#1,0:f41:-n')), 'a nested copy\'s name is picked');
+    }
     const longer = features.map((step) => (step.id === 'f40' ? { ...step, length: 44 } : step));
     const edited = evaluator.evaluate(resolveFeatures(longer), { accepted: true });
     noMarks(edited, 'the mesh after an upstream edit, with its refresh patches');
     noMarks(applyFaceRefresh(longer, edited.faceRefresh), 'the recipe brought up to date');
-  } finally { evaluator.dispose(); }
+  } finally { evaluator.dispose(); drawer.dispose(); }
 });

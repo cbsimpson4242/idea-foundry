@@ -863,7 +863,11 @@ gain items of the other kind. (A selection made before Extrude starts it as befo
 then picked in the open command.) One feature, one timeline tile, one Undo step. The rules:
 - A profile lying over a flat face of the model before the step, as seen: while the Extrude has faces and no profiles, a plain
   click takes the face when the profile lies on it (drawn on it) or behind it, and the profile when it floats in front of it
-  (where the pointer's ray meets the profile's sketch plane nearer the camera than the face, beyond a small tolerance);
+  (where the pointer's ray meets the profile's sketch plane nearer the camera than the face, beyond a small tolerance). This is
+  decided from the planes, never from the display mesh's depth: the sketch plane coplanar with the face's plane (taken through
+  the exact face's centre) means on the face, otherwise the two planes' depths along the ray are compared exactly; the
+  tolerance (0.001 mm, more on a model far from the origin, where the mesh's 32-bit coordinates round more) is measured across
+  the planes, so it holds however steeply the face is seen and in either camera. Only a face with no plane falls back to the mesh;
   **Shift**+click takes the other one (as Shift puts the origin planes before a face elsewhere). Once the Extrude has a
   profile, as in a sketch-profile Extrude and the empty Extrude, a click takes the profile. A profile over no flat face is
   taken either way. Touch and pen have no Shift (and the app has no other way to ask for the other pick), so there a profile
@@ -873,6 +877,12 @@ then picked in the open command.) One feature, one timeline tile, one Undo step.
   taken where the profile does not cover it. The hover shows what a click would take and follows Shift,
   a pick that changes the rule (the last profile taken off) and the model before the step arriving, with the pointer at rest
   (`data-extrude-hover` on `#viewport`, the face; `data-hover-profile` on `#sketch-layer`, the profile).
+- A click or a touch tap on a profile reaches the profile even the moment the view changes: during a camera animation (a
+  view-cube turn, Fit, Home) and in the frames right after any view change (Finish Sketch, a wheel step), with the pointer at
+  rest. (Profiles of finished sketches follow the camera lazily and take no pointer while the view moves; a left press on the
+  canvas then puts them where they are drawn and is handed to the one under the pointer, with its release and click.) So in a
+  sketch-profile Extrude it toggles the profile rather than adding the face under it, and with nothing open it selects the
+  profile rather than that face. Orbit and pan (the middle button) are unaffected.
 - Every item extrudes along its own normal by the same Distance and options: a face along its outward normal, a profile
   along its sketch plane's normal. Start (Profile Plane, Offset, From Object), Direction (One Side, Two Sides, Symmetric),
   Extent (Distance, To Object, All), Taper, Thin (closed profiles and faces) and the operation mean for each item what they
@@ -921,11 +931,11 @@ then picked in the open command.) One feature, one timeline tile, one Undo step.
   extraFaces?, sketch, profiles, distance, operation, targets?, …options }` (`src/extrude.js` `isMixedExtrude`). Projects
   with one are file version 21, with drawing sheets (version 20) or without; others keep their version, and an older app
   refuses version 21 as newer. Tests: `tests/extrude-mixed.test.js` (each rule against two steps, exact volumes, face counts
-  and boxes), `tests/extrude-mixed-ui.test.js` (chip, instant preview, the sketches offered), `tests/extrude-infer.test.js` (OK waiting for the Objects), `tests/step-reuse-mixed.test.js` (step reuse, faces
+  and boxes), `tests/extrude-mixed-ui.test.js` (chip, instant preview, the sketches offered), `tests/extrude-infer.test.js` (OK waiting for the Objects), `tests/profile-face-depth.test.js` (a profile on, behind or in front of a face), `tests/step-reuse-mixed.test.js` (step reuse, faces
   on shelled and threaded bodies, the names it gives), `tests/drawing-mixed.test.js` (file versions beside drawing sheets, a
   drawing view) and `npm run test:browser:extrude-mixed` (also the inferred Objects of a new mix, × clearing it, where
   its messages show, stored steps of either kind gaining the other, Enter right after a pick, the field at the arrow, and a
-  negative Join taken down to one kind, a reopened step offering only the sketches before it, a face under a profile and a profile floating in front of one, the hover after a toggle and when the model arrives, the note on a face clicked before the model has loaded, and the pick work a profile Extrude does).
+  negative Join taken down to one kind, a reopened step offering only the sketches before it, a face under a profile and a profile floating in front of one, a profile drawn on a face about 10 m from the origin seen steeply, a press on a profile with no move during or just after a view change, the hover after a toggle and when the model arrives, the note on a face clicked before the model has loaded, and the pick work a profile Extrude does).
 
 Objects are picked on the model as it was before the extrude, and are stored as references
 (origin/construction planes by id, faces as guarded exact references like Split's), so they
@@ -1269,6 +1279,11 @@ primitive owns any more (a Revolve's cone, a moved or combined body) is stored a
 that names its body, so deleting that body's feature is a repairable timeline error; it does not follow later edits of that body
 (the same rule as construction planes). A reference that disappears is always an error on the step (and on its dependents),
 never a nearest guess; Delete lists the dependents.
+
+**Persistent names in project files.** A face or edge picked where the part's names differ from those version 21 gives (a
+face-edited body, a Shell face over two kept faces of one plane, a body joined with one of those) stores its name marked `full`,
+which is matched against all of the names; a project holding such a name is file version 22, which older builds refuse as newer.
+Every other stored name is written as before and resolved exactly as version 21 resolves it ([TOPOLOGY_NAMING.md](TOPOLOGY_NAMING.md)).
 
 **Where axes and points are accepted** (`{ construction: id }` in a line or point slot):
 plane types (Plane at Angle about an axis, Plane Through Two Edges with axes, Plane Through Three Points with construction or
@@ -1863,6 +1878,17 @@ A curved face is never offset through zero. Positive is out of the body, so a po
 **How Offset Face, Replace Face and Delete are built.** The OpenCascade build has neither `BRepOffset_MakeOffset` (per-face offsets) nor `BRepAlgoAPI_Defeaturing`, so both are made from exact operations it does have (`src/face-ops-kernel.js`): the neighbours of the faces are extended (`BRepLib::ExtendFace`), each offset face is the exact offset of its face (`BRepOffsetAPI_MakeOffsetShape` on that face), a box round the body is divided by those faces and the chosen faces (`BRepAlgoAPI_Splitter`), and the bounded cells lying against a chosen face (found with exact point-in-solid queries just off the face) are fused into or cut from the body; faces left on one surface are merged again (`ShapeUpgrade_UnifySameDomain`), keeping edges that separated faces of one surface before (a Split Face line stays). The result must be one valid solid and, for an offset, reach every offset surface.
 
 These steps work on bodies from every creating tool (Box, Cylinder, Extrude, Revolve, Sweep, Loft, imported STEP and converted mesh solids); unit tests check them on boxes, cylinders, a revolved tube and a lofted frustum against closed-form volumes. Project files that contain them are version 7.
+
+**They follow upstream edits.** Every face these steps (and a Press Pull of flat faces) were picked on stores its persistent name
+beside its index and centre: the faces changed, Draft's pull direction picked on a face (`pullName`), and the face that Replace Face
+replaces with or Split Face splits by (`tool.name`). When an earlier step resizes, moves or turns the body, the step finds its faces
+by name, works on them where they now are and brings its stored values up to date; a face that is really gone still gives the step's
+repairable error (for example "A face to offset no longer exists. Select the faces again."), never a result on another face or on the
+remaining faces only. The faces of a face-edited body keep or get names too (a moved, offset or replaced face keeps its own; a wall an
+offset builds beside a coplanar neighbour, and the pieces Split Face or a two-sided Draft cut a face into, get names of their own),
+so a Fillet, a sketch, a Shell or another face edit picked on it follows upstream edits as well (docs/TOPOLOGY_NAMING.md). Files
+saved before open and rebuild as they did; a project holding a name picked on a face-edited body is file version 22 (see
+*Persistent names in project files*).
 
 ## Move / Rotate (Fusion-style Move/Copy)
 

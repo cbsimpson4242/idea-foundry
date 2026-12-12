@@ -857,8 +857,13 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  // The pointer targets follow the camera lazily: while the view moves the layer is marked `data-view-moving` (the targets take no
  // pointer and show no hover) and they are re-projected once, when a whole frame has passed without the view changing and no
  // button is held, or at once when the buttons are released (the end of an orbit or pan) or the pointer moves with no button held
- // -- before the next pointer event, so a click always meets the profiles where they are drawn, even just after the view changed
- // (Finish Sketch, a view-cube turn). Pointer moves come at most once a frame, so that costs at most one re-projection a frame.
+ // -- before the next pointer event. Pointer moves come at most once a frame, so that costs at most one re-projection a frame.
+ // A press needs more: it always has a button held, and the browser has chosen its target (the canvas, the targets being off)
+ // before any handler runs, so a touch tap or a click with the mouse resting still, during a camera animation (a view-cube turn,
+ // Fit, Home) or in the frames after any view change (Finish Sketch), would miss the profile under it. So a primary press on the
+ // canvas while the layer is moving settles the targets first and, when one of them lies under the pointer, is handed to it
+ // (handPress): the canvas never sees it, and the pointer is captured to the target, so its pointerup and click go there too.
+ // Other buttons (the middle button's orbit and pan) reach the canvas as before.
  let shownCache=null,sketchGroups=new Map(),noticeSignature='',patternGlyphCount=0;
  let drawnEntries=[],lastView=null,viewSerial=0,settleRequest=0,buttonsHeld=false,pointerAt=null;
  // The finished profile under the pointer ({sketch, key}): the paths are hidden, so the GPU draws the hover CSS gives the path
@@ -914,10 +919,30 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   const check=()=>{settleRequest=0;if(buttonsHeld||!layer.hasAttribute('data-view-moving'))return;if(seen!==viewSerial){seen=viewSerial;settleRequest=requestAnimationFrame(check);return;}settleHits();};
   settleRequest=requestAnimationFrame(()=>{seen=viewSerial;settleRequest=requestAnimationFrame(check);});
  }
+ // A finished sketch's pointer target under a client point, or null.
+ const targetAt=(x,y)=>{const under=document.elementFromPoint(x,y);return under instanceof Element&&layer.contains(under)&&under.matches('g[data-gpu] > *')?under:null;};
+ // A press the canvas was given while the targets were off, handed to the target under it (or left to the canvas when none is):
+ // the same pointerdown, dispatched to the target (its handlers and everything on the way see it as theirs), and the pointer
+ // captured to that target -- or, when its handler redrew the layer, to the target now under the pointer -- for the rest of the
+ // press.
+ function handPress(event){
+  settleHits();
+  const target=targetAt(event.clientX,event.clientY);
+  if(!target)return;
+  event.stopImmediatePropagation();
+  const init={bubbles:true,cancelable:true,composed:true,view:window,detail:event.detail,screenX:event.screenX,screenY:event.screenY,clientX:event.clientX,clientY:event.clientY,ctrlKey:event.ctrlKey,shiftKey:event.shiftKey,altKey:event.altKey,metaKey:event.metaKey,button:event.button,buttons:event.buttons,pointerId:event.pointerId,width:event.width,height:event.height,pressure:event.pressure,tangentialPressure:event.tangentialPressure,tiltX:event.tiltX,tiltY:event.tiltY,twist:event.twist,pointerType:event.pointerType,isPrimary:event.isPrimary};
+  const handed=new PointerEvent('pointerdown',init);
+  target.dispatchEvent(handed);
+  if(handed.defaultPrevented)event.preventDefault();
+  const owner=target.isConnected?target:targetAt(event.clientX,event.clientY);
+  try{if(owner&&buttonsHeld)owner.setPointerCapture(event.pointerId);}catch{ /* the pointer is gone already */ }
+ }
  const pointerButtons=event=>{
   buttonsHeld=event.type==='pointercancel'?false:event.buttons!==0;
   pointerAt=event.type==='pointercancel'?null:{x:event.clientX,y:event.clientY};
-  if(!layer.hasAttribute('data-view-moving')||buttonsHeld)return;
+  if(!layer.hasAttribute('data-view-moving'))return;
+  if(event.type==='pointerdown'&&event.isTrusted&&event.button===0&&event.target===viewport.canvas){handPress(event);return;}
+  if(buttonsHeld)return;
   settleHits();
  };
  for(const type of ['pointerdown','pointermove','pointerup','pointercancel'])window.addEventListener(type,pointerButtons,true);

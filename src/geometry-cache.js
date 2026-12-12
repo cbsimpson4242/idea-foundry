@@ -469,8 +469,9 @@ export function createGeometryCache({ evaluator, store, engine, brep, worthMs = 
       return cost >= lookupMs;
     },
     // Read the longest entry for `features` into the evaluator. -> { failure } (the document fails at that step: answer it),
-    // { kept: steps } (the evaluator now holds a checkpoint of that many steps), or null (nothing usable: rebuild).
-    async restore(features, { onProgress = null } = {}) {
+    // { kept: steps } (the evaluator now holds a checkpoint of that many steps), or null (nothing usable: rebuild). `onRejected`
+    // ({ id, why }) hears of the entry it chose and then deleted because it could not be used (geometry-share.js settle).
+    async restore(features, { onProgress = null, onRejected = null } = {}) {
       const listed = await index();
       if (off || !listed.length) return null;
       const { keys, start } = evaluator.replayEstimate(features);
@@ -481,7 +482,7 @@ export function createGeometryCache({ evaluator, store, engine, brep, worthMs = 
       let entry;
       try { entry = await store.get(summary.id); } catch (cause) { report({ rejected: String(cause?.message ?? cause) }); return null; }
       const problem = entryProblem(entry, { engine, keys }) || (entrySeal(entry) === summary.seal ? '' : 'the entry does not match its index');
-      if (problem) { await forget(summary, problem); return null; }
+      if (problem) { onRejected?.({ id: summary.id, why: problem }); await forget(summary, problem); return null; }
       const used = { ...summary, usedAt: clock() };
       if (entry.kind === 'failure') {
         summaries = summaries.map((item) => (item.id === summary.id ? used : item));
@@ -495,9 +496,9 @@ export function createGeometryCache({ evaluator, store, engine, brep, worthMs = 
         try { await store.touch({ ...summary, trying: clock() }); } catch { /* the mark is a precaution */ }
         let checkpoint;
         try { checkpoint = checkpointOf(entry, brep); }
-        catch (cause) { await forget(summary, String(cause?.message ?? cause)); return false; }
+        catch (cause) { onRejected?.({ id: summary.id, why: String(cause?.message ?? cause) }); await forget(summary, String(cause?.message ?? cause)); return false; }
         try { evaluator.seedCheckpoint(checkpoint); }
-        catch (cause) { checkpoint.release(); await forget(summary, String(cause?.message ?? cause)); return false; }
+        catch (cause) { checkpoint.release(); onRejected?.({ id: summary.id, why: String(cause?.message ?? cause) }); await forget(summary, String(cause?.message ?? cause)); return false; }
         summaries = summaries.map((item) => (item.id === summary.id ? used : item));
         await store.touch(used).catch(() => {});
         return true;

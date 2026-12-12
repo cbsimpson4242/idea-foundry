@@ -131,13 +131,27 @@ export function sendUntilAnswered(port, path, { headers = {}, length = 400 * 102
   });
 }
 
-// Every file under dir as { relative path: sha256 }, symlinks and folders left out.
+// Every file under dir as { relative path: sha256 }, symlinks and folders left out, and the service's own temp files too
+// (".~if-<16 hex>.tmp", deploy/store.py tmp_name): the store and the mirror create them beside a target and rename or remove them at
+// any moment (a mirror retrying a damaged project makes one on every pass), so they are never content and may be gone before they
+// are read. tempFiles() lists them, for the tests that check none is left behind.
+const SERVICE_TEMP = /^\.~if-[0-9a-f]{16}\.tmp$/;
 export function tree(dir, prefix = '') {
   const out = {};
   for (const entry of readdirSync(join(dir, prefix), { withFileTypes: true })) {
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
     if (entry.isDirectory()) Object.assign(out, tree(dir, rel));
-    else if (entry.isFile()) out[rel] = sha256(readFileSync(join(dir, rel)));
+    else if (entry.isFile() && !SERVICE_TEMP.test(entry.name)) out[rel] = sha256(readFileSync(join(dir, rel)));
+  }
+  return out;
+}
+// Every file under dir whose name starts as the service's temp files do (relative paths).
+export function tempFiles(dir, prefix = '') {
+  const out = [];
+  for (const entry of readdirSync(join(dir, prefix), { withFileTypes: true })) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) out.push(...tempFiles(dir, rel));
+    else if (entry.name.startsWith('.~if-')) out.push(rel);
   }
   return out;
 }

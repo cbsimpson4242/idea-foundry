@@ -59,8 +59,8 @@ import { runSolidAnalysis } from './solid-analysis.js';
 import { readExactBodies, writeExactBodies } from './brep-transfer.js';
 import { extrudeNames, historyNames, namedBoolean, namedRecord, namesOf, primitiveNames, sameFaceNames } from './topology-names-kernel.js';
 import { builderNames, faceEditNaming, finishedNames, solidNames as namesOfSolid, startFaceEditNaming, unifyNames } from './face-ops-names-kernel.js';
-import { copyNames, edgeNames, priorEdgeNames, priorSets, publicNames, resolveEdge, timelineRank } from './topology-names.js';
-import { faceNameRecords, mergeFaceRefresh } from './face-names.js';
+import { copyNames, edgeNames, priorEdgeNames, priorSets, publicNames, resolveEdge, storableEdgeNames, timelineRank } from './topology-names.js';
+import { faceNameIndex, faceNameRecords, mergeFaceRefresh, storableFaceNames } from './face-names.js';
 import { nameFaceExtrudeSides, refreshStep, reresolveFrom } from './face-names-kernel.js';
 import { checkPatternSpeedup } from './pattern-speedup-kernel.js';
 import { writeStepFile } from './step-export-kernel.js';
@@ -2489,8 +2489,12 @@ function meshBodies(bodies, features) {
     const givenSets = fits ? priorSets(bodyFaceNames) : null;
     const priorFaceNames = givenSets ? faceNameRecords(display.faces, givenSets.map(publicNames)) : null;
     const differs = (list, at, name) => Boolean(list) && JSON.stringify(list[at] ?? null) !== JSON.stringify(name ?? null);
+    // What a pick on each face stores: its name, unless the two-way match would find another face by it (face-names.js
+    // storableFaceNames); a record whose stored name is not its name keeps that as `fullName`, for the page's own lookups (thread.js).
+    const faceStored = givenSets ? storableFaceNames(display.faces, faceNameList, priorFaceNames, faceNameIndex(bodyFaceNames)) : faceNameList;
     for (const [at, face] of structuredClone(display.faces).entries()) {
-      faces.push({ ...(faceNameList?.[at] ? { name: faceNameList[at] } : {}), ...(differs(priorFaceNames, at, faceNameList?.[at]) ? { priorName: priorFaceNames[at] ?? null } : {}),
+      const storedName = faceStored?.[at], fullName = faceNameList?.[at];
+      faces.push({ ...(storedName ? { name: storedName } : {}), ...(storedName !== fullName ? { fullName: fullName ?? null } : {}), ...(differs(priorFaceNames, at, fullName) ? { priorName: priorFaceNames[at] ?? null } : {}),
         body: body.id, start: triangleOffset + face.start, count: face.count, index: face.index,
         surface: face.surface, cylinder: face.cylinder, ...(face.axis ? { axis: face.axis } : {}), ...(face.collapse ? { collapse: face.collapse } : {}), plane: face.plane, normal: face.normal || null, bounds: face.bounds, center: face.center,
         ref: face.plane && !body.moved && !body.source && !body.fastener ? matchFaceRef(face, features) : null,
@@ -2506,7 +2510,16 @@ function meshBodies(bodies, features) {
     // round finds a name that version stored as it did (topology-names.js refreshEdgeRefs).
     const priorNamed = fits ? priorEdgeNames(display.edges, bodyFaceNames) : null;
     const priorOf = new Map(priorNamed ? display.edges.flatMap((edge, index) => (differs(priorNamed, index, named[index]) ? [[edge.key, priorNamed[index] ?? null]] : [])) : []);
-    const withName = (edge) => (nameOf.has(edge.key) || priorOf.has(edge.key) ? { ...edge, ...(nameOf.has(edge.key) ? { name: structuredClone(nameOf.get(edge.key)) } : {}), ...(priorOf.has(edge.key) ? { priorName: structuredClone(priorOf.get(edge.key)) } : {}) } : edge);
+    // What a pick on each edge stores: its name, unless the two-way match would find another edge by it (topology-names.js
+    // storableEdgeNames); a record whose stored name is not its name keeps that as `fullName`, which refreshEdgeRefs matches.
+    const storable = priorNamed ? storableEdgeNames(display.edges, named, priorNamed, edgeMatches) : named;
+    const fullOf = new Map(storable !== named ? display.edges.flatMap((edge, index) => (storable[index] !== named[index] ? [[edge.key, { stored: storable[index], full: named[index] }]] : [])) : []);
+    const withName = (edge) => {
+      if (!nameOf.has(edge.key) && !priorOf.has(edge.key)) return edge;
+      const held = fullOf.get(edge.key);
+      const name = held ? held.stored : nameOf.get(edge.key);
+      return { ...edge, ...(name ? { name: structuredClone(name) } : {}), ...(held ? { fullName: structuredClone(held.full) } : {}), ...(priorOf.has(edge.key) ? { priorName: structuredClone(priorOf.get(edge.key)) } : {}) };
+    };
     edges.push(...structuredClone(display.edges).map(withName));
     selectionEdges.push(...structuredClone(display.selectionEdges ?? display.edges).map(withName));
     summary.push({ id: body.id, volume: bodyVolume, ...(body.kind?{kind:body.kind}:{}), ...(body.name?{name:body.name}:{}), ...(body.conversion?{conversion:structuredClone(body.conversion)}:{}), ...(body.fastener?{fastener:body.fastener}:{}), ...(body.source?{source:body.source}:{}), ...(body.link?{link:body.link}:{}), ...(body.grouping?{grouping:{groupCount:body.grouping.groupCount,angle:body.grouping.angle,boundaryEdges:body.grouping.boundaryEdges,nonManifoldEdges:body.grouping.nonManifoldEdges,inconsistentEdges:body.grouping.inconsistentEdges}}:{}) });

@@ -19,7 +19,9 @@
 //      { faces, index?, of?, axis?, full? }; face: face-names.js { faces, index?, of?, axis?, full? }), p?: 'a' | 'b' | 'c' (a point
 //      of the edge: its start, its end, a circle's centre), u?: 0..1 (a leader's place along a straight edge), g: the geometry it had
 //      when it was picked or last edited, model mm: an edge's { a, m, b, k, c?, x?, r? }, a face's { c, y?: { x, p, r } } }.
-//      The name finds it again after the model changes; the index and the geometry are the fallback (drawing-measure.js).
+//      The name (stored as every picker stores it, its `full` mark included) finds it again after the model changes; the geometry is the
+//      fallback: an edge whose ends and middle are exactly the stored ones, a face at the stored centre (its stored index first).
+//      (drawing-measure.js).
 // dimStyle: { text: mm, arrow: mm, decimals: 0..6, units: 'mm' | 'cm' | 'm' | 'in' }   (the defaults: DIM_STYLE)
 import { validEdgeName } from './topology-names.js';
 import { validFaceName } from './face-names.js';

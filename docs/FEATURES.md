@@ -2311,7 +2311,8 @@ Design choices, line work rules and file formats are in [DRAWINGS.md](DRAWINGS.m
   where the label is, two parallel edges their distance, two other edges the angle between them in the sector of the two lines the label is in. Values are
   measured on the exact model, never the drawing: the true size at any view scale; distances and angles in the view's plane; an edge
   seen at a slant gives its true length marked *TL*. Drawing dimensions never change the model. **Note** places free text, with an
-  optional leader arrow to a picked line or point; double-click or Enter edits its text. Dimensions and notes are selected by a
+  optional leader arrow to a picked line or point (Enter or a click elsewhere keeps the text, and that click starts no other note;
+  text being typed when another tab is shown is kept in its own document); double-click or Enter edits its text. Dimensions and notes are selected by a
   click, dragged to move (the dimension line and text), deleted with Delete; every step is one Undo step, and the tool stays open
   (Esc drops its picks, then closes it). Sheet Settings sets the sheet's text height, arrow size, precision and units (millimetres by
   default, as the model; trailing zeros are not written). Moving or rescaling a view carries its dimensions; after a model edit each

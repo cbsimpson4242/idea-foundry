@@ -482,6 +482,10 @@ export function createDrawingUI({
   let lastAnnotation = null; // the dimension or note under the last press
   canvas.addEventListener('pointerdown', (event) => {
     if (!camera || !sheetOf()) return;
+    // A press while a note's text is being typed keeps that note (as Enter does) and does nothing else: in the Note tool it does not
+    // also start another note where it was pressed (a drag still pans). The next click is the tool's.
+    const closingNote = Boolean(noteEditor);
+    if (closingNote) finishNoteEditor(true);
     root.focus({ preventScroll: true });
     message = '';
     const at = sheetPoint(event);
@@ -497,7 +501,7 @@ export function createDrawingUI({
     }
     if (event.button !== 0) return;
     // The Dimension and Note tools: a click picks or places, a drag pans.
-    if (session?.tool) { pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, kind: 'tool', at, camera: { ...camera } }; return; }
+    if (session?.tool) { pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, kind: 'tool', at, camera: { ...camera }, ...(closingNote ? { consumed: true } : {}) }; return; }
     if (session?.kind === 'projected') {
       if (!session.parent) {
         if (hit) { session.parent = hit; selected = new Set([hit]); renderPanel(); redraw(); changed(); }
@@ -585,7 +589,7 @@ export function createDrawingUI({
       changed();
       return;
     }
-    if (done.kind === 'tool') { if (!done.moved && session?.tool) toolClick(sheetPoint(event)); return; }
+    if (done.kind === 'tool') { if (!done.moved && !done.consumed && session?.tool) toolClick(sheetPoint(event)); return; }
     if (done.kind === 'move') {
       // The move is applied to the sheets as they are now.
       const moved = done.moved && done.target ? attempt(() => moveView(committed(), sheetId, done.view, done.target)) : null;
@@ -933,7 +937,8 @@ export function createDrawingUI({
     input.style.left = `${Math.round(camera.x + point[0] * camera.k)}px`;
     input.style.top = `${Math.round(camera.y + (h - point[1]) * camera.k - size * 1.25)}px`;
     input.style.fontSize = `${Math.round(size)}px`;
-    const editor = { ...spec, input, done: false };
+    // The document and sheet it was opened on: its text is kept there (also when another document tab is shown: reset).
+    const editor = { ...spec, doc: docKey(), input, done: false };
     noteEditor = editor;
     input.addEventListener('keydown', (event) => {
       event.stopPropagation();
@@ -953,7 +958,8 @@ export function createDrawingUI({
     noteEditor = null;
     const text = editor.input.value;
     editor.input.remove();
-    if (keep && text.trim()) {
+    // Kept only in the document it was typed in (the editor on screen is that document's until reset hands it over).
+    if (keep && text.trim() && editor.doc === docKey()) {
       if (editor.id) {
         const next = attempt(() => updateAnnotation(committed(), editor.sheetId, editor.id, { text }));
         if (next) commit(next);
@@ -1929,7 +1935,8 @@ export function createDrawingUI({
 
   // Leaving the document (another tab shown): the workspace closes, its computations stop and no view keeps the lines it showed (the
   // results stay, by their keys, for when the tab is shown again).
-  function reset() { leave({ quiet: true }); sheetId = null; compute.stop(); compute.forget(); forgetSheet(); switched = true; }
+  // A note being typed is kept first, in the document it belongs to (main.js calls this while that document is still the one shown).
+  function reset() { finishNoteEditor(true); leave({ quiet: true }); sheetId = null; compute.stop(); compute.forget(); forgetSheet(); switched = true; }
   // A document is gone (its tab closed, or a project was opened in its place): its results go with it. `historyId`: editor state's.
   function release(document) {
     const key = typeof document === 'string' ? document : `h${document}`;

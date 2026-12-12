@@ -258,3 +258,135 @@ export async function exerciseDrawingDimensions(page, directory, { report = () =
   await palette(page, 'Finish Drawing');
   await page.waitForFunction(() => !document.body.classList.contains('drawing-mode'));
 }
+
+// Dimensions and notes of views that draw no bodies (docs/DRAWINGS.md, "A view that draws no bodies"), on screen and in the exports;
+// a note typed while another document tab is shown is kept in its own document; a click away from a note being typed in the Note tool
+// keeps the note and starts no other.
+const frontEdge = { b: 'f1', e: 6, n: { faces: [['f1:+n'], ['f1:-v']] }, g: { a: [0, 0, 10], m: [15, 0, 10], b: [30, 0, 10], k: 'line' } };
+export function emptyViewsProject() {
+  const box = { id: 'f1', type: 'box', operation: 'new', placement: XY, u: 0, v: 0, length: 30, width: 20, height: 10 };
+  const mesh = { id: 'f7', type: 'mesh', name: 'Triangle', vertices: [100, 0, 0, 110, 0, 0, 100, 10, 0], triangles: [0, 1, 2], groupAngle: 30 };
+  const views = [
+    viewOf('v1', 'top', [120, 190]),
+    { ...viewOf('v2', 'top', [300, 190]), bodies: { mode: 'bodies', ids: ['f9'] } }, // its only body is not in the model
+    { ...viewOf('v3', 'top', [300, 90]), bodies: { mode: 'bodies', ids: ['f7'] } }, // only a mesh body
+  ];
+  const annotations = [
+    { id: 'a1', kind: 'length', view: 'v1', refs: [frontEdge], at: [0, -12] },
+    { id: 'a2', kind: 'length', view: 'v2', refs: [frontEdge], at: [0, -12] },
+    { id: 'a3', kind: 'note', view: 'v3', refs: [{ ...frontEdge, u: 0.5 }], at: [20, 20], text: 'Leader to the box' },
+    { id: 'a4', kind: 'note', view: 'v2', refs: [], at: [-20, 30], text: 'General note' },
+  ];
+  const sheet = { id: 's1', name: 'Empty', size: 'A3', orientation: 'landscape', projection: 'first', title, views, annotations };
+  return JSON.stringify({ format: 'idea-foundry-project', version: 24, name: 'Empty views', document: { features: [box, mesh], metadata: { drawings: { sheets: [sheet] } } } });
+}
+const settledViews = (page, count) => page.waitForFunction((expected) => {
+  const values = Object.values(JSON.parse(document.querySelector('#drawing-canvas')?.dataset.states || '{}'));
+  return values.length === expected && values.every((state) => state === 'current' || state === 'empty');
+}, count, { timeout: 120000 });
+const states = async (page) => (await annotations(page)).map((item) => [item.id, item.state, item.reason ?? '', item.text]);
+const NONE = 'its view draws no bodies now';
+const openEmpty = async (page) => {
+  await page.locator('#browser-drawings .drawing-sheet-name', { hasText: 'Empty' }).first().click();
+  await page.waitForFunction(() => document.body.classList.contains('drawing-mode'));
+  await settledViews(page, 3);
+};
+const finishDrawing = async (page) => {
+  await palette(page, 'Finish Drawing');
+  await page.waitForFunction(() => !document.body.classList.contains('drawing-mode'));
+};
+const noteEditors = (page) => page.locator('#drawing-workspace .drawing-note-editor').count();
+
+export async function exerciseDrawingEmptyViews(page, directory) {
+  const file = join(directory, 'empty-views.foundry.json');
+  await writeFile(file, emptyViewsProject());
+  await openFile(page, file, 2);
+  await openEmpty(page);
+  // A view whose body is gone (v2) and a view of only a mesh (v3): their dimension and leader are lost, drawn and listed; the note
+  // without a leader is drawn as always; the view with its body is measured.
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#drawing-canvas').dataset.annotations || '[]').length === 4);
+  assert.deepEqual(await states(page), [['a1', 'ok', '', '30'], ['a2', 'lost', NONE, '30'], ['a3', 'lost', NONE, 'Leader to the box'], ['a4', 'ok', '', 'General note']]);
+  for (const id of ['a2', 'a3', 'a4']) {
+    const group = page.locator(`#drawing-canvas .dw-annotation[data-annotation="${id}"]`);
+    assert.ok((await group.locator('text').count()) > 0, `${id} is drawn`);
+  }
+  assert.ok(await page.locator('#drawing-canvas .dw-annotation[data-annotation="a2"]').evaluate((node) => node.classList.contains('dw-lost')));
+  await page.waitForFunction(() => { const notice = document.querySelector('#canvas-notice'); return notice && !notice.hidden && /Empty: 2 dimensions and notes lost their geometry \(length 30 on the .*: its view draws no bodies now\)/.test(notice.textContent); });
+  // In every export, and counted in the message after it.
+  const pdf = (await download(page, 'Export PDF (All Sheets)')).bytes.toString('latin1');
+  await page.waitForFunction(() => /1 dimension whose geometry is gone is struck through · 1 note points to geometry that is gone/.test(document.querySelector('#status').textContent), null, { timeout: 30000 });
+  const svg = (await download(page, 'Export SVG (Open Sheet)')).bytes.toString('utf8');
+  const dxf = (await download(page, 'Export DXF (Open Sheet)')).bytes.toString('utf8');
+  for (const text of ['Leader to the box', 'General note']) {
+    assert.ok(pdf.includes(`(${text}) Tj`), `PDF: ${text}`);
+    assert.ok(svg.includes(`>${text}</text>`), `SVG: ${text}`);
+    assert.ok(dxf.includes(`\n1\n${text}\n`), `DXF: ${text}`);
+  }
+  assert.equal((pdf.match(/\(30\) Tj/g) ?? []).length, 2, 'PDF: both lengths');
+  assert.equal((svg.match(/>30<\/text>/g) ?? []).length, 2, 'SVG: both lengths');
+  assert.equal((dxf.match(/\n1\n30\n/g) ?? []).length, 2, 'DXF: both lengths');
+
+  // The timeline at its start: no view draws a body; every dimension and leader is lost; back at the end they are found again.
+  await finishDrawing(page);
+  await page.locator('#timeline-start').click();
+  await page.waitForFunction(() => document.querySelector('#status').dataset.state === 'ready');
+  await openEmpty(page);
+  await page.waitForFunction((none) => JSON.parse(document.querySelector('#drawing-canvas').dataset.annotations || '[]').find((item) => item.id === 'a1')?.reason === none, NONE);
+  assert.deepEqual(await states(page), [['a1', 'lost', NONE, '30'], ['a2', 'lost', NONE, '30'], ['a3', 'lost', NONE, 'Leader to the box'], ['a4', 'ok', '', 'General note']]);
+  const rolled = (await download(page, 'Export SVG (Open Sheet)')).bytes.toString('utf8');
+  assert.equal((rolled.match(/>30<\/text>/g) ?? []).length, 2, 'SVG at the timeline\'s start: both lengths, struck through');
+  await finishDrawing(page);
+  await page.locator('#timeline-end').click();
+  await page.waitForFunction(() => document.querySelector('#status').dataset.state === 'ready');
+  await openEmpty(page);
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#drawing-canvas').dataset.annotations || '[]').find((item) => item.id === 'a1')?.state === 'ok');
+  assert.deepEqual((await states(page)).map((item) => item[1]), ['ok', 'lost', 'lost', 'ok']);
+
+  // ---- The Note tool: a click away from a note being typed keeps it and starts no other ---------------------------------------------
+  const anchor = [15, 10];
+  await page.locator('#drawing-tool-note').click();
+  await page.waitForSelector('#drawing-panel[aria-label="Note"]');
+  const first = await screen(page, 'v1', [-30, 40], anchor);
+  await page.mouse.click(first.x, first.y);
+  await page.waitForSelector('#drawing-workspace .drawing-note-editor');
+  await page.keyboard.type('Clicked away');
+  const away = await screen(page, 'v1', [50, 40], anchor);
+  await page.mouse.click(away.x, away.y);
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#drawing-canvas').dataset.annotations).some((item) => item.text === 'Clicked away'));
+  await page.waitForTimeout(300);
+  assert.equal(await noteEditors(page), 0, 'no new note field was opened by the click that kept the note');
+  assert.equal(await page.locator('#drawing-panel').isVisible(), true, 'the tool stays open');
+  // The next click is the tool's: a new note's field where it was clicked; Esc drops it, Esc closes the tool.
+  await page.mouse.click(away.x, away.y);
+  await page.waitForSelector('#drawing-workspace .drawing-note-editor');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('#drawing-workspace .drawing-note-editor'));
+  assert.equal((await annotations(page)).filter((item) => item.kind === 'note').length, 3, 'only the note typed was added');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.querySelector('#drawing-panel').hidden);
+
+  // ---- A note being typed when another document tab is shown is kept in its own document ----------------------------------------------
+  const tabs = await page.evaluate(() => [...document.querySelectorAll('#doc-tabs .doc-tab')].map((tab) => tab.dataset.doc));
+  const own = await page.evaluate(() => document.querySelector('#status').dataset.document);
+  await page.locator('#drawing-tool-note').click();
+  await page.waitForSelector('#drawing-panel[aria-label="Note"]');
+  const typed = await screen(page, 'v1', [-30, 50], anchor);
+  await page.mouse.click(typed.x, typed.y);
+  await page.waitForSelector('#drawing-workspace .drawing-note-editor');
+  await page.keyboard.type('Typed before the switch');
+  // A new tab, shown without the field losing focus first (as a shortcut or a programmatic switch does).
+  await page.evaluate(() => document.querySelector('#doc-new').click());
+  await page.waitForFunction((count) => document.querySelectorAll('#doc-tabs .doc-tab').length === count + 1, tabs.length);
+  await settled(page, 0);
+  const fresh = await page.evaluate(() => document.querySelector('#status').dataset.document);
+  assert.notEqual(fresh, own);
+  assert.equal(await page.locator('#browser-drawings').isVisible(), false, 'the new design has no sheets: the note did not go there');
+  await page.locator(`#doc-tabs .doc-tab[data-doc="${own}"]`).click();
+  await page.waitForFunction((doc) => document.querySelector('#status').dataset.document === doc, own, { timeout: 30000 });
+  await openEmpty(page);
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#drawing-canvas').dataset.annotations || '[]').some((item) => item.kind === 'note' && item.text === 'Typed before the switch'));
+  // The new tab (unchanged) closes at once.
+  await page.locator(`#doc-tabs .doc-tab[data-doc="${fresh}"]`).click({ button: 'middle' });
+  await page.waitForFunction((count) => document.querySelectorAll('#doc-tabs .doc-tab').length === count, tabs.length);
+  await finishDrawing(page);
+}

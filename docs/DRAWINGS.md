@@ -340,8 +340,10 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
   is the second pick when the two can be measured together, else it places. The tool stays open and every dimension placed is one
   Undo step (Undo and Redo work while it holds no picks); Esc drops the picks, then closes the tool, as Close or Enter does.
 - **Note tool**: click a line or a point for the leader arrow (or the paper for a note without one), then where the text goes; type
-  the text in the field on the sheet; Enter (or a click elsewhere) keeps it as one Undo step, Esc drops it. Double-click a note, or
-  Enter with one note selected, to edit its text.
+  the text in the field on the sheet; Enter (or a click elsewhere) keeps it as one Undo step, Esc drops it. A click elsewhere on the
+  sheet only keeps the note: it does not also start another note where it was clicked (the next click does). Text being typed when
+  another document tab is shown is kept in the document and on the sheet it was typed on, before that tab goes. Double-click a note,
+  or Enter with one note selected, to edit its text.
 - **Select, move, delete**: a click selects a dimension or note (Ctrl/Shift adds), a drag moves its dimension line and text, Delete
   removes the selected ones; each is one Undo step. Esc clears the selection.
 - **Sheet Settings** has the sheet's dimension style: text height (1.5 to 20 mm), arrow size (1 to 20 mm), precision (0 to 6
@@ -426,12 +428,16 @@ read back through the app's importers; notes in all three), `tests/drawing-compu
 document), `tests/drawing-text.test.js` (file versions 19 and 20 together, a view of engraved sketch text),
 `tests/drawing-annotations.test.js` (dimension data, validation, edits, Undo and Redo through the editor, file version 24 and a stage 1
 file written byte for byte, the dimension's lines, arrowheads and text in the PDF, SVG and DXF), `tests/drawing-dimensions.test.js`
-(real OCCT: each kind's value on known solids, scale, following the model, lost and re-attached, the tools' picks), and the browser
+(real OCCT: each kind's value on known solids, scale, following the model, lost and re-attached, the tools' picks, views that draw no
+bodies, a fillet's face given R, an edge split by a cut lost, names stored and resolved as the other pickers'), `tests/drawing-measure.test.js`
+(the sector of an angle with its arc, views that draw no bodies in the plot and the three writers, malformed annotations, a refreshed
+reference keeping its name), `tests/naming-marks.test.js` (no internal mark in a view's model table, a pick on it or a file), and the browser
 runners `npm run test:browser:drawing` (placing views with the pointer, Undo and panels, ids never reused, first angle, exports,
 save and open through a file, two document tabs, recovery after a reload, ten views of a 40-body assembly timed with pan and zoom
 while they compute, Stop, notes of a gone body, a failed step and a rolled-back timeline on screen and in the PDF, SVG and DXF, an
 export of eight views with room for two results, and where the messages show: a blocked command with and without a panel open, a
 refused panel change, a failed export; dimensions of every kind placed with the pointer, a note typed and edited, a dimension dragged,
 deleted and undone, the box made longer and the values following, the exports, a dimension whose edge is gone marked and re-attached,
-and 200 dimensions redrawn while one is dragged) and `npm run test:browser:drawing-store` (save to and open from the project store, a linked part updated
+and 200 dimensions redrawn while one is dragged; views that draw no bodies on screen and in the exports, a click away from a note
+being typed, a note typed when another tab is shown) and `npm run test:browser:drawing-store` (save to and open from the project store, a linked part updated
 by Get Latest).

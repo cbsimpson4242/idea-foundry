@@ -420,3 +420,20 @@ test('a face on a removed face\'s plane is its rim only within the removed face\
   assert.ok(rims.length > 0 && rims.every((face) => face.bounds ? face.bounds.max[0] <= 13 + 1e-6 : face.center[0] <= 13 + 1e-6), 'every rim is within the opening\'s extent');
   assert.ok(shelled.faces.some((face) => face.plane && Math.abs(face.center[0] - 24) < 1e-6 && Math.abs(face.center[2] - 15) < 1e-6 && face.name?.faces.includes('f1:+n')), 'the kept right top keeps its name');
 });
+
+test('a Shell reference picked on a curved face (a cylinder\'s side) resolves by name after an upstream edit', () => {
+  // A block with a cylinder Joined on its right end (a rounded end): the Shell removes the rounded end, picked on the model.
+  const ends = (height) => [{ id: 'f1', type: 'box', operation: 'new', placement: XY, u: 0, v: 0, length: 30, width: 20, height },
+    { id: 'f2', type: 'cylinder', operation: 'join', placement: XY, u: 30, v: 10, diameter: 20, height }];
+  const pick = (before) => {
+    const side = faceNamed(run(before), 'f2:side', 'f1');
+    return { id: 'f3', type: 'shell', body: 'f1', faces: [shellFaceReference(side)], direction: 'inside', insideThickness: 2, outsideThickness: 0, kind: 'sharp', tangentChain: false };
+  };
+  const picked = pick(ends(10));
+  assert.equal(picked.faces[0].plane, undefined, 'a curved face stores no plane');
+  assert.deepEqual(picked.faces[0].name, { faces: ['f2:side'] });
+  const stored = run([...ends(13), picked]);
+  sameModel(stored, run([...ends(13), pick(ends(13))]), 'the ends 13 high');
+  assert.ok(stored.faceRefresh?.f3?.faces, 'the reference is brought up to date');
+  assert.throws(() => run([...ends(13), withoutNames(picked)]), (error) => error.featureId === 'f3' && /selected face no longer exists/.test(error.message), 'without the name: as before');
+});

@@ -244,9 +244,14 @@ export function namedReferences(feature) {
   }
   return out;
 }
-// Is a Shell face reference's name to be looked for? It is stored with the face's index, exact centre and (for a flat face) plane,
-// all read from the face when it was picked, so its centre lies in its plane. A reference whose centre does not (its values were not
-// written together, so they describe no face that was picked) is left to today's guard, which refuses it.
+// Is a Shell face reference's name to be looked for? A reference whose stored values contradict each other is treated as corrupt
+// and resolved by today's guard only. Its name, index, exact centre and (for a flat face) plane are all read from one face when it
+// is picked, so a flat face's centre lies in its plane, and the kernel brings them up to date together (namedReferences). A centre
+// off its plane was therefore not written by a pick nor by the kernel (an edited or damaged file): which of the values still means
+// the face cannot be known, so the name is not trusted to move the reference, and the guard decides on the stored index and centre,
+// which gives the repairable error where they no longer describe a face. Nothing else is decided here: a curved face (no plane) and
+// every reference written by a pick use their name. (tests/shell-thread-naming.test.js: a centre moved off its plane is refused; a
+// pick on a cylinder's side is found by name.)
 export function shellNameUsable(face) {
   if (!face?.name || !isVector(face.center)) return false;
   if (face.plane === undefined) return true;

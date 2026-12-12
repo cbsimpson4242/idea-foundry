@@ -162,8 +162,12 @@ reference does not name its body itself.
 | Thread cylinder face | `faces[i]: { body, center, name }` | the complete cylinder of the Thread's gender at the stored exact centre |
 
 A Shell face is looked for on the Shell's body only; a found face that another removed face of the same Shell already stands on
-(two merged since) is not taken, and a reference whose stored centre does not lie in its stored plane (values that were not written
-together, so no picked face) is left to today's guard. The Shell kernel itself (`shellBodies`) also asks the name first, before
+(two merged since) is not taken. A reference whose stored values contradict each other is treated as corrupt and resolved by
+today's guard only (`face-names.js shellNameUsable`): a pick stores the name, index, exact centre and (for a flat face) plane of one
+face, and the kernel brings them up to date together, so a flat face's centre lies in its plane; a centre off its plane was written
+by neither (an edited or damaged file), and since it cannot be known which of the values still means the face, the name is not
+trusted to move the reference. This guards no case a pick makes: a curved face (a cylinder's side: no plane) and every picked flat
+face use their name (tests/shell-thread-naming.test.js). The Shell kernel itself (`shellBodies`) also asks the name first, before
 the primitive `source` and the index and centre. A Thread face (it stores no index) is still where it was stored when its body and
 exact centre are; the found face must be a complete cylinder of the Thread's gender, or today's rule decides.
 

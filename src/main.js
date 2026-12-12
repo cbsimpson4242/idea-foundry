@@ -2944,7 +2944,9 @@ function render(state, { drag: dragging = false } = {}) {
   if (patternUI?.active && !patternDraft) patternUI?.cancel();
   if (moveSession?.phase === 'edit' && !movingDraft) moveSession = null;
   if (faceSession && !facingDraft) { faceSession = null; faceCommand.end(); }
-  if (extrudeSession && !extrudingDraft) { extrudeSession = null; extrudeCommand.end(); }
+  // A session handed over from a sketch-profile Extrude (beginExtrude `carried`) owns the draft before its first preview replaces it,
+  // while the draft is still the stored step it reopened (a sketch-profile Extrude).
+  if (extrudeSession && !extrudingDraft && !(extrudeSession.handover && state.draft)) { extrudeSession = null; extrudeCommand.end(); }
   if (roundSession && !roundingDraft) { roundGizmo?.cancelDrag(); roundSession = null; roundPacer.cancel(); roundProxyMemo.clear(); autoFilletDismissed = selectionKey(selectedEdgeKeys); }
   if (shellSession && !shellingDraft) { shellGizmo?.cancelDrag(); shellSession = null; shellCommand.end(); }
   splitUI?.sync(state);
@@ -7032,14 +7034,23 @@ function beginExtrude(index, initial, carried = null) {
   selection = [];
   notice = '';
   faceGizmoCentre = null;
+  // A hand-over keeps the session through the publish of editor.begin (render), whose draft is the stored step as it was (a
+  // sketch-profile Extrude when one gained a face), and replaces that draft with the mixed candidate at once.
+  if (carried) extrudeSession.handover = true;
   if (!editor.begin(index === null ? initial : null, index)) extrudeSession = null;
+  else if (carried && extrudeSession) {
+    previewFaceExtrude();
+    extrudeSession.handover = false;
+    // (editor.preview takes the candidate as the draft before anything can refuse it; should it not, no draft is left orphaned.)
+    if (editor.state.draft?.type !== 'extrude') { extrudeSession = null; extrudeCommand.end(); editor.cancel(); }
+  }
   highlighted = undefined;
   render(editor.state);
   if (!extrudeSession) return;
   // To Object / From Object are picked on the model before this extrude.
   const session = extrudeSession;
   void editor.inputMesh().then((mesh) => { if (extrudeSession === session) { session.inputMesh = mesh; session.inputRevision = ++extrudeInputSerial; render(editor.state); } });
-  previewFaceExtrude();
+  if (!carried) previewFaceExtrude();
   // The Distance is ready to type: in the field at the arrow when it opened there (openGizmoField focuses it just after this),
   // otherwise (a step that later steps move: no gizmo) in the panel.
   if (!gizmoField?.shown) { extrudeDistance.focus(); extrudeDistance.select(); }

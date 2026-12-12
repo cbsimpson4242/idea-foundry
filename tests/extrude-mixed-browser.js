@@ -361,3 +361,169 @@ export async function exerciseExtrudeMixedPanel(page, mode) {
   await waitVolume(page, 7000, 'the model as it was');
   console.log(`PASS ${mode}: × beside the Profile chip clears a mix to the empty Extrude`);
 }
+
+// A stored step of one kind reopened and given an item of the other: a sketch-profile Extrude gaining a face hands its draft over to
+// the face Extrude (the draft is still the stored profile step until the first preview replaces it), and a face Extrude gaining a
+// profile stays the same session. Either way the panel is the mix, OK replaces the step (one Undo step), Undo and Redo bring back
+// each kind, reopening restores the mix, and Esc half way leaves the stored step exactly as it was. Runs on a fresh page.
+export async function exerciseExtrudeMixedHandover(page, mode) {
+  const shot = (name) => page.screenshot({ path: `.cache/extrude-mixed-${mode}-${name}.png` });
+  const sketchPhase = () => page.locator('#viewport').evaluate((node) => node.dataset.sketchPhase ?? null);
+  // No draft left behind without a panel: either the Extrude panel is open on a draft one of the two Extrudes owns, or there is none.
+  const settled = async (what) => {
+    await page.waitForFunction(() => {
+      const s = document.querySelector('#status');
+      return !s.dataset.extruding && !s.dataset.openCommand && s.dataset.editing === 'false' && document.querySelector('#viewport').dataset.sketchPhase !== 'extrude';
+    }, null, { timeout: 30000 }).catch(async (error) => { throw new Error(`${what}: a command is left open (${await status(page).getAttribute('data-open-command')}): ${error.message}`); });
+  };
+
+  // ---- 1. A base (30 x 20 x 10) and a block apart (x 40..50, 10 high), each the sketch-profile Extrude of its rectangle --------------
+  await sketchRectangle(page, [0, 0], [30, 20]);
+  await page.keyboard.press('e');
+  await pickIs(page, 'profiles');
+  await ready(page);
+  await page.locator('#extrude-distance').fill('10');
+  await ready(page);
+  await page.locator('#extrude-distance').press('Enter');
+  await panel(page).waitFor({ state: 'hidden' });
+  await waitVolume(page, 6000, 'the base');
+  await sketchRectangle(page, [40, 0], [50, 10]);
+  await page.keyboard.press('e');
+  await pickIs(page, 'profiles');
+  await ready(page);
+  await page.locator('#extrude-distance').fill('10');
+  await ready(page);
+  await page.locator('#extrude-operation').selectOption('new');
+  await ready(page);
+  await page.locator('#extrude-distance').press('Enter');
+  await panel(page).waitFor({ state: 'hidden' });
+  await waitVolume(page, 7000, 'the block');
+  await page.getByRole('button', { name: 'Fit view' }).click().catch(() => {});
+  const stored = await features(page);
+  assert.equal(stored[3].type, 'profile-extrude', 'the block is a stored sketch-profile Extrude');
+
+  // ---- 2. The block's step reopened, the base's top clicked: the mix, with the stored step's draft handed over --------------------
+  const reopenProfile = async () => {
+    await page.locator('.timeline-feature').nth(3).dblclick();
+    await pickIs(page, 'profiles');
+    await waitChip(page, '1 sketch profile');
+    await ready(page);
+    await page.mouse.move(8, 8);
+    await frames(page);
+    await clickAt(page, [15, 10, 10]);
+    await pickIs(page, 'mixed');
+    await waitChip(page, '1 sketch profile, 1 face');
+    const candidate = await draft(page);
+    assert.ok(candidate, 'the face Extrude owns the draft');
+    assert.equal(candidate.type, 'extrude');
+    assert.equal(candidate.id, stored[3].id, 'the same step');
+    assert.deepEqual(candidate.profiles, stored[3].profiles);
+    assert.equal(candidate.operation, 'new', 'its operation stays');
+    assert.notEqual(await sketchPhase(), 'extrude', 'the sketch-profile Extrude has handed it over');
+    // The base, the face's prism (30 x 20 x 10) and the block, each a body.
+    await waitPreview(page, 6000 + 6000 + 1000, 'the reopened profile step with the face');
+  };
+  await reopenProfile();
+  await shot('7-profile-step-gains-face');
+  // Esc half way: the stored step is untouched.
+  await page.keyboard.press('Escape');
+  await panel(page).waitFor({ state: 'hidden' });
+  await settled('Esc on a profile step that gained a face');
+  assert.deepEqual(await features(page), stored, 'Esc leaves the stored step as it was');
+  await waitVolume(page, 7000, 'the model as it was');
+  // Again, then OK: the step is replaced by the mix, one Undo step.
+  await reopenProfile();
+  await page.locator('#extrude-ok').click();
+  await panel(page).waitFor({ state: 'hidden' });
+  await settled('OK on a profile step that gained a face');
+  await waitVolume(page, 13000, 'the mix committed');
+  let list = await features(page);
+  assert.equal(list.length, stored.length, 'the step was replaced, not added');
+  assert.equal(list[3].type, 'extrude');
+  assert.equal(list[3].id, stored[3].id);
+  assert.equal(list[3].body, stored[1].id, 'the face of the base');
+  const mixedStep = list[3];
+  await page.locator('#undo').click();
+  await waitVolume(page, 7000, 'undone');
+  assert.deepEqual(await features(page), stored, 'Undo restores the sketch-profile step');
+  await page.locator('#redo').click();
+  await waitVolume(page, 13000, 'redone');
+  assert.deepEqual((await features(page))[3], mixedStep);
+  await page.locator('.timeline-feature').nth(3).dblclick();
+  await pickIs(page, 'mixed');
+  await waitChip(page, '1 sketch profile, 1 face');
+  await page.keyboard.press('Escape');
+  await panel(page).waitFor({ state: 'hidden' });
+  await settled('Esc on the reopened mix');
+  console.log(`PASS ${mode}: a stored sketch-profile Extrude gains a face: Esc leaves it, OK replaces it, Undo, Redo and reopening follow`);
+
+  // ---- 3. A stored face Extrude gaining a profile -----------------------------------------------------------------------------------
+  await page.locator('#undo').click();
+  await waitVolume(page, 7000, 'back to the two sketch-profile steps');
+  // A rectangle across the base's right wall (x 25..35, y 2..8: clicked corners are not exact, so it overlaps rather than meets the
+  // wall), finished as a sketch; the base's top pushed up 5 (a face Extrude, Join).
+  await sketchRectangle(page, [25, 2], [35, 8]);
+  await page.getByRole('button', { name: 'Finish Sketch', exact: true }).click();
+  await page.locator('#sketch-panel').waitFor({ state: 'hidden' });
+  await ready(page);
+  await page.mouse.move(8, 8);
+  await clickAt(page, [15, 10, 10]);
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#viewport').dataset.selection || '[]').length === 1, null, { timeout: 10000 });
+  await page.mouse.move(8, 8);
+  await page.keyboard.press('e');
+  await pickIs(page, 'faces');
+  await ready(page);
+  await page.locator('#extrude-distance').fill('5');
+  await ready(page);
+  await page.locator('#extrude-distance').press('Enter');
+  await panel(page).waitFor({ state: 'hidden' });
+  await waitVolume(page, 10000, 'the base pushed up 5');
+  const faced = await features(page);
+  const at5 = faced.length - 1;
+  assert.equal(faced[at5].type, 'extrude');
+  assert.equal(faced[at5].sketch, undefined, 'a face Extrude');
+  const reopenFace = async () => {
+    await page.locator('.timeline-feature').nth(at5).dblclick();
+    await pickIs(page, 'faces');
+    await waitChip(page, '1 face');
+    await ready(page);
+    await clickProfile(page, [32.5, 5, 0]);
+    await pickIs(page, 'mixed');
+    await waitChip(page, '1 sketch profile, 1 face');
+    const candidate = await draft(page);
+    assert.equal(candidate.id, faced[at5].id);
+    assert.equal(candidate.sketch, faced[4].id, 'the profile of the new sketch');
+    // The base 15 high and the 5 x 6 x 5 tab out of its wall, joined; the block.
+    await waitPreview(page, 9000 + 150 + 1000, 'the reopened face step with the profile');
+  };
+  await reopenFace();
+  await page.keyboard.press('Escape');
+  await panel(page).waitFor({ state: 'hidden' });
+  await settled('Esc on a face step that gained a profile');
+  assert.deepEqual(await features(page), faced, 'Esc leaves the stored face step as it was');
+  await waitVolume(page, 10000, 'the model as it was');
+  await reopenFace();
+  await page.keyboard.press('Enter');
+  await panel(page).waitFor({ state: 'hidden' });
+  await settled('Enter on a face step that gained a profile');
+  await waitVolume(page, 10150, 'the mix committed');
+  list = await features(page);
+  assert.equal(list.length, faced.length, 'the step was replaced');
+  assert.equal(list[at5].sketch, faced[4].id);
+  const mixedFace = list[at5];
+  await page.locator('#undo').click();
+  await waitVolume(page, 10000, 'undone');
+  assert.deepEqual(await features(page), faced, 'Undo restores the face step');
+  await page.locator('#redo').click();
+  await waitVolume(page, 10150, 'redone');
+  assert.deepEqual((await features(page))[at5], mixedFace);
+  await page.locator('.timeline-feature').nth(at5).dblclick();
+  await pickIs(page, 'mixed');
+  await waitChip(page, '1 sketch profile, 1 face');
+  await shot('8-face-step-gains-profile');
+  await page.keyboard.press('Escape');
+  await panel(page).waitFor({ state: 'hidden' });
+  await settled('Esc on the reopened mix');
+  console.log(`PASS ${mode}: a stored face Extrude gains a profile: Esc leaves it, Enter replaces it, Undo, Redo and reopening follow`);
+}
+

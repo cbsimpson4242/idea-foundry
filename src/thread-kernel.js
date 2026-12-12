@@ -1,6 +1,9 @@
 import {grooveHalfWidth} from './thread-profile.js';
 import { makeHelix, makePolygon, makeLine, makeThreePointArc, assembleWire, genericSweep, makeCylinder, measureVolume, measureArea, getOC, cast } from 'replicad';
 import { compatibleThread, validateThread } from './thread.js';
+import { findNamedFace } from './face-names-kernel.js';
+import { namedBoolean, namedRecord, namesOf } from './topology-names-kernel.js';
+import { newOnly } from './topology-names.js';
 const dot=(a,b)=>a.reduce((n,x,i)=>n+x*b[i],0);
 const add=(a,b)=>a.map((x,i)=>x+b[i]);
 const sub=(a,b)=>a.map((x,i)=>x-b[i]);
@@ -85,10 +88,11 @@ function cutter(c,params,f) {
 }
 
 // Adjust only the threaded axial region to the nominal shaft / tap-bore envelope.
-// The annular edit preserves shoulders and material outside that interval.
-function resizeBlank(shape,c,params,f) {
+// The annular edit preserves shoulders and material outside that interval. `names`: the face names of `shape` (or null), carried
+// through the Boolean as every Boolean user carries them. -> { shape, names }
+function resizeBlank(shape,c,params,f,names=null) {
  const old=c.radius,target=params.blankDiameter/2;
- if(Math.abs(old-target)<1e-7)return shape;
+ if(Math.abs(old-target)<1e-7)return {shape,names};
  const axis=f.reversed?mul(c.axis,-1):c.axis;
  const origin=add(c.origin,mul(c.axis,f.reversed?c.length-params.offset:params.offset));
  let outer,inner,shell;
@@ -97,7 +101,7 @@ function resizeBlank(shape,c,params,f) {
   inner=makeCylinder(Math.min(old,target),params.length,origin,axis);
   shell=outer.cut(inner);
   const adding=c.internal?target<old:target>old;
-  return adding?shape.fuse(shell):shape.cut(shell);
+  return namedBoolean(adding?'fuse':'cut',shape,names,shell,null);
  }finally{[outer,inner,shell].forEach(free);}
 }
 
@@ -110,11 +114,21 @@ export function threadBodies(feature,bodies) {
   const faces=body.shape.faces;
   try {
    const internal=['6H','2B'].includes(feature.class);
-   const matches=faces.filter(face=>{const p=face.center;try{return Math.hypot(...sub(p.toTuple(),ref.center))<1e-4&&threadCylinder(face)?.internal===internal;}finally{p.delete();}});
+   // A face picked with its persistent name (docs/TOPOLOGY_NAMING.md) is found by that name first, on its own body, wherever an
+   // earlier step has moved or resized it; a name not found leaves it to the cylinder at the stored centre, as before.
+   let named=null;
+   if(ref.name){
+    let found=null;
+    try{found=findNamedFace(bodies,ref.body,ref.name,'face',{center:ref.center});}catch{found=null;}
+    const face=found&&found.body===body.id?faces[found.index]:null;
+    if(face&&threadCylinder(face)?.internal===internal)named={face,center:found.center};
+   }
+   const matches=named?[named.face]:faces.filter(face=>{const p=face.center;try{return Math.hypot(...sub(p.toTuple(),ref.center))<1e-4&&threadCylinder(face)?.internal===internal;}finally{p.delete();}});
    if(matches.length!==1)throw new Error('The cylindrical thread face no longer exists or is ambiguous. Reselect it.');
    const c=threadCylinder(matches[0]);if(!c)throw new Error('Select a complete cylindrical wall, without trims or openings.');
-   if((body.threads??[]).some(t=>Math.hypot(...sub(t.center,ref.center))<1e-4))throw new Error('This face already has a thread. Edit its existing timeline feature.');
-   selected.push({body,c,ref,params:compatibleThread(c,feature)});
+   const center=named?named.center:ref.center;
+   if((body.threads??[]).some(t=>Math.hypot(...sub(t.center,center))<1e-4))throw new Error('This face already has a thread. Edit its existing timeline feature.');
+   selected.push({body,c,ref:{...ref,center},params:compatibleThread(c,feature)});
   }finally{faces.forEach(free);}
  }
  const replacements=new Map();
@@ -122,18 +136,25 @@ export function threadBodies(feature,bodies) {
   for(const {body,c,ref,params} of selected) {
    let next=replacements.get(body.id)??{...body,threads:[...(body.threads??[])]};
    if(feature.modeled){
-    let tool,result,working;
+    let tool,result,working,names=null;
     const base=next.shape;
     try {
-     working=resizeBlank(base,c,params,feature);
+     // The faces the thread does not replace keep their names through its Booleans (OpenCascade's history, as a Join or a Cut
+     // carries them); the version before left the threaded body unnamed, so they are of the public view alone (topology-names.js).
+     const blank=resizeBlank(base,c,params,feature,namesOf(next));
+     working=blank.shape;
      const support={...c,radius:c.internal?params.blankDiameter/2:c.radius};
-     tool=cutter(support,params,feature);result=working.cut(tool,{simplify:false});
+     tool=cutter(support,params,feature);
+     const cut=namedBoolean('cut',working,blank.names,tool,null,{simplify:false});
+     result=cut.shape;names=cut.names;
      const solids=result.solids;try{if(solids.length!==1)throw new Error('Thread would split or remove the body.');}finally{solids.forEach(free);}
      const analyzer=new (getOC().BRepCheck_Analyzer)(result.wrapped,true,false);
      try{if(!analyzer.IsValid(result.wrapped))throw new Error('The modeled thread did not produce a valid solid.');}finally{analyzer.delete();}
      if(!(measureVolume(working)-measureVolume(result)>1e-8))throw new Error('The thread does not remove material.');
      if(next.shape!==body.shape)next.shape.delete();
-     next={...next,shape:result,display:undefined};result=null;
+     const named=names?namedRecord(result,names.map(newOnly)):undefined;
+     const {names:_stale,...rest}=next;
+     next={...rest,shape:result,display:undefined,...(named?{names:named}:{})};result=null;
     }finally{free(tool);free(result);if(working!==base)free(working);}
    }
    const axis=feature.reversed?mul(c.axis,-1):c.axis;

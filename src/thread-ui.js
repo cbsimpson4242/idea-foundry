@@ -3,7 +3,7 @@ import { plainFailure } from './kernel-failure.js';
 import { fieldNumber } from './expression-field.js';
 import { pruneExpressions, withExpression } from './parameters.js';
 import { provisionalThreadMesh } from './thread-preview.js';
-import { THREAD_CATALOG, THREAD_TYPES, threadEntry, threadDefinition, threadClasses, validateThread, compatibleThread, defaultThread, threadEqual, threadSupportFaces } from './thread.js';
+import { THREAD_CATALOG, THREAD_TYPES, threadEntry, threadDefinition, threadClasses, validateThread, compatibleThread, defaultThread, threadEqual, threadSupportFaces, threadFaceReference } from './thread.js';
 
 const mm=v=>String(Number(v.toFixed(3)));
 // Plain-language readout of the profile actually modeled for the current definition.
@@ -56,7 +56,7 @@ export function createThreadUI({editor,viewport,changed}) {
   return next;
  }
  // Offset and Length take numbers or expressions (kept in feature.expressions; dropped with Full Length, which stores neither).
- const candidate=()=>pruneExpressions({...session.feature,faces:session.selected.map(face=>({body:face.body,center:face.center})),id:editor.state.draft?.id});
+ const candidate=()=>pruneExpressions({...session.feature,faces:session.selected.map(threadFaceReference),id:editor.state.draft?.id});
  function error(){
   if(!session)return '';
   try{const f=candidate();validateThread(f);session.selected.forEach(face=>compatibleThread(face.cylinder,f));return '';}catch(e){return e.message;}

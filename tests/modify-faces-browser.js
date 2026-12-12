@@ -7,6 +7,7 @@ import { createProjector } from './projection.js';
 
 import { armFileChooser } from './file-chooser.js';
 import { originPlane } from './origin-pick.js';
+import { onlyIn } from './message-places.js';
 const PI = Math.PI;
 const status = (page) => page.locator('#status');
 const read = async (page, key) => { const text = await status(page).getAttribute(`data-${key}`); if (text === null) return null; try { return JSON.parse(text); } catch { return text; } };
@@ -438,7 +439,8 @@ export async function exerciseFilletChamferOptions(page) {
   assert.equal((await features(page))[1].radiusType, 'variable', 'one Undo restores the variable fillet');
   await near(page, 'volume', variable, 2);
 
-  // Chamfer command: Equal Distance by default, then Distance and Angle; a size too large is refused and stays retryable.
+  // Chamfer command: Equal Distance by default, then Distance and Angle; a chamfer past the face beside the edge carries on, one
+  // that would leave nothing is refused and stays retryable.
   await clickWorld(page, [20, 30, 20]);
   await page.waitForFunction(() => JSON.parse(document.querySelector('#viewport').dataset.edges ?? '[]').length === 1, null, { timeout: 10000 });
   await page.locator('#tool-chamfer').click();
@@ -451,8 +453,16 @@ export async function exerciseFilletChamferOptions(page) {
   await page.getByLabel('Chamfer Angle', { exact: true }).fill('30');
   const angled = variable - 0.5 * 3 * 3 * Math.tan(PI / 6) * 40;
   await near(page, 'previewVolume', angled, 2);
+  // 50 mm at 30° runs on past the 30 mm top face: the chamfer plane cuts on through the body (and the front fillet) and leaves the
+  // triangle under it, 20 − (50 − 30) tan 30° high at the front (round-sweep.js).
   await page.locator('#round-size').fill('50');
+  const front = 20 - 20 * Math.tan(PI / 6);
+  await near(page, 'previewVolume', 40 * front * front / (2 * Math.tan(PI / 6)), 0.5);
+  // 70 mm would leave nothing of the body: refused, and the session stays open.
+  await page.locator('#round-size').fill('70');
   await page.waitForFunction(() => document.querySelector('#status').dataset.state === 'error', null, { timeout: 30000 });
+  // The Chamfer panel's line says it, and only it (docs/MESSAGES.md).
+  await onlyIn(page, '#round-error', /nothing would be left of the body/, { timeout: 30000 });
   await page.locator('#round-size').fill('3');
   await near(page, 'previewVolume', angled, 2);
   await page.locator('#round-ok').click();

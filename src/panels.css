@@ -10,3 +10,5 @@
 /* The error line of a panel (Fillet/Chamfer, Box and the other primitives, Construction geometry): the same plain sentence the
    status line shows, in the error colour. */
 .panel-error { margin: 2px 8px 4px; color: var(--error); font-size: 11px; line-height: 1.4; }
+/* A short remark about the result on screen (a fillet that ends at a sharp edge), in the panel's quiet text colour. */
+.panel-note { margin: 2px 8px 4px; color: var(--muted); font-size: 11px; line-height: 1.4; }

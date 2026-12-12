@@ -56,7 +56,7 @@ import { createRoundGizmo } from './round-gizmo.js';
 import { roundKindSwitch } from './round-drag.js';
 import { nearestOnEdge, roundHandleSpecs, roundShowsPair } from './round-handle.js';
 import { AUTO_FILLET_PREFERENCE, autoFilletEdges, roundSessionKey, selectionKey, splitTypedSign } from './round-auto.js';
-import { heldSize, limitFor, limitSettled, nextLimitProbe, recordLimit } from './round-limit.js';
+import { heldSize, limitFor, limitSettled, limitVerified, nextLimitProbe, recordLimit, refusesLarger } from './round-limit.js';
 import { changedRoundTexts, roundStartSize, roundTexts, roundTouched, smallerRoundStart, startedRoundTexts } from './round-start.js';
 import { circleReference, cylinderReference, edgeReference, planeAnchor, planeHandle, referenceGeometry, referenceLabel, vertexReference } from './construction.js';
 import { createConstructionTool, methodResult, methodValueSpec } from './construction-tool.js';
@@ -150,6 +150,8 @@ import './panels.css';
 const $ = (selector) => document.querySelector(selector);
 const status = $('#status');
 const roundError = $('#round-error');
+// Not named *-note or *-error: the command-flow notice takes the first such line of the open panel.
+const roundRemark = $('#round-remark');
 const planeError = $('#plane-error');
 
 // ---- Remembered values (remembered.js) --------------------------------------------
@@ -2174,7 +2176,7 @@ try {
       const kind = value > 0 ? 'fillet' : value < 0 ? 'chamfer' : roundSession.kind;
       const switched = kind !== roundSession.kind;
       if (switched) switchRoundKind(roundSession, kind, id);
-      // A size at or past the smallest one the kernel refused is held at the largest that fits (round-limit.js).
+      // A size the kernel refused is held at the largest size that worked below it (round-limit.js); any other size is built.
       const wanted = Math.abs(value);
       roundSession.wanted = wanted;
       const { size, held } = heldSize(limitFor(roundSession.limit, roundLimitKey(roundSession, id)), wanted);
@@ -4281,12 +4283,15 @@ function isRoundValid(session) {
 }
 // The handles of the active set (round-handle.js): one on the line bisecting the faces of its first edge, or A and B along each
 // face when the round has two different sizes or a Two Distances chamfer. A handle's value is signed, as round-gizmo.js drags it:
-// a fillet's size, or minus a chamfer's (drawn beyond the edge). `held`: the drag holds at the largest size that fits.
+// a fillet's size, or minus a chamfer's (drawn beyond the edge). `held`: { handle, verified } while the drag holds below the size it
+// wants (verified: at the largest size that fits up to it).
 function roundHandles(edges, frames, kind, texts, pair = false, held = null, place = null) {
   const sizes = { a: texts ? toNumber(texts.a) : 0, b: texts ? toNumber(texts.b) : 0 };
   return roundHandleSpecs({ edges, frames, kind, sizes, pair, place }).map((handle) => {
     const amount = handle.size >= MIN_ROUND_SIZE ? `${formatMm(handle.size)} mm` : '';
-    const label = !amount ? '' : handle.single ? `${amount}${held && handle.id === held.handle ? ' · largest that fits' : ''}` : `${handle.id.toUpperCase()} · ${amount}${held && handle.id === held.handle ? ' · largest that fits' : ''}`;
+    // Held: "largest that fits" once every size up to the one wanted has been refused (round-limit.js), else "largest found".
+    const note = held && handle.id === held.handle ? (held.verified ? ' · largest that fits' : ' · largest found') : '';
+    const label = !amount ? '' : handle.single ? `${amount}${note}` : `${handle.id.toUpperCase()} · ${amount}${note}`;
     return { ...handle, label, held: Boolean(held && handle.id === held.handle) };
   });
 }
@@ -4394,11 +4399,17 @@ function renderRound(state, { unavailable, rounding, shownEdges }) {
   });
   roundOk.disabled = locked || !rounding || !isRoundValid(roundSession);
   showPanelMessage(roundError, roundLineText(state), { command: kind, ok: roundOk, field: messageField('round', roundLineText(state)) });
+  // The exact result on screen is a fillet run past a face beside its edge (round-sweep.js): it ends there at a sharp edge, where a
+  // rolling ball would roll on over the next face. Said while that result is shown, never for an instant picture or an error.
+  const onScreen = state.previewFeature ? state.previewMesh : state.mesh;
+  const cliff = rounding && !state.error && !state.previewPending && !roundInstant(state) && Boolean(onScreen?.roundNotes?.[state.draft?.id]?.includes('cliff'));
+  roundRemark.hidden = !cliff;
+  roundRemark.textContent = cliff ? 'Past the end of a face beside the edge, this fillet ends in a sharp edge (it does not roll on over the next face).' : '';
   // The handles: by the first edge of the active set of the open session, or of the idle edge selection; where that edge was
   // clicked when it was (as in Plasticity), else at its midpoint.
   if (rounding) {
     const set = activeRoundSet(roundSession);
-    const held = roundSession.held && roundSession.held.size !== null ? { handle: roundSession.limitHandle } : null;
+    const held = roundSession.held && roundSession.held.size !== null ? { handle: roundSession.limitHandle, verified: limitVerified(roundSession.limit, roundSession.held.wanted) } : null;
     roundGizmoState = { handles: roundHandles(set.edges, set.frames, kind, set.texts, roundPairShown(roundSession), held, roundPlace(roundSession, set)), kind, disabled: state.pending || unavailable, fieldAt: roundSession.fieldHandle ?? null };
   } else if (shownEdges.length && shownEdges.every(edge => edge.roundable !== false) && new Set(shownEdges.map(edge => edge.body)).size === 1) {
     const at = lastEdgeClick ? shownEdges.findIndex((edge) => edge.key === lastEdgeClick.key) : -1;
@@ -4699,7 +4710,7 @@ function roundExact({ quiet = false, size = null } = {}) {
     if (session.exactSerial !== serial || result?.stale) {
       // Superseded, but built: whether its size fitted still holds for the same round, so a drag that outruns the kernel still
       // stops at the largest size that fits (the next pointer event holds it; the newest request's answer drives the search).
-      if ((result?.ok || result?.error) && roundLimitKey(session, handle) === key) session.limit = recordLimit(limitFor(session.limit, key), asked, result.ok, { probe: size !== null });
+      if ((result?.ok || result?.error) && roundLimitKey(session, handle) === key) session.limit = recordLimit(limitFor(session.limit, key), asked, result.ok, { probe: size !== null, ceiling: refusesLarger(result.error) });
       return;
     }
     roundLimitResult(session, key, asked, result, size !== null);
@@ -4721,11 +4732,11 @@ function roundLimitKey(session, handle) {
   if (handle === 'a' && !roundPairShown(session)) set.texts.b = '';
   try { return JSON.stringify(roundOfSession(session)); } finally { Object.assign(set.texts, saved); }
 }
-// A quiet exact build of `asked` mm came back. Remember whether it fitted; while the drag wants more than the smallest refused
-// size, hold its handle at the largest that fitted and search between the two (one exact build at a time, the newest request
-// winning); when nothing fits at all, ask once more out loud so the kernel's reason shows, as for a typed size.
+// A quiet exact build of `asked` mm came back. Remember whether it fitted; while the size the drag wants has been refused, hold its
+// handle at the largest size that fitted below it and try the sizes between the two (one exact build at a time, the newest request
+// winning; round-limit.js); when nothing below fits at all, ask once more out loud so the kernel's reason shows, as for a typed size.
 function roundLimitResult(session, key, asked, result, probe) {
-  session.limit = recordLimit(limitFor(session.limit, key), asked, result.ok, { probe });
+  session.limit = recordLimit(limitFor(session.limit, key), asked, result.ok, { probe, ceiling: refusesLarger(result.error) });
   const handle = session.limitHandle ?? 'a';
   // What the drag wants now (the pointer may have moved on since this was asked), or what was asked.
   const wanted = session.wanted ?? asked;
@@ -4749,8 +4760,14 @@ function roundLimitResult(session, key, asked, result, probe) {
   if (!(state.previewFeature && roundEqual(state.previewFeature, candidateRound()) && !state.previewPending)) roundExact({ quiet: true });
   renderInDrag(state);
 }
-// The status bar's note while a drag is held at the largest size that fits.
-const roundHeldNote = (session) => (session?.held && session.held.size !== null ? ` · largest that fits${limitSettled(session.limit, session.held.wanted) ? '' : ' (searching…)'}` : '');
+// The status bar's note while a drag is held below the size it wants: "largest that fits" only once every size between the two has
+// been built and refused (round-limit.js); while the search runs, and when it ran out of builds first, only what it has found.
+function roundHeldNote(session) {
+  if (!session?.held || session.held.size === null) return '';
+  const { limit } = session, { wanted } = session.held;
+  if (limitVerified(limit, wanted)) return ' · largest that fits';
+  return limitSettled(limit, wanted) ? ' · largest found that fits' : ' · largest found so far (searching…)';
+}
 // A click inside the round session adds or removes edges of the active set on the model before the round: an edge itself, every
 // edge of a face, and (from the Browser) every edge of the body. Edges of another body are refused.
 function roundToggleEdges(records) {

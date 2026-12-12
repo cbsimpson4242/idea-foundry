@@ -194,7 +194,9 @@ export async function exerciseRoundDrag(page, project) {
   state = await panel(page);
   const held = Number(state.a);
   assert.equal(state.error, '', 'no error during the drag');
-  assert.ok(held > 3 && held < 12, `held below the wall depth (${held})`);
+  // Up to the 12 mm wall depth the fillet's arc stays on the wall (at 12 it ends at the floor's edge); past it the round would
+  // cut into the flange below the floor, for every larger size too, so the search settles there.
+  assert.ok(held > 3 && held <= 12, `held at most at the wall depth (${held})`);
   now = await handle(page, 'a');
   assert.ok(now.held && /largest that fits/.test(now.label), `the handle says it is held (${JSON.stringify(now)})`);
   assert.equal(now.size, held, 'the handle stopped at the held size');

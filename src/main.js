@@ -1395,6 +1395,11 @@ const extrudeAnchor = (session = extrudeSession) => session.handle ?? { pivot: s
 const combineFeature = (id) => ({ id, type: 'combine', target: combineSession.target, tools: [...combineSession.tools], operation: combineSession.operation, keep: combineSession.keep });
 const candidateCombine = () => combineFeature(editor.state.draft.id);
 const isCombineValid = () => Boolean(combineSession) && isValid(combineFeature('x'));
+// A plain face Extrude's distance points the way its operation does (Join out, Cut in: extrude.js distanceFor).
+function distanceFollowsOperation() {
+  const value = toNumber(extrudeSession.texts.distance);
+  if (plainFaceExtrude() && Number.isFinite(value) && value !== 0 && distanceFor(extrudeSession.operation, value) !== value) extrudeSession.texts.distance = formatMm(distanceFor(extrudeSession.operation, value));
+}
 // Fusion flips Join and Cut with the sign of the distance; so does this.
 function followSign() {
   if (!plainFaceExtrude()) return;
@@ -3856,9 +3861,11 @@ function extrudeToggleProfile(sketchId, key) {
   session.sketch = profiles.length ? sketchId : null;
   session.profileSource = undefined;
   if (!profiles.length) {
-    // Back to the faces alone: the arrow goes to the first face, Objects (still the default) to the faces' own bodies.
+    // Back to the faces alone: the arrow goes to the first face, Objects (still the default) to the faces' own bodies, and the
+    // distance follows the operation as in any plain face Extrude (a mix may Join with a negative distance; a face Join points out).
     if (session.handle) { session.handle = null; session.shown = null; faceGizmoCentre = null; }
     if (session.autoTargets) session.targets = extrudeBodies(session);
+    distanceFollowsOperation();
   }
   session.notice = '';
   previewFaceExtrude();
@@ -7385,8 +7392,7 @@ extrudeDistance.addEventListener('input', () => {
 extrudeOperation.addEventListener('change', () => {
   if (!extrudeSession || !editor.state.draft || editor.state.pending) return;
   extrudeSession.operation = extrudeOperation.value;
-  const value = toNumber(extrudeSession.texts.distance);
-  if (plainFaceExtrude() && Number.isFinite(value) && value !== 0 && distanceFor(extrudeSession.operation, value) !== value) extrudeSession.texts.distance = formatMm(distanceFor(extrudeSession.operation, value));
+  distanceFollowsOperation();
   previewFaceExtrude();
 });
 moveOk.addEventListener('click', () => { void confirm(); });

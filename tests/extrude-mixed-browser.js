@@ -617,4 +617,48 @@ export async function exerciseExtrudeMixedConfirm(page, mode) {
   assert.deepEqual(made.targets, [a, b, c], 'the Objects worked out with the second profile: A, B and C');
   assert.ok((await states(page)).every((item) => item.status === 'active'), 'every step builds');
   console.log(`PASS ${mode}: Enter at once after a pick commits the Objects worked out for that pick`);
+
+  // ---- 5. A mix that Joins with a negative distance, taken down to one kind: the faces alone follow a face Extrude's rule (Join
+  // points out: the distance turns positive), the profiles alone keep it (a profile Extrude Joins either way) ---------------------
+  const reopenNegative = async () => {
+    await page.locator('.timeline-feature').last().dblclick();
+    await pickIs(page, 'mixed');
+    await waitChip(page, '2 sketch profiles, 1 face');
+    await ready(page);
+    await page.locator('#extrude-distance').fill('-3');
+    await page.waitForFunction(() => JSON.parse(document.querySelector('#status').dataset.extrudeDraft || 'null')?.distance === -3, null, { timeout: 15000 });
+    assert.equal(await page.locator('#extrude-operation').inputValue(), 'join', 'a mix keeps Join with a negative distance');
+  };
+  await reopenNegative();
+  await clickProfile(page, [52, 5, 0]);
+  await waitChip(page, '1 sketch profile, 1 face');
+  await clickProfile(page, [52, 25, 0]);
+  await pickIs(page, 'faces');
+  await waitChip(page, '1 face');
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#status').dataset.extrudeDraft || 'null')?.distance === 3, null, { timeout: 15000 })
+    .catch(async (error) => { throw new Error(`the faces alone: distance ${(await draft(page))?.distance} (expected 3): ${error.message}`); });
+  assert.equal(await page.locator('#extrude-distance').inputValue(), '3');
+  assert.equal(await page.locator('#extrude-operation').inputValue(), 'join');
+  // A pushed out 3 towards -Y: a valid face Join, no message.
+  await waitPreview(page, 8000 + 900, 'the faces alone, Join 3');
+  await nowhere(page, /Join extrudes outward/, { timeout: 5000 });
+  await page.keyboard.press('Escape');
+  await panel(page).waitFor({ state: 'hidden' });
+  assert.deepEqual((await features(page)).at(-1), made, 'Esc leaves the stored mix');
+  await reopenNegative();
+  await page.mouse.move(8, 8);
+  await frames(page);
+  // (Away from the arrow, which a reopened step has at the face's centre.)
+  await clickAt(page, [26, 0, 2]);
+  await pickIs(page, 'profiles');
+  await waitChip(page, '2 sketch profiles');
+  assert.equal(await page.locator('#extrude-distance').inputValue(), '-3', 'the profiles alone keep the negative distance');
+  assert.equal(await page.locator('#extrude-operation').inputValue(), 'join');
+  // Both 7 x 6 x 3 tabs under B and C, joined to them.
+  await waitPreview(page, 8000 + 126 + 126, 'the profiles alone, Join -3');
+  await page.keyboard.press('Escape');
+  await panel(page).waitFor({ state: 'hidden' });
+  assert.deepEqual((await features(page)).at(-1), made, 'Esc leaves the stored mix');
+  await waitVolume(page, 8000 + 2400 + 240 + 240, 'the model as it was');
+  console.log(`PASS ${mode}: a mix with Join and a negative distance taken down to its faces turns the distance positive, to its profiles keeps it`);
 }

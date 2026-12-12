@@ -174,3 +174,25 @@ test('a line end put square to the move before reads as square even where that m
     }
   }
 });
+
+test('a fast move back to exactly where the dragged end began reads as the moves one grid step beside it do', () => {
+  // The dragged end is told by its id, not by being elsewhere than where the drag began: after a slow turn of more than a
+  // right angle, one move straight back to b's start (20, 0) turns the line back by more than a right angle against the move
+  // before, as one to (20, 1) or (19, 0) does, and keeps the circle on the same side of the line in space as they do.
+  // Which side of line L, in space, K's centre is on (the line named to point right, or up if it is upright).
+  const inSpace = (s) => { const e = entityOf(s, 'L'); let d = sub(P(s, e.b), P(s, e.a)); if (d[0] < 0 || (d[0] === 0 && d[1] < 0)) d = [-d[0], -d[1]]; return Math.sign(cross(d, sub(P(s, 'c'), P(s, e.a)))); };
+  for (const centre of [[-15, -5], [0, 5]]) {
+    const s0 = lineAndCircle(centre);
+    for (const deg of [100, 120, 150]) {
+      const shown = frames(s0, 'b', turn(5, deg)).at(-1).sketch, what = `circle about (${centre}), turned ${deg} degrees`;
+      const sides = [[20, 0], [20, 1], [20, -1], [21, 0], [19, 0]].map((target) => {
+        const r = ok(dragPoint(s0, 'b', target, { drag: true, previous: shown })), draft = createSketchDraft(s0);
+        assert.equal(draft.handle('L', 'point:b', target, { drag: true, previous: shown }).ok, true, `${what}, to (${target})`);
+        assert.deepEqual(draft.sketch, r, `${what}, to (${target}): through the handle the same`);
+        touches(r, `${what}, to (${target})`);
+        return inSpace(r);
+      });
+      assert.deepEqual(sides, sides.map(() => inSpace(shown)), `${what}: every move on the side it was on`);
+    }
+  }
+});

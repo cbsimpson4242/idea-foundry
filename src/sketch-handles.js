@@ -143,7 +143,7 @@ export function editHandle(sketch,id,action,value,{editDimension=false,drag=fals
   // Concentric) is refused as without `drag`. So is a slide there that does not follow the pointer (settle `follow`), and one
   // where the side is kept because the edit as without `drag` would change it, which is then what it is without `drag`.
   // (Where the handle's geometry is across the line, a slide that leaves the shape where it is is taken, as it was.)
-  const ref=drag?dragReference(sketch,previous):null;
+  const ref=drag?dragReference(sketch,previous,held):null;
   const keep=()=>settle(ref,true)||null;
   const sides=drag&&changesSide(ref,s),plain=sides?null:settle(null);
   const done=sides?settle(ref)||settle(null):plain?(drag&&changesSide(ref,plain,{solved:true})?keep()||plain:plain):drag&&(changesSide(ref,s,{square:true})||action==='move'&&keepsLineSide(ref,id))?keep():null;

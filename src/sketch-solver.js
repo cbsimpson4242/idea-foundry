@@ -285,15 +285,18 @@ function keptSide(db, sb, dw, d0 = dw, framed = false) {
 }
 // The direction of line `lineId` as a drag's target turns it, for keptSide: its direction in `written` (the sketch with the
 // target written, or a solved step), unless `before` is a later step of the drag than where it began (dragReference): then each
-// end the target moves (one that is elsewhere in `written` than where the drag began) is where the target puts it, and the
-// other where it is in `before`. Every step is solved from where the drag began, so the end the pointer does not hold is
-// written where it was there, not where the step before had moved it: measured from there, a line end turned slowly about
-// its other end could seem turned square, or back, against the step before.
+// end the target moves is where the target puts it, and the other where it is in `before`. Every step is solved from where
+// the drag began, so the end the pointer does not hold is written where it was there, not where the step before had moved it:
+// measured from there, a line end turned slowly about its other end could seem turned square, or back, against the step
+// before. An end the target moves is one the drag moves by its id (the dragged point, the points a handle places:
+// dragReference `moving`), wherever the target puts it, even exactly where the drag began; or one that is elsewhere in
+// `written` than where the drag began (a pattern copy of a dragged point; the only case left that is told by its
+// coordinates: a copy whose source is put back exactly where the drag began counts as not moved).
 function turnedLine(before, written, lineId, solved = false) {
-  const start = before ? dragStarts.get(before) : undefined, [a, b] = lineCoords(written, lineId);
-  if (!start || solved) return [b[0] - a[0], b[1] - a[1]];
-  const [s1, s2] = lineCoords(start, lineId), [r1, r2] = lineCoords(before, lineId);
-  const end = (w, s, r) => (w[0] !== s[0] || w[1] !== s[1] ? w : r), p = end(a, s1, r1), q = end(b, s2, r2);
+  const frame = before ? dragStarts.get(before) : undefined, [a, b] = lineCoords(written, lineId);
+  if (!frame || solved) return [b[0] - a[0], b[1] - a[1]];
+  const line = entityOf(written, lineId), [s1, s2] = lineCoords(frame.start, lineId), [r1, r2] = lineCoords(before, lineId);
+  const end = (w, s, r, id) => (frame.moving.has(id) || w[0] !== s[0] || w[1] !== s[1] ? w : r), p = end(a, s1, r1, line?.a), q = end(b, s2, r2, line?.b);
   return [q[0] - p[0], q[1] - p[1]];
 }
 // `before`: the sketch as it was before a drag wrote its target into `sketch` (same points); the side of a line that a Tangent
@@ -729,14 +732,15 @@ function refreshDriven(sketch) {
 // line by more than that against the step before (the step that puts the ends together is refused), so it counts as the same
 // line, as from where the drag began. Without `previous` (the first step), `sketch` itself.
 // A `previous` with every point where it was in `sketch` (the drag's first step) is `sketch`.
+// `moving`: the ids of the points the drag moves (the dragged point, the points a handle places), for turnedLine.
 const dragStarts = new WeakMap();
-export function dragReference(sketch, previous = null) {
+export function dragReference(sketch, previous = null, moving = []) {
   if (!previous) return sketch;
   const ref = clone(sketch);
   let moved = false;
   for (const p of ref.points) { const q = pointOf(previous, p.id); if (q && (q.u !== p.u || q.v !== p.v)) { p.u = q.u; p.v = q.v; moved = true; } }
   if (!moved) return sketch;
-  dragStarts.set(ref, sketch);
+  dragStarts.set(ref, { start: sketch, moving: new Set(moving) });
   return ref;
 }
 
@@ -1246,7 +1250,7 @@ export function dragPoint(sketch, pointId, target, { drag = false, previous = nu
   // what it was before drags kept the side: the side is read with the target written, and the circle comes out on the other
   // side rather than the drag being refused.
   if (!drag) return attempt(null);
-  const ref = dragReference(sketch, previous);
+  const ref = dragReference(sketch, previous, [pointId, id]);
   if (changesSide(ref, moved())) {
     const kept = attempt(ref);
     return kept.ok ? kept : attempt(null);

@@ -350,7 +350,8 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
 
 Project version **24** (`src/project.js`): a project whose sheets have `annotations` or a `dimStyle` is written as 24; any other
 project keeps the version it has today (20, 21 or 22). Version 23 is reserved for another change written at the same time; this
-version never writes it. Why a new version: the released validation refuses a sheet with a key it does not know
+version never writes it and does not read it: a version 23 file is refused as newer (*This project was saved by a newer Idea Foundry
+(file version 23; this one reads versions 1 to 22 and 24). Update the app to open it.*), not read and then refused as invalid. Why a new version: the released validation refuses a sheet with a key it does not know
 (`src/drawing-sheet.js` `validateSheet`: `only(sheet, ['id', 'name', 'size', 'orientation', 'projection', 'title', 'views'], what)`,
 which throws *Sheet 1 has an unknown setting annotations.*), and `src/project.js` `validateProjectDocument` turns that into *The
 drawings are invalid: …*, refusing the whole file with a message that does not say a newer app wrote it. With 24 an older build

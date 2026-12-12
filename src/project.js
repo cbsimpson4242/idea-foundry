@@ -68,7 +68,7 @@
 // whose names differ from those version 21 gives it, which is matched against all of its names. Version 21 refuses a stored name with
 // a field it does not know (and the whole file with it), and would read the name against its own names; names without the mark are
 // written as before.
-// 23: reserved (another change being written at the same time); this version never writes it.
+// 23: reserved (another change being written at the same time); this version never writes it and refuses to read it (parseProject).
 // 24: dimensions and notes on drawing sheets (drawing-annotations.js: a sheet's `annotations` and `dimStyle`). Version 22 refuses a
 // sheet with a key it does not know (drawing-sheet.js validateSheet), so without a new version it would say "The drawings are
 // invalid" instead of asking for a newer app. A project whose sheets have neither key is written as before (20, 21 or 22).
@@ -95,6 +95,8 @@ import { usesAnnotations } from './drawing-annotations.js';
 
 export const PROJECT_FORMAT = 'idea-foundry-project';
 export const PROJECT_VERSION = 24;
+// Not read by this build (see parseProject); delete with its check when the change that version belongs to is merged.
+const RESERVED_VERSION = 23;
 export const PROJECT_EXTENSION = '.foundry.json';
 export const DEFAULT_PROJECT_NAME = 'Untitled';
 export const MAX_PROJECT_BYTES = 400 * 1024 * 1024;
@@ -252,6 +254,9 @@ export function parseProject(text) {
     throw new Error('This is not an Idea Foundry project file.');
   }
   if (!Number.isInteger(project.version) || project.version < 1) throw new Error('This project file has no valid version.');
+  // Version 23 is reserved for another change that is not in this build (its files hold a stored-name form this build does not know),
+  // so it is refused as newer, like 25, rather than read and then refused as invalid. Delete this check when that change is merged.
+  if (project.version === RESERVED_VERSION) throw new Error(`This project was saved by a newer Idea Foundry (file version ${project.version}; this one reads versions 1 to 22 and 24). Update the app to open it.`);
   if (project.version > PROJECT_VERSION) throw new Error(`This project was saved by a newer Idea Foundry (file version ${project.version}; this one reads up to ${PROJECT_VERSION}). Update the app to open it.`);
   const document = validateProjectDocument(project.document);
   return {

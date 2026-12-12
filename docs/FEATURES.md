@@ -2319,4 +2319,4 @@ Design choices, line work rules and file formats are in [DRAWINGS.md](DRAWINGS.m
   the edge is now. One whose geometry is gone is kept where it was, in orange with its last value struck through, and the canvas
   notice says how many (the first by name, with why); **Re-attach Dimension** picks its geometry again, or Delete removes it.
   They are in every export (DXF layer DIMENSIONS: lines, SOLID arrowheads and TEXT), with *Dimensions in millimetres* above the
-  title block. A project whose sheets have dimensions, notes or a dimension style is file version 24; others keep their version.
+  title block. A project whose sheets have dimensions, notes or a dimension style is file version 24; others keep their version. Version 23 is reserved for another change and is not read: such a file is refused as newer.

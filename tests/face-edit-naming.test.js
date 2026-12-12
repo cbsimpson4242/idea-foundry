@@ -311,8 +311,11 @@ test('files saved before face-edit names rebuild exactly as they did, keep every
   // face-edits-*-main.foundry.json; kept in their own folder, see the note in docs/TOPOLOGY_NAMING.md): every face edit (Press Pull
   // of one face and of two bodies' faces, Offset Face, Move Face of one body and of two, Draft, Delete Face, Replace Face, Split Face),
   // each followed by Fillets or Chamfers, sketches on faces with bosses and Shells; a box Joined flush with a pushed top and a fillet
-  // and a sketch on the merged top, whose names that version stored. `face-edits-main-values.json` holds what that version gives for them (computed by running it on them): each step's model, and
-  // the name of every edge it named.
+  // and a sketch on the merged top, whose names that version stored. `face-edits-main-values.json` holds what main gives for them
+  // (computed by running main, at the merge that brought its Booleans on copies of their input bodies, on these files): each step's
+  // model, and the name of every edge it named. Main's Booleans on copies changed two volumes in their last digit (a tolerance is no
+  // longer raised in place and carried into a later step, docs/STEP_REUSE.md), so the values are main's as it is now, not as it was
+  // when the files were saved; this branch must give exactly the same.
   const want = JSON.parse(await readFile(new URL('./fixtures/face-edits/face-edits-main-values.json', import.meta.url), 'utf8'));
   for (const name of ['face-edits-move', 'face-edits-shape']) {
     const text = await readFile(new URL(`./fixtures/face-edits/${name}-main.foundry.json`, import.meta.url), 'utf8');

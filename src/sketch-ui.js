@@ -60,10 +60,10 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  let savedView=null;
  // `autoTargets`: a new Extrude's participating bodies (extrude-targets.js) are still the default, the shown bodies its profiles
  // reach, which the kernel works out with every preview; picking a body in Objects makes the list the user's own.
- let inputNote='';
- // Whether this profile Extrude has needed its model before the step as a pick target for faces (wantFacePick, main.js).
- let facePick=false;
  let autoTargets=false,explicitOperation=false,extrudePreview=Promise.resolve(false),extrudeAnchor=null,extrudeFrame=null,lastShown=null,extrudeInput=null,extrudeSource=null;
+ // A note in the panel's line that waits for the model before the step (extrusionNotice `untilInput`), and whether this profile
+ // Extrude has needed that model as a pick target for faces (wantFacePick, main.js).
+ let inputNote='',facePick=false;
  // Each canvas arrow edits the value its current arrow names ('distance' or 'distance2'); see extrusionArrows.
  const arrowKeys=['distance','distance2'];
  const setArrowValue=(key,raw)=>{if(key==='distance')distanceInput.value=raw;else extrudeOptions.setText('distance2',raw);};
@@ -1889,10 +1889,10 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
    phase=null;extrusion=null;error='';editor.cancel();changed();refresh();
    return handed;
   },
+  // A note in the panel's line; `untilInput`: it is about the model before the step not having come yet, and goes when it comes.
+  extrusionNotice(message,{untilInput=false}={}){if(phase!=='extrude')return;inputNote=untilInput&&!extrudeInput?message:'';say(message);},
   // The profiles of a face Extrude whose last face was taken away (main.js): it continues as this profile Extrude, in the same draft
   // position, with the operation and Objects as they were.
-  // `untilInput`: the note is about the model before the step not having come yet, and goes when it comes.
-  extrusionNotice(message,{untilInput=false}={}){if(phase!=='extrude')return;inputNote=untilInput&&!extrudeInput?message:'';say(message);},
   continueExtrusion(feature,index,carried){if(phase)return false;beginExtrusion(clone(feature),index,carried);return phase==='extrude';},get extrudeInputMesh(){return phase==='extrude'?extrudeInput:null;},
   // The model before the step as a pick target for faces, built only once a face is hovered or clicked (main.js asks with
   // wantFacePick, which says whether that is new), so an Extrude of profiles alone costs no pick mesh.

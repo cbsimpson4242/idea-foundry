@@ -5,12 +5,27 @@
 // patterns, Mirrors, Intersects and Extrudes limited to listed bodies (Objects), on the bodies the current document really has, and
 // Fillets / Chamfers on a block's edges. A new or resized round is evaluated as the editor does, `edited` (the stricter round checks,
 // kernel.js), and compared with a fresh rebuild given the same edited set; later evaluations rebuild it without.
+// Face references by name (face-names.js): a Sketch on a named side face of a block (or of a copy of one) with an Extrude of it, a
+// Hole on such a face, a face Extrude of it, each picked on the result the document has; then the block resized, or a Move (some
+// turned a quarter round) or a Move with Create Copy of its body inserted before the reference. A result that reports a refresh
+// patch (mesh.faceRefresh, compared with the fresh rebuild's like the rest of the mesh) is stored as the editor stores it
+// (applyFaceRefresh), and that recipe is compared too. Sketch text: a text step with an Extrude of one of its letters, and edits of
+// the string (a letter that is no longer there is the repairable error, compared like any other).
 // Used by tests/step-reuse-fuzz.test.js (short) and tests/step-reuse-benchmark.js (FUZZ=<operations>, long).
 //
-// fuzzSteps({ kernel, resolveFeatures, seed, operations, model, evaluator, onStep }) -> { checked, reused, ran, failures, edited, kinds }
+// fuzzSteps({ kernel, resolveFeatures, seed, operations, model, evaluator, onStep }) -> { checked, reused, ran, failures, edited, refreshed, kinds }
 // Throws an Error naming the seed and the operation when a result differs from the fresh rebuild (`error.operation`).
 import { isDeepStrictEqual } from 'node:util';
 import { assemblyModel, partOrigin } from './assembly-model.js';
+import { circleSketch } from './sketch-fixtures.js';
+import { analyzeSketch } from '../src/sketch-profiles.js';
+import { emptySketch } from '../src/sketch-model.js';
+import { createText, updateText } from '../src/sketch-text-edit.js';
+import { applyFaceRefresh, storedFaceName } from '../src/face-names.js';
+import { faceObject } from '../src/extrude-options.js';
+import { exactFaceReference } from '../src/face-reference.js';
+import { toPlaneCoordinates } from '../src/frames.js';
+import { firstDifference } from '../src/step-reuse-setting.js';
 
 // mulberry32: a small seeded generator, the same sequence for the same seed on every platform.
 export function random(seed) {
@@ -36,7 +51,15 @@ const partOf = (id) => { const found = /^b(\d+)(\.|$)/.exec(id); return found ? 
 const afterSever = (features, part) => { let at = -1; features.forEach((feature, index) => { if (feature.id.endsWith(`p${part}`) && feature.id.startsWith('sv')) at = index; }); return at + 1; };
 const KINDS = ['edit', 'edit', 'edit', 'insert-move', 'insert-cut', 'insert-box', 'delete', 'suppress', 'reorder',
   'sever', 'sever', 'move-piece', 'move-piece', 'copy', 'bodies-pattern', 'mirror', 'intersect', 'extrude-objects',
-  'round', 'round', 'edit-round', 'edit-round'];
+  'round', 'round', 'edit-round', 'edit-round', 'face-ref', 'face-ref', 'face-ref', 'move-ref', 'move-ref', 'move-ref', 'move-ref',
+  'move-ref', 'text', 'text', 'edit-text', 'edit-text', 'edit-text'];
+// The faces a reference may be picked on: the named side faces of whole blocks and of copies of them (b<part>, <move>:copy:...).
+const pickable = (faces) => faces.filter((face) => face.plane && face.plane.axis !== 'z' && face.name?.faces?.length === 1 && /:[-+][uv]$/.test(face.name.faces[0])
+  && (/^b\d+$/.test(face.body) || /:copy:b\d+$/.test(face.body))).map((face) => structuredClone(face));
+const profilesOf = (sketch) => analyzeSketch(sketch).profiles.map((profile) => profile.key);
+// The body a step's named face reference is on (a Sketch's placement, a Hole's face, a face Extrude's), or null.
+const referenced = (feature) => feature.placement?.name?.body ?? (feature.type === 'hole' ? feature.face?.body : null) ?? (feature.type === 'extrude' && feature.faceRef?.name ? feature.body : null) ?? null;
+const STRINGS = ['AB8', 'B8', 'AHB8', 'XB', '8B8'];
 const HALF = Math.SQRT1_2;
 // One edge of block `part` as a round names it (its ends, middle and the direction into the blend): a vertical corner edge or an
 // edge of the top face (away from its holes, boss and pocket).
@@ -52,7 +75,7 @@ function blockEdge(rng, part) {
 
 // One random change of `features` -> [description, next features] (null when nothing applies). `bodies`: the ids the current
 // document's result has.
-function mutate(rng, features, serial, parts, bodies = []) {
+function mutate(rng, features, serial, parts, bodies = [], faces = []) {
   const kind = rng.pick(KINDS);
   const insert = (at, step, what) => [what, [...features.slice(0, at), step, ...features.slice(at)], kind];
   const later = (from) => from + rng.int(features.length - from + 1);
@@ -122,6 +145,65 @@ function mutate(rng, features, serial, parts, bodies = []) {
     const size = round.kind === 'fillet' ? 0.5 + rng.int(8) / 2 : 0.5 + rng.int(5) / 2;
     return [`resize ${round.id} ${round.size} -> ${size}`, features.map((item) => (item === round ? { ...round, size } : item)), kind, [round.id]];
   }
+  if (kind === 'face-ref') {
+    if (!faces.length) return null;
+    const face = rng.pick(faces);
+    const at = features.length;
+    const choice = rng.pick(['sketch', 'hole', 'push']);
+    if (choice === 'sketch') {
+      const sketch = { ...circleSketch(1.5 + rng.int(2), toPlaneCoordinates(face.plane, face.center), { id: `s${serial}` }), placement: { frame: face.plane, name: storedFaceName(face.name, face.body) } };
+      const extrude = { id: `se${serial}`, type: 'profile-extrude', sketch: sketch.id, profiles: profilesOf(sketch), operation: rng.pick(['join', 'cut', 'new']), distance: 2 + rng.int(3) };
+      if (extrude.operation === 'cut') extrude.distance = -extrude.distance;
+      return [`sketch ${sketch.id} on ${face.name.faces[0]} (${face.body}), extrude ${extrude.operation}`, [...features, sketch, extrude], kind];
+    }
+    if (choice === 'hole') {
+      const hole = { id: `h${serial}`, type: 'hole', placement: 'point', face: faceObject(face), point: [...face.center], holeType: 'simple', tap: 'simple', diameter: 2 + rng.int(3), extent: 'distance', depth: 3 + rng.int(4), drillPoint: 'flat' };
+      return insert(at, hole, `hole ${hole.id} on ${face.name.faces[0]} (${face.body})`);
+    }
+    const push = { id: `p${serial}`, type: 'extrude', body: face.body, plane: face.plane, pivot: [...face.center], faceRef: exactFaceReference(face, { named: true }), distance: 2 + rng.int(4), operation: rng.pick(['join', 'new']) };
+    return insert(at, push, `face extrude ${push.id} ${push.operation} of ${face.name.faces[0]} (${face.body})`);
+  }
+  if (kind === 'move-ref') {
+    // What a reference stands on changes before it: its block resized, or its body moved, turned or copied just before it.
+    const refs = features.flatMap((feature, index) => (referenced(feature) ? [index] : []));
+    if (!refs.length) return null;
+    const index = rng.pick(refs);
+    const body = referenced(features[index]);
+    const block = /^b(\d+)$/.exec(body)?.[1] ?? /:copy:b(\d+)$/.exec(body)?.[1];
+    const how = rng.pick(['resize', 'move', 'copy']);
+    if (how === 'resize' && block !== undefined) {
+      const at = features.findIndex((feature) => feature.id === `b${block}`);
+      if (at < 0) return null;
+      const key = rng.pick(['length', 'width', 'height']);
+      const value = Math.max(12, features[at][key] + rng.int(17) - 8);
+      return [`resize b${block}.${key} ${features[at][key]} -> ${value} under ${features[index].id}`, features.map((item, i) => (i === at ? { ...item, [key]: value } : item)), kind];
+    }
+    const [u, v] = partOrigin(Number(block ?? 0));
+    const turn = rng.chance(0.4) ? rng.pick([[0, 0, 90], [0, 0, -90], [90, 0, 0]]) : [0, 0, 0];
+    const move = { id: `m${serial}`, type: 'move', bodies: [body], t: [rng.int(21) - 10, rng.int(21) - 10, turn[0] ? 0 : rng.int(11) - 5], r: turn, pivot: [u + 20, v + 20, 5], ...(how === 'copy' ? { copy: true } : {}) };
+    // Before the reference (a Sketch's Extrude follows its Sketch, so before the Sketch).
+    return insert(index, move, `${how === 'copy' ? 'copy' : 'move'} ${body} by ${move.t} turned ${turn} before ${features[index].id}`);
+  }
+  if (kind === 'text') {
+    if (features.some((feature) => feature.id.startsWith('t') && feature.type === 'sketch')) return null;
+    const made = createText({ ...emptySketch({ origin: 'XY' }), id: `t${serial}` }, { at: [-300, -60 - rng.int(40)], font: 'Cantarell', height: 5 + rng.int(4), text: rng.pick(STRINGS) });
+    if (!made.ok) return null;
+    // One letter's outline (not one of its holes).
+    const letters = profilesOf(made.sketch).filter((key) => /^text:[^:]+:\d+\.o\d+\/\d+$/.test(key));
+    if (!letters.length) return null;
+    const extrude = { id: `te${serial}`, type: 'profile-extrude', sketch: made.sketch.id, profiles: [rng.pick(letters)], operation: 'new', distance: 1 + rng.int(3) };
+    return [`text ${made.sketch.id} "${made.sketch.entities.find((entity) => entity.id === made.id)?.text}", extrude ${extrude.profiles[0]}`, [...features, made.sketch, extrude], kind];
+  }
+  if (kind === 'edit-text') {
+    const at = features.findIndex((feature) => feature.id.startsWith('t') && feature.type === 'sketch');
+    if (at < 0) return null;
+    const entity = features[at].entities.find((item) => item.kind === 'text');
+    if (!entity) return null;
+    const text = rng.pick(STRINGS.filter((item) => item !== entity.text));
+    const updated = updateText(features[at], entity.id, { text });
+    if (!updated.ok) return null;
+    return [`text ${features[at].id} "${entity.text}" -> "${text}"`, features.map((item, i) => (i === at ? updated.sketch : item)), kind];
+  }
   if (kind === 'intersect') {
     const part = rng.int(parts);
     const [u, v] = partOrigin(part);
@@ -176,8 +258,9 @@ export function fuzzSteps({ kernel, resolveFeatures, seed = 1, operations = 100,
   // The document history: Undo and Redo move through it as the editor's do.
   const history = [assemblyModel(model)];
   const bodies = [[]]; // the body ids of each document's result
+  const faces = [[]]; // the faces a reference may be picked on in each document's result (pickable)
   let cursor = 0;
-  const stats = { checked: 0, reused: 0, ran: 0, failures: 0, edited: 0, kinds: {} };
+  const stats = { checked: 0, reused: 0, ran: 0, failures: 0, edited: 0, refreshed: 0, kinds: {} };
   const active = (features) => features.filter((feature) => !feature.timelineSuppressed);
   // Fresh rebuilds of documents seen before (Undo and Redo come back to them), by their resolved JSON; a few dozen kept. With rounds
   // being edited (`options.edited`), a fresh evaluator's cold replay with the same options.
@@ -223,32 +306,44 @@ export function fuzzSteps({ kernel, resolveFeatures, seed = 1, operations = 100,
       return { state: 'failed' };
     } else if (!isDeepStrictEqual(mine, theirs)) {
       const ids = (mesh) => mesh.bodies.map((body) => `${body.id}:${body.volume}`).join(' ');
-      throw new Error(`${where}: the result differs from a fresh rebuild\n  evaluator: ${ids(mine)}\n  fresh:     ${ids(theirs)}`);
+      throw new Error(`${where}: the result differs from a fresh rebuild at ${firstDifference(mine, theirs)}\n  evaluator: ${ids(mine)}\n  fresh:     ${ids(theirs)}`);
     }
     stats.checked++;
     if (options) stats.edited++;
     stats.reused += timing?.reused ?? 0;
     stats.ran += Object.keys(timing?.steps ?? {}).length;
     onStep?.({ operation, what, timing });
-    return { state: 'built', bodies: mine.bodies.map((body) => body.id) };
+    return { state: 'built', bodies: mine.bodies.map((body) => body.id), faces: pickable(mine.faces ?? []), refresh: mine.faceRefresh ?? null };
   };
   try {
-    bodies[0] = compare(history[0], 'the generated document', 0)?.bodies ?? [];
+    const generated = compare(history[0], 'the generated document', 0);
+    bodies[0] = generated?.bodies ?? [];
+    faces[0] = generated?.faces ?? [];
     for (let operation = 1; operation <= operations; operation++) {
       if (cursor > 0 && rng.chance(0.1)) { cursor--; compare(history[cursor], 'undo', operation); continue; }
       if (cursor + 1 < history.length && rng.chance(0.3)) { cursor++; compare(history[cursor], 'redo', operation); continue; }
-      const change = mutate(rng, history[cursor], operation, model.parts ?? 40, bodies[cursor]);
+      const change = mutate(rng, history[cursor], operation, model.parts ?? 40, bodies[cursor], faces[cursor]);
       if (!change) continue;
       const [what, next] = change;
       const kind = change[2] ?? what.split(' ')[0];
       // A new or resized round: previewed or applied as the editor does, with its stricter checks.
       const options = change[3] ? { edited: change[3], ...(rng.chance(0.5) ? { preview: true } : { accepted: true }) } : null;
       // A document that fails is compared, then refused (as the editor refuses such an Apply): it never becomes the current one.
-      const result = compare(next, options ? `${what} (edited${options.preview ? ', preview' : ''})` : what, operation, options);
-      stats.kinds[kind] = (stats.kinds[kind] ?? 0) + 1;
+      let result = compare(next, options ? `${what} (edited${options.preview ? ', preview' : ''})` : what, operation, options);
       if (result?.state !== 'built') continue;
-      history.splice(cursor + 1, Infinity, next);
+      // Kinds count the changes that built (a refused one compared its error, but made no text, no named face, no round).
+      stats.kinds[kind] = (stats.kinds[kind] ?? 0) + 1;
+      let stored = next;
+      // References brought up to date: the editor stores the patched recipe, which builds the same model and reports nothing more.
+      if (result.refresh) {
+        stats.refreshed++;
+        stored = applyFaceRefresh(next, result.refresh);
+        result = compare(stored, `${what} (its refresh stored)`, operation);
+        if (result?.state !== 'built') throw new Error(`step reuse fuzz: seed ${seed}, operation ${operation}: the stored refresh does not build`);
+      }
+      history.splice(cursor + 1, Infinity, stored);
       bodies.splice(cursor + 1, Infinity, result.bodies);
+      faces.splice(cursor + 1, Infinity, result.faces);
       cursor++;
     }
   } finally { if (own) evaluator.dispose(); }

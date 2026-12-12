@@ -111,7 +111,7 @@ that passes through such a step, and a face Extrude side whose name it chose oth
 version stored is still read as it gave it, a body's names keep both views (`topology-names.js`): the names as they are (the
 *public* view: what a face record of the mesh shows and a reference picked now stores) and the names that version gave (the
 *earlier* view). A name of one view only carries a mark at its end inside the kernel (`NEW_ONLY`, `EARLIER_ONLY`; and `JOINED_ONLY`
-for a name of the public view that chooses no root, *File format* below); the marks are
+for a name of the public view that the version before the face edits did not give, *The prior view* under *File format* below); the marks are
 part of the name string, so they travel through every step that carries names (Booleans, rounds, Moves, copies, the B-rep
 hand-over) exactly as names do, and they never leave the kernel: the mesh, a drawing view's line sources (a silhouette names its
 face by its public names, `drawing-kernel.js`), Inspect's answers, the refresh patches and every reference get the views. Only
@@ -150,9 +150,7 @@ source, and on a face a face Extrude's side has merged into since. A pair with a
 as they are.
 
 1. **Name.** The edges whose pair of name sets equals the stored one. One: that edge. Several and the same count as when it was
-   picked: the stored `index` along `axis`. Stored with an order and fewer now, while other edges' pairs contain the stored one
-   (a face of it has taken more names since, *File format* below): among both, by the stored order when as many as when it was
-   picked, else by rule 3 (the one left with exactly the stored pair is not taken alone).
+   picked: the stored `index` along `axis`.
 2. If no edge has exactly the stored names, the edges whose faces each share a name with the stored ones (a merged face split again,
    or two faces merged since). One: that edge.
 3. Several candidates by name: the one at the stored coordinates exactly; otherwise the one whose midpoint is clearly the nearest to
@@ -162,6 +160,10 @@ as they are.
 5. Otherwise the repairable error, unchanged: "An edge this rounding sits on no longer exists. Edit the feature and select the edges
    again." An edge that was really removed (the rib no longer reaches the cylinder) is never replaced by another edge: no candidate
    has its names, and nothing is at its coordinates.
+
+Where a face of the body has names that only this version gives (*The prior view* under *File format* below), rules 1 to 3 are run
+in two ways, against the edges' names as the version before the face edits gave them and against their names as they are, and one
+of the two decides (the same rule there).
 
 When a round is re-edited, the session asks the model before the round for its edges and moves each named reference to the edge's
 current position (`refreshEdgeRefs`), so the edges are outlined and picked where they are now, and OK stores the new coordinates.
@@ -238,11 +240,10 @@ today's guard decides; it is never moved onto another face.
    Combine keeps no names (its results are unnamed), so a face of a body combined into another is not followed: today's guard.
 2. **Name.** The faces of that body whose name set is the stored one, otherwise those whose names meet the stored ones (a merged face
    split again, or two faces merged since). Stored with an order (`index` / `of` / `axis`) and as many as when it was picked: the
-   stored one in order along the stored axis. Stored with an order and fewer now, while other faces' names contain the stored ones
-   (a face that has taken more names since, *File format* below): with them, as many as when it was picked give the stored one in
-   order. Stored with an order and another count now otherwise (one of the faces removed, or one more split off): whichever is left
+   stored one in order along the stored axis. Stored with an order and another count now (one of the faces removed, or one more split off): whichever is left
    is **not** taken; a plane reference keeps its stored plane, a face reference takes only a face whose exact centre is still the
-   stored one (today's geometric guard).
+   stored one (today's geometric guard). Where a face of the body has names that only this version gives, this is run in two ways,
+   as for an edge (*The prior view* below; `face-names.js faceCandidates`).
 3. **One face or several.** One face: that face, wherever an earlier step has moved it. Several (the face was split since it was
    picked): a plane reference takes them when they all lie in one plane (a face cut in two is still one plane); a face reference
    takes the face still at its stored index and exact centre, otherwise only the piece on which its stored point lies (a Hole's
@@ -342,21 +343,63 @@ more, and another face may still carry exactly that name with no Boolean before 
 one line, crossed by a notch, extruded (both e5 pieces are `side:e5`) and shelled closed has a face F over e1 and the first e5 piece
 (that version: `side:e5`; now both names) and a face G over the second (`side:e5`). The top edges of F and G had the same pair, so a
 pick stored its order among them; now one of them has exactly that pair. Taken alone, a Fillet stored on F's top edge would round
-G's. Three rules keep every name that version stored meaning what it meant:
+G's, and with a second notch across G (G1 and G2, both `side:e5`) G1 and G2 alone would be as many as stored, and it would round
+G1's.
 
-- An edge name stored with an order among `of` edges, of which fewer now have exactly the stored pair, while other edges' pairs
-  contain it (each stored set within one of theirs), is looked for among both: as many as when it was picked give the stored one in
-  order, as it was found then; otherwise the one left with exactly the pair is not taken alone (the stored coordinates exactly, else
-  the clearly nearest, else coordinates over all edges: rule 4). A face name stored with an order is found the same way (*Face
-  references*, rule 2). Each face of such an edge now carries the names that version gave it and perhaps more, never fewer, so where
-  as many edges contain the stored pair as had it, they are the edges that version counted.
-- The names a face takes beyond those of the face under its point are marked inside the kernel (`JOINED_ONLY`, a third mark, put
-  before `NEW_ONLY`, never shown or stored, as the other two): they are shown and stored as any public name, but choose no root
-  (`stableRoot`), so a face Extrude's side, a later Shell's wall or rim, or a face edit's wall beside F is named after the name that
-  version gave F (`f4:beside:f2:side:e5` beside F and G both), and a name it stored there finds the same face.
-- An edge or face name picked now on F stores F's names (`[['f2:end'], ['f2:side:e1', 'f2:side:e5']]`, no order needed), which do
-  not change when an upstream edit moves F's middle point onto e1 (that version then named F `side:e1`, and found G for a name stored
-  on F); a name that version stored on F is found on F then too (the order among the edges containing it).
+**The prior view.** The names a face takes that the version before the face edits did not give it carry a third mark inside the
+kernel (`JOINED_ONLY`, put before `NEW_ONLY`, never shown or stored, as the other two): the names a Shell face takes beyond those of
+the face under its point, every name a face edit leaves (that version left a face-edited body unnamed), and a name a later step
+builds from a face that has only such names (a face Extrude's side beside it, a Shell's wall or rim offset from it: that version
+left those unnamed). A face's names without the marked ones are exactly the names that version gave it (`topology-names.js
+withoutJoined`, `priorSets`), and edge names built from them (`priorEdgeNames`) are the names, and the order among edges of the same
+names, that version gave each edge. A stored name is matched in two ways and no other (there is no matching of names a face merely
+contains):
+
+- **(ii)** against the names that version gave (each face's names without the marked ones; an edge's two faces' such names), by the
+  rules above: the same exact matches, the same count compared with the stored `of`, the same use of the stored order, the same
+  fall back to the stored coordinates (a face reference: today's guard) and then the clearly nearest, and the same refusals. This
+  is how a name that version stored is found, exactly as it found it.
+- **(i)** against all of each face's names (the names shown and stored now), by the same rules: how a name this version stored is
+  found.
+
+(ii) decides when some edge (face) has exactly the stored names there: the stored name is then one that version can have stored,
+and its result is the contract. Otherwise (i) decides when some edge (face) has exactly the stored names there: those names are all
+of that face's names now, including one that version does not give it, which is what a pick here stores now. (The one case where
+this departs from that version: a name it stored that is now exactly all of a face's names, one of them given only by this version,
+and the names it gave no face; it would fall back to the faces sharing a name, then the coordinates, where this version takes that
+face.) Otherwise (no exact match either way), (i) decides when a stored name is one only this version gives on the body (it is on a
+face, and on none without its mark: that version cannot have stored it), else (ii).
+Where no face of the body has a marked name the two are the same, so a document with no Shell over several faces and no face edit
+resolves exactly as that version resolves it. `resolveEdge` and `faceCandidates` do this; the kernel hands the page each edge and face
+record's `name` (all its names) and, only where they differ, `priorName` (the names that version gave, `null` for none, unmarked),
+which the Round re-edit's refresh (`refreshEdgeRefs`) and a Thread face's lookup (`thread.js threadSupportFaces`) use the same way. A
+re-edited round's reference found where it was stored under either name is kept as it is; one that moved takes the edge's place and
+its names now, as a pick on it would store (never the prior names).
+
+A pick now stores all of the face's names (`[['f2:end'], ['f2:side:e1', 'f2:side:e5']]` on F's top edge, no order needed): no face
+has exactly those names in that version's view, so (i) finds F, also after an upstream edit that moves F's middle point onto e1 or
+cuts G again. A Fillet that version stored on F follows that version's result in every case
+(`tests/shell-notch-main.test.js`): after a second notch across G it stays on F (three faces of the name against two stored: the
+stored coordinates), the Fillet on G is refused, and a sketch, a face Extrude and an Offset Face stored on F stay on F; after e1 is
+made longer (that version then names F `side:e1`) every Fillet stored on F or G rounds G's edge, as that version rounds it; and where
+both happen, the count matches by coincidence (G1 and G2) and the stored order picks G1 and G2, as there. A document without a
+Shell or a face edit is untouched by the mark: a box joined coplanar into one of two faces of one name gives that release's answer
+(the one edge left with exactly the stored names). The values are recorded by running `tests/shell-notch-main-generate.js` on that
+version (`tests/fixtures/shell-notch2-main-values.json` names the commit).
+
+An older build (the version before the face edits) opening a file this version saved reads a name holding a mark-only name (F's
+`side:e1`) as any name it does not know: no face of its own names has exactly it, so it falls back as for any name (a pair whose
+faces share a name with it, F's and G's top edges, then the stored coordinates, the clearly nearest, the coordinates over all
+edges, otherwise the repairable error; a face reference: the faces sharing a name, then today's guard). Its `resolveEdge` and
+`faceCandidates` are those of rules 1 to 3 above; the coordinates, index and centre are those of the face when the file was saved.
+
+**For later stages.** A later stage may give names to a face an earlier release already named, or to a face it left unnamed, only
+with the mark (or a mark of its own read the same way), so that the names that release gave can be read back from the names kept,
+and every stored reference keeps resolving as the release that saved it resolved it.
+
+The marked names are shown and stored as any public name, but choose no root (`stableRoot`) while the face has a name without the
+mark, so a face Extrude's side, a later Shell's wall or rim, or a face edit's wall beside F is named after the name that version
+gave F (`f4:beside:f2:side:e5` beside F and G both): that keeps the names built from F's what that version built, which (ii) needs.
 
 The same holds where a face-edited body is joined into a face of a shelled body: that version left the face-edited body unnamed,
 so the merged face had only the shelled body's names, and now carries the face-edited face's too (`f1:-v` beside `f4:side:e5`); its

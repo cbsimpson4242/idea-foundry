@@ -30,7 +30,7 @@
 // plane, the primitive face, the index and centre) then decides as it always did, and a face that was really removed still gives the
 // repairable error.
 import { frameOf, isValidPlane, planeFromNormal, samePlane } from './frames.js';
-import { earlierNames, hasMarks, publicNames } from './topology-names.js';
+import { earlierNames, hasMarks, priorSets, publicNames } from './topology-names.js';
 
 const isId = (value) => typeof value === 'string' && value.length > 0;
 const FACE_OPS_WITH_FACES = new Set(['offset-face', 'delete-face', 'draft', 'replace-face', 'move-face', 'split-face']);
@@ -91,8 +91,13 @@ export function faceNameRecords(records, faceSets) {
 // does not walk every face. `sets`: the body's face name sets by face index (null entries for unnamed faces), as the kernel keeps
 // them: where they carry marks (topology-names.js, "Two views"), `sets` are their public view and `earlier` the earlier view of the
 // faces where it differs, so a name stored by the version before (a face of a shelled body, a side it named otherwise) is still
-// found on its face.
+// found on its face. Where a face has names this version alone gives (JOINED_ONLY), `prior` is the index of the names the version
+// before the face edits gave (topology-names.js priorSets), which faceCandidates also asks.
 export function faceNameIndex(sets) {
+  const given = priorSets(sets);
+  return { ...nameIndex(sets), ...(given ? { prior: nameIndex(given) } : {}) };
+}
+function nameIndex(sets) {
   const marked = sets.some(hasMarks);
   const shown = marked ? sets.map(publicNames) : sets;
   const earlier = marked ? sets.map((set, index) => { const then = earlierNames(set); return then && !(shown[index] && sameSet(then, shown[index])) ? then : null; }) : null;
@@ -113,9 +118,22 @@ export function faceNameIndex(sets) {
 //      which the caller tells apart by the reference's stored point, or sees are one plane).
 //   2. Else the faces whose names meet the stored ones (a merged face split again, or two faces merged since), `guarded` as above
 //      when the name was stored with an order.
+// Where the body has names the version before the face edits did not give (`prior` in the index), the name is looked for in two ways,
+// each by these rules alone, as resolveEdge does (topology-names.js): (ii) among the names that version gave, which decides when a face
+// has exactly the stored names there (a name it stored resolves as it did then); otherwise (i) among all of each face's names, when a
+// face has exactly the stored names there (a name this version stored); otherwise (i) when a stored name is one this version alone
+// gives here (that version cannot have stored it), else (ii).
 export function faceCandidates(name, index, centreOf) {
   if (!name || !index) return null;
-  const { sets, earlier, byName } = Array.isArray(index) ? faceNameIndex(index) : index;
+  const built = Array.isArray(index) ? faceNameIndex(index) : index;
+  if (!built.prior) return candidatesIn(name, built, centreOf);
+  const then = candidatesIn(name, built.prior, centreOf);
+  if (then?.exact) return then;
+  const now = candidatesIn(name, built, centreOf);
+  if (now?.exact) return now;
+  return name.faces.some((value) => built.byName.has(value) && !built.prior.byName.has(value)) ? now : then;
+}
+function candidatesIn(name, { sets, earlier, byName }, centreOf) {
   const touched = new Set();
   for (const value of name.faces) for (const at of byName.get(value) ?? []) touched.add(at);
   const exact = [], meeting = [];
@@ -125,18 +143,6 @@ export function faceCandidates(name, index, centreOf) {
   if (ordered && exact.length === name.of) {
     const sequence = along(exact.map((at) => ({ index: at, c: centreOf(at) })), name.axis);
     return { faces: [sequence[name.index].index], exact: true };
-  }
-  // Fewer faces than stored have exactly the stored names, and others' names contain them (a face that has since taken more names:
-  // a Shell face over several kept faces of one surface, which the version before named after one of them, carries all their
-  // names; a face-edited face merged into it carries its own): those are faces of the stored name too, and with them, as many as
-  // when it was picked give the stored one in order, as it was found then. Otherwise, as below.
-  if (ordered && exact.length < name.of) {
-    const covers = (set) => Boolean(set) && name.faces.every((value) => set.includes(value));
-    const covering = meeting.filter((at) => covers(sets[at]) || covers(earlier?.[at]));
-    if (covering.length && exact.length + covering.length === name.of) {
-      const sequence = along([...exact, ...covering].map((at) => ({ index: at, c: centreOf(at) })), name.axis);
-      return { faces: [sequence[name.index].index], exact: true };
-    }
   }
   const faces = exact.length ? exact : meeting;
   if (!faces.length) return null;

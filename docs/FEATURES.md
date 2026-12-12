@@ -1863,7 +1863,8 @@ repairable error (for example "A face to offset no longer exists. Select the fac
 remaining faces only. The faces of a face-edited body keep or get names too (a moved, offset or replaced face keeps its own; a wall an
 offset builds beside a coplanar neighbour, and the pieces Split Face or a two-sided Draft cut a face into, get names of their own),
 so a Fillet, a sketch, a Shell or another face edit picked on it follows upstream edits as well (docs/TOPOLOGY_NAMING.md). Files
-saved before open and rebuild as they did; no new project version.
+saved before open and rebuild as they did; a project holding a name picked on a face-edited body is file version 22 (see
+*Persistent names in project files*).
 
 ## Move / Rotate (Fusion-style Move/Copy)
 

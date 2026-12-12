@@ -161,7 +161,10 @@ current model orientation not known, a sheet edit the editor refused) is that pa
 and nowhere else; it clears with the next change in the panel and with the panel. A command that cannot run now (*Select one view
 first.*, *The model is updating; wait for it to finish.*) says why when its button is pressed, in the open panel's line or, with no
 panel open, in the status line, until the next action. A refused action with no panel open (a view drag the sheets no longer take, a
-panel cancelled because its sheet went away) is the canvas notice, shown above the sheet, until the next press or key. Views of the
+panel cancelled because its sheet went away) is the canvas notice, shown above the sheet, until the next press or key. The notice
+keeps clear of an open panel (beside it, or above it when the panel spans the bottom of a narrow window), so the panel's line and OK
+stay visible; the project store's and the linked parts' bars also show above the sheet, with their actions. OK with nothing to change
+(edits that cancel each other out) closes the panel with no message. Views of the
 open sheet that failed are one canvas notice (the first by name, how many more), with Dismiss. An export or print that writes nothing
 (a view failed or out of date, the file could not be written) is a file failure of the document it was started in: the canvas notice
 (*Could not export the drawing as PDF: … Nothing was exported.*), kept for that document until one of its exports works, Dismiss or

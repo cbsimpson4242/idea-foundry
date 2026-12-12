@@ -2515,7 +2515,7 @@ function loadingText() {
 // panel owns, and steps that fail when the timeline is rebuilt) or the status line (information and progress only). render()
 // routes them after the panels have drawn themselves; nothing else writes an error into the status line.
 let statusWritten = { text: '', state: '' }; // what render() last put in the status line
-const canvasNotice = createCanvasNotice($('#canvas-notice'), { above: ['store-notice', 'parts-notice', 'pattern-speedup-note'] }); // stacked above their bars
+const canvasNotice = createCanvasNotice($('#canvas-notice'), { above: ['store-notice', 'parts-notice', 'pattern-speedup-note'], avoid: ['drawing-panel'] }); // stacked above their bars, clear of a drawing panel
 // Keys of the notices the user dismissed, per document tab: a dismissal lasts while that failure lasts unchanged (routeMessages
 // keys), through commands, edits and tab switches.
 const dismissedNotices = new WeakMap();
@@ -3491,6 +3491,7 @@ function render(state, { drag: dragging = false } = {}) {
   // A dismissal is forgotten once its failure went away or changed; not mid-rebuild, while the step states are not settled yet.
   if (!state.pending) for (const key of dismissed) if (!routed.keys.includes(key)) dismissed.delete(key);
   canvasNotice.show(routed.notice, { edit: repairStep, dismiss: dismissNotice });
+  if (routed.notice?.kind === 'project') fileFailures.announce(shownFileFailure); // said: news ends with the next tab switch
   status.textContent = routed.status + hint;
   // The pending operation's text (and the hint after it), which drawProgress() keeps up to date between renders.
   const pendingShown = routed.status === infoText && !state.exporting && state.pending && !state.draft;
@@ -5937,7 +5938,8 @@ function applyView(view) {
 // another source's failure or a failure about another document (docs/MESSAGES.md).
 function fileNotify(owner) {
   return (text, kind = false, doc = activeDoc, { save = false, saved = false } = {}) => {
-    fileFailures.report(owner, doc ? doc.id : null, { text, failed: kind === true, save, saved, shownId: activeDoc?.id ?? null });
+    // A document whose tab has closed keeps no entry (nothing would release it): its failure is about no document, said once.
+    fileFailures.report(owner, doc && !doc.closed ? doc.id : null, { text, failed: kind === true, save, saved, shownId: activeDoc?.id ?? null });
     if (kind === 'note' && text) { projectNote = text; projectNoteOwner = owner; } else if (projectNoteOwner === owner) projectNote = '';
     if (!kind && text) { notice = text; noticeFrom = { owner, text, doc }; } else if (noticeFrom?.owner === owner && noticeFrom.doc === doc && notice === noticeFrom.text) notice = '';
     render(editor.state);

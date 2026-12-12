@@ -199,26 +199,46 @@ function describe(ok, element, shown) {
 // `dismiss(notice)` hides it until its cause changes. Hooks: data-kind, data-key, data-raw-error.
 // `above`: ids of other bars at the bottom of the same container (the store's and the linked parts' notices, which their modules
 // add later): while one shows, the notice sits just above it instead of covering it, and it follows their size.
-export function createCanvasNotice(element, { above = [] } = {}) {
+// `avoid`: ids of command panels the notice is drawn over (the Drawing workspace's panel, above the sheet): while one shows, the
+// notice keeps clear of it, as the Design workspace's panels are never covered: left of a panel at the side, above one along the
+// bottom (narrow windows), so its message line and OK stay visible.
+export function createCanvasNotice(element, { above = [], avoid = [] } = {}) {
   if (!element) return { show() {} };
   const container = element.parentElement;
   const place = () => {
     if (element.hidden || !container) return;
-    const bottom = container.getBoundingClientRect().bottom;
+    const frame = container.getBoundingClientRect();
     let lift = 0;
     for (const id of above) {
       const bar = document.getElementById(id);
       if (!bar || bar.hidden || bar.parentElement !== container) continue;
       const box = bar.getBoundingClientRect();
-      if (box.height > 0) lift = Math.max(lift, bottom - box.top + 6);
+      if (box.height > 0) lift = Math.max(lift, frame.bottom - box.top + 6);
     }
+    let room = null; // the width left of a side panel
+    for (const id of avoid) {
+      const panel = document.getElementById(id);
+      if (!panel || panel.hidden || panel.closest('[hidden]') || !container.contains(panel)) continue;
+      const box = panel.getBoundingClientRect();
+      if (!box.height || !box.width) continue;
+      const side = box.width < frame.width / 2 && box.left - frame.left >= 240;
+      if (side) room = Math.min(room ?? Infinity, box.left - frame.left - 20);
+      else lift = Math.max(lift, frame.bottom - box.top + 6);
+    }
+    lift = Math.min(lift, Math.max(0, frame.height - 60)); // never pushed out of the container
     element.style.bottom = lift ? `${Math.round(lift)}px` : '';
+    if (room === null) { element.style.left = ''; element.style.width = ''; element.style.transform = ''; return; }
+    element.style.left = '12px';
+    element.style.transform = 'none';
+    element.style.width = `${Math.round(Math.min(820, room))}px`;
   };
-  if (above.length && container && typeof ResizeObserver === 'function' && typeof MutationObserver === 'function') {
-    const sizes = new ResizeObserver(place); // a bar shown, hidden (display: none) or wrapped onto more lines
+  const tracked = [...above, ...avoid];
+  if (tracked.length && container && typeof ResizeObserver === 'function' && typeof MutationObserver === 'function') {
+    const sizes = new ResizeObserver(place); // a bar or panel shown, hidden (display: none), resized; the container resized
+    sizes.observe(container);
     const watched = new Set();
     const watch = () => {
-      for (const id of above) {
+      for (const id of tracked) {
         const bar = document.getElementById(id);
         if (bar && !watched.has(bar)) { watched.add(bar); sizes.observe(bar); }
       }

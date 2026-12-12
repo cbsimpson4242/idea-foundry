@@ -398,6 +398,7 @@ export function createProjectUI({ documents, kernelReady, canRun, nameBodies, re
     // at a time, and its dialogs are modal.
     if (withStore()) return storeSide.save(doc, { as });
     busy = true;
+    let file = record(doc).handle?.name || projectFileName(record(doc).name); // the file the save is about, for a failure said after its tab closed
     try {
       const p = record(doc);
       const state = doc.editor.state;
@@ -413,8 +414,9 @@ export function createProjectUI({ documents, kernelReady, canRun, nameBodies, re
         chosen = typed;
       }
       const fileName = projectFileName(chosen);
+      file = p.handle?.name || fileName;
       const result = await saveFile({
-        data: (picked) => { chosen = pickers() && (as || !p.handle) ? projectNameFromFile(picked) : chosen; return prepared.write(chosen); },
+        data: (picked) => { chosen = pickers() && (as || !p.handle) ? projectNameFromFile(picked) : chosen; file = picked || file; return prepared.write(chosen); },
         fileName, mime: 'application/json', description: 'Idea Foundry project', extensions: ['.json'], handle: p.handle, saveAs: as,
       });
       if (result.cancelled) { notify('Save cancelled.'); return false; }
@@ -426,7 +428,9 @@ export function createProjectUI({ documents, kernelReady, canRun, nameBodies, re
       else notify(saved, false, doc, { saved: true });
       return true;
     } catch (cause) {
-      fail(`Could not save the project: ${cause?.message || cause}`, doc, { save: true });
+      // Its tab closed while the file was written: a failure about no document (no tab would release it), said once, naming the file.
+      if (doc.closed) fail(`Could not save "${file}": ${cause?.message || cause} · its tab is closed`, null);
+      else fail(`Could not save the project: ${cause?.message || cause}`, doc, { save: true });
       return false;
     } finally { busy = false; }
   }
@@ -508,11 +512,12 @@ export function createProjectUI({ documents, kernelReady, canRun, nameBodies, re
     if (result.closed) return false;
     if (!result.ok) { fail(`Could not open ${label}: ${result.error}`, null); return false; } // about the file, not a tab
     const steps = project.features.length;
+    // The tab now holds the file as it is on disk: a failed save of what it held before (a reused, untouched tab) is no longer true.
     // A document opened in a tab that is not shown (the user moved on while it loaded) says nothing over the shown one: its tab
     // shows it is open.
-    if (doc !== active()) return true;
+    if (doc !== active()) { notify('', false, doc, { saved: true }); return true; }
     // Steps that could not be rebuilt are named by the canvas notice and marked in the timeline (messages.js), not here.
-    notify(`Opened "${record(doc).name}" · ${steps} ${steps === 1 ? 'step' : 'steps'}${keptWords(result)}`);
+    notify(`Opened "${record(doc).name}" · ${steps} ${steps === 1 ? 'step' : 'steps'}${keptWords(result)}`, false, doc, { saved: true });
     return true;
   }
 

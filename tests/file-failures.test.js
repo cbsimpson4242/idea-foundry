@@ -73,8 +73,43 @@ test('another document\'s failure is named over a tab only while it is news: a n
   assert.equal(store.current('d1').text, 'Could not insert "Frame": it would make a loop', 'its own tab still says it');
   store.report('project', 'd1', failed('Could not save "A": full', { save: true, shownId: 'd2' }));
   assert.equal(store.current('d2').docId, 'd1', 'raised while d2 is shown: named over d2');
+  store.announce(store.current('d2').key);
   store.seen();
   assert.equal(store.current('d2'), null, 'after a tab switch d2 starts without it');
   assert.equal(store.current('d3'), null, 'and so does a new tab');
   assert.equal(store.current('d1').text, 'Could not save "A": full', 'it stays with its own document');
+});
+
+test('another document\'s failure raised while the shown tab has its own is said once, named, after it', () => {
+  const store = createFileFailures();
+  store.report('project', 'dA', failed('Could not save "A": full', { save: true, shownId: 'dA' }));
+  store.report('project', 'dB', failed('Could not save "B": gone', { save: true, shownId: 'dA' }));
+  assert.equal(store.current('dA').text, 'Could not save "A": full', 'the shown tab\'s own first');
+  store.announce(store.current('dA').key);
+  store.dismiss(store.current('dA').key);
+  const named = store.current('dA');
+  assert.equal(named.docId, 'dB', 'then the other document\'s, named');
+  assert.equal(named.key.named, true);
+  store.announce(named.key);
+  store.seen();
+  assert.equal(store.current('dA'), null, 'said once: after the next tab switch it is not named again');
+  assert.equal(store.current('dB').text, 'Could not save "B": gone', 'its own tab keeps it');
+
+  // News not said yet (the user switched away while the own failure showed) is said over the next tab, after that tab's own.
+  store.report('project', 'dC', failed('Could not save "C": gone', { save: true, shownId: 'dB' }));
+  store.announce(store.current('dB').key);
+  store.seen();
+  assert.equal(store.current('dD').docId, 'dC', 'not said over dB: said over the next tab');
+});
+
+test('Dismiss on another document\'s named failure ends the announcement; that document keeps its own', () => {
+  const store = createFileFailures();
+  store.report('project', 'd1', failed('Could not save "A": full', { save: true, shownId: 'd2' }));
+  const named = store.current('d2');
+  assert.equal(named.key.named, true);
+  store.dismiss(named.key);
+  assert.equal(store.current('d2'), null, 'no longer named over d2');
+  assert.equal(store.current('d1').text, 'Could not save "A": full', 'still shown, plainly, over its own tab');
+  store.dismiss(store.current('d1').key);
+  assert.equal(store.of('d1'), null, 'Dismiss over its own tab removes it');
 });

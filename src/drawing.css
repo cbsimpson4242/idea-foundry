@@ -80,3 +80,5 @@ body.drawing-mode #solid-ribbon { display: none; }
 /* Messages (docs/MESSAGES.md): a panel's own line, and the one canvas notice above the sheet while the workspace is shown. */
 #drawing-panel .panel-error[hidden] { display: none; }
 body.drawing-mode #canvas-notice { z-index: 36; }
+/* The project store's and the linked parts' bars report results with actions: they stay visible above the sheet too. */
+body.drawing-mode #store-notice, body.drawing-mode #parts-notice { z-index: 36; }

@@ -2,7 +2,7 @@ import { createSketchPattern, updateSketchPattern, removeSketchPattern, patternO
 import { allocate, constraintRefs, entityPointIds } from './sketch-model.js';
 import { editHandle } from './sketch-handles.js';
 import { buildShape } from './sketch-create.js';
-import { addConstraint, dragPoint, setDimension, setDriven, validateSketch } from './sketch-solver.js';
+import { addConstraint, dragPoint, setDimension, setDriven, settleTangentKinds, validateSketch } from './sketch-solver.js';
 import { breakProjection } from './sketch-project.js';
 import { pruneExpressions, withExpression } from './parameters.js';
 import { createText, updateText } from './sketch-text-edit.js';
@@ -36,14 +36,17 @@ export function createSketchDraft(initial) {
   adopt(data){const s={...structuredClone(current()),...structuredClone(data)};validateSketch(s);history[cursor]=s;return {ok:true};},
   breakLink(id){return result(breakProjection(current(),id));},
   unfix(ids){const s=structuredClone(current()),gone=new Set(ids);const before=s.constraints.length;s.constraints=s.constraints.filter(c=>!(c.type==='fix'&&[c.entity,...(c.points??[])].some(id=>gone.has(id))));if(s.constraints.length===before)return {ok:false,error:'Nothing selected is fixed.'};accept(s);return {ok:true};},
-  drag(id,p){return result(dragPoint(current(),id,p));},
+  // `options.drag`: a pointer drag (dragPoint `drag`).
+  drag(id,p,options){return result(dragPoint(current(),id,p,options));},
   pattern(spec){return result(createSketchPattern(current(),spec));},
   updatePattern(id,changes){return result(updateSketchPattern(current(),id,changes));},
   removePattern(id){return result(removeSketchPattern(current(),id));},
   handle(id,action,value,options){
    if(!current().patterns?.length)return result(editHandle(current(),id,action,value,options));
-   const input=structuredClone(current()),linked=patternRelations(input);delete input.patterns;
+   const input=settleTangentKinds(structuredClone(current())),linked=patternRelations(input);delete input.patterns;
    const dependent=new Set([...linked.points.keys(),...linked.entities.keys()]);
+   // Constraints on pattern copies are left out of the edit: a Tangent kept whose On curve is left out holds its stored kind
+   // on its own, which is why the kinds are settled first (as before a delete).
    const refs=c=>constraintRefs(c);
    input.constraints=input.constraints.filter(c=>!refs(c).some(id=>dependent.has(id)));
    const edited=editHandle(input,id,action,value,options);
@@ -78,6 +81,9 @@ export function createSketchDraft(initial) {
    const owned=patternOwnedIds(current());
    if(ids.some(id=>owned.has(id)))return {ok:false,code:'pattern',error:'Remove the sketch pattern before deleting its source or generated geometry.'};
    const s=structuredClone(current()); const gone=new Set(ids);
+   // A Tangent whose point is let go (its On curve deleted) holds the kind of touch on its own: take it from the geometry while
+   // the point still holds it (a sketch saved before the kind was kept may store a stale one).
+   settleTangentKinds(s);
    // A text goes with its baseline (which it owns), and the baseline with its text.
    for(const e of s.entities)if(e.kind==='text'&&gone.has(e.id))gone.add(e.line);
    s.entities=s.entities.filter(e=>!gone.has(e.id)&&!entityPointIds(e).some(p=>gone.has(p)));

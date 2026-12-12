@@ -236,7 +236,42 @@ function fixedSet(sketch) {
 }
 export const fixedPoints = (sketch) => fixedSet(sketch).points;
 
-function buildModel(sketch, held = new Map()) {
+// Where a Tangent's two curves touch at a known point, the id of that point (else undefined): an end the two share (fillets,
+// tangent arcs, slots), or an end of one curve held on the other by a point-on-curve Coincident. An end held that way is
+// where they touch too, and is treated the same way: written as a distance, tangency there would have rows that vanish to
+// first order exactly where the point already lies on the curve, and the pair (a line drawn to a circle, then made
+// tangent) would be refused as redundant.
+function tangentPoint(sketch, c) {
+  const ents = c.entities.map((id) => entityOf(sketch, id));
+  if (!ents.every(Boolean)) return undefined;
+  const endsOf = (e) => (e.kind === 'line' ? [e.a, e.b] : e.kind === 'arc' ? [e.s, e.e] : []);
+  const held = (e, other) => endsOf(e).find((id) => sketch.constraints.some((k) => k.type === 'coincident' && !k.driven && k.entity === other.id && k.points?.[0] === id));
+  return endsOf(ents[0]).find((id) => endsOf(ents[1]).includes(id)) ?? held(ents[0], ents[1]) ?? held(ents[1], ents[0]);
+}
+
+// The signed distance of a point from a line, by the stored coordinates (the sign buildModel's signedDistance gives).
+function sideOfLine(sketch, lineId, pointId) {
+  const [a, b] = lineCoords(sketch, lineId), q = pointOf(sketch, pointId), d = [b[0] - a[0], b[1] - a[1]];
+  return ((q.u - a[0]) * d[1] - (q.v - a[1]) * d[0]) / -Math.max(hypot(...d), 1e-300);
+}
+// The side of a line that a Tangent circle or arc keeps through a drag, as `{ side, ref }`: `side` (±1, the sign of
+// signedDistance) named against `ref`, the direction the line is measured in. `db` is the line's direction where the drag
+// began and `sb` the centre's signed distance from it there; `d0` the line's direction with the target written. The side is
+// the same half-plane of the infinite line, whichever way round its ends are: where the target turns the line by more than a
+// right angle (an end taken past the other, along the line or not), the line is named the other way round, which is the
+// same line turned by less, so the side is named the other way too. A line of no length where the drag began has no side
+// to keep (null: the side is read at the target); one of no length at the target is named as it was where the drag began.
+function keptSide(db, sb, d0) {
+  if (!(hypot(...db) > MIN_SIZE)) return null;
+  const side = sb >= 0 ? 1 : -1;
+  if (!(hypot(...d0) > MIN_SIZE)) return { side, ref: db };
+  return { side: db[0] * d0[0] + db[1] * d0[1] < 0 ? -side : side, ref: d0 };
+}
+// `before`: the sketch as it was before a drag wrote its target into `sketch` (same points); the side of a line that a Tangent
+// circle or arc keeps is read from it, so one pointer step that carries the centre across the line does not choose the other
+// side. Without it, the side is read from `sketch` itself.
+// `holdRadii`: every radius is a constant, as a fixed one is.
+function buildModel(sketch, held = new Map(), before = null, holdRadii = false) {
   const linked = patternRelations(sketch);
   const fixed = fixedSet(sketch);
   const values = [];
@@ -259,7 +294,7 @@ function buildModel(sketch, held = new Map()) {
   const radii = new Map(); // entity id -> { i } | { r }
   for (const entity of sketch.entities) {
     if (!['circle', 'ellipse', 'ellipseArc'].includes(entity.kind) || linked.entities.has(entity.id)) continue;
-    if (fixed.radii.has(entity.id)) radii.set(entity.id, { r: entity.r });
+    if (fixed.radii.has(entity.id) || holdRadii) radii.set(entity.id, { r: entity.r });
     else { radii.set(entity.id, { i: values.length }); values.push(entity.r); owner.push(entity.id); }
   }
   const radiusRef = (id) => { if (radii.has(id)) return radii.get(id); const relation = linked.entities.get(id); return relation ? radiusRef(relation.source) : null; };
@@ -385,13 +420,7 @@ function buildModel(sketch, held = new Map()) {
         // When the two curves share an end point (fillets, tangent arcs, slots) tangency there is the
         // radius at that point being perpendicular to the line (or the point lying on the line of
         // centres): first order in any slide of the point, so it is held as precisely as everything else.
-        const ents = c.entities.map((id) => entityOf(sketch, id));
-        const endsOf = (e) => (!e ? [] : e.kind === 'line' ? [e.a, e.b] : e.kind === 'arc' ? [e.s, e.e] : []);
-        // An end of one curve held on the other by a point-on-curve Coincident is where they touch too, and is treated the
-        // same way: written as a distance, tangency there would have rows that vanish to first order exactly where the point
-        // already lies on the curve, and the pair (a line drawn to a circle, then made tangent) would be refused as redundant.
-        const held = (e, other) => endsOf(e).find((id) => sketch.constraints.some((k) => k.type === 'coincident' && !k.driven && k.entity === other.id && k.points?.[0] === id));
-        const shared = ents.every(Boolean) ? endsOf(ents[0]).find((id) => endsOf(ents[1]).includes(id)) ?? held(ents[0], ents[1]) ?? held(ents[1], ents[0]) : undefined;
+        const shared = tangentPoint(sketch, c);
         if (shared && kinds.includes('line')) {
           const L = line(c.entities[kinds.indexOf('line')]), Rd = round(c.entities[1 - kinds.indexOf('line')]), S = point(shared);
           add(owner, [...L.vars, ...Rd.vars, ...S.vars], (x) => { const d = direction(L, x), q = S.get(x), ctr = Rd.c(x); return ((q[0] - ctr[0]) * d[0] + (q[1] - ctr[1]) * d[1]) / Math.max(hypot(...d), 1e-300); });
@@ -402,9 +431,17 @@ function buildModel(sketch, held = new Map()) {
           const L = line(c.entities[kinds.indexOf('line')]), Rd = round(c.entities[1 - kinds.indexOf('line')]);
           // Signed: the circle stays on the side of the line it was on (or `side`), so a start with
           // the centre on the line still converges.
-          const x0 = Float64Array.from(values);
-          const side = c.side ?? (signedDistance(L, { x: x0, q: Rd.c(x0) }) >= 0 ? 1 : -1);
-          add(owner, [...L.vars, ...Rd.vars], (x) => side * signedDistance(L, { x, q: Rd.c(x) }) - Rd.r(x));
+          const x0 = Float64Array.from(values), lineId = c.entities[kinds.indexOf('line')];
+          // Kept from `before` (keptSide): the same half-plane of the line in space, whichever way round the target puts its ends.
+          const [ba, bb] = before ? lineCoords(before, lineId) : [];
+          const kept = before && c.side === undefined ? keptSide([bb[0] - ba[0], bb[1] - ba[1]], sideOfLine(before, lineId, Rd.entity.c), direction(L, x0)) : null;
+          const side = c.side ?? kept?.side ?? (signedDistance(L, { x: x0, q: Rd.c(x0) }) >= 0 ? 1 : -1);
+          // Kept from `before`, the side is named against `ref`, and must not be met by the solve turning the line end for end
+          // (an end jumping past the other: a Horizontal line, say, put on the far side of a circle with its ends swapped): that
+          // is the circle on the other side, so the row is read against `ref` (the direction the solve starts from, unless the
+          // line has no length there).
+          const turned = kept ? (x) => (direction(L, x)[0] * kept.ref[0] + direction(L, x)[1] * kept.ref[1] < 0 ? -1 : 1) : () => 1;
+          add(owner, [...L.vars, ...Rd.vars], (x) => side * turned(x) * signedDistance(L, { x, q: Rd.c(x) }) - Rd.r(x));
         } else {
           const [R1, R2] = c.entities.map(round);
           add(owner, [...R1.vars, ...R2.vars], (x) => {
@@ -655,10 +692,40 @@ function refreshDriven(sketch) {
   }
 }
 
+// How many times solveSketch has run (each call, including the ones it makes itself): for tests and profiling.
+let solves = 0;
+export const solveCount = () => solves;
+
+// Whether a drag from `before` to `written` (the same sketch with the drag's target written: the dragged point, the points a
+// handle moves) changes which side of its line, in space, a Tangent circle or arc is on (keptSide): only then can `before`
+// make any difference to the drag. A Tangent held at a point (an end shared, or held On the other curve) never reads a side,
+// nor one that stores its side; a line of no length where the drag began has none to keep, and one the target makes of no
+// length has none to read, which counts as a change.
+export function changesSide(before, written) {
+  let at = written;
+  if (written.patterns?.length) { at = clone(written); try { synchronizeSketchPatterns(at); } catch { return false; } }
+  return before.constraints.some((c) => {
+    if (c.type !== 'tangent' || c.side !== undefined || tangentPoint(before, c) !== undefined) return false;
+    const found = c.entities?.map((id) => lookup(before, id));
+    if (!found?.every(Boolean)) return false;
+    const kinds = found.map((f) => f.kind), round = found.find((f) => f.kind === 'circle' || f.kind === 'arc');
+    if (!kinds.includes('line') || !round) return false;
+    const lineId = c.entities[kinds.indexOf('line')], dir = (s) => { const [a, b] = lineCoords(s, lineId); return [b[0] - a[0], b[1] - a[1]]; };
+    const d0 = dir(at), kept = keptSide(dir(before), sideOfLine(before, lineId, round.entity.c), d0);
+    if (!kept) return false;
+    if (kept.ref !== d0) return true;
+    return (sideOfLine(at, lineId, round.entity.c) >= 0 ? 1 : -1) !== kept.side;
+  });
+}
+
 // Re-satisfies every constraint starting from the current geometry. `fixed` maps point ids to
 // positions that are held. `mobility` maps point ids to how freely they move (default 1).
 // Returns { ok, sketch } or { ok: false, code, error }.
-export function solveSketch(sketch, { fixed = {}, mobility = {}, focus = null } = {}) {
+// `before`: for a drag, the sketch as it was before the target was written (see buildModel); the circles and arcs Tangent to
+// a line stay on the side of it they were on there.
+// `holdRadii`: every circle's and ellipse's size is held as it is, as `fixed` holds points.
+export function solveSketch(sketch, { fixed = {}, mobility = {}, focus = null, before = null, holdRadii = false } = {}) {
+  solves++;
   try { validateSketchPatterns(sketch, { geometry: false }); } catch (e) { return fail('pattern', e.message); }
   const problem = sketch.constraints.map((constraint) => checkConstraint(sketch, constraint)).find(Boolean);
   if (problem) return fail('unsupported', problem);
@@ -678,7 +745,7 @@ export function solveSketch(sketch, { fixed = {}, mobility = {}, focus = null } 
     point.u = u; point.v = v;
     held.set(id, [u, v]);
   }
-  const m = buildModel(next, held);
+  const m = buildModel(next, held, before, holdRadii);
   const x = Float64Array.from(m.values);
   // Sizes are stiffer than positions: a drag moves geometry before it resizes it.
   const weights = new Float64Array(x.length).fill(1);
@@ -694,7 +761,7 @@ export function solveSketch(sketch, { fixed = {}, mobility = {}, focus = null } 
     const hold = {};
     for (const point of sketch.points) if (!near.has(point.id) && !linked.points.has(point.id) && !fixedIds.has(point.id) && !held.has(point.id)) hold[point.id] = [point.u, point.v];
     if (Object.keys(hold).length) {
-      const first = solveSketch(sketch, { fixed: { ...fixed, ...hold }, mobility });
+      const first = solveSketch(sketch, { fixed: { ...fixed, ...hold }, mobility, before, holdRadii });
       if (first.ok) return first;
     }
     for (let k = 0; k < x.length; k++) if (!near.has(m.owner[k])) weights[k] *= 0.001;
@@ -735,6 +802,7 @@ export function solveSketch(sketch, { fixed = {}, mobility = {}, focus = null } 
   }
   try { synchronizeSketchPatterns(next); validateSketchPatterns(next); } catch (e) { return fail('pattern', e.message); }
   refreshDriven(next);
+  settleTangentKinds(next);
   return { ok: true, sketch: next };
 }
 function write(next, m, x) {
@@ -899,6 +967,22 @@ function touchesInside(sketch, ids) {
   return Math.abs(d - Math.abs(radius(a) - radius(b))) < Math.abs(d - (radius(a) + radius(b)));
 }
 
+// Two circles / arcs Tangent where they touch at a known point (tangentPoint): the rows are written at that point and never
+// read the stored kind, so the geometry decides whether they touch inside or outside, and a drag can change that with every
+// row still holding. Sets each such Tangent's kind (`internal`) to the one the geometry has, so that it is the kind the
+// Tangent holds on its own if that point is let go (the On curve deleted). Changes the given sketch in place, only those
+// flags and never its geometry; a Tangent written as a distance is left alone, as there the stored kind is the constraint.
+// An older build reads a sketch either way the same: the rows at the point ignore the flag.
+export function settleTangentKinds(sketch) {
+  for (const c of sketch.constraints) {
+    if (c.type !== 'tangent' || tangentPoint(sketch, c) === undefined) continue;
+    const inside = touchesInside(sketch, c.entities);
+    if (inside === true) c.internal = true;
+    else if (inside === false) delete c.internal;
+  }
+  return sketch;
+}
+
 // Fills in what a new constraint needs from the current geometry (tangent side, angle sense, pairs).
 function prepare(sketch, constraint) {
   const c = clone(constraint);
@@ -982,12 +1066,8 @@ export function addConstraint(sketch, constraint) {
     return fail('redundant', message, { conflicts: deps, ...(canDrive ? { canDrive } : {}) });
   }
   // Two circles / arcs touching at an end held On curve (or a shared end): tangency is written at that point, so the solve,
-  // not the geometry before it, decides whether they touch inside or outside. Store the kind it reached, which the Tangent
-  // holds on its own if that point is let go (the On curve deleted). Elsewhere the rows hold the stored kind already.
-  const made = result.sketch.constraints.find((item) => item.id === added.id);
-  const inside = made.type === 'tangent' ? touchesInside(result.sketch, made.entities) : null;
-  if (inside === true) made.internal = true;
-  else if (inside === false) delete made.internal;
+  // not the geometry before it, decides whether they touch inside or outside; solveSketch stored the kind it reached
+  // (settleTangentKinds). Elsewhere the rows hold the stored kind already.
   return { ...result, constraint: added.id };
 }
 
@@ -1032,22 +1112,75 @@ export function setDriven(sketch, id, driven) {
 // Moves a point to `target` and lets everything constrained to it follow. When constraints do not
 // let it reach the target, it goes as near as they allow (the rest of the sketch still keeps every
 // constraint); fixed and projected points do not move.
-export function dragPoint(sketch, pointId, target) {
+// `drag`: the drag is a pointer drag (the sketch UI, through editHandle), `sketch` being where it began: a circle or arc
+// Tangent to a line then keeps its side of the line (below). Without it (a typed or programmatic move) the side is read with
+// the target written, as it always was.
+export function dragPoint(sketch, pointId, target, { drag = false } = {}) {
   if (!pointOf(sketch, pointId)) return fail('unsupported', GONE);
   if (!target.every(Number.isFinite)) return fail('unsupported', 'The point cannot move there.');
   if (fixedSet(sketch).points.has(pointId)) return fail('fixed', 'That point is fixed (by Fix or as projected geometry), so it cannot be dragged.');
-  const hard = solveSketch(sketch, { fixed: { [pointId]: target } });
-  if (hard.ok || hard.code !== 'conflict') return hard;
-  const moved = clone(sketch);
-  const linked = patternRelations(moved).points.get(pointId);
+  const linked = patternRelations(sketch).points.get(pointId);
   const id = linked ? linked.source : pointId;
   const [u, v] = linked ? inversePatternPoint(linked, target) : target;
-  Object.assign(pointOf(moved, id), { u, v });
-  return solveSketch(moved, { mobility: { [id]: 1e-3 } });
+  const moved = () => { const next = clone(sketch); Object.assign(pointOf(next, id), { u, v }); return next; };
+  const gap = (s) => hypot(pointOf(s, pointId).u - target[0], pointOf(s, pointId).v - target[1]);
+  // The hard path holds the point at the target. Where that cannot be solved, the fallback writes the target and lets the
+  // point give way (it moves a thousand times less freely than the rest).
+  // With `before` (keeping the side, below) the fallback is preceded by the point moved alone, the rest of the sketch held
+  // where it is (every other point and every size), taken if that brings the point nearer the target: from a target far
+  // from anywhere the point can be on its side, the fallback has the rest of the sketch give way instead and can collapse it
+  // (a Horizontal line Tangent to a fixed circle, its end dragged to the far side of the circle, has its other end slide
+  // into or past the dragged end).
+  const attempt = (before) => {
+    const hard = solveSketch(sketch, { fixed: { [pointId]: target }, before });
+    if (hard.ok || hard.code !== 'conflict') return hard;
+    if (before) {
+      const hold = {}, fixedIds = fixedSet(sketch).points, copies = patternRelations(sketch).points;
+      for (const p of sketch.points) if (p.id !== id && !fixedIds.has(p.id) && !copies.has(p.id)) hold[p.id] = [p.u, p.v];
+      const alone = Object.keys(hold).length ? solveSketch(moved(), { fixed: hold, mobility: { [id]: 1e-3 }, before, holdRadii: true }) : null;
+      if (alone?.ok && gap(alone.sketch) < gap(sketch) - SOLVED) return nearest(alone, hold, before);
+    }
+    return solveSketch(moved(), { mobility: { [id]: 1e-3 }, before });
+  };
+  // The point moved alone comes to rest on what it can reach, but not at the point of it nearest the target. Where it is an
+  // end of a line Tangent to a circle or arc, the rest held, that line can only turn about its other end, and with the line
+  // where it came to rest its end can slide along it: the end is put at the point of that line nearest the target, which
+  // is taken if every constraint holds there (one more solve, with everything held).
+  const nearest = (alone, hold, before) => {
+    for (const c of sketch.constraints) {
+      if (c.type !== 'tangent' || tangentPoint(sketch, c) !== undefined) continue;
+      const e = c.entities.map((eid) => entityOf(sketch, eid)).find((f) => f?.kind === 'line' && (f.a === id || f.b === id));
+      if (!e) continue;
+      const o = pointOf(alone.sketch, e.a === id ? e.b : e.a), q = pointOf(alone.sketch, id), d = [q.u - o.u, q.v - o.v], dd = d[0] * d[0] + d[1] * d[1];
+      if (!(dd > MIN_SIZE * MIN_SIZE)) continue;
+      const t = ((u - o.u) * d[0] + (v - o.v) * d[1]) / dd, at = [o.u + d[0] * t, o.v + d[1] * t];
+      const slid = solveSketch(alone.sketch, { fixed: { ...hold, [id]: at }, before, holdRadii: true });
+      return slid.ok && gap(slid.sketch) < gap(alone.sketch) - SOLVED ? slid : alone;
+    }
+    return alone;
+  };
+  // A circle or arc Tangent to a line keeps the side of it, in space, that it was on before this step (see buildModel
+  // `before`). Where the target written would put one on its other side, the drag is tried that way first; where the side
+  // cannot be kept (a circle of free size against a line that cannot move, its centre taken across the line), the drag is
+  // what it was before drags kept the side: the side is read with the target written, and the circle comes out on the other
+  // side rather than the drag being refused.
+  if (!drag) return attempt(null);
+  if (changesSide(sketch, moved())) {
+    const kept = attempt(sketch);
+    return kept.ok ? kept : attempt(null);
+  }
+  // Elsewhere the drag is what it always was, solve for solve, unless that drag itself puts one on its other side (a line
+  // turned end for end by the solve: a Horizontal line under a fixed circle, its end dragged past the other end and up, put
+  // above the circle): then the side is kept if it can be.
+  const plain = attempt(null);
+  if (!plain.ok || !changesSide(sketch, plain.sketch)) return plain;
+  const kept = attempt(sketch);
+  return kept.ok ? kept : plain;
 }
 
-export function constraintResidual(sketch) {
-  const m = buildModel(sketch);
+// `before`: as for solveSketch, the circles and arcs Tangent to a line are measured on the side of it they were on there.
+export function constraintResidual(sketch, { before = null } = {}) {
+  const m = buildModel(sketch, new Map(), before);
   const x = Float64Array.from(m.values);
   return maxAbs(m.rows.map((row) => row.f(x)));
 }

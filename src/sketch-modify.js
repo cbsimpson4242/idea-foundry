@@ -1,7 +1,7 @@
 import { textOfLine, withTextBaselines } from './sketch-text-model.js';
 import { allocate, constraintRefs, coordinates, curveOf, entityOf, entityPointIds, isDimension, mapEntityPoints, pointOf } from './sketch-model.js';
 import { patternOwnedIds } from './sketch-patterns.js';
-import { solveSketch, validateSketch } from './sketch-solver.js';
+import { settleTangentKinds, solveSketch, validateSketch } from './sketch-solver.js';
 import { add, arcMiddle, arcSpan, cross2, distance, dot2, intersections, length2, pointOnCircle, scale, sub } from './sketch-geometry.js';
 import { closestParameter, parametric } from './sketch-curves.js';
 
@@ -39,6 +39,11 @@ function run(sketch, edit) {
   try {
     validateSketch(sketch);
     const s = clone(sketch);
+    // An edit can drop an On curve that holds a Tangent of two circles / arcs at its point (Extend and Fillet drop the
+    // constraints on a moved or removed end, Trim and Break those on removed geometry); the Tangent then holds its stored
+    // kind on its own, so take the kind from the geometry first (a sketch saved before the kind was kept may store a stale
+    // one). Only those flags change.
+    settleTangentKinds(s);
     const notes = [];
     edit(s, notes);
     pruneSketch(s, notes);

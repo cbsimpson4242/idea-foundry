@@ -106,11 +106,12 @@ function resizeBlank(shape,c,params,f,names=null) {
 }
 
 // Is an earlier thread `thread` (a body's thread record) on the face `face` ({ center, radius, faceNames? })? The same exact centre
-// and, where both carry face names, a name in common; otherwise the same radius (two coaxial walls, a tube's bore and its outside,
-// share their centre but not their radius).
+// and either a face name in common or the same radius (two coaxial walls, a tube's bore and its outside, share their centre but
+// not their radius). Names alone cannot say "different": a copy of a threaded body carries the thread's record with the source's
+// names while its own faces are renamed with the copy's prefix, and its threaded wall is still that wall.
 export function sameThreadFace(thread,face){
  if(!(Math.hypot(...sub(thread.center,face.center))<1e-4))return false;
- if(thread.faceNames&&face.faceNames)return thread.faceNames.some(name=>face.faceNames.includes(name));
+ if(thread.faceNames&&face.faceNames&&thread.faceNames.some(name=>face.faceNames.includes(name)))return true;
  return !(Number.isFinite(thread.radius)&&Number.isFinite(face.radius))||Math.abs(thread.radius-face.radius)<=1e-6*Math.max(1,face.radius);
 }
 export function threadBodies(feature,bodies) {

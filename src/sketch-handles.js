@@ -1,6 +1,6 @@
 import { coordinates, entityOf, entityPointIds, curveOf, MIN_SIZE } from './sketch-model.js';
 import { distance, circumcircle, curveSamples, ellipseAxes } from './sketch-geometry.js';
-import { changesSide, constraintResidual, dragPoint, fixedPoints, solveSketch, validateSketch } from './sketch-solver.js';
+import { changesSide, constraintResidual, dragPoint, dragReference, fixedPoints, keepsLineSide, solveSketch, validateSketch } from './sketch-solver.js';
 import { splineModel } from './sketch-curves.js';
 
 // Recover rectangular intent from the existing four-edge H/V loop; no new saved geometry.
@@ -23,11 +23,14 @@ const HELD_RADIUS='held-radius';
 // Handle edits deliberately preserve their geometric anchors. If other constraints would
 // require a different motion, refuse rather than silently moving the center/opposite corner.
 // `drag`: the edit is a pointer drag, `sketch` being the sketch where the drag began (the sketch UI starts every pointer move
-// from there). A circle or arc Tangent to a line then keeps the side of it that it was on in `sketch`, as a point dragged
-// through dragPoint does: first with the handle's geometry where the pointer puts it, then (a circle or arc moved by its
-// centre) with the shape kept as it is but let give way, so that it slides along a line it cannot cross; where neither
-// can be solved, the edit is what it is without `drag`. Typed edits (editDimension) do not pass it.
-export function editHandle(sketch,id,action,value,{editDimension=false,drag=false}={}) {
+// from there). A circle or arc Tangent to a line then keeps the side of it that it was on in the step of the drag shown before
+// (`previous`, or `sketch` for the first), as a point dragged through dragPoint does: first with the handle's geometry where
+// the pointer puts it, then (a circle or arc moved by its centre) with the shape kept as it is but let give way, so that it
+// slides along a line it cannot cross; where neither can be solved, the edit is what it is without `drag`. Typed edits
+// (editDimension) do not pass it.
+// `previous`: with `drag`, the last step of the same drag that was accepted (the sketch UI shows it); the sides are read from
+// it (sketch-solver.js dragReference), every step still being solved from `sketch`.
+export function editHandle(sketch,id,action,value,{editDimension=false,drag=false,previous=null}={}) {
  const s=structuredClone(sketch),e=entityOf(s,id),rect=rectangleOf(s,id);
  const fail=error=>({ok:false,error});
  if(!e)return fail('This sketch entity no longer exists.');
@@ -41,7 +44,7 @@ export function editHandle(sketch,id,action,value,{editDimension=false,drag=fals
   // way: it goes where the pointer is and whatever is constrained to it follows.
   if(action.startsWith('point:')&&!rect&&!(e.kind==='arc'&&action.slice(6)!==e.c)){
    const p=action.slice(6);if(!entityPointIds(e).includes(p))return fail('Unknown endpoint.');
-   const r=dragPoint(s,p,value,{drag});if(!r.ok)return fail(r.error);
+   const r=dragPoint(s,p,value,{drag,previous});if(!r.ok)return fail(r.error);
    validateSketch(r.sketch);return {ok:true,sketch:r.sketch};
   }
   if(action.startsWith('tangent:')&&e.kind==='spline'){
@@ -111,7 +114,8 @@ export function editHandle(sketch,id,action,value,{editDimension=false,drag=fals
    if(solved.ok)solved.sketch.constraints=solved.sketch.constraints.filter(c=>c.id!==HELD_RADIUS);
    return solved.ok&&held.every(id=>distance(coordinates(solved.sketch,id),at(id))<1e-7)&&sameSize(solved.sketch)?solved.sketch:null;
   };
-  const settle=before=>{
+  // `follow`: a slide (below) must follow the pointer, or the move is refused (false).
+  const settle=(before,follow=false)=>{
    const done=attempt(s,before);
    if(done||!before||action!=='move')return done;
    // Moved by its centre, a shape that cannot be where the pointer puts it slides as near as the side it keeps lets it: the
@@ -122,12 +126,28 @@ export function editHandle(sketch,id,action,value,{editDimension=false,drag=fals
    const anchor=e.c??held[0],shift=coordinates(slid.sketch,anchor).map((v,i)=>v-pos(anchor)[i]),placed=structuredClone(s);
    // Stored to 1e-9, as the solver stores coordinates.
    for(const p of placed.points)if(held.includes(p.id)){p.u=Math.round((p.u+shift[0])*1e9)/1e9+0;p.v=Math.round((p.v+shift[1])*1e9)/1e9+0;}
-   return attempt(placed,before);
+   const done2=attempt(placed,before);
+   // With `follow`, it slides only where that follows the pointer: refused (false, not tried any other way) where it would
+   // stay where the drag began while that is what is shown (`previous` where the drag began, or none: it cannot move at all,
+   // a circle whose other constraints hold it, say), or come to rest further from the pointer than it was where the drag began.
+   if(!done2||!follow)return done2;
+   const start=coordinates(sketch,held[0]),moved=t=>distance(coordinates(t,held[0]),start)>1e-7;
+   if(!moved(done2)&&!(previous&&held.some(id=>distance(coordinates(previous,id)??pos(id),coordinates(sketch,id))>1e-7)))return false;
+   return distance(coordinates(done2,held[0]),pos(held[0]))<=distance(start,pos(held[0]))+1e-7?done2:false;
   };
   // Only where the handle's geometry would put a Tangent circle or arc on the other side of its line in space, or the edit
-  // without `drag` would: elsewhere the edit is what it was without `drag`, solve for solve.
-  const sides=drag&&changesSide(sketch,s),plain=sides?null:settle(null);
-  const done=sides?settle(sketch)||settle(null):plain&&drag&&changesSide(sketch,plain)?settle(sketch)||plain:plain;
+  // without `drag` would: elsewhere the edit is what it was without `drag`, solve for solve. A move by the centre of a circle
+  // or arc Tangent to a line (keepsLineSide) that is refused without `drag` (moved towards or away from its line, not across
+  // it) is tried keeping the side as well, so that it slides along a line it cannot leave, or pushes a free line ahead of it,
+  // as it does once the pointer is across: the circle follows the pointer from the start of the drag, not only once the
+  // pointer has crossed. Every other refused move (a shape with no Tangent line, an ellipse, a circle Tangent to a circle or
+  // Concentric) is refused as without `drag`. So is a slide there that does not follow the pointer (settle `follow`), and one
+  // where the side is kept because the edit as without `drag` would change it, which is then what it is without `drag`.
+  // (Where the handle's geometry is across the line, a slide that leaves the shape where it is is taken, as it was.)
+  const ref=drag?dragReference(sketch,previous,held):null;
+  const keep=()=>settle(ref,true)||null;
+  const sides=drag&&changesSide(ref,s),plain=sides?null:settle(null);
+  const done=sides?settle(ref)||settle(null):plain?(drag&&changesSide(ref,plain,{solved:true})?keep()||plain:plain):drag&&(changesSide(ref,s,{square:true})||action==='move'&&keepsLineSide(ref,id))?keep():null;
   if(!done)throw new Error('locked');
   validateSketch(done);
   return {ok:true,sketch:done};

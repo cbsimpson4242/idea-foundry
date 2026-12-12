@@ -254,23 +254,57 @@ function sideOfLine(sketch, lineId, pointId) {
   const [a, b] = lineCoords(sketch, lineId), q = pointOf(sketch, pointId), d = [b[0] - a[0], b[1] - a[1]];
   return ((q.u - a[0]) * d[1] - (q.v - a[1]) * d[0]) / -Math.max(hypot(...d), 1e-300);
 }
-// The side of a line that a Tangent circle or arc keeps through a drag, as `{ side, ref }`: `side` (±1, the sign of
-// signedDistance) named against `ref`, the direction the line is measured in. `db` is the line's direction where the drag
-// began and `sb` the centre's signed distance from it there; `d0` the line's direction with the target written. The side is
-// the same half-plane of the infinite line, whichever way round its ends are: where the target turns the line by more than a
-// right angle (an end taken past the other, along the line or not), the line is named the other way round, which is the
-// same line turned by less, so the side is named the other way too. A line of no length where the drag began has no side
-// to keep (null: the side is read at the target); one of no length at the target is named as it was where the drag began.
-function keptSide(db, sb, d0) {
-  if (!(hypot(...db) > MIN_SIZE)) return null;
+// The side of a line that a Tangent circle or arc keeps through a drag, as `{ side, ref, read }`: `side` (±1, the sign of
+// signedDistance) named against `ref`, the direction the line is measured in. `db` is the line's direction in `before` (where
+// the drag began, or the step of it last accepted: dragReference) and `sb` the centre's signed distance from it there; `dw`
+// the line's direction as the target turns it (turnedLine), `d0` its direction with the target written, where the solve
+// starts. The side is the same half-plane of the infinite line, whichever way round its ends are: where the target turns the
+// line by more than a right angle (an end taken past the other, along the line or not), the line is named the other way
+// round, which is the same line turned by less, so the side is named the other way too. A line of no length where the drag
+// began has no side to keep (null: the side is read at the target); one of no length at the target is named as it was, and
+// so is one the target points square to how it was (an end of a Horizontal line dragged off it, straight above or below its
+// other end), turned neither by less than a right angle nor by more: the solve decides which way round such a line ends up.
+// Neither has a side to read at the target (`read` false; `square` true for the second). `ref` is `d0`, the direction the
+// solve starts from, where the line is turned from where the drag began (`framed` false: `before` is where it began, and `dw`
+// is `d0`) and not square to it; otherwise the direction half way between `d0` and the line as named, so that the row
+// (buildModel) changes sign neither where the solve starts nor where it ends.
+// Square is read to a cosine of SQUARE: coordinates are stored to 1e-9, so an end the step before left a hair off where it
+// was (-19.999999999 for -20) turns a line meant square, its other end put 0.3 off it, by a cosine of some 3e-9, which must
+// still read as square.
+const SQUARE = 1e-6;
+function keptSide(db, sb, dw, d0 = dw, framed = false) {
+  const nb = hypot(...db), nw = hypot(...dw), n0 = hypot(...d0);
+  if (!(nb > MIN_SIZE)) return null;
   const side = sb >= 0 ? 1 : -1;
-  if (!(hypot(...d0) > MIN_SIZE)) return { side, ref: db };
-  return { side: db[0] * d0[0] + db[1] * d0[1] < 0 ? -side : side, ref: d0 };
+  if (!(nw > MIN_SIZE)) return { side, ref: db, read: false, square: false };
+  const dot = db[0] * dw[0] + db[1] * dw[1], square = Math.abs(dot) <= SQUARE * nb * nw, back = !square && dot < 0;
+  if (!framed && !square) return { side: back ? -side : side, ref: d0, read: true, square };
+  const named = back ? [-db[0] / nb, -db[1] / nb] : [db[0] / nb, db[1] / nb];
+  const half = n0 > MIN_SIZE ? [named[0] + d0[0] / n0, named[1] + d0[1] / n0] : named;
+  return { side: back ? -side : side, ref: hypot(...half) > 1e-6 ? half : named, read: !square, square };
+}
+// The direction of line `lineId` as a drag's target turns it, for keptSide: its direction in `written` (the sketch with the
+// target written, or a solved step), unless `before` is a later step of the drag than where it began (dragReference): then each
+// end the target moves is where the target puts it, and the other where it is in `before`. Every step is solved from where
+// the drag began, so the end the pointer does not hold is written where it was there, not where the step before had moved it:
+// measured from there, a line end turned slowly about its other end could seem turned square, or back, against the step
+// before. An end the target moves is one the drag moves by its id (the dragged point, the points a handle places:
+// dragReference `moving`), wherever the target puts it, even exactly where the drag began; or one that is elsewhere in
+// `written` than where the drag began (a pattern copy of a dragged point; the only case left that is told by its
+// coordinates: a copy whose source is put back exactly where the drag began counts as not moved).
+function turnedLine(before, written, lineId, solved = false) {
+  const frame = before ? dragStarts.get(before) : undefined, [a, b] = lineCoords(written, lineId);
+  if (!frame || solved) return [b[0] - a[0], b[1] - a[1]];
+  const line = entityOf(written, lineId), [s1, s2] = lineCoords(frame.start, lineId), [r1, r2] = lineCoords(before, lineId);
+  const end = (w, s, r, id) => (frame.moving.has(id) || w[0] !== s[0] || w[1] !== s[1] ? w : r), p = end(a, s1, r1, line?.a), q = end(b, s2, r2, line?.b);
+  return [q[0] - p[0], q[1] - p[1]];
 }
 // `before`: the sketch as it was before a drag wrote its target into `sketch` (same points); the side of a line that a Tangent
 // circle or arc keeps is read from it, so one pointer step that carries the centre across the line does not choose the other
-// side. Without it, the side is read from `sketch` itself.
-// `holdRadii`: every radius is a constant, as a fixed one is.
+// side. Without it, the side is read from `sketch` itself. A pointer drag passes the last step it accepted here (dragReference),
+// so which way round the line counts is decided against the step before, not against where the drag began.
+// `holdRadii`: every radius is a constant, as a fixed one is (`true`), or every one but those of the entities in `except` (an
+// object `{ except }`, a Set of entity ids).
 function buildModel(sketch, held = new Map(), before = null, holdRadii = false) {
   const linked = patternRelations(sketch);
   const fixed = fixedSet(sketch);
@@ -294,7 +328,7 @@ function buildModel(sketch, held = new Map(), before = null, holdRadii = false) 
   const radii = new Map(); // entity id -> { i } | { r }
   for (const entity of sketch.entities) {
     if (!['circle', 'ellipse', 'ellipseArc'].includes(entity.kind) || linked.entities.has(entity.id)) continue;
-    if (fixed.radii.has(entity.id) || holdRadii) radii.set(entity.id, { r: entity.r });
+    if (fixed.radii.has(entity.id) || (holdRadii && !holdRadii.except?.has(entity.id))) radii.set(entity.id, { r: entity.r });
     else { radii.set(entity.id, { i: values.length }); values.push(entity.r); owner.push(entity.id); }
   }
   const radiusRef = (id) => { if (radii.has(id)) return radii.get(id); const relation = linked.entities.get(id); return relation ? radiusRef(relation.source) : null; };
@@ -433,13 +467,12 @@ function buildModel(sketch, held = new Map(), before = null, holdRadii = false) 
           // the centre on the line still converges.
           const x0 = Float64Array.from(values), lineId = c.entities[kinds.indexOf('line')];
           // Kept from `before` (keptSide): the same half-plane of the line in space, whichever way round the target puts its ends.
-          const [ba, bb] = before ? lineCoords(before, lineId) : [];
-          const kept = before && c.side === undefined ? keptSide([bb[0] - ba[0], bb[1] - ba[1]], sideOfLine(before, lineId, Rd.entity.c), direction(L, x0)) : null;
+          const [ba, bb] = before ? lineCoords(before, lineId) : [], d0 = direction(L, x0), framed = Boolean(before && dragStarts.has(before));
+          const kept = before && c.side === undefined ? keptSide([bb[0] - ba[0], bb[1] - ba[1]], sideOfLine(before, lineId, Rd.entity.c), framed ? turnedLine(before, sketch, lineId) : d0, d0, framed) : null;
           const side = c.side ?? kept?.side ?? (signedDistance(L, { x: x0, q: Rd.c(x0) }) >= 0 ? 1 : -1);
           // Kept from `before`, the side is named against `ref`, and must not be met by the solve turning the line end for end
           // (an end jumping past the other: a Horizontal line, say, put on the far side of a circle with its ends swapped): that
-          // is the circle on the other side, so the row is read against `ref` (the direction the solve starts from, unless the
-          // line has no length there).
+          // is the circle on the other side, so the row is read against `ref`.
           const turned = kept ? (x) => (direction(L, x)[0] * kept.ref[0] + direction(L, x)[1] * kept.ref[1] < 0 ? -1 : 1) : () => 1;
           add(owner, [...L.vars, ...Rd.vars], (x) => side * turned(x) * signedDistance(L, { x, q: Rd.c(x) }) - Rd.r(x));
         } else {
@@ -692,6 +725,29 @@ function refreshDriven(sketch) {
   }
 }
 
+// The sketch a pointer drag reads the sides of its Tangent lines from (buildModel `before`, changesSide): `sketch`, where the
+// drag began and from which every step is solved, with the coordinates of `previous`, the last step of the same drag that was
+// accepted (the sketch UI shows it). Read against the step before, a line turned slowly round, past a right angle from where
+// it began, carries its circle round with it (no step turns it by a right angle); an end slid past the other end turns the
+// line by more than that against the step before (the step that puts the ends together is refused), so it counts as the same
+// line, as from where the drag began. Without `previous` (the first step), `sketch` itself.
+// A `previous` with every point where it was in `sketch` (the drag's first step) is `sketch`.
+// A refused step is not shown, so the step after it is read against the last one accepted, as one move from there: turned by
+// more than a right angle across refused steps, the line counts as the same line turned the other way by less, as after one
+// fast move. The steps refused while a line turns are those that would put its ends together, or that a line which cannot
+// turn (Horizontal, say) cannot follow; across them an end passes the other end, which is meant to count as the same line.
+// `moving`: the ids of the points the drag moves (the dragged point, the points a handle places), for turnedLine.
+const dragStarts = new WeakMap();
+export function dragReference(sketch, previous = null, moving = []) {
+  if (!previous) return sketch;
+  const ref = clone(sketch);
+  let moved = false;
+  for (const p of ref.points) { const q = pointOf(previous, p.id); if (q && (q.u !== p.u || q.v !== p.v)) { p.u = q.u; p.v = q.v; moved = true; } }
+  if (!moved) return sketch;
+  dragStarts.set(ref, { start: sketch, moving: new Set(moving) });
+  return ref;
+}
+
 // How many times solveSketch has run (each call, including the ones it makes itself): for tests and profiling.
 let solves = 0;
 export const solveCount = () => solves;
@@ -700,21 +756,48 @@ export const solveCount = () => solves;
 // handle moves) changes which side of its line, in space, a Tangent circle or arc is on (keptSide): only then can `before`
 // make any difference to the drag. A Tangent held at a point (an end shared, or held On the other curve) never reads a side,
 // nor one that stores its side; a line of no length where the drag began has none to keep, and one the target makes of no
-// length has none to read, which counts as a change.
-export function changesSide(before, written) {
+// length has none to read, which counts as a change. One the target turns square to how it was (an end dragged straight
+// above or below the other end of a line that was level) has no side to read either, but does not count as a change: which
+// way round such a line ends up is up to the solve, so the drag is solved as before first and that result read (`solved`);
+// the side is kept only if it is on the other side there, or if that is refused (`square`: a target square to how the line
+// was counts as a change). A step solved square to how the line was is read as no change: the drag is what it was before.
+// `solved`: `written` is a step as solved, not the target written (every point of it is where the step put it).
+export function changesSide(before, written, { solved = false, square = false } = {}) {
   let at = written;
   if (written.patterns?.length) { at = clone(written); try { synchronizeSketchPatterns(at); } catch { return false; } }
-  return before.constraints.some((c) => {
-    if (c.type !== 'tangent' || c.side !== undefined || tangentPoint(before, c) !== undefined) return false;
-    const found = c.entities?.map((id) => lookup(before, id));
-    if (!found?.every(Boolean)) return false;
-    const kinds = found.map((f) => f.kind), round = found.find((f) => f.kind === 'circle' || f.kind === 'arc');
-    if (!kinds.includes('line') || !round) return false;
-    const lineId = c.entities[kinds.indexOf('line')], dir = (s) => { const [a, b] = lineCoords(s, lineId); return [b[0] - a[0], b[1] - a[1]]; };
-    const d0 = dir(at), kept = keptSide(dir(before), sideOfLine(before, lineId, round.entity.c), d0);
+  return sidedTangents(before).some(({ lineId, round }) => {
+    const dir = (s) => { const [a, b] = lineCoords(s, lineId); return [b[0] - a[0], b[1] - a[1]]; };
+    const d0 = dir(at), framed = dragStarts.has(before);
+    const kept = keptSide(dir(before), sideOfLine(before, lineId, round.c), framed ? turnedLine(before, at, lineId, solved) : d0, d0, framed);
     if (!kept) return false;
-    if (kept.ref !== d0) return true;
-    return (sideOfLine(at, lineId, round.entity.c) >= 0 ? 1 : -1) !== kept.side;
+    if (!kept.read) return square || !kept.square;
+    // The side at the target, named against `ref` as the solve reads it there.
+    const named = d0[0] * kept.ref[0] + d0[1] * kept.ref[1] < 0 ? -1 : 1;
+    return (sideOfLine(at, lineId, round.c) >= 0 ? 1 : -1) * named !== kept.side;
+  });
+}
+// The Tangent constraints of `sketch` that can keep a side of a line through a drag (changesSide), as `{ lineId, round }`
+// (`round` the circle or arc entity): a circle or arc Tangent to a line, the Tangent not held at a point (an end shared, or
+// held On the other curve) and not storing its side.
+function sidedTangents(sketch) {
+  const out = [];
+  for (const c of sketch.constraints) {
+    if (c.type !== 'tangent' || c.side !== undefined || tangentPoint(sketch, c) !== undefined) continue;
+    const found = c.entities?.map((id) => lookup(sketch, id));
+    if (!found?.every(Boolean)) continue;
+    const kinds = found.map((f) => f.kind), round = found.find((f) => f.kind === 'circle' || f.kind === 'arc');
+    if (kinds.includes('line') && round) out.push({ lineId: c.entities[kinds.indexOf('line')], round: round.entity });
+  }
+  return out;
+}
+// Whether the circle or arc `entityId` has a side of a line to keep through a pointer drag: it is Tangent to a line of some
+// length (sidedTangents; one of no length has no side, keptSide). Anything else (an ellipse, a circle with no Tangent, one
+// Tangent to another circle, Concentric) has none, and a drag of it is what it is without `drag`.
+export function keepsLineSide(sketch, entityId) {
+  return sidedTangents(sketch).some(({ lineId, round }) => {
+    if (round.id !== entityId) return false;
+    const [a, b] = lineCoords(sketch, lineId);
+    return hypot(b[0] - a[0], b[1] - a[1]) > MIN_SIZE;
   });
 }
 
@@ -723,7 +806,8 @@ export function changesSide(before, written) {
 // Returns { ok, sketch } or { ok: false, code, error }.
 // `before`: for a drag, the sketch as it was before the target was written (see buildModel); the circles and arcs Tangent to
 // a line stay on the side of it they were on there.
-// `holdRadii`: every circle's and ellipse's size is held as it is, as `fixed` holds points.
+// `holdRadii`: every circle's and ellipse's size is held as it is, as `fixed` holds points (`true`), or every one but those of
+// the entities in `except` (`{ except }`, a Set of entity ids).
 export function solveSketch(sketch, { fixed = {}, mobility = {}, focus = null, before = null, holdRadii = false } = {}) {
   solves++;
   try { validateSketchPatterns(sketch, { geometry: false }); } catch (e) { return fail('pattern', e.message); }
@@ -1115,7 +1199,8 @@ export function setDriven(sketch, id, driven) {
 // `drag`: the drag is a pointer drag (the sketch UI, through editHandle), `sketch` being where it began: a circle or arc
 // Tangent to a line then keeps its side of the line (below). Without it (a typed or programmatic move) the side is read with
 // the target written, as it always was.
-export function dragPoint(sketch, pointId, target, { drag = false } = {}) {
+// `previous`: with `drag`, the last step of the same drag that was accepted; the sides are read from it (dragReference).
+export function dragPoint(sketch, pointId, target, { drag = false, previous = null } = {}) {
   if (!pointOf(sketch, pointId)) return fail('unsupported', GONE);
   if (!target.every(Number.isFinite)) return fail('unsupported', 'The point cannot move there.');
   if (fixedSet(sketch).points.has(pointId)) return fail('fixed', 'That point is fixed (by Fix or as projected geometry), so it cannot be dragged.');
@@ -1130,14 +1215,18 @@ export function dragPoint(sketch, pointId, target, { drag = false } = {}) {
   // where it is (every other point and every size), taken if that brings the point nearer the target: from a target far
   // from anywhere the point can be on its side, the fallback has the rest of the sketch give way instead and can collapse it
   // (a Horizontal line Tangent to a fixed circle, its end dragged to the far side of the circle, has its other end slide
-  // into or past the dragged end).
+  // into or past the dragged end). The size of a circle whose centre the point is, is its own and is not held, as the
+  // fallback does not hold it: held, a circle of free size would slide along a line it cannot cross from some targets and
+  // cross it from others, by whether sliding happened to bring its centre nearer the target, and only where the sketch had
+  // some other point to hold.
+  const own = { except: new Set(sketch.entities.filter((e) => 'r' in e && e.c === id).map((e) => e.id)) };
   const attempt = (before) => {
     const hard = solveSketch(sketch, { fixed: { [pointId]: target }, before });
     if (hard.ok || hard.code !== 'conflict') return hard;
     if (before) {
       const hold = {}, fixedIds = fixedSet(sketch).points, copies = patternRelations(sketch).points;
       for (const p of sketch.points) if (p.id !== id && !fixedIds.has(p.id) && !copies.has(p.id)) hold[p.id] = [p.u, p.v];
-      const alone = Object.keys(hold).length ? solveSketch(moved(), { fixed: hold, mobility: { [id]: 1e-3 }, before, holdRadii: true }) : null;
+      const alone = Object.keys(hold).length ? solveSketch(moved(), { fixed: hold, mobility: { [id]: 1e-3 }, before, holdRadii: own }) : null;
       if (alone?.ok && gap(alone.sketch) < gap(sketch) - SOLVED) return nearest(alone, hold, before);
     }
     return solveSketch(moved(), { mobility: { [id]: 1e-3 }, before });
@@ -1154,7 +1243,7 @@ export function dragPoint(sketch, pointId, target, { drag = false } = {}) {
       const o = pointOf(alone.sketch, e.a === id ? e.b : e.a), q = pointOf(alone.sketch, id), d = [q.u - o.u, q.v - o.v], dd = d[0] * d[0] + d[1] * d[1];
       if (!(dd > MIN_SIZE * MIN_SIZE)) continue;
       const t = ((u - o.u) * d[0] + (v - o.v) * d[1]) / dd, at = [o.u + d[0] * t, o.v + d[1] * t];
-      const slid = solveSketch(alone.sketch, { fixed: { ...hold, [id]: at }, before, holdRadii: true });
+      const slid = solveSketch(alone.sketch, { fixed: { ...hold, [id]: at }, before, holdRadii: own });
       return slid.ok && gap(slid.sketch) < gap(alone.sketch) - SOLVED ? slid : alone;
     }
     return alone;
@@ -1165,16 +1254,17 @@ export function dragPoint(sketch, pointId, target, { drag = false } = {}) {
   // what it was before drags kept the side: the side is read with the target written, and the circle comes out on the other
   // side rather than the drag being refused.
   if (!drag) return attempt(null);
-  if (changesSide(sketch, moved())) {
-    const kept = attempt(sketch);
+  const ref = dragReference(sketch, previous, [pointId, id]);
+  if (changesSide(ref, moved())) {
+    const kept = attempt(ref);
     return kept.ok ? kept : attempt(null);
   }
   // Elsewhere the drag is what it always was, solve for solve, unless that drag itself puts one on its other side (a line
   // turned end for end by the solve: a Horizontal line under a fixed circle, its end dragged past the other end and up, put
-  // above the circle): then the side is kept if it can be.
+  // above the circle), or is refused where the target turns a line square to how it was: then the side is kept if it can be.
   const plain = attempt(null);
-  if (!plain.ok || !changesSide(sketch, plain.sketch)) return plain;
-  const kept = attempt(sketch);
+  if (plain.ok ? !changesSide(ref, plain.sketch, { solved: true }) : !changesSide(ref, moved(), { square: true })) return plain;
+  const kept = attempt(ref);
   return kept.ok ? kept : plain;
 }
 

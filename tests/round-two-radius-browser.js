@@ -183,18 +183,30 @@ async function exerciseModel(page, name, project, { a, b }) {
   await page.mouse.down();
   for (let step = 1; step <= 40; step++) await page.mouse.move(handle.x + handle.dx * step, handle.y + handle.dy * step);
   await page.mouse.up();
-  // What OK saves is what the panel shows once the drag has settled. A dragged size the kernel refuses is held at the largest size
-  // that fits, which is searched for with quiet exact builds of other sizes (no error shown), so until the search ends the draft
-  // follows those builds and the preview on screen can be an earlier size's (on the ring a B dragged past the 60 mm wall settles at
-  // 60 mm). Settled: no exact build pending, and the exact preview on screen, the draft and the panel's fields have the same sizes.
-  const dragged = await until(page, () => {
+  // Once the drag has settled, the draft, the exact preview on screen, the panel's fields, the canvas size box and the status line
+  // all show the same sizes, and OK saves them. A dragged size the kernel refuses is held at the largest size that fits, searched for
+  // with quiet exact builds of other sizes (no error shown), so they agree only when the search has ended (on the ring a B dragged
+  // past the 60 mm wall settles at 60 mm). A refused quiet build used to put the draft back to a size the drag asked for while the
+  // kernel was busy, never shown, and left it there: the draft stayed at the dragged size while everything else showed the held one
+  // (editor.test.js: a refused quiet preview leaves the draft at the preview on screen).
+  // The sizes everything shows and whether they agree (`{ ...sizes, agree }`); `agreedOnly`: those sizes only when they agree.
+  const readSizes = (agreedOnly) => {
     const s = document.querySelector('#status');
     const d = JSON.parse(s.dataset.roundDraft || 'null');
     const shown = JSON.parse(s.dataset.previewFeature || 'null');
-    const fields = [Number(document.querySelector('#round-size').value), Number(document.querySelector('#round-size2').value)];
-    const same = (f) => f?.type === 'round' && f.size === fields[0] && f.size2 === fields[1];
-    return s.dataset.state === 'ready' && same(d) && same(shown) && fields[0] === 1 && fields[1] > 1 && fields;
-  }).then((handle) => handle.jsonValue());
+    const box = document.querySelector('.gizmo-field');
+    const now = { state: s.dataset.state, draft: [d?.size, d?.size2], shown: [shown?.size, shown?.size2], fields: [document.querySelector('#round-size').value, document.querySelector('#round-size2').value],
+      box: box && !box.hidden ? { key: box.dataset.key, value: box.querySelector('input')?.value } : null, text: s.textContent };
+    const [a, b] = now.fields.map(Number);
+    now.agree = now.state === 'ready' && a === 1 && b > 1 && [now.draft, now.shown].every(([x, y]) => x === a && y === b)
+      && (!now.box || now.box.value === (now.box.key === 'b' ? now.fields[1] : now.fields[0])) && now.text.includes(`1 × ${now.fields[1]} mm`);
+    return agreedOnly ? now.agree && now : now;
+  };
+  const settledSizes = await until(page, readSizes, true)
+    .then((handle) => handle.jsonValue(), async (error) => {
+      throw new Error(`${name}: the sizes never agreed after the drag: ${JSON.stringify(await page.evaluate(readSizes, false))} (${error.message})`);
+    });
+  const dragged = settledSizes.fields.map(Number);
   await commitTwoSizes(page, project, 1, dragged[1]);
 }
 

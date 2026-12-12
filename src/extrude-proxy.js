@@ -302,6 +302,29 @@ export function buildFaceExtrudeProxy(mesh, feature) {
   return prismProxy({ kind: 'extrude', mesh, frame: first, sections, range, operation: feature.operation, support: 1 });
 }
 
+// ---- Sketch profiles and faces together (a mixed Extrude) ---------------------------------------------------------------------
+// The prism of the faces and of the sketch profiles (`plane`, `profiles` as for a sketch profile Extrude) swept together, when they
+// all lie in one plane facing one way (a sketch on the face, say) and every profile has the model's material right under it, as the
+// face has; anything else (items on several planes, a profile in the air) waits for the exact preview, as several faces on several
+// planes do.
+export function buildMixedExtrudeProxy(mesh, feature, { plane, profiles }) {
+  const range = extrudeRange(feature);
+  if (!range || !profiles?.length || !['join', 'cut', 'new'].includes(feature.operation)) return null;
+  const faces = extrudeFaces(feature);
+  const records = faces.map((face) => editedFaces(mesh, face));
+  if (records.some((list) => list.length !== 1)) return null;
+  if (faces.some((face) => !samePlane(face.plane, faces[0].plane, 1e-3)) || !samePlane(plane, faces[0].plane, 1e-3)) return null;
+  const loops = profiles.flatMap((profile) => (profile.parts?.length ? profile.parts : [profile]));
+  if (loops.some((profile) => (profile.holes ?? []).some((hole) => hole.unite))) return null;
+  const first = frameOf(faces[0].plane), sketch = frameOf(plane);
+  // A profile point (u, v) of the sketch plane in the first face's plane coordinates.
+  const onFirst = ([u, v]) => { const d = sub(add(add(sketch.origin, scale(sketch.right, u)), scale(sketch.up, v)), first.origin); return [dot(d, first.right), dot(d, first.up)]; };
+  const loopSections = loops.map((profile) => loopSection(profile.outer.polygon.map(onFirst), (profile.holes ?? []).map((hole) => hole.polygon.map(onFirst))));
+  if (loopSections.some((section) => supportSide(mesh, first, centroidOf([section])) !== 1)) return null;
+  const sections = [...records.map(([record]) => faceSection(mesh, record, first)), ...loopSections];
+  return prismProxy({ kind: 'extrude', mesh, frame: first, sections, range, operation: feature.operation, support: 1 });
+}
+
 // ---- Sketch profile Extrude ---------------------------------------------------------------------------------------------------
 // `plane`: the sketch's resolved plane; `profiles`: [{ outer: { polygon }, holes: [{ polygon }] }] of the chosen profiles; `infer`:
 // the operation is the geometry's default (overlap: Cut, touching: Join, apart: New Body), worked out from the face under the

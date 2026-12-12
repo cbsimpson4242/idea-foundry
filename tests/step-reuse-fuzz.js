@@ -2,8 +2,9 @@
 // of random edits, inserted steps, deletions, suppressions, reorders, Undo and Redo, each evaluated incrementally by one evaluator and
 // compared with a fresh full rebuild (the whole mesh, or the same error). The inserted steps include cuts that sever a block in two,
 // Moves of the pieces (some carried onto another part, into the reach of the Cuts after them), Moves with Create Copy, Bodies
-// patterns, Mirrors, Intersects and Extrudes limited to listed bodies (Objects), on the bodies the current document really has, and
-// Fillets / Chamfers on a block's edges. A new or resized round is evaluated as the editor does, `edited` (the stricter round checks,
+// patterns, Mirrors, Intersects and Extrudes limited to listed bodies (Objects), on the bodies the current document really has,
+// Fillets / Chamfers on a block's edges, and Extrudes of a block's top and a sketch profile together (a mixed Extrude) with edits of
+// that sketch. A new or resized round is evaluated as the editor does, `edited` (the stricter round checks,
 // kernel.js), and compared with a fresh rebuild given the same edited set; later evaluations rebuild it without.
 // Face references by name (face-names.js): a Sketch on a named side face of a block (or of a copy of one) with an Extrude of it, a
 // Hole on such a face, a face Extrude of it, each picked on the result the document has; then the block resized, or a Move (some
@@ -17,7 +18,7 @@
 // Throws an Error naming the seed and the operation when a result differs from the fresh rebuild (`error.operation`).
 import { isDeepStrictEqual } from 'node:util';
 import { assemblyModel, partOrigin } from './assembly-model.js';
-import { circleSketch } from './sketch-fixtures.js';
+import { circleSketch, rectangle } from './sketch-fixtures.js';
 import { analyzeSketch } from '../src/sketch-profiles.js';
 import { emptySketch } from '../src/sketch-model.js';
 import { createText, updateText } from '../src/sketch-text-edit.js';
@@ -52,7 +53,7 @@ const afterSever = (features, part) => { let at = -1; features.forEach((feature,
 const KINDS = ['edit', 'edit', 'edit', 'insert-move', 'insert-cut', 'insert-box', 'delete', 'suppress', 'reorder',
   'sever', 'sever', 'move-piece', 'move-piece', 'copy', 'bodies-pattern', 'mirror', 'intersect', 'extrude-objects',
   'round', 'round', 'edit-round', 'edit-round', 'face-ref', 'face-ref', 'face-ref', 'move-ref', 'move-ref', 'move-ref', 'move-ref',
-  'move-ref', 'text', 'text', 'edit-text', 'edit-text', 'edit-text'];
+  'move-ref', 'text', 'text', 'edit-text', 'edit-text', 'edit-text', 'mixed-extrude', 'extrude-objects', 'mixed-extrude', 'mixed-extrude'];
 // The faces a reference may be picked on: the named side faces of whole blocks and of copies of them (b<part>, <move>:copy:...).
 const pickable = (faces) => faces.filter((face) => face.plane && face.plane.axis !== 'z' && face.name?.faces?.length === 1 && /:[-+][uv]$/.test(face.name.faces[0])
   && (/^b\d+$/.test(face.body) || /:copy:b\d+$/.test(face.body))).map((face) => structuredClone(face));
@@ -99,6 +100,28 @@ function mutate(rng, features, serial, parts, bodies = [], faces = []) {
     const t = onto ? [onto[0] - u + rng.int(11) - 5, onto[1] - v + rng.int(11) - 5, 0] : [rng.int(41) - 20, rng.int(41) - 20, 0];
     const move = { id: `m${serial}`, type: 'move', bodies: [piece], t, r: [0, 0, 0], pivot: [0, 0, 0] };
     return insert(later(afterSever(features, part)), move, `move piece ${piece} by ${t}${onto ? ' onto another part' : ''}`);
+  }
+  // A mixed Extrude (extrude.js isMixedExtrude): the block's top and a rectangle of a new sketch on XY across its right wall, in one
+  // step (`g<n>` the sketch, `y<n>` the step); and an edit of such a sketch (its rectangle moved and resized, the profile key kept).
+  const mixedSketches = kind === 'mixed-extrude' ? features.filter((feature) => feature.type === 'sketch' && /^g\d+$/.test(feature.id)) : [];
+  if (mixedSketches.length && rng.chance(0.5)) {
+    const sketch = rng.pick(mixedSketches);
+    const { u, v } = sketch.points.find((point) => point.id === 'p1');
+    const next = rectangle(4 + rng.int(12), 4 + rng.int(12), { id: sketch.id, u: u + rng.int(9) - 4, v: v + rng.int(9) - 4 });
+    return [`edit sketch ${sketch.id}`, features.map((item) => (item === sketch ? next : item)), 'edit-mixed-sketch'];
+  }
+  if (kind === 'mixed-extrude') {
+    const blocks = bodies.filter((id) => partOf(id) !== null && !id.includes('.'));
+    if (!blocks.length) return null;
+    const body = rng.pick(blocks);
+    const part = partOf(body);
+    const [u, v] = partOrigin(part);
+    const at = later(features.findIndex((feature) => feature.id === `b${part}`) + 1);
+    const sketch = rectangle(10, 10, { id: `g${serial}`, u: u + 34, v: v + 14 });
+    const distance = rng.chance(0.5) ? 3 + rng.int(5) : -(2 + rng.int(5));
+    const step = { id: `y${serial}`, type: 'extrude', body, plane: { axis: 'z', sign: 1, offset: 10 }, pivot: [u + 20, v + 20, 10], sketch: sketch.id,
+      profiles: analyzeSketch(sketch).profiles.map((profile) => profile.key), distance, operation: distance > 0 ? 'join' : 'cut', targets: [body] };
+    return [`mixed extrude ${step.operation} ${step.id} of ${body}'s top and sketch ${sketch.id} at ${at}`, [...features.slice(0, at), sketch, step, ...features.slice(at)], kind];
   }
   if (kind === 'copy' || kind === 'bodies-pattern' || kind === 'mirror' || kind === 'extrude-objects') {
     const blocks = bodies.filter((id) => partOf(id) !== null);

@@ -163,3 +163,18 @@ test('a job of a released document is dropped, even when its result arrives late
   assert.equal(compute.has('h1|m|a'), false);
   assert.equal(worker.calls.length, 1, 'the waiting job of that document was not started');
 });
+
+test('progress alone is reported as progress, so the sheet is not redrawn for it', async () => {
+  const worker = fakeWorker();
+  const kinds = [];
+  const compute = createDrawingCompute({ draw: worker.draw, onChange: (kind) => kinds.push(kind ?? 'state') });
+  compute.want([job('h1/s1/v1', 'h1|m|a')]);
+  await tick();
+  kinds.length = 0;
+  worker.calls[0].onProgress({ phase: 'drawingHide' });
+  worker.calls[0].onProgress({ phase: 'drawingLink', current: 0, total: 2 });
+  assert.deepEqual(kinds, ['progress', 'progress']);
+  worker.finish(0);
+  await tick();
+  assert.ok(kinds.includes('state'), 'the result is a change of state');
+});

@@ -2456,6 +2456,14 @@ function drawProgress() {
   const next = nextDetailChange(runProgress, { now: runDrawn, began: runBegan });
   if (next !== null) { runTimerAt = Math.max(runDrawn + REDRAW_MS, next); runTimer = setTimeout(drawProgress, runTimerAt - runDrawn); }
 }
+// The Drawing workspace's views computing change only its status words: while the line shows them they are rewritten in place, so
+// a sheet of many views keeps its frames for panning and zooming; anything else on the line (an error, a notice) gets a full render.
+function drawingStatusChanged() {
+  const hint = statusWritten.drawingHint;
+  if (!drawingUI?.active || hint === null || hint === undefined) { render(editor.state); return; }
+  const text = drawingUI.statusText() + hint;
+  if (status.textContent !== text) { status.textContent = text; status.title = text; statusWritten = { ...statusWritten, text: text.trim() }; }
+}
 function noteProgress(update) {
   if (!runBegan) return;
   const now = performance.now();
@@ -3339,7 +3347,9 @@ function render(state, { drag: dragging = false } = {}) {
     : 'Empty workspace · Create ▸ Box or Cylinder to begin')) + hint;
   // The pending operation's text (and the hint after it), which drawProgress() keeps up to date between renders.
   const pendingShown = !flowNotice?.text && !error && !state.exporting && state.pending && !state.draft;
-  statusWritten = { text: status.textContent.trim(), state: status.dataset.state, pendingHint: pendingShown ? hint : null };
+  // Whether the line shows the Drawing workspace's own words (drawingStatusChanged rewrites them in place between renders).
+  const drawingWords = drawingUI?.active ? drawingUI.statusText() + hint : null;
+  statusWritten = { text: status.textContent.trim(), state: status.dataset.state, pendingHint: pendingShown ? hint : null, drawingHint: drawingWords !== null && status.textContent === drawingWords ? hint : null };
   // The line is one ellipsised line: its tooltip holds the whole text, and the raw text of a translated failure is kept.
   if (status.title !== status.textContent) status.title = status.textContent;
   const rawError = error && !flowNotice && state.error && error === plainFailure(state.error, { command: state.draft?.type ?? '' }) ? state.error : '';
@@ -5640,7 +5650,7 @@ if (viewport) drawingUI = createDrawingUI({
   resolveFeatures: activeDocument, context: (state) => drawingContext(state, { bodyName }),
   canEnter: () => canStartCommand() || (kernelState !== 'ready' && !editor.state.draft && !runningCommands().length), ready: () => kernelState === 'ready',
   cameraPose: () => viewport?.viewPose() ?? null, projectName: () => projectUI?.name ?? '', saveFile,
-  changed: () => render(editor.state), stopOperation: () => stopOperation(),
+  changed: () => render(editor.state), statusChanged: () => drawingStatusChanged(), stopOperation: () => stopOperation(),
   onModeChange: () => { closeMenu(); clearAllSelection(); render(editor.state); },
 });
 if (viewport) assetUI = createAssetUI({

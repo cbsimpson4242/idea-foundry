@@ -27,6 +27,8 @@ export function resultBytes(value) {
   return bytes;
 }
 
+// `onChange(kind)`: something a view shows changed (kind undefined), or only the running view's progress ('progress': the status
+// line's words, nothing on the sheet).
 export function createDrawingCompute({ draw, cancel = () => {}, onChange = () => {}, limit = RESULT_LIMIT, bytes: byteLimit = RESULT_BYTES }) {
   const results = new Map();          // key -> result (insertion order = least recently used first)
   const sizes = new Map();            // key -> resultBytes
@@ -67,7 +69,7 @@ export function createDrawingCompute({ draw, cancel = () => {}, onChange = () =>
     progress = { phase: 'preparing' };
     onChange();
     try {
-      const result = await draw(job.features, job.request, { onProgress: (update) => { if (mine === serial) { progress = update; onChange(); } } });
+      const result = await draw(job.features, job.request, { onProgress: (update) => { if (mine === serial) { progress = update; onChange('progress'); } } });
       if (!job.released) remember(job.key, result);
       failures.delete(job.key);
     } catch (error) {

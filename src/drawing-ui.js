@@ -31,6 +31,7 @@ const DRAG_PX = 4;
 const MIN_ZOOM = 0.05, MAX_ZOOM = 200; // screen pixels per sheet millimetre
 const PLACEHOLDER = [40, 30];          // the frame of a view that has no line work yet, sheet mm
 const HIT_PAD = 3;                     // sheet mm around a view's line work that still picks it
+const PROGRESS_MS = 400;               // the status line follows a running view's progress this often (the sheet itself does not change)
 
 const ICONS = {
   sheet: '<rect x="5" y="6" width="22" height="20" fill="#f3f5f7" stroke="currentColor" stroke-width="1.4"/><path d="M15 20h12M15 20v6M15 23h12" fill="none" stroke="#3b4652" stroke-width="1.1"/><path d="M8 9h6v5H8z" fill="none" stroke="#3b4652" stroke-width="1.1"/>',
@@ -73,7 +74,8 @@ export function createDrawingUI({
   cameraPose = () => null,            // viewport.viewPose()
   projectName = () => '',
   saveFile,
-  changed = () => {},                 // something the app's status line shows changed
+  changed = () => {},                 // something the app shows changed (a full render)
+  statusChanged = changed,            // only the workspace's status words changed (views computing)
   onModeChange = () => {},
   stopOperation = () => {},
 }) {
@@ -97,7 +99,7 @@ export function createDrawingUI({
   const compute = createDrawingCompute({
     draw: (features, request, options) => kernel.drawView(features, request, options),
     cancel: () => kernel.cancelDrawing(),
-    onChange: () => queueRefresh(),
+    onChange: (kind) => (kind === 'progress' ? queueProgress() : queueRefresh()),
   });
 
   // ---- Model ------------------------------------------------------------------------------------------------------------------------
@@ -657,10 +659,18 @@ export function createDrawingUI({
     const first = new Set([session?.viewId, ...(session?.made ?? [])].filter(Boolean).map((id) => `${docKey(state)}/${sheet.id}/${id}`));
     compute.want([...jobs.filter((job) => first.has(job.slot)), ...jobs.filter((job) => !first.has(job.slot))]);
   }
+  // Progress alone changes only the status line's words: it is passed on a few times a second, never every frame, so the page keeps
+  // its frames for panning and zooming while views compute.
+  let progressTimer = null;
+  function queueProgress() {
+    if (refreshQueued || progressTimer !== null) return;
+    progressTimer = setTimeout(() => { progressTimer = null; if (active) statusChanged(); }, PROGRESS_MS);
+  }
   function queueRefresh() {
     if (refreshQueued) return;
     refreshQueued = true;
-    requestAnimationFrame(() => { refreshQueued = false; redraw(); if (autoScale()) { want(editor.state); redraw(); } changed(); });
+    // A view's state or result changed: the sheet, the commands that depend on the computation (Stop Updating) and the status words.
+    requestAnimationFrame(() => { refreshQueued = false; redraw(); if (autoScale()) { want(editor.state); redraw(); } refreshCommands(); statusChanged(); });
   }
   // A new base view takes the largest standard scale that leaves room for projected views around it, once its extent is known.
   function autoScale() {

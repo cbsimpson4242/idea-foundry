@@ -36,6 +36,10 @@ and the links every drawn line keeps to the model are already shaped for them (s
   from its own results at once, and settings that only change how lines are drawn (hidden lines, tangent edges, centre marks,
   position, sheet) never recompute. The cache is bounded by count (200) and by an estimate of the results' size in memory (64 MB),
   least recently used first; a document's results are released when its tab closes or another project is opened in its place.
+  While views compute, the sheet is redrawn only when a view's state or result changes, and the progress words in the status line
+  are rewritten in place at most every 400 ms (no full render of the app), so panning and zooming stay smooth: ten views of a
+  40-body assembly take about 1.5 s on a desktop machine, with frames of about 17 ms (p95 under 20 ms) while they compute
+  (`npm run test:browser:drawing` prints these as TIMING).
 - **Out of date until recomputed.** A view whose model state has no result yet keeps showing its last line work, faded, with an
   orange dashed frame and *Out of date*; while its sheet is open it is recomputed automatically. Stop leaves the views out of date
   until Update Views (or the next model change). An export always waits for every view it writes and refuses to write a view that is

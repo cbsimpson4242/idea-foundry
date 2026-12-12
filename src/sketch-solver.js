@@ -249,7 +249,15 @@ function tangentPoint(sketch, c) {
   return endsOf(ents[0]).find((id) => endsOf(ents[1]).includes(id)) ?? held(ents[0], ents[1]) ?? held(ents[1], ents[0]);
 }
 
-function buildModel(sketch, held = new Map()) {
+// The signed distance of a point from a line, by the stored coordinates (the sign buildModel's signedDistance gives).
+function sideOfLine(sketch, lineId, pointId) {
+  const [a, b] = lineCoords(sketch, lineId), q = pointOf(sketch, pointId), d = [b[0] - a[0], b[1] - a[1]];
+  return ((q.u - a[0]) * d[1] - (q.v - a[1]) * d[0]) / -Math.max(hypot(...d), 1e-300);
+}
+// `before`: the sketch as it was before a drag wrote its target into `sketch` (same points); the side of a line that a Tangent
+// circle or arc keeps is read from it, so one pointer step that carries the centre across the line does not choose the other
+// side. Without it, the side is read from `sketch` itself.
+function buildModel(sketch, held = new Map(), before = null) {
   const linked = patternRelations(sketch);
   const fixed = fixedSet(sketch);
   const values = [];
@@ -410,7 +418,7 @@ function buildModel(sketch, held = new Map()) {
           // Signed: the circle stays on the side of the line it was on (or `side`), so a start with
           // the centre on the line still converges.
           const x0 = Float64Array.from(values);
-          const side = c.side ?? (signedDistance(L, { x: x0, q: Rd.c(x0) }) >= 0 ? 1 : -1);
+          const side = c.side ?? ((before ? sideOfLine(before, c.entities[kinds.indexOf('line')], Rd.entity.c) : signedDistance(L, { x: x0, q: Rd.c(x0) })) >= 0 ? 1 : -1);
           add(owner, [...L.vars, ...Rd.vars], (x) => side * signedDistance(L, { x, q: Rd.c(x) }) - Rd.r(x));
         } else {
           const [R1, R2] = c.entities.map(round);
@@ -665,7 +673,9 @@ function refreshDriven(sketch) {
 // Re-satisfies every constraint starting from the current geometry. `fixed` maps point ids to
 // positions that are held. `mobility` maps point ids to how freely they move (default 1).
 // Returns { ok, sketch } or { ok: false, code, error }.
-export function solveSketch(sketch, { fixed = {}, mobility = {}, focus = null } = {}) {
+// `before`: for a drag, the sketch as it was before the target was written (see buildModel); the circles and arcs Tangent to
+// a line stay on the side of it they were on there.
+export function solveSketch(sketch, { fixed = {}, mobility = {}, focus = null, before = null } = {}) {
   try { validateSketchPatterns(sketch, { geometry: false }); } catch (e) { return fail('pattern', e.message); }
   const problem = sketch.constraints.map((constraint) => checkConstraint(sketch, constraint)).find(Boolean);
   if (problem) return fail('unsupported', problem);
@@ -685,7 +695,7 @@ export function solveSketch(sketch, { fixed = {}, mobility = {}, focus = null } 
     point.u = u; point.v = v;
     held.set(id, [u, v]);
   }
-  const m = buildModel(next, held);
+  const m = buildModel(next, held, before);
   const x = Float64Array.from(m.values);
   // Sizes are stiffer than positions: a drag moves geometry before it resizes it.
   const weights = new Float64Array(x.length).fill(1);
@@ -701,7 +711,7 @@ export function solveSketch(sketch, { fixed = {}, mobility = {}, focus = null } 
     const hold = {};
     for (const point of sketch.points) if (!near.has(point.id) && !linked.points.has(point.id) && !fixedIds.has(point.id) && !held.has(point.id)) hold[point.id] = [point.u, point.v];
     if (Object.keys(hold).length) {
-      const first = solveSketch(sketch, { fixed: { ...fixed, ...hold }, mobility });
+      const first = solveSketch(sketch, { fixed: { ...fixed, ...hold }, mobility, before });
       if (first.ok) return first;
     }
     for (let k = 0; k < x.length; k++) if (!near.has(m.owner[k])) weights[k] *= 0.001;
@@ -1056,14 +1066,14 @@ export function dragPoint(sketch, pointId, target) {
   if (!pointOf(sketch, pointId)) return fail('unsupported', GONE);
   if (!target.every(Number.isFinite)) return fail('unsupported', 'The point cannot move there.');
   if (fixedSet(sketch).points.has(pointId)) return fail('fixed', 'That point is fixed (by Fix or as projected geometry), so it cannot be dragged.');
-  const hard = solveSketch(sketch, { fixed: { [pointId]: target } });
+  const hard = solveSketch(sketch, { fixed: { [pointId]: target }, before: sketch });
   if (hard.ok || hard.code !== 'conflict') return hard;
   const moved = clone(sketch);
   const linked = patternRelations(moved).points.get(pointId);
   const id = linked ? linked.source : pointId;
   const [u, v] = linked ? inversePatternPoint(linked, target) : target;
   Object.assign(pointOf(moved, id), { u, v });
-  return solveSketch(moved, { mobility: { [id]: 1e-3 } });
+  return solveSketch(moved, { mobility: { [id]: 1e-3 }, before: sketch });
 }
 
 export function constraintResidual(sketch) {

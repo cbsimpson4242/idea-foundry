@@ -1141,6 +1141,7 @@ export function createViewport(container, onViewChange = () => {}) {
     release(bodyPickGeometry);
     bodyPickMesh = mesh;
     bodyPickGeometry = mesh ? geometryFromMesh(mesh) : null;
+    if (bodyPickGeometry) tally('bodyPickBuilds');
     bodyPickModel.geometry = bodyPickGeometry || emptyGeometry;
     bodyPickModel.updateMatrixWorld(true);
   };

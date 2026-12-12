@@ -1,6 +1,6 @@
 import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
-import { exerciseExtrudeMixed, exerciseExtrudeMixedConfirm, exerciseExtrudeMixedHandover, exerciseExtrudeMixedPanel } from './extrude-mixed-browser.js';
+import { exerciseExtrudeMixed, exerciseExtrudeMixedConfirm, exerciseExtrudeMixedCost, exerciseExtrudeMixedHandover, exerciseExtrudeMixedOrder, exerciseExtrudeMixedPanel, extrudeMixedInitScript } from './extrude-mixed-browser.js';
 import { browserModes } from './browser-modes.js';
 
 // Sketch profiles and flat faces in one Extrude (a mixed Extrude), in the development server and the
@@ -15,6 +15,8 @@ try {
       : await preview({ preview: { host: '127.0.0.1', port: 0 } });
     if (mode === 'development') await server.listen();
     const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
+    // (Holds kernel replies only while a test asks: extrudeMixedInitScript.)
+    await page.addInitScript(extrudeMixedInitScript);
     const errors = [];
     page.on('pageerror', (error) => { errors.push(error.message); console.error('PAGE ERROR', error.stack); });
     page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
@@ -34,6 +36,14 @@ try {
       await page.goto(`http://127.0.0.1:${server.httpServer.address().port}`);
       await page.waitForSelector('#status[data-state="ready"]', { timeout: 120000 });
       await exerciseExtrudeMixedConfirm(page, mode);
+      // A fresh page for the sketches a reopened Extrude offers (only those before its step).
+      await page.goto(`http://127.0.0.1:${server.httpServer.address().port}`);
+      await page.waitForSelector('#status[data-state="ready"]', { timeout: 120000 });
+      await exerciseExtrudeMixedOrder(page, mode);
+      // A fresh page with the main-thread counters (?timing) for what a sketch-profile Extrude builds.
+      await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?timing`);
+      await page.waitForSelector('#status[data-state="ready"]', { timeout: 120000 });
+      await exerciseExtrudeMixedCost(page, mode);
       if (errors.length) throw new Error(errors.join('\n'));
       console.log(`PASS ${mode}: sketch profiles and flat faces extrude together in one step`);
     } catch (error) {

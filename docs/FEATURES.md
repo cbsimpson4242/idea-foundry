@@ -819,10 +819,17 @@ checks each handle at 598 and 420 px).
 it to a sketch-profile Extrude, and a click on a closed profile of a shown sketch adds it to a face Extrude (text profiles
 too: a whole text, a letter with Alt, a region); a click on a picked item takes it off, and × clears everything (a new
 step). The profiles come from one sketch, as in a profile Extrude: once one is picked, only that sketch's profiles take
-clicks. Taking the last face off leaves a sketch-profile Extrude of the profiles, taking the last profile off a face
+clicks. Only sketches before the step in the timeline are offered: a reopened step reads the model before it, so a sketch
+made later (shown while the marker is past it, say one drawn on the face this step pushed) takes neither hover nor clicks, and a
+click where its profile lies over a face reaches the face; a new step sits at the marker, after every shown sketch. Taking the last face off leaves a sketch-profile Extrude of the profiles, taking the last profile off a face
 Extrude, each stored exactly as such a step always was; the same holds when a timeline tile is reopened, so a pure step can
 gain items of the other kind. (A selection made before Extrude starts it as before: profiles or faces; the other kind is
 then picked in the open command.) One feature, one timeline tile, one Undo step. The rules:
+- A profile lying over a flat face of the model before the step (drawn on it, or over it as seen): while the Extrude has faces
+  and no profiles, a plain click takes the face under the profile and **Shift**+click the profile (as Shift puts the origin
+  planes before a face elsewhere); once it has a profile, as in a sketch-profile Extrude and the empty Extrude, a click takes
+  the profile. A profile over no flat face is taken either way. The hover shows what a click would take and follows Shift
+  (`data-extrude-hover` on `#viewport`, the face; `data-hover-profile` on `#sketch-layer`, the profile).
 - Every item extrudes along its own normal by the same Distance and options: a face along its outward normal, a profile
   along its sketch plane's normal. Start (Profile Plane, Offset, From Object), Direction (One Side, Two Sides, Symmetric),
   Extent (Distance, To Object, All), Taper, Thin (closed profiles and faces) and the operation mean for each item what they
@@ -837,21 +844,25 @@ then picked in the open command.) One feature, one timeline tile, one Undo step.
   Component) keeps each tool as its own body (the faces' first), Join fuses each in turn with the bodies it reaches, Cut
   and Intersect act once with the union of all the tools. Join fuses the faces' tools first, so a profile that reaches a
   body only through a face's prism is fused with it. Where the order of the items does not matter this is exactly
-  what two steps (the profiles, then the faces) with the same options give; where it would (the tools meet, say a tab on a
+  what two steps (the faces, then the profiles) with the same options give; where it would (the tools meet, say a tab on a
   side face level with a top face that is pushed up), the tools are united first, so the result never depends on the
   order they were picked in.
 - Objects of a new mix are the faces' own bodies, then the shown bodies its tools reach (Join: touch or overlap; Cut,
   Intersect: overlap), worked out with every preview until the list is edited; a Join keeps the first face's body. A tool
   that reaches no listed body is refused, as a profile that reaches none is. OK or Enter (or another command that commits
   the open one) waits for the list worked out for the candidate it commits, so a pick just made is never committed with
-  the list from before it.
+  the list from before it (`src/extrude-infer.js`). If that preview comes back without a list (the engine restarted, the
+  preview failed) nothing is committed and the next OK asks for it again; a second OK during the wait waits with the first.
 - The arrow stands on the item picked first (the profiles' centre or the first face) and drags every item; the typed
   Distance is the same value, and the field at the arrow is the arrow's (its axis letter is the arrow's normal). Which item was picked first is not stored: a mix reopened from its timeline tile has the
   arrow on its first face. The instant preview draws a mix whose items all lie in one plane facing one way with the
   model under them (a sketch on the face, say); anything else previews exactly, as several faces on several planes do.
 - A Thin Extrude of open sketch curves is not mixed: a face clicked in it is refused with a note in the panel. A face
   clicked before the model the Extrude picks on (the model before the step) has loaded is not picked: the panel says to
-  click it again in a moment.
+  click it again in a moment, and the note goes when that model arrives (in a face and a sketch-profile Extrude alike).
+  A sketch-profile Extrude makes that model a pick target for faces only once the pointer is over a face of the model (or a
+  face is clicked), so an Extrude of profiles alone builds no pick mesh for it (`bodyPickBuilds` among the `?timing`
+  counters).
 - The limits: the profiles of one step come from one sketch (profiles of another sketch need a step of their own), and the
   arrow of a reopened mix is on its first face (above). Problems with the input (the Thin refusal, a tool that reaches no
   listed body) show in the Extrude panel's line only; a face that is gone after an upstream edit is a rebuild failure, on
@@ -865,11 +876,11 @@ then picked in the open command.) One feature, one timeline tile, one Undo step.
   extraFaces?, sketch, profiles, distance, operation, targets?, …options }` (`src/extrude.js` `isMixedExtrude`). Projects
   with one are file version 21, with drawing sheets (version 20) or without; others keep their version, and an older app
   refuses version 21 as newer. Tests: `tests/extrude-mixed.test.js` (each rule against two steps, exact volumes, face counts
-  and boxes), `tests/extrude-mixed-ui.test.js` (chip, instant preview), `tests/step-reuse-mixed.test.js` (step reuse, faces
+  and boxes), `tests/extrude-mixed-ui.test.js` (chip, instant preview, the sketches offered), `tests/extrude-infer.test.js` (OK waiting for the Objects), `tests/step-reuse-mixed.test.js` (step reuse, faces
   on shelled and threaded bodies, the names it gives), `tests/drawing-mixed.test.js` (file versions beside drawing sheets, a
   drawing view) and `npm run test:browser:extrude-mixed` (also the inferred Objects of a new mix, × clearing it, where
   its messages show, stored steps of either kind gaining the other, Enter right after a pick, the field at the arrow, and a
-  negative Join taken down to one kind).
+  negative Join taken down to one kind, a reopened step offering only the sketches before it, a face under a profile, the note on a face clicked before the model has loaded, and the pick mesh a profile Extrude builds).
 
 Objects are picked on the model as it was before the extrude, and are stored as references
 (origin/construction planes by id, faces as guarded exact references like Split's), so they

@@ -34,7 +34,8 @@ import { TARGET_OPERATIONS, targetsText, toggleTarget, withTargets } from './ext
 import { distanceForDirection, extrusionArrows, heightOnPlane, withOptions } from './extrude-options.js';
 import { createExtrudeOptions } from './extrude-panel.js';
 import { createProfileExtrudeGizmo, taperFromDrag } from './profile-extrude-gizmo.js';
-import { extrudePickOf } from './extrude-pick.js';
+import { extrudePickOf, profileSketchesBefore } from './extrude-pick.js';
+import { recordInference, settleInference } from './extrude-infer.js';
 import { dragPivot, gizmoCenter, identityMove, isIdentityMove, isMoveValid, moveEqual, rotateAbout, translateBy } from './move-math.js';
 import { draggedMesh } from './move-drag-view.js';
 import { PRIMITIVES, PRIMITIVE_TYPES, normalizePrimitive, primitiveHasHeight } from './primitives.js';
@@ -3036,7 +3037,9 @@ function render(state, { drag: dragging = false } = {}) {
   let viewMesh = mesh === state.mesh ? acceptedView : filterMeshBodies(mesh, hiddenBodySet(assembly, shownIds));
   // The model a command picks its input on (before the command), or null. Hidden bodies are never pickable, in it as on the
   // displayed model: the viewport strips them from both and from every record list a pick is handed (hidden-pick.js).
-  const bodyPickSource = extrudePick ? extrudePick.mesh : (extrudeObjectsPicking && sketchUI?.extrudeTargets) || sketchUI?.extrusionPick ? sketchUI.extrudeInputMesh : extrudingEdit ? extrudeSession.inputMesh : facingEdit ? faceSession.inputMesh : rounding ? roundSession.inputMesh : modifying ? modifyUI.pickMesh() : splitting ? splitUI.pickMesh() : panelUI ? panelUI.pickMesh() : shelling ? shellSession.inputMesh : threading ? threadUI.inputMesh : combining ? inputMesh : pattering ? patternUI.session.inputMesh : null;
+  // (A sketch-profile Extrude's own model before the step only once a face has been hovered or clicked: sketch-ui.js
+  // extrudeFacePickMesh.)
+  const bodyPickSource = extrudePick ? extrudePick.mesh : extrudeObjectsPicking && sketchUI?.extrudeTargets ? sketchUI.extrudeInputMesh : sketchUI?.extrusionPick ? sketchUI.extrudeFacePickMesh : extrudingEdit ? extrudeSession.inputMesh : facingEdit ? faceSession.inputMesh : rounding ? roundSession.inputMesh : modifying ? modifyUI.pickMesh() : splitting ? splitUI.pickMesh() : panelUI ? panelUI.pickMesh() : shelling ? shellSession.inputMesh : threading ? threadUI.inputMesh : combining ? inputMesh : pattering ? patternUI.session.inputMesh : null;
   viewport?.setHiddenBodies(hiddenPickBodies(assembly, state.mesh, mesh, bodyPickSource));
   const dragTarget = moveDragTarget(state);
   if (dragTarget && dragTarget.base === mesh) viewMesh = draggedMesh(viewMesh, dragTarget.ids, dragTarget.from, dragTarget.to);
@@ -3122,6 +3125,9 @@ function render(state, { drag: dragging = false } = {}) {
   // A face Extrude tints its faces and the one under the pointer on the model before it (the preview has covered or cut them).
   const extrudeTint = extrudingEdit && !extrudePick ? extrudeFaceRecords(extrudeSession) : [];
   const extrudeHover = extrudingEdit && !extrudePick ? extrudeHoverRecord(extrudeSession) : null;
+  // The face a face Extrude pre-selects ("body:index", read-only).
+  const extrudeHoverMark = extrudeHover ? `${extrudeHover.body}:${extrudeHover.index}` : '';
+  if (container && (container.dataset.extrudeHover ?? '') !== extrudeHoverMark) container.dataset.extrudeHover = extrudeHoverMark;
   const extrudeTinting = extrudingEdit && !extrudePick && Boolean(extrudeSession.inputMesh);
   const signature = extrudeTinting ? JSON.stringify(['extrude', extrudeSession.inputRevision, extrudeTint.map(faceId), extrudeHover ? faceId(extrudeHover) : null]) : modifying ? modifyUI.faceSignature() : splitting ? splitUI.faceSignature() : panelUI ? panelUI.faceSignature() : pattering ? patternUI.faceSignature() : shelling ? JSON.stringify(['shell', shellSession.inputRevision, shellTint.map(faceId), shellHover ? faceId(shellHover) : null])
     : null; // the idle tints (selected faces and what is under the pointer) are drawn by renderHover
@@ -3732,8 +3738,8 @@ function previewFaceExtrude() {
 }
 // The exact preview of the face Extrude. A mixed one whose Objects are still the default has them worked out by the kernel with
 // every preview, as a sketch-profile Extrude has: the faces' own bodies, then the shown bodies its tools reach.
-// The request that works the Objects out is kept on the session (`inferring`: the candidate it is for, without its Objects, and its
-// promise), so that OK waits for it (settleInferredObjects).
+// The request that works the Objects out is kept on the session (extrude-infer.js recordInference), so that OK waits for it
+// (settleInferredObjects).
 const inferredObjects = (session, feature) => Boolean(session.profiles.length) && session.autoTargets && TARGET_OPERATIONS.includes(feature.operation);
 const inferenceKey = (feature) => { const { targets: _targets, ...rest } = feature; return JSON.stringify(rest); };
 function requestFaceExtrude() {
@@ -3745,23 +3751,18 @@ function requestFaceExtrude() {
     if (ok && extrudeSession === session && session.autoTargets && shown?.id === feature.id && Array.isArray(shown.targets)) { session.targets = [...shown.targets]; render(editor.state); }
     return ok;
   });
-  session.inferring = { key: inferenceKey(feature), promise };
-  return promise;
+  return recordInference(session, inferenceKey(feature), promise);
 }
 // OK on a mix whose Objects are still the default: the list must be the one worked out for the candidate being committed, not one
 // left from before the last pick (a profile that reaches another body). Waits for the inferring preview of the current candidate
-// (asking for it when none is on its way), again if the candidate changed meanwhile. False when the session ended or the
-// preview failed (its message is shown): nothing is committed then, as a sketch-profile Extrude commits only after its preview.
-async function settleInferredObjects(session) {
-  for (;;) {
-    const feature = candidateExtrude();
-    if (!inferredObjects(session, feature)) return true;
-    const key = inferenceKey(feature);
-    const ok = await (session.inferring?.key === key ? session.inferring.promise : requestFaceExtrude());
-    if (extrudeSession !== session || !editor.state.draft || editor.state.pending) return false;
-    if (inferenceKey(candidateExtrude()) === key) return ok;
-  }
-}
+// (extrude-infer.js settleInference: asking for it when none is on its way or the last one came back false, again if the candidate
+// changed meanwhile). False when the session ended or the preview failed (its message is shown): nothing is committed then, as a
+// sketch-profile Extrude commits only after its preview; the next OK asks again.
+const settleInferredObjects = (session) => settleInference(session, {
+  key: () => { const feature = candidateExtrude(); return inferredObjects(session, feature) ? inferenceKey(feature) : null; },
+  request: () => requestFaceExtrude(),
+  alive: () => extrudeSession === session && Boolean(editor.state.draft) && !editor.state.pending,
+});
 const hiddenExtrudeBodies = () => { const ids = [...new Set([...(editor.state.mesh?.bodies ?? []), ...(extrudeSession?.inputMesh?.bodies ?? []), ...(sketchUI?.extrudeInputMesh?.bodies ?? [])].map(({ id }) => id))]; return [...hiddenBodySet(assemblyOf(editor.state.metadata), ids)]; };
 function faceExtrudeOptionChanged(name) {
   if (!extrudeSession || !editor.state.draft || editor.state.pending) { render(editor.state); return; }
@@ -3819,6 +3820,15 @@ function extrudeFaceRecords(session) {
   return extrudeFaceList(session ?? {}).flatMap((entry) => faces.filter((face) => face.body === entry.body &&
     (entry.faceRef ? face.index === entry.faceRef.index : JSON.stringify(face.plane) === JSON.stringify(entry.plane))));
 }
+// A face Extrude pre-selects the face under the pointer on the model before it; over a sketch profile it takes (`data-mix`), only when a
+// click there would take the face (extrudeFaceFirst). `event`: a pointer event, or its position, target and Shift.
+function extrudeHoverAt(event) {
+  const navigating = Boolean(event.buttons);
+  const overProfile = event.target instanceof Element && event.target.hasAttribute('data-mix');
+  const face = navigating || !extrudeSession.inputMesh || editor.state.pending || (overProfile && !extrudeFaceFirst(event)) ? null : viewport.pickInputFace(event.clientX, event.clientY);
+  const hover = face?.plane ? { body: face.body, index: face.index } : null;
+  if (JSON.stringify(hover) !== JSON.stringify(extrudeSession.hover)) { extrudeSession.hover = hover; render(editor.state); }
+}
 const extrudeHoverRecord = (session) => (session?.hover && session.inputMesh ? session.inputMesh.faces.find((face) => face.body === session.hover.body && face.index === session.hover.index) ?? null : null);
 // Inside a face Extrude a click on a flat face of the model before the extrude adds it to the extrude, or removes it again
 // (the last face stays). Removing the first face moves the gizmo to the next one.
@@ -3857,13 +3867,15 @@ function extrudePickFace(event) {
   render(editor.state);
 }
 // ---- Sketch profiles and faces in one Extrude (extrude.js isMixedExtrude) ----------------------------------------------------
-// Inside a face Extrude a click on a closed profile of a shown sketch adds it, a click on a picked one removes it (sketch-ui.js draws
-// them and routes the click here). The profiles come from one sketch, as in a sketch-profile Extrude: once one is picked, only that
+// Inside a face Extrude a click on a closed profile of a shown sketch before the step adds it, a click on a picked one removes it
+// (sketch-ui.js draws them and routes the click here; a sketch made after the step takes no clicks, so they reach the model). The profiles come from one sketch, as in a sketch-profile Extrude: once one is picked, only that
 // sketch's profiles take clicks. The last profile taken away leaves the face Extrude it was.
 function extrudeToggleProfile(sketchId, key) {
   const session = extrudeSession;
   if (!session || !editor.state.draft || editor.state.pending || session.drag || extrudeOptions.picking) return;
   if (session.sketch && session.sketch !== sketchId) return;
+  // Only a sketch before the step (sketch-ui.js offers no other; a later one is built on this step's result).
+  if (!profileSketchesBefore(editor.state).includes(sketchId)) return;
   const profiles = session.profiles.includes(key) ? session.profiles.filter((other) => other !== key) : [...session.profiles, key];
   session.profiles = profiles;
   session.sketch = profiles.length ? sketchId : null;
@@ -3878,6 +3890,17 @@ function extrudeToggleProfile(sketchId, key) {
   session.notice = '';
   previewFaceExtrude();
   render(editor.state);
+}
+// A closed profile lying over a flat face of the model before the step, in an open face Extrude: which one a click takes. While the
+// Extrude has faces and no profiles a plain click takes the face (a face Extrude picks faces; the profile would hide the face
+// otherwise), Shift takes the profile, as Shift puts the origin planes before a face elsewhere; once it has a profile, the profile (as
+// in a sketch-profile Extrude, and in the empty Extrude). A profile over no flat face is taken either way. Before the model before the
+// step has loaded, any face under the pointer counts (its click then says to click again in a moment). -> true: the face.
+function extrudeFaceFirst(event) {
+  const session = extrudeSession;
+  if (!session || session.profiles.length || event.shiftKey) return false;
+  if (!session.inputMesh) return Boolean(viewport.pickFace(event.clientX, event.clientY));
+  return Boolean(viewport.pickInputFace(event.clientX, event.clientY)?.plane);
 }
 // The sketch profiles of the open mixed Extrude as its instant preview needs them: { plane, profiles } of the sketch as the model
 // before the step has it, or null.
@@ -3898,9 +3921,11 @@ function extrudeFaceIntoProfiles(event) {
   if (!sketchUI?.extrusionPick || editor.state.pending || kernelState !== 'ready') return false;
   const input = sketchUI.extrudeInputMesh;
   if (!input) {
-    if (viewport.pickFace(event.clientX, event.clientY)) sketchUI.extrusionNotice(EXTRUDE_INPUT_LOADING);
+    if (viewport.pickFace(event.clientX, event.clientY)) sketchUI.extrusionNotice(EXTRUDE_INPUT_LOADING, { untilInput: true });
     return true;
   }
+  // A click with no hover before it (a touch, or the pointer resting there when the Extrude opened) makes the model pickable first.
+  if (sketchUI.wantFacePick()) render(editor.state);
   const face = viewport.pickInputFace(event.clientX, event.clientY);
   if (!face) return false;
   if (!face.plane) { sketchUI.extrusionNotice('Only flat faces can be extruded.'); return true; }
@@ -6010,10 +6035,13 @@ if (viewport) sketchUI = createSketchUI({
   extrudeOptions,
   extrudeWaiting: () => Boolean(extrudeEmpty) && kernelState === 'ready' && !editor.state.pending,
   extrudePick: (sketch, key) => extrudeEmptyProfile(sketch, key),
-  // A face Extrude takes closed sketch profiles too (a mixed Extrude): what it has picked, and the click on one.
+  // A face Extrude takes closed sketch profiles too (a mixed Extrude): what it has picked, the sketches it may take them from (those
+  // before the step: extrude-pick.js profileSketchesBefore), and the click on one.
   extrudeMix: {
-    state: () => (extrudeSession && editor.state.draft?.type === 'extrude' && !extrudeObjectsPicking && !historicalEdit ? { sketch: extrudeSession.sketch, profiles: [...extrudeSession.profiles] } : null),
-    toggle: (sketch, key) => extrudeToggleProfile(sketch, key),
+    state: () => (extrudeSession && editor.state.draft?.type === 'extrude' && !extrudeObjectsPicking && !historicalEdit ? { sketch: extrudeSession.sketch, profiles: [...extrudeSession.profiles], sketches: profileSketchesBefore(editor.state) } : null),
+    // A click on a profile lying over a flat face takes the face while the Extrude has faces and no profiles (extrudeFaceFirst).
+    toggle: (sketch, key, event) => { if (extrudeFaceFirst(event)) extrudePickFace(event); else extrudeToggleProfile(sketch, key); },
+    faceFirst: (event) => extrudeFaceFirst(event),
   },
   // Hidden bodies never take part in a new Extrude's default Objects (extrude-targets.js).
   hiddenBodies: () => { const ids = [...new Set([...(editor.state.mesh?.bodies ?? []), ...(sketchUI?.extrudeInputMesh?.bodies ?? [])].map(({ id }) => id))]; return [...hiddenBodySet(assemblyOf(editor.state.metadata), ids)]; },
@@ -6689,13 +6717,20 @@ async function confirm() {
   if (state.draft?.type === 'extrude' && !state.pending && kernelState === 'ready') {
     // Committing evaluates the extrude exactly; the drag that ends here asks for no preview of it.
     const committing = extrudeSession;
+    // A second OK / Enter (or another command committing this one) while the first waits for a mix's Objects or commits: it waits
+    // for the first (`commit`) instead of starting another, and leaves `confirming` to it.
+    if (committing?.confirming) { await committing.commit; return; }
     if (committing) committing.confirming = true;
     faceGizmo?.cancelDrag();
     extrudeGizmo2?.release();
     extrudeCommand.pacer.cancel();
     extrudeOptions.stopPicking();
-    if (extrudeSession && await settleInferredObjects(extrudeSession)) { const feature = candidateExtrude(); if (await editor.apply(feature, newComponentMetadata(feature))) { extrudeSession = null; render(editor.state); } }
-    if (committing && extrudeSession === committing) { committing.confirming = false; render(editor.state); }
+    const commit = (async () => {
+      if (extrudeSession && await settleInferredObjects(extrudeSession)) { const feature = candidateExtrude(); if (await editor.apply(feature, newComponentMetadata(feature))) { extrudeSession = null; render(editor.state); } }
+      if (committing && extrudeSession === committing) { committing.confirming = false; render(editor.state); }
+    })();
+    if (committing) committing.commit = commit;
+    await commit;
     return;
   }
   if (!state.draft || state.pending || kernelState !== 'ready') return;
@@ -7868,6 +7903,9 @@ if (viewport) {
   const canvas = viewport.canvas;
   container.addEventListener('pointermove', (event) => {
     if (event.target !== canvas && !event.target.closest?.('#sketch-layer')) return;
+    // A sketch-profile Extrude takes a flat face too (a mixed Extrude): the model before the step becomes a pick target once the
+    // pointer is over the model (not over a profile), so an Extrude of profiles alone never builds it.
+    if (sketchUI?.extrusionPick && !sketchUI.extrudeFacePicking && !event.buttons && event.target === canvas && viewport.pickFace(event.clientX, event.clientY) && sketchUI.wantFacePick()) render(editor.state);
     if (sketchUI?.active) return;
     pointer = relativePoint(event);
     if (solidAnalysisUI?.active) {
@@ -7925,11 +7963,7 @@ if (viewport) {
       const key = face?.plane ? faceKey(face) : null;
       if (key !== preselectKey) { preselectKey = key; updateHover(); }
     } else if (extrudeSession && !extrudePickSession()) {
-      // A face Extrude pre-selects the face under the pointer on the model before it.
-      const navigating = Boolean(event.buttons);
-      const face = navigating || !extrudeSession.inputMesh || editor.state.pending ? null : viewport.pickInputFace(event.clientX, event.clientY);
-      const hover = face?.plane ? { body: face.body, index: face.index } : null;
-      if (JSON.stringify(hover) !== JSON.stringify(extrudeSession.hover)) { extrudeSession.hover = hover; render(editor.state); }
+      extrudeHoverAt(event);
     } else if (shellSession) {
       // Shell pre-selects the exact face under the pointer on the frozen model (Faces field only), never the live preview.
       const navigating = Boolean(event.buttons & ~1);
@@ -7967,9 +8001,13 @@ if (viewport) {
     placePrompt();
     prompt.hidden = !currentPrompt();
   });
-  // Section Analysis picking: Shift pressed or released re-evaluates the hover (Shift picks a flat face behind a plane patch).
+  // Section Analysis picking: Shift pressed or released re-evaluates the hover (Shift picks a flat face behind a plane patch). So does
+  // a face Extrude's, over a sketch profile (Shift picks the profile over the face under it: extrudeFaceFirst).
   for (const type of ['keydown', 'keyup']) window.addEventListener(type, (event) => {
     if (event.key === 'Shift' && !event.repeat && solidAnalysisUI?.active && solidAnalysisUI.shiftChanged(event.shiftKey)) render(editor.state);
+    if (event.key === 'Shift' && !event.repeat && extrudeSession && !extrudePickSession() && lastPointer.inside) {
+      extrudeHoverAt({ clientX: lastPointer.x, clientY: lastPointer.y, shiftKey: event.shiftKey, buttons: 0, target: document.elementFromPoint(lastPointer.x, lastPointer.y) });
+    }
   });
   container.addEventListener('pointerleave', () => {
     inspectUI?.pointerLeave();

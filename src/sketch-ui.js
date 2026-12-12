@@ -39,7 +39,10 @@ const el=(name,attrs={})=>{const e=document.createElementNS(NS,name);for(const [
 const clone=structuredClone;
 export function createSketchUI({instant:instantHooks=null,editor,viewport,container,canStart,commitMetadata=()=>({}),supportFromPick,selectedSupport,changed,closeMenu,patternPicking=()=>false,patternPick=()=>{},visibilityChanged=()=>{},selectSketch=()=>{},extrudePickingChanged=()=>{},statusNote=()=>'',extrudeKey=()=>false,extrudeFromSketch=()=>{},extrudeOptions,extrudeWaiting=()=>false,extrudePick=()=>{},hiddenBodies=()=>[],extrudeMix=null}){
  // `extrudeMix` (main.js): a face Extrude open with sketch profiles picked beside its faces, or ready to take some (Fusion's mixed
- // Extrude): state() -> { sketch (null: any shown sketch), profiles } or null, and toggle(sketchId, key) when a profile is clicked.
+ // Extrude): state() -> { sketch (null: any of `sketches`), profiles, sketches (the ids of the sketches before the step: no other
+ // takes hover or clicks, so a later sketch's profile lets them through to the face under it) } or null, and toggle(sketchId, key)
+ // when a profile is clicked; faceFirst(event): whether a click (or hover) there takes the face under the profile instead (a face
+ // Extrude with faces and no profiles; Shift puts the profile first).
  // A click on a flat face inside this profile Extrude hands it over to the face Extrude (handOffExtrusion).
  const $=s=>document.querySelector(s);
  const panel=$('#sketch-panel'), layer=$('#sketch-layer'), tree=$('#browser-sketches');
@@ -58,6 +61,9 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  // `autoTargets`: a new Extrude's participating bodies (extrude-targets.js) are still the default, the shown bodies its profiles
  // reach, which the kernel works out with every preview; picking a body in Objects makes the list the user's own.
  let autoTargets=false,explicitOperation=false,extrudePreview=Promise.resolve(false),extrudeAnchor=null,extrudeFrame=null,lastShown=null,extrudeInput=null,extrudeSource=null;
+ // A note in the panel's line that waits for the model before the step (extrusionNotice `untilInput`), and whether this profile
+ // Extrude has needed that model as a pick target for faces (wantFacePick, main.js).
+ let inputNote='',facePick=false;
  // Each canvas arrow edits the value its current arrow names ('distance' or 'distance2'); see extrusionArrows.
  const arrowKeys=['distance','distance2'];
  const setArrowValue=(key,raw)=>{if(key==='distance')distanceInput.value=raw;else extrudeOptions.setText('distance2',raw);};
@@ -265,7 +271,8 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   if(!editor.begin(index===null?feature:null,index)){phase=null;extrusion=null;return;}
   extrusion.id=editor.state.draft.id;
   // Objects are picked on the model before this extrude (its own result is not a valid object).
-  const session=extrusion;void editor.inputMesh().then(mesh=>{if(extrusion===session){extrudeInput=mesh;refresh();}});
+  // A note that waits for this model (extrusionNotice `untilInput`) goes when it comes, unless another message has replaced it.
+  const session=extrusion;inputNote='';facePick=false;void editor.inputMesh().then(mesh=>{if(extrusion===session){extrudeInput=mesh;if(inputNote&&error===inputNote)error='';inputNote='';refresh();}});
   void previewExtrusion();refresh();
   distanceInput.focus();distanceInput.select();
  }
@@ -857,11 +864,23 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  // The finished profile under the pointer ({sketch, key}): the paths are hidden, so the GPU draws the hover CSS gives the path
  // (`.sk-profile:hover`, styled as `.sk-profile.selected`). It follows the paths' own pointer events, and is looked up again
  // where the pointer is once the targets have followed a camera move.
- let hoverProfile=null;
+ // A profile an open face Extrude takes (`data-mix`) hovers only where a click on it would take it, not the face under it
+ // (extrudeMix.faceFirst): that is looked up again as the pointer moves over it and when Shift is pressed or let go.
+ // `data-hover-profile` on the layer is the hovered profile ("sketch key", read-only).
+ let hoverProfile=null,shiftHeld=false;
  const profileOf=node=>node instanceof Element&&node.matches('g[data-gpu] > .sk-profile')?{sketch:node.parentNode.dataset.sketch,key:node.dataset.profile}:null;
- function setHover(next){if((next?.sketch??null)===(hoverProfile?.sketch??null)&&(next?.key??null)===(hoverProfile?.key??null))return;hoverProfile=next;draw();}
- layer.addEventListener('pointerover',event=>setHover(profileOf(event.target)));
+ const hoverAt=(node,x,y)=>{const next=profileOf(node);return next&&node.hasAttribute('data-mix')&&extrudeMix?.faceFirst?.({clientX:x,clientY:y,shiftKey:shiftHeld})?null:next;};
+ const showHover=next=>{hoverProfile=next;const mark=next?`${next.sketch} ${next.key}`:'';if((layer.dataset.hoverProfile??'')!==mark)layer.dataset.hoverProfile=mark;};
+ function setHover(next){if((next?.sketch??null)===(hoverProfile?.sketch??null)&&(next?.key??null)===(hoverProfile?.key??null))return;showHover(next);draw();}
+ layer.addEventListener('pointerover',event=>{shiftHeld=event.shiftKey;setHover(hoverAt(event.target,event.clientX,event.clientY));});
+ layer.addEventListener('pointermove',event=>{if(!(event.target instanceof Element)||!event.target.hasAttribute('data-mix'))return;shiftHeld=event.shiftKey;setHover(hoverAt(event.target,event.clientX,event.clientY));});
  layer.addEventListener('pointerout',event=>{if(!profileOf(event.relatedTarget))setHover(null);});
+ for(const type of ['keydown','keyup'])window.addEventListener(type,event=>{
+  if(event.key!=='Shift'||event.repeat)return;
+  shiftHeld=type==='keydown';
+  const under=pointerAt?document.elementFromPoint(pointerAt.x,pointerAt.y):null;
+  if(under instanceof Element&&under.hasAttribute('data-mix'))setHover(hoverAt(under,pointerAt.x,pointerAt.y));
+ });
  const gpuSketches=typeof viewport?.setSketchLines==='function';
  // Computed styles of the SVG classes the GPU draws (style.css stays the one place they are set), read once per class list from
  // probes outside the layer.
@@ -880,7 +899,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   for(const entry of sketchGroups.values())reprojectGroup(entry,view);
   layer.removeAttribute('data-view-moving');
   const under=pointerAt?document.elementFromPoint(pointerAt.x,pointerAt.y):null;
-  hoverProfile=profileOf(under);if(hoverProfile)draw();
+  showHover(under?hoverAt(under,pointerAt.x,pointerAt.y):null);if(hoverProfile)draw();
  }
  // Settles the targets once a frame has passed with the view as it is (and no button held: the release settles them then).
  function requestSettle(){
@@ -935,6 +954,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
    const keyAt=event=>{if(!event.altKey||members.length<2)return key;const p=viewport.pointOnPlane(event.clientX,event.clientY,s.plane);return (p&&members.find(m=>m.contains(p))?.key)??key;};
    const path=el('path',{class:`sk-profile${selectedProfile?' selected':''}`,'fill-rule':'evenodd','data-profile':key});
    path.style.pointerEvents=mode.idle||mode.waiting||mode.extruding?'fill':'none';
+   if(mode.mixing)path.setAttribute('data-mix','');
    if(mode.waiting)path.addEventListener('pointerdown',event=>{
     if(event.button!==0)return;
     event.preventDefault();event.stopPropagation();
@@ -943,7 +963,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
    else if(mode.extruding)path.addEventListener('pointerdown',event=>{
     if(event.button!==0)return;
     event.preventDefault();event.stopPropagation();
-    if(mode.mixing)extrudeMix.toggle(s.id,keyAt(event));else toggleExtrusionProfile(keyAt(event));
+    if(mode.mixing)extrudeMix.toggle(s.id,keyAt(event),event);else toggleExtrusionProfile(keyAt(event));
    });
    else if(!mode.active)path.addEventListener('pointerdown',event=>{
     if(event.button!==0||!canStart())return;
@@ -1011,7 +1031,8 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   const flags={active:active(),canStart:canStart(),idleEnabled,waiting:!active()&&extrudeWaiting(),patternPicking:Boolean(patternPicking()),phase};
   flags.idle=!flags.active&&flags.canStart&&idleEnabled;
   const picksBySketch=new Map();for(const key of idleSel){const id=key.slice(0,key.indexOf('|'));if(!picksBySketch.has(id))picksBySketch.set(id,new Set());picksBySketch.get(id).add(key);}
-  // A face Extrude open (main.js): the closed profiles of its sketch (of any shown sketch while it has none) are picked like faces.
+  // A face Extrude open (main.js): the closed profiles of its sketch (of any shown sketch before the step while it has none) are
+  // picked like faces.
   const mix=phase===null?extrudeMix?.state()??null:null;
   const flagKey=JSON.stringify(flags);
   // The layer keeps the finished sketches' groups; everything else in it is drawn afresh. Groups go in the order of `items`.
@@ -1024,7 +1045,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
    const analysis=analyzeSketchCached(s);
    if(!flags.active&&(flags.canStart||extrudeWaiting())&&analysis.error)notices.push([s.id,`Sketch ${shown.number.get(s.id)??0}: ${analysis.error}`]);
    if(!s.draft){
-    const mixing=Boolean(mix)&&(mix.sketch===null||mix.sketch===s.id)&&!extrudeOptions.picking&&!state.pending;
+    const mixing=Boolean(mix)&&(mix.sketch===null||mix.sketch===s.id)&&mix.sketches.includes(s.id)&&!extrudeOptions.picking&&!state.pending;
     const extruding=(phase==='extrude'&&extrusion?.sketch===s.id&&!extrusion.curves?.length&&!extrudeOptions.picking&&!state.pending)||mixing;
     const profiles=phase==='extrude'?(extrusion&&extrusion.sketch===s.id?extrusion.profiles:[]):mix?(mix.sketch===s.id?mix.profiles:[]):(profileSelection&&profileSelection.sketch===s.id?profileSelection.keys:[]);
     const picked=picksBySketch.get(s.id)??new Set(),pre=idlePre!==null&&idlePre.startsWith(s.id+'|')?idlePre:null;
@@ -1868,10 +1889,16 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
    phase=null;extrusion=null;error='';editor.cancel();changed();refresh();
    return handed;
   },
+  // A note in the panel's line; `untilInput`: it is about the model before the step not having come yet, and goes when it comes.
+  extrusionNotice(message,{untilInput=false}={}){if(phase!=='extrude')return;inputNote=untilInput&&!extrudeInput?message:'';say(message);},
   // The profiles of a face Extrude whose last face was taken away (main.js): it continues as this profile Extrude, in the same draft
   // position, with the operation and Objects as they were.
-  extrusionNotice(message){if(phase==='extrude')say(message);},
   continueExtrusion(feature,index,carried){if(phase)return false;beginExtrusion(clone(feature),index,carried);return phase==='extrude';},get extrudeInputMesh(){return phase==='extrude'?extrudeInput:null;},
+  // The model before the step as a pick target for faces, built only once a face is hovered or clicked (main.js asks with
+  // wantFacePick, which says whether that is new), so an Extrude of profiles alone costs no pick mesh.
+  get extrudeFacePickMesh(){return phase==='extrude'&&facePick?extrudeInput:null;},
+  get extrudeFacePicking(){return phase==='extrude'&&facePick;},
+  wantFacePick(){if(phase!=='extrude'||facePick)return false;facePick=true;return true;},
   // The profile Extrude as its instant preview needs it (main.js): the candidate, the sketch plane and profiles, whether the
   // operation was chosen (else the kernel infers it), whether Objects is still the default (inferred too), the model before the step. Null outside a solid profile Extrude.
   instantExtrusion(){

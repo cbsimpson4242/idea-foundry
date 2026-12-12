@@ -35,14 +35,17 @@ export async function settleInference(session, { key: keyOf, request, alive }) {
 // `confirming` is already set); a second OK while it runs waits for it (`session.commit`) instead of starting another, without
 // seeing its error again. However the commit ends, a throw included, a session still `open()` afterwards is no longer confirming and
 // is drawn again (`settled()`), so a later OK can try again. With no session there is nothing to guard: `run()` alone.
+// `session.commit` is set before `run()` starts, so an OK re-entered from its first synchronous stretch waits for it too.
 // -> the commit's promise (it rejects with the commit's error).
 export function commitOnce(session, run, { open, settled }) {
   if (!session) return (async () => run())();
-  if (session.confirming) return session.commit.catch(() => {});
+  if (session.confirming) return Promise.resolve(session.commit).catch(() => {});
   session.confirming = true;
-  const commit = (async () => {
-    try { await run(); } finally { if (open()) { session.confirming = false; settled(); } }
-  })();
+  let done;
+  const commit = new Promise((resolve, reject) => { done = { resolve, reject }; });
   session.commit = commit;
+  (async () => {
+    try { await run(); } finally { if (open()) { session.confirming = false; settled(); } }
+  })().then(done.resolve, done.reject);
   return commit;
 }

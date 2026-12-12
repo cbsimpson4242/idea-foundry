@@ -1,0 +1,278 @@
+// Dimensions measured on the exact model (docs/DRAWINGS.md, "Dimensions and notes"), the pure part: each reference of a sheet's
+// dimensions and notes found again in a view's result (its model table: drawing-kernel.js modelTable, exact geometry from the kernel),
+// by its persistent topology name first and by its stored index and geometry as the fallback, and the value measured from that exact
+// geometry, never from the drawn lines. No DOM, no OpenCascade.
+//
+// The names are resolved by the resolvers every step uses: an edge by topology-names.js resolveEdge (the stored name among the
+// edges' names, its order among edges of the same names, the clearly nearest; then today's exact match of its ends and midpoint,
+// round.js edgeMatches), a face by face-names.js faceCandidates and pickCandidate (the stored name, then its stored centre). A
+// reference neither finds is lost: never another edge or face.
+//
+// Measuring rules (the doc says the same):
+//   - Horizontal, Vertical and Aligned distances, and distances between parallel edges, are measured in the view's plane: the
+//     distance between the model points (or lines) projected into it, in model millimetres, whatever the view's scale.
+//   - The length of a straight edge is its true length. Where the edge is not parallel to the view's plane (foreshortened on the
+//     paper) the value is still its true length and is marked TL; the projected length is the Aligned distance between its ends.
+//   - Angles are measured in the view's plane, between the drawn lines, in the quadrant the label is in.
+//   - A diameter or radius is the exact circle's: of a circle seen along its axis (drawn as a circle), or of a cylinder seen from the
+//     side (its two silhouettes); a circle seen at a slant (an ellipse on the paper) is not dimensioned.
+import { resolveEdge } from './topology-names.js';
+import { faceCandidates, faceNameIndex, pickCandidate } from './face-names.js';
+import { edgeMatches } from './round.js';
+import { sheetFrames, viewScale } from './drawing-views.js';
+import { annotationsOf, styleOf, valueText } from './drawing-annotations.js';
+
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const norm3 = (a) => Math.hypot(a[0], a[1], a[2]);
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1]];
+const add = (a, b) => [a[0] + b[0], a[1] + b[1]];
+const scale = (a, k) => [a[0] * k, a[1] * k];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
+const cross = (a, b) => a[0] * b[1] - a[1] * b[0];
+const length = (a) => Math.hypot(a[0], a[1]);
+const unit = (a) => { const l = length(a); return l > 0 ? [a[0] / l, a[1] / l] : null; };
+const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+const closeTo = (p, q) => Array.isArray(p) && Array.isArray(q) && p.every((value, axis) => Math.abs(value - q[axis]) <= 1e-9 * Math.max(1, Math.abs(value), Math.abs(q[axis])));
+export const PARALLEL = 1e-9;     // |sin| of the angle between two drawn lines below which they are parallel in the view
+export const ALONG_AXIS = 1e-9;   // |cos| tolerance of a circle's axis along the view direction (drawn as a circle)
+
+// ---- The model table of a view result, indexed once per result ---------------------------------------------------------------------
+const indexes = new WeakMap(); // result -> Map(body id -> { table, names, faceIndex } | null)
+function bodyTable(result, bodyId) {
+  let cache = indexes.get(result);
+  if (!cache) { cache = new Map(); indexes.set(result, cache); }
+  if (cache.has(bodyId)) return cache.get(bodyId);
+  const table = result?.model?.[bodyId] ?? null;
+  let made = null;
+  if (table) {
+    const names = table.edges.map((edge) => edge.n ?? null);
+    const sets = table.faces.map((face) => face.n?.faces ?? null);
+    made = { table, names: names.some(Boolean) ? names : null, faceIndex: sets.some(Boolean) ? faceNameIndex(sets) : null };
+  }
+  cache.set(bodyId, made);
+  return made;
+}
+
+// The edge or face a reference means in this result: { geometry (the table's record), index, by } or { lost: why }.
+export function resolveRef(result, ref) {
+  const body = bodyTable(result, ref.b);
+  if (!body) return { lost: 'its body is not drawn in this view' };
+  if (ref.e !== undefined) {
+    const candidates = body.table.edges;
+    const found = resolveEdge({ a: ref.g.a, m: ref.g.m, b: ref.g.b, ...(ref.n ? { name: ref.n } : {}) }, candidates, body.names, edgeMatches, null);
+    if (!found) return { lost: 'its edge is gone from the model' };
+    return { geometry: candidates[found.index], index: found.index, by: found.by };
+  }
+  const faces = body.table.faces;
+  if (ref.n && body.faceIndex) {
+    const candidates = faceCandidates(ref.n, body.faceIndex, (index) => faces[index].c);
+    if (candidates) {
+      const items = candidates.faces.map((index) => ({ index, center: faces[index].c }));
+      const found = pickCandidate(items, { index: ref.f, center: ref.g.c }, { guarded: Boolean(candidates.guarded) });
+      if (found) return { geometry: faces[found.index], index: found.index, by: 'name' };
+    }
+  }
+  // Without a name, or a name that decides nothing: the face still exactly where it was (its index first, then any one face).
+  if (faces[ref.f] && closeTo(faces[ref.f].c, ref.g.c)) return { geometry: faces[ref.f], index: ref.f, by: 'coordinates' };
+  const at = faces.map((face, index) => (closeTo(face.c, ref.g.c) ? index : -1)).filter((index) => index >= 0);
+  if (at.length === 1) return { geometry: faces[at[0]], index: at[0], by: 'coordinates' };
+  return { lost: 'its face is gone from the model' };
+}
+
+// A reference brought up to date with what it resolved to (its index, name and geometry now): what a dimension stores when the user
+// edits it, so its fallback is where the edge or face is now (as a round's references are refreshed when it is edited).
+export function refreshedRef(ref, found) {
+  if (!found?.geometry) return ref;
+  const { geometry } = found;
+  if (ref.e !== undefined) {
+    const g = { a: geometry.a, m: geometry.m, b: geometry.b, k: geometry.k, ...(geometry.k === 'circle' ? { c: geometry.c, x: geometry.x, r: geometry.r } : {}) };
+    // A point keeps the end it was picked on (the edge may have been rebuilt the other way round).
+    const flipped = ref.p === 'a' || ref.p === 'b' ? dot3(sub3(ref.g.b, ref.g.a), sub3(geometry.b, geometry.a)) < 0 : false;
+    const p = flipped ? (ref.p === 'a' ? 'b' : 'a') : ref.p;
+    const { n: _name, ...rest } = ref;
+    return { ...rest, e: found.index, ...(geometry.n ? { n: structuredClone(geometry.n) } : {}), ...(p ? { p } : {}), g: structuredClone(g) };
+  }
+  const { n: _name, ...rest } = ref;
+  return { ...rest, f: found.index, ...(geometry.n ? { n: structuredClone(geometry.n) } : {}), g: structuredClone({ c: geometry.c, ...(geometry.y ? { y: geometry.y } : {}) }) };
+}
+
+// A reference made from a view result's source link (drawing-kernel.js curve `s`) and its model table: what a pick stores.
+// `p`: a point of the edge ('a', 'b', 'c'); `u`: a place along a straight edge (a leader).
+export function refFromSource(result, source, { p, u } = {}) {
+  const body = bodyTable(result, source?.b);
+  if (!body) return null;
+  if (source.e !== undefined) {
+    const edge = body.table.edges[source.e];
+    if (!edge) return null;
+    const g = { a: edge.a, m: edge.m, b: edge.b, k: edge.k, ...(edge.k === 'circle' ? { c: edge.c, x: edge.x, r: edge.r } : {}) };
+    return structuredClone({ b: source.b, e: source.e, ...(edge.n ? { n: edge.n } : {}), ...(p ? { p } : {}), ...(u !== undefined ? { u } : {}), g });
+  }
+  const face = body.table.faces[source.f];
+  if (!face) return null;
+  return structuredClone({ b: source.b, f: source.f, ...(face.n ? { n: face.n } : {}), g: { c: face.c, ...(face.y ? { y: face.y } : {}) } });
+}
+// The table record of a source link (what a hover shows before anything is stored).
+export function sourceGeometry(result, source) {
+  const body = bodyTable(result, source?.b);
+  if (!body) return null;
+  return source.e !== undefined ? body.table.edges[source.e] ?? null : body.table.faces[source.f] ?? null;
+}
+
+// ---- Measuring ----------------------------------------------------------------------------------------------------------------------------
+// The view's projection: a model point to its view-plane position (x along right, y along up), model mm.
+export const projector = (frame) => (p) => [dot3(p, frame.right), dot3(p, frame.up)];
+const direction2 = (frame, v) => [dot3(v, frame.right), dot3(v, frame.up)];
+
+// A point of an edge reference on the edge's geometry `g` (the table's record, or the stored geometry of a lost one).
+export function edgePoint(ref, g) {
+  if (ref.p === 'c') return g.k === 'circle' ? g.c : null;
+  const stored = sub3(ref.g.b, ref.g.a), now = sub3(g.b, g.a);
+  const flipped = norm3(stored) > 0 && norm3(now) > 0 && dot3(stored, now) < 0;
+  return (ref.p === 'a') !== flipped ? g.a : g.b;
+}
+
+// One annotation measured on `geometries` (per reference: the record it resolved to, or its stored geometry when it is lost).
+// -> { value, trueLength?, shape, anchor, problem? } in view-plane model mm; `problem`: why it cannot be measured in this view.
+// shape: { type: 'linear', p, q, dir } | { type: 'radial', c, r, diameter } | { type: 'angle', v, d: [d1, d2], segments }
+//      | { type: 'note', target: { kind: 'point', p } | { kind: 'circle', c, r } | { kind: 'band', a: point on axis, axis, r } | null }
+export function measureAnnotation(annotation, geometries, frame, at) {
+  const P = projector(frame);
+  const [r1, r2] = annotation.refs;
+  const [g1, g2] = geometries;
+  const fail = (problem, extra = {}) => ({ value: NaN, problem, shape: null, anchor: null, ...extra });
+  const lineOf = (g) => (g?.k === 'line' ? [P(g.a), P(g.b)] : null);
+  switch (annotation.kind) {
+    case 'length': {
+      if (g1?.k !== 'line') return fail('its edge is no longer straight');
+      const d3 = sub3(g1.b, g1.a), value = norm3(d3);
+      const [p, q] = lineOf(g1);
+      const dir = unit(sub(q, p));
+      if (!dir || length(sub(q, p)) <= 1e-9 * Math.max(1, value)) return fail('its edge is seen end-on in this view');
+      const trueLength = value > 0 && Math.abs(dot3(d3, frame.normal)) / value > 1e-9;
+      return { value, trueLength, shape: { type: 'linear', p, q, dir }, anchor: mid(p, q) };
+    }
+    case 'distance': {
+      const A = edgePoint(r1, g1), B = edgePoint(r2, g2);
+      if (!A || !B) return fail('a point it measures from is gone');
+      const p = P(A), q = P(B);
+      const orient = annotation.orient;
+      const dir = orient === 'horizontal' ? [1, 0] : orient === 'vertical' ? [0, 1] : unit(sub(q, p));
+      if (!dir) return fail('its two points lie on one another in this view');
+      return { value: Math.abs(dot(sub(q, p), dir)), shape: { type: 'linear', p, q, dir }, anchor: mid(p, q) };
+    }
+    case 'parallel': {
+      const L1 = lineOf(g1), L2 = lineOf(g2);
+      if (!L1 || !L2) return fail('an edge it measures is no longer straight');
+      const d1 = unit(sub(L1[1], L1[0])), d2 = unit(sub(L2[1], L2[0]));
+      if (!d1 || !d2) return fail('an edge it measures is seen end-on in this view');
+      if (Math.abs(cross(d1, d2)) > PARALLEL) return fail('its edges are no longer parallel in this view');
+      const m2 = mid(L2[0], L2[1]);
+      const foot = add(L1[0], scale(d1, dot(sub(m2, L1[0]), d1)));
+      const dir = unit(sub(m2, foot));
+      if (!dir) return fail('its edges lie on one line in this view');
+      return { value: length(sub(m2, foot)), shape: { type: 'linear', p: foot, q: m2, dir }, anchor: mid(foot, m2) };
+    }
+    case 'diameter':
+    case 'radius': {
+      if (r1.f !== undefined) {
+        const cylinder = g1?.y;
+        if (!cylinder) return fail('its face is no longer a cylinder');
+        if (Math.abs(dot3(cylinder.x, frame.normal)) > ALONG_AXIS) return fail('its cylinder is not seen from the side in this view');
+        const axis = unit(direction2(frame, cylinder.x));
+        const p0 = P(cylinder.p), c = P(g1.c);
+        const a = add(p0, scale(axis, dot(sub(c, p0), axis)));
+        const n = [-axis[1], axis[0]];
+        return { value: 2 * cylinder.r, shape: { type: 'linear', p: sub(a, scale(n, cylinder.r)), q: add(a, scale(n, cylinder.r)), dir: n }, anchor: a };
+      }
+      if (g1?.k !== 'circle') return fail('its edge is no longer circular');
+      if (Math.abs(Math.abs(dot3(g1.x, frame.normal)) - 1) > ALONG_AXIS) return fail('its circle is not seen along its axis in this view');
+      const c = P(g1.c);
+      return { value: annotation.kind === 'diameter' ? 2 * g1.r : g1.r, shape: { type: 'radial', c, r: g1.r, diameter: annotation.kind === 'diameter' }, anchor: c };
+    }
+    case 'angle': {
+      const L1 = lineOf(g1), L2 = lineOf(g2);
+      if (!L1 || !L2) return fail('an edge it measures is no longer straight');
+      const d1 = unit(sub(L1[1], L1[0])), d2 = unit(sub(L2[1], L2[0]));
+      if (!d1 || !d2) return fail('an edge it measures is seen end-on in this view');
+      const den = cross(d1, d2);
+      if (Math.abs(den) <= PARALLEL) return fail('its edges are parallel in this view');
+      const t = cross(sub(L2[0], L1[0]), d2) / den;
+      const v = add(L1[0], scale(d1, t));
+      // The quadrant the label is in (`at`, sheet mm from the vertex: the sheet's axes are the view's) chooses the angle measured.
+      const toward = at && length(at) > 0 ? at : add(d1, d2);
+      const s1 = dot(toward, d1) >= 0 ? 1 : -1, s2 = dot(toward, d2) >= 0 ? 1 : -1;
+      const v1 = scale(d1, s1), v2 = scale(d2, s2);
+      const value = Math.acos(Math.max(-1, Math.min(1, dot(v1, v2)))) * 180 / Math.PI;
+      return { value, shape: { type: 'angle', v, d: [v1, v2], segments: [L1, L2] }, anchor: v };
+    }
+    case 'note': {
+      if (!r1) return { value: NaN, shape: { type: 'note', target: null }, anchor: null };
+      return { value: NaN, shape: { type: 'note', target: noteTarget(r1, g1, frame) }, anchor: null };
+    }
+    default: return fail('it is of an unknown kind');
+  }
+}
+function noteTarget(ref, g, frame) {
+  const P = projector(frame);
+  if (!g) return null;
+  if (ref.f !== undefined) {
+    if (g.y && Math.abs(dot3(g.y.x, frame.normal)) <= ALONG_AXIS) {
+      const axis = unit(direction2(frame, g.y.x)), p0 = P(g.y.p), c = P(g.c);
+      return { kind: 'band', a: add(p0, scale(axis, dot(sub(c, p0), axis))), axis, r: g.y.r };
+    }
+    return { kind: 'point', p: P(g.c) };
+  }
+  if (ref.p) { const point = edgePoint(ref, g); return point ? { kind: 'point', p: P(point) } : null; }
+  if (g.k === 'circle' && Math.abs(Math.abs(dot3(g.x, frame.normal)) - 1) <= ALONG_AXIS) return { kind: 'circle', c: P(g.c), r: g.r };
+  if (g.k === 'line') {
+    const u = ref.u ?? 0.5;
+    return { kind: 'point', p: P([0, 1, 2].map((axis) => g.a[axis] + (g.b[axis] - g.a[axis]) * u)) };
+  }
+  return { kind: 'point', p: P(g.m) };
+}
+
+// Every annotation of a sheet measured against its view's result, one pass per view: view id -> its result entry ({ result, state }).
+// -> Map(annotation id -> { annotation, view, state: 'ok' | 'lost' | 'waiting', reason?, value, text, trueLength?, shape, anchor,
+//    place (view-plane point -> sheet point), k (sheet mm per model mm) }). `last`: annotation id -> the text it showed before it was
+// lost (the session's memory); without it a lost dimension shows the value of its stored geometry.
+export function measureSheet(sheet, results, { last = null } = {}) {
+  const out = new Map();
+  const annotations = annotationsOf(sheet);
+  if (!annotations.length) return out;
+  let frames;
+  try { frames = sheetFrames(sheet); } catch { frames = new Map(); }
+  const style = styleOf(sheet);
+  const byView = new Map();
+  for (const annotation of annotations) (byView.get(annotation.view) ?? byView.set(annotation.view, []).get(annotation.view)).push(annotation);
+  for (const [viewId, list] of byView) {
+    const view = sheet.views.find((item) => item.id === viewId);
+    const frame = frames.get(viewId);
+    const entry = results.get(viewId);
+    const result = entry?.result ?? null;
+    if (!view || !frame || !result?.anchor) {
+      for (const annotation of list) out.set(annotation.id, { annotation, view: viewId, state: 'waiting', value: NaN, text: '', shape: null, anchor: null });
+      continue;
+    }
+    const k = viewScale(sheet, view), anchor = result.anchor;
+    const place = (p) => [view.at[0] + k * (p[0] - anchor[0]), view.at[1] + k * (p[1] - anchor[1])];
+    for (const annotation of list) {
+      const found = annotation.refs.map((ref) => resolveRef(result, ref));
+      const lostRef = found.find((item) => item.lost);
+      const geometries = found.map((item, index) => item.geometry ?? annotation.refs[index].g);
+      const measured = measureAnnotation(annotation, geometries, frame, annotation.at);
+      let state = 'ok', reason = '';
+      if (lostRef) { state = 'lost'; reason = lostRef.lost; } else if (measured.problem) { state = 'lost'; reason = measured.problem; }
+      let shape = measured.shape, anchorPoint = measured.anchor, value = measured.value, trueLength = measured.trueLength;
+      if (state === 'lost') {
+        // Drawn where it was, from the geometry it stored, with its last value.
+        const stored = measureAnnotation(annotation, annotation.refs.map((ref) => ref.g), frame, annotation.at);
+        shape = stored.shape; anchorPoint = stored.anchor; value = stored.value; trueLength = stored.trueLength;
+      }
+      let text = annotation.kind === 'note' ? annotation.text : valueText(annotation.kind, value, style, { trueLength });
+      if (state === 'lost' && annotation.kind !== 'note' && last?.has(annotation.id)) text = last.get(annotation.id);
+      out.set(annotation.id, { annotation, view: viewId, state, ...(reason ? { reason } : {}), value, text, trueLength: Boolean(trueLength), shape, anchor: anchorPoint, place, k, found });
+    }
+  }
+  return out;
+}

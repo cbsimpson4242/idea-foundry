@@ -351,16 +351,16 @@ test('a document with a mixed step is file version 21; one without keeps its ver
   assert.ok(before < 20, 'pure steps keep their version');
   const features = [...base(), circle, mixed(top, { targets: ['f2', 'f8'] })];
   assert.equal(projectVersionFor(features), 21);
-  assert.equal(PROJECT_VERSION, 22);
+  assert.equal(PROJECT_VERSION, 24);
   const text = serializeProject({ name: 'Mixed', features, timelinePosition: features.length }, { now: new Date(0) });
   assert.equal(JSON.parse(text).version, 21);
   const project = parseProject(text);
   const opened = (project.document ?? project).features;
   assert.deepEqual(opened, features);
   near(run(opened).volume, run(features).volume, 'reopened', 0);
-  // An app that reads up to 19 (or one with drawing sheets, 20) refuses it with the newer-version message; this app refuses 23
+  // An app that reads up to 19 (or one with drawing sheets, 20) refuses it with the newer-version message; this app refuses 25
   // the same way.
-  for (const version of [23]) assert.throws(() => parseProject(text.replace('"version":21', `"version":${version}`)), /newer Idea Foundry/);
+  for (const version of [25]) assert.throws(() => parseProject(text.replace('"version":21', `"version":${version}`)), /newer Idea Foundry/);
   assert.ok(JSON.parse(text).version > 19);
 });
 

@@ -28,11 +28,14 @@ const free = (items) => items.forEach((item) => { try { item?.delete(); } catch 
 
 // What naming the last face edit cost (tests and tests/face-edit-naming-benchmark.js): exact distance computations, and the
 // milliseconds spent naming: in the functions of this module, which the face edits also hand the history walks of their Booleans
-// (topology-names-kernel.js namedBoolean's `history`) and the names of a result's one solid to.
-let namingCost = { distances: 0, ms: 0 };
+// (topology-names-kernel.js namedBoolean's `history`) and the names of a result's one solid to; and `failures`, the naming work that
+// failed and left faces unnamed (a naming failure never fails the step: the faces it would have named are left without names).
+let namingCost = { distances: 0, ms: 0, failures: 0 };
 export const faceEditNamingCost = () => ({ ...namingCost });
 // Starts counting the naming of one face edit.
-export function startFaceEditNaming() { namingCost = { distances: 0, ms: 0 }; }
+export function startFaceEditNaming() { namingCost = { distances: 0, ms: 0, failures: 0 }; }
+// A naming function's failure: counted, and its faces are left unnamed (`fallback`).
+const unnamed = (fallback) => { namingCost.failures++; return fallback; };
 let depth = 0;
 const timed = (work) => (...args) => {
   if (depth++) { try { return work(...args); } finally { depth--; } }
@@ -86,7 +89,7 @@ export const faceEditNaming = timed(function faceEditNaming(shape, sets, feature
 export const builderNames = timed(function builderNames(builder, inputs, result) {
   const list = inputs.filter((input) => input && (input.names || input.set)).map((input) => (input.set ? { shape: input.shape, names: [input.set] } : input));
   if (!list.length) return null;
-  try { return historyNames(builder, list, result); } catch { return null; }
+  try { return historyNames(builder, list, result); } catch { return unnamed(null); }
 });
 // Names through the draft builder (BRepOffsetAPI_DraftAngle, a BRepBuilderAPI_ModifyShape): as historyNames, and a face its Modified
 // list says nothing about (a drafted face is not listed there) takes the names of the face whose ModifiedShape it is. -> names by
@@ -103,22 +106,23 @@ export const draftNames = timed(function draftNames(drafter, shape, names, resul
       if (!set || add(face.wrapped, set) || drafter.IsDeleted(face.wrapped)) return;
       const list = drafter.Modified(face.wrapped);
       let listed = false;
-      try { while (list.Size() > 0) { listed = add(list.First(), set) || listed; list.RemoveFirst(); } } finally { list.delete(); }
-      if (!listed) add(drafter.ModifiedShape(face.wrapped), set);
+      try { while (list.Size() > 0) { const item = list.First(); try { listed = add(item, set) || listed; } finally { item.delete(); } list.RemoveFirst(); } } finally { list.delete(); }
+      if (!listed) { const modified = drafter.ModifiedShape(face.wrapped); try { add(modified, set); } finally { modified.delete(); } }
     });
     const named = out.map((set) => nameSet([...set]));
     return named.some(Boolean) ? named : null;
-  } catch { return null; } finally { free(made); free(own); }
+  } catch { return unnamed(null); } finally { free(made); free(own); }
 });
 // The names of `to`, a solid of `from` (topology-names-kernel.js sameFaceNames), counted as naming work.
 export const solidNames = timed(function solidNames(from, names, to) { return names ? sameFaceNames(from, names, to) : null; });
 // The names of the faces of `parts`, shapes made of faces of `whole` (its cells), from `names`, the names of `whole`'s faces. -> a Map
-// (part -> names by face of the part, or null).
+// (part -> names by face of the part, or null); empty (every part unnamed) when naming them fails.
 export const partNames = timed(function partNames(whole, names, parts) {
   const out = new Map();
   if (!names) return out;
-  const faces = shapeFaces(whole);
+  let faces = [];
   try {
+    faces = shapeFaces(whole);
     const find = faceIdentity(faces);
     for (const part of parts) {
       const own = shapeFaces(part);
@@ -128,7 +132,7 @@ export const partNames = timed(function partNames(whole, names, parts) {
       } finally { free(own); }
     }
     return out;
-  } finally { free(faces); }
+  } catch { return unnamed(new Map()); } finally { free(faces); }
 });
 
 // The names of `after`, the merge of faces of one surface of `before` (ShapeUpgrade_UnifySameDomain, which hands no history to
@@ -200,11 +204,12 @@ export const coverNames = timed(function coverNames(list, cell, { samples, sets,
 });
 
 // `names` (by face of `shape`) with one more name for some faces of `shape`: `added` [{ face, name }] (a face of `shape`, by identity).
-// -> the names.
+// -> the names, or null (every face unnamed) when naming them fails.
 export const withNames = timed(function withNames(shape, names, added) {
   if (!added.some((item) => item.name)) return names;
-  const faces = shapeFaces(shape);
+  let faces = [];
   try {
+    faces = shapeFaces(shape);
     const find = faceIdentity(faces);
     const out = names ? [...names] : faces.map(() => null);
     for (const { face, name } of added) {
@@ -212,7 +217,7 @@ export const withNames = timed(function withNames(shape, names, added) {
       if (index >= 0) out[index] = nameSet([...(out[index] ?? []), name]);
     }
     return out.some(Boolean) ? out : null;
-  } finally { free(faces); }
+  } catch { return unnamed(null); } finally { free(faces); }
 });
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const tuple = (vector) => { try { return vector.toTuple(); } finally { vector.delete(); } };

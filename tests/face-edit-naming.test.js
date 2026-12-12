@@ -8,6 +8,7 @@ import { before, test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+import { makeBox } from 'replicad';
 import { createDocumentEvaluator, evaluateDocument, initializeKernel } from '../src/kernel.js';
 import { resolveFeatures, validateFeature } from '../src/document.js';
 import { analyzeSketch } from '../src/sketch-profiles.js';
@@ -15,7 +16,7 @@ import { shellFaceReference } from '../src/shell.js';
 import { exactFaceReference } from '../src/face-reference.js';
 import { applyFaceRefresh, storedFaceName } from '../src/face-names.js';
 import { featureOfSession, pickFace, pickPull, pickTool, planeRefOfFace, pullNameOfFace, newModifySession, toolOfFace } from '../src/modify-session.js';
-import { faceEditNamingCost } from '../src/face-ops-names-kernel.js';
+import { faceEditNamingCost, partNames, startFaceEditNaming, withNames } from '../src/face-ops-names-kernel.js';
 import { canonicalPlane, frameOf } from '../src/frames.js';
 import { parseProject, serializeProject } from '../src/project.js';
 import { fieldOf, messageText } from '../src/messages.js';
@@ -459,5 +460,20 @@ test('naming a face edit makes a bounded number of exact distance computations',
     const bound = kind === 'Replace Face' ? 4 : 2;
     assert.ok(cost.distances <= bound * faces, `${kind}: ${cost.distances} exact distances for ${faces} faces (bound: ${bound} per face)`);
     if (kind === 'Draft' || kind === 'Split Face') assert.equal(cost.distances, 0, `${kind}: no distance`);
+    assert.equal(cost.failures, 0, `${kind}: no naming failed`);
   }
+});
+
+test('naming that fails leaves the faces unnamed and is counted; it never fails the step', () => {
+  // A face whose shape cannot be read: the names it would add, and the cells' names, are not given; nothing throws.
+  const box = makeBox([0, 0, 0], [1, 1, 1]);
+  const broken = { get wrapped() { throw new Error('unreadable'); } };
+  try {
+    startFaceEditNaming();
+    assert.equal(withNames(box, null, [{ face: broken, name: 'f3:front:f1:+u' }]), null);
+    const faces = box.faces, sets = faces.map(() => ['f1:+u']);
+    faces.forEach((face) => face.delete());
+    assert.equal(partNames(box, sets, [broken]).size, 0);
+    assert.equal(faceEditNamingCost().failures, 2);
+  } finally { box.delete(); }
 });

@@ -432,11 +432,12 @@ const carriedPose = (body, move) => composeTransform(transformOfMove(move), body
 // preview. The carried record agrees with a rebuild to rounding, not bit for bit, so any other evaluation (Apply, Undo, open,
 // export) rebuilds a carried record and its result stays exactly what a fresh replay gives. `id` is the moved body's id.
 let carryDisplays = false;
-// The step being edited (`evaluate(..., { edited: id })`: a draft's preview and its Apply, when it differs from the step it
-// replaces). Only that step's Fillet / Chamfer gets the stricter per-blend checks of round-check.js; a step rebuilt from the
-// document keeps OpenCascade's result whenever it is one solid that OpenCascade's analyser finds valid and whose volume moves the
-// right way, exactly as before those checks existed, so an existing project rebuilds as it did (roundAccepts).
-let editedFeature = null;
+// The Fillet / Chamfer steps being edited (`evaluate(..., { edited: [ids] })`: a round draft's preview and its Apply when it differs
+// from the step it replaces in more than refreshed edge references, and the rounds Change Parameters resizes; editor.js). Only
+// those get the stricter per-blend checks of round-check.js; a step rebuilt from the document keeps OpenCascade's result whenever
+// it is one solid that OpenCascade's analyser finds valid and whose volume moves the right way, exactly as before those checks
+// existed, so an existing project rebuilds as it did (roundAccepts).
+let editedFeatures = new Set();
 // Where an evaluation's time goes (`evaluate(..., { timing: true })`, used by the benchmarks): milliseconds per replayed step and
 // per display phase of each body that had to be (re)built. Null when not asked for; nothing else reads it.
 let timing = null;
@@ -1346,7 +1347,7 @@ const startsAtA = (item) => { const start = item.edge.startPoint.toTuple(); retu
 // OpenCascade's analyser on the whole body, with its volume moved the right way (no reason left); on the step being edited the
 // reason stands. `items`: the picked edges. -> the reason, or null.
 function roundAccepts(feature, why, before, result, items) {
-  if (!why || feature.id === editedFeature) return why;
+  if (!why || editedFeatures.has(feature.id)) return why;
   return timed('round:check', () => roundCheck(before, result, { items, full: true })) ? why : null;
 }
 
@@ -1430,7 +1431,7 @@ function roundBodies(feature, bodies) {
         // Only the stricter checks failed: a rebuilt step keeps the result (unsound becomes null); the edited step is refused with
         // the reason, not rerouted, so what it commits is what every later rebuild of it gives.
         if (unsound && !timed('round:check', () => roundCheck(shape, built, { items, full: true }))) {
-          if (feature.id === editedFeature) throw tooLarge(unsound);
+          if (editedFeatures.has(feature.id)) throw tooLarge(unsound);
           unsound = null;
         }
         if (unsound) throw new Error('unsound');
@@ -2949,7 +2950,7 @@ export function createDocumentEvaluator(limits = {}) {
       let sessionPrefix = null;
       let published = false;
       carryDisplays = options.preview === true;
-      editedFeature = options.edited ?? null;
+      editedFeatures = new Set([options.edited ?? []].flat());
       recordCache = records;
       records?.begin();
       timing = options.timing ? { steps: {}, phases: {}, rebuilt: [], cached: cached?.keys.length ?? 0 } : null;
@@ -3018,7 +3019,7 @@ export function createDocumentEvaluator(limits = {}) {
         throw error;
       } finally {
         carryDisplays = false;
-        editedFeature = null;
+        editedFeatures = new Set();
         recordCache = null;
         timing = null;
         endFacts();

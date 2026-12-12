@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { initializeKernel, evaluateDocument } from '../src/kernel.js';
 import { resolveFeatures } from '../src/document.js';
 import { createEditor } from '../src/editor.js';
+import { editUserParameters } from '../src/parameters.js';
 
 before(async () => initializeKernel({ wasmBinary: await readFile(fileURLToPath(import.meta.resolve('replicad-opencascadejs/wasm'))) }));
 // A box seed (no id yet); `dims` override its three sizes.
@@ -599,23 +600,58 @@ test('a quiet preview: a refusal sets no error, keeps the last good preview and 
   assert.notEqual(editor.state.error, '');
 });
 
-test('a new or changed step is evaluated as edited (the stricter Fillet / Chamfer checks); an unchanged re-edit is not', async () => {
+test('only a new or changed round is evaluated as edited (the stricter Fillet / Chamfer checks); other steps\' options are unchanged', async () => {
   const asked = [];
   const editor = createEditor({ evaluate: async (resolved, options) => { asked.push(options ?? {}); return evaluateDocument(resolved); }, cancel() {} });
   const edited = () => asked.splice(0).map((options) => options.edited ?? null);
   assert.equal(editor.begin(seed(40, 30, 20)), true);
   await editor.preview({ ...editor.state.draft, length: 50 });
-  assert.deepEqual(edited(), ['f1']);
   assert.equal(await editor.apply({ ...editor.state.draft, length: 50 }), true);
-  assert.deepEqual(edited(), ['f1'], 'Apply of a new step');
-  assert.equal(editor.begin(null, 0), true);
-  const draft = editor.state.draft;
-  await editor.preview({ ...draft });
-  assert.deepEqual(edited(), [null], 'the step as the document has it is rebuilt, not edited');
-  await editor.preview({ ...draft, length: 55 });
-  assert.deepEqual(edited(), ['f1']);
-  assert.equal(await editor.apply({ ...draft, length: 55 }), true);
-  assert.deepEqual(edited(), ['f1'], 'Apply of a changed step');
+  assert.deepEqual(asked.splice(0).at(-1), { accepted: true }, 'a box\'s commit is asked as before');
+  // A fillet on the box's top front edge, stored with its name.
+  const edge = editor.state.mesh.edges.find((item) => item.m[1] === 0 && item.m[2] === 20);
+  const reference = { a: edge.a, m: edge.m, b: edge.b, d: edge.d, name: edge.name };
+  assert.ok(reference.name, 'the edge has a name');
+  assert.equal(editor.begin({ type: 'round', body: 'f1', kind: 'fillet', size: 1, edges: [reference] }), true);
+  await editor.preview({ ...editor.state.draft, size: 2 });
+  assert.deepEqual(edited(), [['f2']], 'a new round');
+  assert.equal(await editor.apply({ ...editor.state.draft, size: 2 }), true);
+  assert.deepEqual(edited(), [['f2']], 'Apply of a new round');
+  // Re-edited unchanged, or with its edge only found again where an earlier step moved it: rebuilt, not edited.
+  assert.equal(editor.begin(null, 1), true);
+  const round = editor.state.draft;
+  await editor.preview({ ...round });
+  assert.deepEqual(edited(), [null]);
+  editor.cancel();
+  assert.equal(await editor.changeParameters({ features: [{ ...editor.state.features[0], height: 25 }, editor.state.features[1]] }), true);
+  assert.deepEqual(edited(), [null], 'a box resized through Change Parameters');
+  // As the panel's reference refresh does: the same named edge, found again 5 higher.
+  assert.equal(editor.begin(null, 1), true);
+  const up = (point) => [point[0], point[1], point[2] + 5];
+  const refreshed = { ...editor.state.draft, edges: editor.state.draft.edges.map((item) => ({ ...item, a: up(item.a), m: up(item.m), b: up(item.b) })) };
+  assert.notDeepEqual(refreshed.edges[0].m, editor.state.draft.edges[0].m);
+  await editor.preview(refreshed);
+  assert.deepEqual(edited(), [null], 'only the references refreshed');
+  assert.equal(await editor.apply(refreshed), true);
+  assert.deepEqual(edited(), [null], 'Apply of the refreshed references');
+  assert.equal(editor.begin(null, 1), true);
+  await editor.preview({ ...editor.state.draft, size: 3 });
+  assert.deepEqual(edited(), [['f2']], 'a re-edit with a new size');
+  editor.cancel();
+  // Change Parameters resizing the round: an edited round.
+  assert.equal(await editor.changeParameters({ features: [editor.state.features[0], { ...editor.state.features[1], size: 1.5 }] }), true);
+  assert.deepEqual(edited(), [['f2']]);
   assert.equal(await editor.undo(), true);
   assert.deepEqual(edited(), [null], 'Undo rebuilds');
+  // A round whose size is a user parameter: changing the parameter resizes it, which is an edit; another parameter's is not.
+  const metadata = { parameters: { user: [{ name: 'r', unit: 'mm', expression: '2 mm' }, { name: 'h', unit: 'mm', expression: '25 mm' }] } };
+  const [box, fillet] = editor.state.features;
+  assert.equal((await editor.load({ features: [{ ...box, expressions: { height: 'h' } }, { ...fillet, expressions: { size: 'r' } }], metadata })).ok, true);
+  asked.splice(0);
+  const setUser = (name, expression) => editor.changeParameters(editUserParameters(editor.state.features, editor.state.metadata, { type: 'update', name, changes: { expression } }));
+  assert.equal(await setUser('r', '2.5 mm'), true, editor.state.error);
+  assert.equal(editor.state.features[1].size, 2.5);
+  assert.deepEqual(edited(), [['f2']], 'a round resized by its parameter');
+  assert.equal(await setUser('h', '24 mm'), true, editor.state.error);
+  assert.deepEqual(edited(), [null], 'a parameter only the box uses');
 });

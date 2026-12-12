@@ -26,8 +26,8 @@
 //   - every blend face faces the right way: on a straight edge between flat faces, or a circular edge between flat, cylindrical
 //     or conical faces, its outward normal points between the outward normals of the edge's two faces (an inverted blend fails).
 // `full` adds BRepCheck_Analyzer on the whole solid (for the Boolean routes, which are slower anyway). The per-blend checks are the
-// stricter part: kernel.js applies them to the step being edited only. A step rebuilt from the document keeps OpenCascade's result
-// when it passes the rest with `full` (one solid, valid, volume moved the right way), as it did before these checks existed: its
+// stricter part: kernel.js applies them only to a round being edited (new, or changed in more than refreshed edge references) or
+// resized through Change Parameters (editor.js). A step rebuilt from the document keeps OpenCascade's result when it passes the rest with `full` (one solid, valid, volume moved the right way), as it did before these checks existed: its
 // blend builder can report no generated face for an edge of a result that is otherwise sound (a variable fillet on every edge of a
 // box whose vertical edges were filleted first, tests/round-rebuild.test.js).
 import { HASH_CODE_MAX, cast, getOC } from 'replicad';

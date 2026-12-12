@@ -4,7 +4,8 @@ Every message the app gives has one place, and one text. This document records h
 (the audit), the rules that now decide the place (Autodesk Fusion is the reference), and how the code applies them.
 The rules live in one small module, `src/messages.js`; `tests/messages.test.js` tests them in Node and
 `tests/feedback-browser.js` (`exerciseMessagePlaces`), `tests/command-flow-browser.js` (`exerciseBlockedPanels`: a
-blocked reason with every command panel open) and `tests/sketch-messages-browser.js` check them in the browser.
+blocked reason with every command panel open), `tests/sketch-messages-browser.js` and `tests/drawing-messages-browser.js` (the
+Drawing workspace) check them in the browser.
 
 ## Audit: how messages reached the user
 
@@ -33,6 +34,7 @@ Before this change. "Where it shows" lists every place the same message appeared
 | Store notices (`store-ui.js` `#store-notice`), part notices (`parts-ui.js` `#parts-notice`), the recovery offer bar (`recovery-ui.js` `#doc-banner`), sketch profile notices (`#sketch-profile-notices`) | On the canvas, with their actions | When acted on, dismissed or answered |
 | Dialogs (`dialog-queue.js` `askInTurn`): project name, Save / Don't Save, export options and checks, store conflict, unsaved work found, store unreachable, computer name; timeline Delete / Rename / discard; sketch discard; `recovery-ui.js` `confirm` | A modal dialog, one at a time | When answered |
 | Toasts | None exist | — |
+| Drawing workspace (stage 1, `drawing-ui.js`, audited when it was merged): one `message` for everything it said: a refused sheet edit or panel change ("A view needs at least one body.", "The current model orientation is not known.", the editor's error copied), a command that cannot run now ("Select one view first."), an export that wrote nothing ("Export failed: …", "…: a view is not up to date; nothing was exported."), a panel cancelled because its sheet went away; also the failed views' count and the notes of the sheet and its views ("Broken Extrude failed and is not shown.", "Not in the model any more: f9") repeated in words | The status line only, in place of the workspace's prompt; a refused sheet edit by the editor also in the canvas notice (which the sheet covered); a failed view's message also on the sheet under the view; the canvas notice of a failed step hidden under the sheet | The next drawing message or a press on the sheet |
 
 So one failure could show three times (status line, panel, canvas strip), the status line and the panel could word
 the same blocked start differently, a step that broke after an upstream edit showed nowhere but the timeline (in the
@@ -57,8 +59,8 @@ kernel's raw words), and a failed save or open lived only in the status line, wh
 3. **The canvas notice is also for failures no panel owns**: a failed save, open or export, the geometry engine or
    the 3D view stopping, an unexpected error, an operation outside any command that was refused (a timeline action;
    a parameter change whose result arrives after the Parameters panel was closed, which the panel can no longer
-   show). One notice at a time, the most important first (view, engine, file, unexpected, refused, editor, failed
-   steps); a dismissed one gives way to the next. It clears when its cause does (the next file operation that works,
+   show). One notice at a time, the most important first (view, engine, file, unexpected, refused, the open drawing
+   sheet's failed views, editor, failed steps); a dismissed one gives way to the next. It clears when its cause does (the next file operation that works,
    the engine back, the editor's error cleared) or with Dismiss. A refusal that no panel can show (Fillet on an edge
    that cannot be rounded, Move on a selection it cannot take, a joint drag on a grounded component) is a notice too.
    It stays until the user does something next: a pointer press or a key, or a command opening or closing. Looking
@@ -144,6 +146,15 @@ bar for prompts.
 - A dialog only where there is a choice: the store that cannot be reached asks whether to save a copy to a file (Save)
   or open a file (Open); the dialog is then the one place that says so, and the canvas notice does not repeat it. The
   document's save state line keeps saying "Store unreachable".
+- The Drawing workspace (`src/drawing-ui.js`) keeps its status words (`statusText`) for information. A problem goes through
+  `fail(text)`: the open panel's own line (`#drawing-error`, `panelMessage`, which `main.js` passes to `routeMessages` with the
+  panel as the open command, so the editor's error of a refused sheet edit shows there and not on the canvas as well) or, with no
+  panel open, `refuse(text)` (`main.js` `refuse`, the canvas notice). A command that cannot run now goes through `block(text)`:
+  the open panel's line, else `main.js` `sayBlocked` (the status line until the next action); a press on a disabled drawing
+  command says it, as on the modeling ribbon. Views of the open sheet that failed are `failureText()`, a canvas notice of kind
+  `drawing` in the app's failures after the refusal. An export that writes nothing is `fileNotify` (owner `drawing`) with the
+  document it was started in; one that works clears it. The canvas notice is drawn above the sheet (`drawing.css`). The sheet's
+  notes are drawn on it and exported with it; the status line counts the views with a note, and the export's message counts them.
 - `src/timeline-view.js` gives each failed step its `message` (`stepErrorText`), used by the tooltip and the
   screen-reader label (`timeline-ui.js`); `parameters-ui.js` shows the same text.
 
@@ -169,4 +180,10 @@ bar for prompts.
 | A save the user stopped ("Save of … stopped · nothing was saved") | The status line, as information (Save as Part already said it so) | The next message |
 | Failed steps (open, recovery, upstream edit, Undo/Redo, Get Latest) | The timeline step (marker, tooltip in the shared wording; its live detail line says only "Error") and one canvas notice with Edit and Dismiss | A rebuild without the failure; Dismiss until it changes or goes away |
 | Information and progress | The status line | As before |
+| A drawing panel's problem (a refused change in Base View, Edit View, Projected View, New Drawing or Sheet Settings; the editor's error of a sheet edit it refused) | That panel's line (`#drawing-error`) only | The next change in the panel, OK, Cancel |
+| A drawing command that cannot run now ("Select one view first.", "The model is updating; wait for it to finish.", "Finish the open command first.") | When pressed: the open drawing panel's line, else the status line; the button keeps its reason (`data-reason`, the palette's hint) | The next press or typing |
+| A drawing action refused with no panel open (a view drag the sheets no longer take, a panel cancelled because its sheet went away) | The canvas notice, above the sheet | The next press or key, Dismiss |
+| Views of the open drawing sheet that failed | One canvas notice naming the first and how many more, "Update Views tries again"; the view marked *Failed* on the sheet with the failure in its tooltip | Update Views that draws them, a model change, leaving the sheet; Dismiss until it changes |
+| A drawing export or print that wrote nothing (a view failed or out of date, the file could not be written) | The canvas notice, as a file failure of the document it was started in ("Could not export the drawing as PDF: … Nothing was exported.") | The next export of that document that works, Dismiss, its tab closing |
+| What a drawing sheet or view leaves out (a failed step, the timeline rolled back, a body gone, mesh bodies) | Printed on the sheet and in every export: content, not a message. The status line counts the views with a note; the export's message how many notes it carries; a failed step is the canvas notice's | As the model changes |
 | Store and part notices, recovery bar, dialogs | As before (they carry decisions and actions, not plain errors); what a bar says is no longer repeated in the status line or the notice | As before |

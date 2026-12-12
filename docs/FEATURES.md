@@ -2100,3 +2100,47 @@ version 11 is written only when a document has user parameters or a stored expre
 as before (version 10 is Thin Extrude, Rib, Web, Boundary Fill and the other Solid tab additions). An older app refuses a version 11 file instead of dropping the
 expressions on its next save.
 
+
+## Drawings (2D drawing sheets, stage 1)
+
+Design choices, line work rules and file formats are in [DRAWINGS.md](DRAWINGS.md).
+
+- **Workspace**: the switcher at the left of the ribbon (DESIGN ▾ / DRAWING ▾) offers Design, Drawing, **New Drawing** and **Open
+  Drawing**; the command palette finds them and every Drawing command, so the workspace works with the ribbon hidden. The sheet is
+  drawn as paper over the canvas: drag the paper (or the middle or right button) to pan, the wheel zooms, F or Fit fits the sheet.
+  The modeling ribbon, timeline and model Browser rows step aside; **Finish Drawing** (or Design) returns to the model. Undo and
+  Redo work in the workspace and share the model's history.
+- **Sheets** are stored in the project (version 20, also when it has sketch text; a project without sheets is written as before) and listed in the Browser under
+  **Drawings** (click to open). A4–A0 and ANSI A–D, landscape or portrait, first- or third-angle projection with the symbol in the
+  title block; title block fields Title, Part number, Material (automatic from Physical Material), Scale (automatic from the first
+  base view), Date, Drawn by and Sheet n of m. New Sheet, Sheet Settings, Rename, Duplicate and Delete Sheet; each change is one
+  Undo step, never a timeline step.
+- **Views**: Base View (front, back, top, bottom, left, right, isometric corners or the current model orientation; standard or
+  typed scale, the first scale chosen to fit; all visible bodies, chosen bodies or a component), Projected View (click or drag out
+  from a view: beside, above or below gives an aligned orthographic view in the sheet's projection angle, a corner an isometric
+  view; several in one command), Isometric View. Drag to move (projected views stay aligned and move with their parent),
+  double-click or Edit View to change orientation, scale, bodies, hidden lines (dashed or off), tangent edges (off, thin or full)
+  and centre marks; Delete removes a view and the views projected from it. Each command with a panel is an edit session: OK applies
+  only what the panel changed, as one Undo step; Undo and Redo wait until the panel is closed.
+- **Line work** is OpenCascade's exact hidden-line removal on the exact bodies, in a separate worker: visible and hidden edges,
+  tangent edges and silhouettes, ISO 128 line widths, automatic centre marks and centrelines. Views are computed one at a time with
+  progress in the status line (Esc or Stop Updating stops; Update Views resumes or retries) and cached per document and model state
+  (each document tab keeps its own results; they are let go when the tab closes); a view the model has changed under is shown faded
+  and marked *Out of date* until it is recomputed, automatically while its sheet is open. Mesh bodies are left out with a note under
+  the view naming them (as are chosen bodies no longer in the model); fitted curves are counted in the same note. Every drawn line
+  keeps a link to its model edge or face (topology names where available).
+- **Which model**: views draw the model as the timeline shows it (as the canvas does). When that is not the complete model, a note
+  at the sheet's top left says so: *Drawn with the timeline rolled back to <step>: …* with the marker rolled back, *<step> failed
+  and is not shown.* for a failed step.
+- **Export**: **Export PDF (All Sheets)** (every sheet, one page each at its exact paper size, vector lines and Helvetica text,
+  written by the app), **Export SVG (Open Sheet)** and **Export DXF (Open Sheet)** (one file holds one sheet: the open one, in millimetres; DXF layers VISIBLE, HIDDEN, CENTER, TANGENT, BORDER,
+  TITLE and NOTES), and **Print** (through the PDF). An export waits for every view and refuses a view that failed. The notes (under a
+  view, even a view whose every body is gone, and the sheet's own) are written on the exported sheet in all three formats, inside
+  the border and off the title block. However many views the sheets have, the result cache does not evict their results while the
+  export waits for them; it lets go of them once the export has collected them, before it writes the files.
+- **Messages** (docs/MESSAGES.md, docs/DRAWINGS.md): the status line is information only. A problem with a drawing panel's input
+  shows in that panel's own line; a command that cannot run now says why when pressed (the open panel's line, else the status line,
+  until the next action); a refused action with no panel open, views of the open sheet that failed, and a failed step are the canvas
+  notice, shown above the sheet. An export or print that writes nothing is a file failure of its document (*Could not export the
+  drawing as PDF: … Nothing was exported.*), kept until one of its exports works, Dismiss or its tab closing. The notes on a sheet
+  are its content: the status line only counts views with a note, and the message after an export how many notes it carries.

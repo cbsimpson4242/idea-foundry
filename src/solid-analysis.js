@@ -4,6 +4,7 @@ import {surfaceMesh,isocurves,edgeCombs} from './surface-kernel.js';
 import { cast, getOC, makeBox, measureShapeSurfaceProperties, measureShapeVolumeProperties } from 'replicad';
 import { boundsSide, boxReach, normalizedSectionPlanes } from './section-rules.js';
 import { EDGE_SAMPLES, capMismatch, capTolerance, commonWithSection, sampleEdge, soundSolid } from './section-cap-check.js';
+import { projectDrawingView } from './drawing-kernel.js';
 
 const dot = (a, b) => a.reduce((total, value, index) => total + value * b[index], 0);
 const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
@@ -315,6 +316,7 @@ export function runSolidAnalysis(bodies, request, progress = () => {}) {
     }) };
   }
   if(ASSET_ANALYSES.includes(request?.op))return runAssetAnalysis(bodies,request,progress);
+  if (request?.op === 'drawingView') return projectDrawingView(bodies, request, progress);
   const exact=bodies.filter(body=>body.shape);
   const solid=exact.filter(body=>body.kind!=='surface');
   if (['draft','minimumRadius','accessibility','designAdvice'].includes(request?.op)) return runManufacturingAnalysis(solid, request, progress);

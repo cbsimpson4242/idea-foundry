@@ -79,7 +79,7 @@ export const stepsKey = (steps) => (steps?.length ? `steps:${steps.map((step) =>
 //   panelText   what the open command's panel line shows for this state (main.js panelLineText), '' when it has none
 //   blocked     a blocked start's reason (command-flow.js), transient: it ends with the user's next action
 //   blockedLine true when the open command's panel has a line the reason can take over (main.js FLOW_LINES)
-//   app         failures of the app, most important first: [{ kind: 'view' | 'engine' | 'unexpected' | 'project', text, raw }]
+//   app         failures of the app, most important first: [{ kind: 'view' | 'engine' | 'project' | 'unexpected' | 'refused' | 'drawing', text, raw }]
 //   steps       failedSteps(state)
 //   dismissed   the keys of the notices the user dismissed (a Set, or one key)
 //   info        what the status line would say otherwise (the tool's prompt, a count, progress)

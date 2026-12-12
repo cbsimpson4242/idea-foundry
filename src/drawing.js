@@ -97,14 +97,14 @@ export function svgArc(p1, p2, rxIn, ryIn, degrees, large, sweepFlag) {
 
 // ---- Conics -> sketch curves ---------------------------------------------------------------------------
 // Principal semi-axes of c + u cos t + v sin t: s1 >= s2 and the unit major direction x.
-function principal(u, v) {
+export function principal(u, v) {
   const a = u[0], b = v[0], c = u[1], d = v[1];
   const e = (a + d) / 2, f = (a - d) / 2, g = (c + b) / 2, h = (c - b) / 2;
   const q = Math.hypot(e, h), r = Math.hypot(f, g);
   const theta = (Math.atan2(h, e) + Math.atan2(g, f)) / 2;
   return { s1: q + r, s2: Math.abs(q - r), x: [Math.cos(theta), Math.sin(theta)] };
 }
-const conicAt = (curve, t) => add(curve.c, add(scale(curve.u, Math.cos(t)), scale(curve.v, Math.sin(t))));
+export const conicAt = (curve, t) => add(curve.c, add(scale(curve.u, Math.cos(t)), scale(curve.v, Math.sin(t))));
 // The sketcher's curve for a raw conic: { kind: 'circle', c, r } | { kind: 'arc', c, s, e, ccw } | { kind: 'ellipse', c, m, r }
 // | { kind: 'ellipseArc', c, m, r, s, e, ccw } (sketch-model.js); null for a conic with no extent.
 export function finishConic(curve) {

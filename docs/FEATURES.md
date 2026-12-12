@@ -647,18 +647,26 @@ SOLID. The right panel contains options and properties only.
   over the sketch geometry and does not modify it.
 - **Constraints** (SKETCH ribbon, CONSTRAINTS group and menu): Coincident (two points, or a point
   on a line, circle, arc or ellipse), Collinear, Concentric, Midpoint (line or arc), Fix/Unfix,
-  Horizontal, Vertical, Parallel, Perpendicular, Tangent (line–circle/arc; while the pointer drags geometry, the circle
-  or arc keeps the side of the line it was on when the drag began, however far the pointer goes: a dragged point (a
-  centre, a line end) and a dragged handle (a circle's or arc's centre handle, a rectangle's corner or edge, an arc's
-  radius or curvature). A free line is pushed ahead of it; against a fixed line a dragged centre point of a circle of set
-  size stops there, and a circle or arc of set size moved by its centre handle slides along the line; a line end dragged
-  to where the line could only be on the circle's other side slides along the line instead. It goes to the other side
-  only where it cannot stay: a circle or arc of free size whose centre point is dragged across a line that cannot move;
-  and moved by its centre handle, which keeps its size, one of free size goes to the far side of such a line only where
-  the pointer puts it exactly one radius beyond, as before. A handle that holds its geometry at the pointer (a corner,
-  an edge, a radius) keeps the side where that can be solved, and otherwise reads the side where it puts the geometry, as
-  before. Typed edits (a typed Sketch Move, a text's typed angle, a typed size or dimension) read the side where they put
-  the geometry; circle/arc–circle/arc,
+  Horizontal, Vertical, Parallel, Perpendicular, Tangent (line–circle/arc; while the pointer drags geometry (a point
+  such as a centre or a line end, or a handle such as a circle's or arc's centre handle, a rectangle's corner or edge, an
+  arc's radius or curvature), a circle or arc Tangent to a line is kept on the side of the line, in space, that it was on
+  when the drag began. Each pointer move is solved again from where the drag began. The side is a half-plane of the
+  infinite line, whichever way round the line's ends are: a line end dragged past the other end, along the line or not,
+  does not by that change the side, and a line turned by more than a right angle in one move counts as the same line
+  turned the other way by less. The side is kept only where the move would otherwise change it: where the dragged point
+  or handle, put at the pointer, would have the centre on the other side, or where the move solved as before would end
+  with it there (a Horizontal line under a fixed circle, its end dragged past the other end and up, was turned end for
+  end over the circle). Every other move is solved exactly as before, refusals included: a circle of set size moved by its
+  centre handle part way into a line, without crossing it, is refused where it would have to change size. Keeping the
+  side, a free line is pushed ahead of the circle; against a fixed line a circle of set size whose centre point is
+  dragged stops at the line, and one moved by its centre handle slides along it; a line end dragged to where the line
+  could only be on the circle's other side stays on the line, at the point of it nearest the pointer. Where the side
+  cannot be kept (a circle or arc of free size whose centre is dragged across a line that cannot move; moved by its centre
+  handle, which keeps its size, one of free size only exactly one radius beyond such a line), the move is solved as before
+  and the circle comes out on the other side; a move refused that way leaves the last accepted move shown. A handle that
+  holds its geometry at the pointer (a corner, an edge, a radius) keeps the side where that can be solved, and otherwise
+  is solved as before. Typed edits (a typed Sketch Move, a text's typed angle, a typed size or dimension) read the side
+  where they put the geometry; circle/arc–circle/arc,
   inside or outside; where an end of one is held on the other by a point-on-curve Coincident, tangent at that point,
   inside or outside as they touch, which follows the curves while they are dragged; deleting the Coincident, or a
   Modify tool such as Extend dropping it, leaves a Tangent of the kind they touch with at that moment, even in a sketch

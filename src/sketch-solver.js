@@ -1066,14 +1066,26 @@ export function dragPoint(sketch, pointId, target) {
   if (!pointOf(sketch, pointId)) return fail('unsupported', GONE);
   if (!target.every(Number.isFinite)) return fail('unsupported', 'The point cannot move there.');
   if (fixedSet(sketch).points.has(pointId)) return fail('fixed', 'That point is fixed (by Fix or as projected geometry), so it cannot be dragged.');
-  const hard = solveSketch(sketch, { fixed: { [pointId]: target }, before: sketch });
+  // A circle or arc Tangent to a line first keeps the side of it that it was on before this step (see buildModel `before`).
+  // Where that cannot be solved (a circle of free size against a line that cannot move, its centre taken across the line),
+  // the side is read with the target written, as it was before drags read it from `before`: the circle comes out on the
+  // other side rather than the drag being refused. Without such a Tangent `before` changes nothing, so there is no retry.
+  const sides = sketch.constraints.some((c) => c.type === 'tangent' && c.entities?.some((e) => lookup(sketch, e)?.kind === 'line'));
+  const solve = (s, options) => {
+    const kept = solveSketch(s, { ...options, before: sketch });
+    if (kept.ok || !sides) return kept;
+    const crossed = solveSketch(s, options);
+    // When neither solves, the side-keeping answer decides, unless only the other would go on to the fallback.
+    return crossed.ok || (kept.code !== 'conflict' && crossed.code === 'conflict') ? crossed : kept;
+  };
+  const hard = solve(sketch, { fixed: { [pointId]: target } });
   if (hard.ok || hard.code !== 'conflict') return hard;
   const moved = clone(sketch);
   const linked = patternRelations(moved).points.get(pointId);
   const id = linked ? linked.source : pointId;
   const [u, v] = linked ? inversePatternPoint(linked, target) : target;
   Object.assign(pointOf(moved, id), { u, v });
-  return solveSketch(moved, { mobility: { [id]: 1e-3 }, before: sketch });
+  return solve(moved, { mobility: { [id]: 1e-3 } });
 }
 
 export function constraintResidual(sketch) {

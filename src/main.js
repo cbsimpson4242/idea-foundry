@@ -6794,7 +6794,8 @@ function faceEditPick(faces, mesh) {
   if (faces.some((face) => !face.plane)) return { faces: faces.length, problem: faces.length > 1 ? '' : 'Only flat faces can be moved or tilted.' };
   const entries = [];
   for (const face of faces) {
-    const entry = flatFaceEntry(face, mesh);
+    // A face edit's faces keep their persistent names (face-names.js), so the edit follows its face when an earlier step moves it.
+    const entry = flatFaceEntry(face, mesh, true);
     if (!entries.some((other) => sameExtrudeFace(other, entry))) entries.push(entry);
   }
   const [first, ...rest] = entries;

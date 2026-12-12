@@ -8,7 +8,7 @@ import { fieldNumber } from './expression-field.js';
 import { describeFaceOp, isFaceOp } from './face-ops.js';
 import {
   MODIFY_COMMANDS, clampedDistance, clearField, collapseReason, faceGroupLines, faceRecords, facesByBody, featureOfSession, fieldLabel, invalidReason, isSolidBody, newModifySession, pickBody, pickFace,
-  pickPoint, pickPull, pickTool, planeRefOfFace, samePicture, seedSession, sessionFromFeature, toolOfFace,
+  pickPoint, pickPull, pickTool, planeRefOfFace, pullNameOfFace, samePicture, seedSession, sessionFromFeature, toolOfFace,
 } from './modify-session.js';
 import { createRoundGizmo } from './round-gizmo.js';
 import { frameOf } from './frames.js';
@@ -137,7 +137,7 @@ export function createModifyUI({ editor, viewport, changed, canStart, prepare, k
       if (!found) return false;
       if (field === 'pull') {
         if (found.face && !found.face.plane) { session.notice = 'The pull direction needs a flat face, an origin plane or a construction plane.'; changed(); return true; }
-        Object.assign(session, pickPull(session, found.ref ?? planeRefOfFace(found.face), found.label ?? 'Flat face'));
+        Object.assign(session, pickPull(session, found.ref ?? planeRefOfFace(found.face), found.label ?? 'Flat face', found.ref ? null : pullNameOfFace(found.face)));
       } else {
         Object.assign(session, pickTool(session, found.ref ? { kind: 'plane', ref: found.ref } : toolOfFace(found.face)));
       }

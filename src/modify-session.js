@@ -8,6 +8,7 @@ import { shellFaceReference } from './shell.js';
 import { resolveFace } from './shell-session.js';
 import { clampOffsetDistance, moveFaceGroups, offsetCollapseReason, validateFaceOp } from './face-ops.js';
 import { expressionRecorder } from './expression-field.js';
+import { storedFaceName } from './face-names.js';
 
 export const MODIFY_COMMANDS = {
   'offset-face': { title: 'OFFSET FACE', label: 'Offset Face', fields: ['faces'], prompt: { faces: 'Select faces to offset (click again to deselect)' } },
@@ -31,7 +32,7 @@ export const isSolidBody = (mesh, id) => { const body = find(mesh, id); return B
 export function newModifySession(type, { inputMesh = null, field } = {}) {
   if (!isModifyType(type)) throw new Error(`Unknown Modify command ${type}.`);
   return {
-    type, field: field ?? MODIFY_COMMANDS[type].fields[0], body: '', faces: [], bodies: [], pull: null, pullLabel: '', tool: null,
+    type, field: field ?? MODIFY_COMMANDS[type].fields[0], body: '', faces: [], bodies: [], pull: null, pullName: null, pullLabel: '', tool: null,
     point: [0, 0, 0], pointLabel: 'Origin', texts: { ...DEFAULT_TEXTS }, sides: 'one', flip: false, scaleKind: 'uniform', extend: true, turnAxis: 'none', turnPoint: null,
     notice: '', inputMesh, inputRevision: 0, hover: null,
   };
@@ -41,7 +42,7 @@ export function sessionFromFeature(feature, inputMesh = null) {
   const session = newModifySession(feature.type, { inputMesh });
   Object.assign(session, {
     body: feature.body ?? feature.bodyFaces?.[0]?.body ?? '', faces: faceListOf(feature), bodies: [...(feature.bodies ?? [])],
-    pull: feature.pull ? structuredClone(feature.pull) : null, tool: feature.tool ? structuredClone(feature.tool) : null,
+    pull: feature.pull ? structuredClone(feature.pull) : null, pullName: feature.pullName ? structuredClone(feature.pullName) : null, tool: feature.tool ? structuredClone(feature.tool) : null,
     point: feature.point ? [...feature.point] : [0, 0, 0], pointLabel: feature.pointLabel ?? (feature.point ? 'Point' : 'Origin'), ...(feature.at ? { at: structuredClone(feature.at) } : {}),
     sides: feature.sides ?? 'one', flip: Boolean(feature.flip), scaleKind: feature.kind ?? 'uniform', extend: feature.extend ?? true,
   });
@@ -111,7 +112,7 @@ function featureFromTexts(session, id, num) {
       return { ...base, ...moveFaceTarget(session), translation: [t.dx, t.dy, t.dz].map((text, i) => num(`translation.${i}`, text)), ...(axis ? { rotation: { axis: [...axis], point: centre, angle: num('rotation.angle', t.turn, 'deg') } } : {}) };
     }
     case 'draft': return {
-      ...base, body: session.body, faces: session.faces.map(faceRef), pull: session.pull ?? undefined, angle: num('angle', t.angle, 'deg'),
+      ...base, body: session.body, faces: session.faces.map(faceRef), pull: session.pull ?? undefined, ...(session.pull?.frame && session.pullName ? { pullName: structuredClone(session.pullName) } : {}), angle: num('angle', t.angle, 'deg'),
       ...(session.flip ? { flip: true } : {}), sides: session.sides, ...(session.sides === 'two' ? { angle2: num('angle2', t.angle2, 'deg') } : {}),
     };
     case 'split-face': return { ...base, body: session.body, faces: session.faces.map(faceRef), tool: session.tool ?? undefined, extend: session.tool?.kind === 'face' ? Boolean(session.extend) : true };
@@ -165,26 +166,29 @@ export function pickBody(session, id) {
   const bodies = session.bodies.includes(id) ? session.bodies.filter((item) => item !== id) : [...session.bodies, id];
   return { ...session, bodies, notice: '' };
 }
-// Draft's pull direction: an origin plane, a construction plane or a flat face (as a plane reference).
-export function pickPull(session, ref, label) {
+// Draft's pull direction: an origin plane, a construction plane or a flat face (as a plane reference). `name`: the persistent name
+// of the face a fixed plane was picked on (pullNameOfFace), stored beside it as `pullName` so the pull direction follows the face.
+export function pickPull(session, ref, label, name = null) {
   const same = JSON.stringify(session.pull) === JSON.stringify(ref);
-  return { ...session, pull: same ? null : structuredClone(ref), pullLabel: same ? '' : label, field: same ? 'pull' : 'faces', notice: '' };
+  return { ...session, pull: same ? null : structuredClone(ref), pullName: same || !name ? null : structuredClone(name), pullLabel: same ? '' : label, field: same ? 'pull' : 'faces', notice: '' };
 }
 // A flat face as a plane reference: its primitive face when it has one (so it follows upstream edits), else a fixed plane.
 export const planeRefOfFace = (face) => (face?.ref ? { face: structuredClone(face.ref) } : face?.plane ? { frame: structuredClone(face.plane) } : null);
+// The name a fixed plane picked on a named face keeps (with its body, face-names.js), or null (a primitive's face follows it already).
+export const pullNameOfFace = (face) => (!face?.ref && face?.plane ? storedFaceName(face.name, face.body) ?? null : null);
 // Split Face's tool: a plane reference, an exact face, or a sketch.
 export function pickTool(session, tool) {
   const same = JSON.stringify(session.tool) === JSON.stringify(tool);
   return { ...session, tool: same ? null : structuredClone(tool), notice: '' };
 }
-export const toolOfFace = (face) => ({ kind: 'face', body: face.body, index: face.index, center: [...face.center], ...(face.ref ? { source: structuredClone(face.ref) } : {}) });
+export const toolOfFace = (face) => ({ kind: 'face', body: face.body, index: face.index, center: [...face.center], ...(face.ref ? { source: structuredClone(face.ref) } : {}), ...(face.name ? { name: storedFaceName(face.name) } : {}) });
 // `at`: an optional point reference (a construction point) the scale point then follows.
 export function pickPoint(session, point, label, at = null) {
   return { ...session, point: [...point], pointLabel: label, at: at ? structuredClone(at) : null, notice: '' };
 }
 export const clearField = (session, field) => ({
   ...session, field, notice: '',
-  ...(field === 'faces' ? { faces: [], body: '' } : field === 'bodies' ? { bodies: [] } : field === 'pull' ? { pull: null, pullLabel: '' } : field === 'tool' ? { tool: null } : field === 'point' ? { point: [0, 0, 0], pointLabel: 'Origin', at: null } : {}),
+  ...(field === 'faces' ? { faces: [], body: '' } : field === 'bodies' ? { bodies: [] } : field === 'pull' ? { pull: null, pullName: null, pullLabel: '' } : field === 'tool' ? { tool: null } : field === 'point' ? { point: [0, 0, 0], pointLabel: 'Origin', at: null } : {}),
 });
 
 // Pre-selection when the command starts: selected faces fill the face list, selected bodies the body list.

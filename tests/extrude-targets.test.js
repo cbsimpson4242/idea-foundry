@@ -221,7 +221,7 @@ test('targets need file version 18 and survive Save and Open', () => {
   const reopened = (opened.document ?? opened).features;
   assert.deepEqual(reopened[2].targets, ['f2', 'f1']);
   assert.deepEqual(volumes(run(reopened)), { f2: 3500 });
-  assert.throws(() => parseProject(text.replace('"version":18', '"version":19').replace('"version": 18', '"version": 19')), /newer Idea Foundry/);
+  assert.throws(() => parseProject(text.replace('"version":18', `"version":${PROJECT_VERSION + 1}`).replace('"version": 18', `"version": ${PROJECT_VERSION + 1}`)), /newer Idea Foundry/);
 });
 
 test('the version-18 fixture opens with its Objects list and keeps the face body visible beside a hidden body', async () => {

@@ -138,3 +138,40 @@ test('prism sections: loops of any orientation, holes, and the face section with
   assert.equal(section.edges.length, 4);
   assert.ok(section.cont.every((range) => range && Math.abs(range[0] + 20) < 1e-6 && Math.abs(range[1]) < 1e-6), 'every wall of the box carries the top\'s edges down 20 mm');
 });
+
+test('profile Extrude of touching letters the kernel unites draws every letter, and a region around them waits for the exact preview', async () => {
+  const { createText } = await import('../src/sketch-text-edit.js');
+  const { analyzeSketch } = await import('../src/sketch-profiles.js');
+  const { pickProfiles } = await import('../src/sketch-text.js');
+  const { emptySketch } = await import('../src/sketch-model.js');
+  const mesh = run([box]);
+  const shoelace = (polygon) => Math.abs(polygon.reduce((sum, p, i) => { const q = polygon[(i + 1) % polygon.length]; return sum + p[0] * q[1] - q[0] * p[1]; }, 0) / 2);
+  // "fï" in Cantarell touch: the "f" and the stem of the "ï" are one united profile (`parts`), the dots two more.
+  const r = createText({ ...emptySketch({ origin: 'XY' }), id: 's' }, { at: [50, 5], text: 'fï', height: 10 });
+  assert.ok(r.ok, r.error);
+  const analysis = analyzeSketch(r.sketch);
+  const profiles = pickProfiles(analysis.profiles, [`text:${r.id}`]).profiles;
+  const united = profiles.find((profile) => profile.parts);
+  assert.ok(united && united.parts.length === 2, 'the touching pieces are one profile of two parts');
+  const feature = { id: 'f9', type: 'profile-extrude', sketch: 's', profiles: [`text:${r.id}`], operation: 'new', distance: 3 };
+  const proxy = buildProfileExtrudeProxy(mesh, feature, { plane: top, profiles });
+  const drawn = profiles.flatMap((profile) => profile.parts ?? [profile]);
+  assert.equal(drawn.length, profiles.length + 1);
+  const area = drawn.reduce((sum, profile) => sum + shoelace(profile.outer.polygon) - (profile.holes ?? []).reduce((s, hole) => s + shoelace(hole.polygon), 0), 0);
+  near(surfaceVolume(proxy.surface.positions), area * 3, 1e-5 * area, 'closed prisms of every piece (the polygons as triangulated)');
+  const second = shoelace(united.parts[1].outer.polygon);
+  assert.ok(second > 1, 'the second letter\'s piece is drawn too, not only the first one\'s');
+  // A plate around the letters: its holes overlap (the kernel cuts their union), so no instant cap is drawn; the exact one follows.
+  const framed = createText({ ...emptySketch({ origin: 'XY' }), id: 's' }, { at: [50, 5], text: 'fï', height: 10 });
+  const square = { ...framed.sketch };
+  const host = analyzeSketch(withRectangle(square, [45, 0], [75, 20])).profiles.find((profile) => profile.holes?.some((hole) => hole.unite));
+  assert.ok(host, 'the plate has the united letters as holes');
+  assert.equal(buildProfileExtrudeProxy(mesh, feature, { plane: top, profiles: [host] }), null);
+});
+// The sketch with a rectangle from `a` to `b` added (four lines).
+function withRectangle(sketch, [u0, v0], [u1, v1]) {
+  const ids = ['rp1', 'rp2', 'rp3', 'rp4'];
+  const points = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([u, v], i) => ({ id: ids[i], u, v }));
+  const entities = ids.map((id, i) => ({ id: `re${i}`, kind: 'line', a: id, b: ids[(i + 1) % 4], construction: false }));
+  return { ...sketch, points: [...sketch.points, ...points], entities: [...sketch.entities, ...entities] };
+}

@@ -710,7 +710,7 @@ export function solveSketch(sketch, { fixed = {}, mobility = {}, focus = null } 
   }
   write(next, m, x);
   for (const entity of next.entities) {
-    if (entity.kind === 'point' || entity.kind === 'spline') continue;
+    if (entity.kind === 'point' || entity.kind === 'spline' || entity.kind === 'text') continue;
     const at = (id) => pointOf(next, id);
     if (entity.kind === 'ellipse' || entity.kind === 'ellipseArc') {
       if (!(hypot(at(entity.c).u - at(entity.m).u, at(entity.c).v - at(entity.m).v) > MIN_SIZE) || !(entity.r > MIN_SIZE)) return fail('conflict', 'That would shrink an ellipse to nothing, so it was refused.');
@@ -853,6 +853,8 @@ export function constraintStatus(sketch) {
     const points = new Set(sketch.points.filter((p) => pointDone(p.id)).map((p) => p.id));
     const radiusDone = (id) => { const ref = model.radiusRef(id); return !ref || ref.i === undefined || determined[ref.i] === 1; };
     const entities = new Set(sketch.entities.filter((e) => entityPointIds(e).every((id) => points.has(id)) && radiusDone(e.id)).map((e) => e.id));
+    // A text is placed by its baseline: it is fully constrained when its baseline is.
+    for (const e of sketch.entities) if (e.kind === 'text' && !entities.has(e.line)) entities.delete(e.id);
     result = { dof, fully: dof === 0 && sketch.entities.length > 0, entities, points };
   } catch { result = { dof: NaN, fully: false, entities: new Set(), points: new Set() }; }
   if (statusCache.size > 50) statusCache.clear();

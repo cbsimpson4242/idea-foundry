@@ -3,6 +3,7 @@ import { storedFaceName } from './face-names.js';
 import { createThreadUI } from './thread-ui.js';
 import './style.css';
 import { createSketchUI } from './sketch-ui.js';
+import './sketch-text-font-loader.js';
 import { createViewCube } from './view-cube.js';
 import { createViewport } from './viewport.js';
 import { createEditor } from './editor.js';
@@ -69,6 +70,7 @@ import { kindEnabled, applySelectMode, selectModeActive, selectModeForKey, toggl
 import { isDisplayFeature } from './display-features.js';
 import { createInsertUI } from './insert-ui.js';
 import './insert.css';
+import './sketch-text.css';
 import { combineEqual, defaultSelection, isCombine, pickBody } from './combine.js';
 import { isPattern } from './pattern.js';
 import { createPatternUI } from './pattern-ui.js';

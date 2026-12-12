@@ -63,6 +63,7 @@ import { faceNameRecords, mergeFaceRefresh } from './face-names.js';
 import { nameFaceExtrudeSides, refreshStep, reresolveFrom } from './face-names-kernel.js';
 import { checkPatternSpeedup } from './pattern-speedup-kernel.js';
 import { writeStepFile } from './step-export-kernel.js';
+import { carryFactToken, carryToken, createStepReuse } from './step-reuse.js';
 import { needsUnion, unitedProfileFace } from './sketch-text-kernel.js';
 
 // Both the browser worker and Node tests load the same exact CAD kernel.
@@ -227,7 +228,14 @@ function targetScope(feature) {
 // the box of the body it came from: the pieces are given that box, and a run of cuts (a Features pattern) measures each body once.
 const REACH_MARGIN = 1e-3;
 const reachBoxes = new WeakMap();
+// Step reuse (step-reuse.js) watches which bodies a step's reach tests found apart from its tools; null when nothing watches.
+let reachWatch = null;
 function reachBox(shape) {
+  const corners = measuredReach(shape);
+  reachWatch?.box(shape, corners);
+  return corners;
+}
+function measuredReach(shape) {
   if (reachBoxes.has(shape)) return reachBoxes.get(shape);
   const oc = getOC();
   const box = new oc.Bnd_Box();
@@ -246,18 +254,45 @@ function reachBox(shape) {
   return corners;
 }
 // Two boxes with a gap between them on some axis: the shapes they enclose cannot share any material.
-const apart = (a, b) => Boolean(a && b) && [0, 1, 2].some((axis) => a[1][axis] < b[0][axis] || b[1][axis] < a[0][axis]);
+const boxesApart = (a, b) => Boolean(a && b) && [0, 1, 2].some((axis) => a[1][axis] < b[0][axis] || b[1][axis] < a[0][axis]);
+const apart = (a, b) => { const result = boxesApart(a, b); reachWatch?.apart(a, b, result); return result; };
 
 // Why a body is not a sound solid a Boolean can be trusted with, or '' when it is. A solid without positive volume (empty or inside
 // out), or one OpenCascade's checker finds faults in (BRepCheck_Analyzer: a reversed face, faces that do not close it up), gives a
 // Cut undefined results: a piece of no or negative volume, a body that vanishes, a wrong volume. Kept per shape.
 const soundness = new WeakMap();
+// Tests: `check(shape, volume)` in place of OpenCascade's checker (true: sound); null restores it.
+let soundCheck = null;
+export function setSoundnessCheck(check = null) { soundCheck = check; }
 function unsoundReason(shape, volume) {
   if (soundness.has(shape)) return soundness.get(shape);
   const reason = !Number.isFinite(volume) || volume <= EMPTY_VOLUME ? 'its faces enclose no volume (it is empty or inside out)'
-    : !isValidShape(shape) ? 'OpenCascade finds faults in its faces or edges (for example a reversed face, or faces that do not close it up)' : '';
+    : !(soundCheck ? soundCheck(shape, volume) : isValidShape(shape)) ? 'OpenCascade finds faults in its faces or edges (for example a reversed face, or faces that do not close it up)' : '';
   soundness.set(shape, reason);
   return reason;
+}
+// The same two marks as plain data, for the shapes the geometry cache keeps (cacheSource / seedCheckpoint): read back, a shape is a
+// new one, and a piece would otherwise be measured and checked again where a full replay trusts what the Cut said of it.
+function shapeMarks(shape) {
+  const marks = {};
+  if (reachBoxes.has(shape)) marks.reach = reachBoxes.get(shape);
+  if (soundness.has(shape)) marks.sound = soundness.get(shape);
+  return Object.keys(marks).length ? structuredClone(marks) : null;
+}
+const isCorners = (value) => value === null || (Array.isArray(value) && value.length === 2 && value.every((corner) => Array.isArray(corner) && corner.length === 3 && corner.every(Number.isFinite)));
+function markShape(shape, marks) {
+  if (!shape || !marks || typeof marks !== 'object') return;
+  if ('reach' in marks && isCorners(marks.reach)) reachBoxes.set(shape, marks.reach);
+  if (typeof marks.sound === 'string') soundness.set(shape, marks.sound);
+}
+// A new handle on the same shape (a checkpoint resumed, a step result reused) knows what the old one was known to be: the reach box it
+// inherited (a piece keeps its parent's) and whether it is sound, so the steps after it decide exactly as they do on the original.
+function cloneShape(shape) {
+  if (!shape) return shape;
+  const copy = shape.clone();
+  if (reachBoxes.has(shape)) reachBoxes.set(copy, reachBoxes.get(shape));
+  if (soundness.has(shape)) soundness.set(copy, soundness.get(shape));
+  return copy;
 }
 // The least and the greatest value of `direction` · point over a shape, from its exact bounding box (turned so the direction is +Z
 // when it is not a world axis). `boxes` keeps the world-axis boxes of the shapes already measured.
@@ -1591,13 +1626,19 @@ const AXIAL_SURFACES = new Set(['CYLINDRE', 'CONE', 'TORUS', 'SPHERE']);
 // checkpoint. Feature tools are made at their own timeline position, from the
 // bodies that step saw (stepFacts), never inferred from the final mesh or from
 // the stock left after a cut.
+const clonePatternBody = (body) => ({ ...body, shape: body.shape.clone(), marks: structuredClone(body.marks ?? []) });
 function clonePatternBodies(bodies) {
   const result = [];
   try {
-    for (const body of bodies) result.push({ ...body, shape: body.shape.clone(), marks: structuredClone(body.marks ?? []) });
+    for (const body of bodies) result.push(clonePatternBody(body));
     return result;
   } catch (error) { free(result.map(b => b.shape)); throw error; }
 }
+// Every body a pattern step hands on carries the step's layout (`metadata`: { id, instances }).
+const withPatternLayout = (body, metadata) => ({ ...body, patterns: [...(body.patterns ?? []).filter(p => p.id !== metadata.id), metadata] });
+// What a pattern step (with applyFeature) makes of a body it leaves alone: a new handle on its shape with the step's layout. Step
+// reuse makes such bodies again this way (step-reuse.js); `inputs` are the step's input bodies.
+const patternKept = (body, metadata, inputs) => withLayouts(withPatternLayout(clonePatternBody(body), metadata), inputs, layoutsOf(inputs));
 function transformedPatternShape(shape, transform) {
   let next = shape.clone();
   try {
@@ -1953,7 +1994,8 @@ function coincidenceCheck() {
   const boxes = new Map(), volumes = new Map();
   const once = (cache, measure) => (shape) => { if (!cache.has(shape)) cache.set(shape, measure(shape)); return cache.get(shape); };
   const bounds = once(boxes, exactBounds), volume = once(volumes, measureVolume);
-  return (a, b) => coincidentPatternBody(a, b, bounds, volume);
+  // Under step reuse's watch the test counts as a reach test: shapes whose reach boxes are apart cannot be coincident.
+  return (a, b) => { if (reachWatch) apart(reachBox(a), reachBox(b)); return coincidentPatternBody(a, b, bounds, volume); };
 }
 // ---- Combined Booleans of a Features pattern (`booleans: 'combined'`, pattern.js) ------------------------------------------------
 // By default every instance of a Features pattern is applied with its own Boolean, in order (applyRepeatedTool): a body with many
@@ -2142,7 +2184,7 @@ function patternBodies(feature, bodies, history) {
       }
     }
     const metadata = { id: feature.id, instances: layout };
-    current = current.map(body => ({ ...body, patterns: [...(body.patterns ?? []).filter(p => p.id !== feature.id), metadata] }));
+    current = current.map(body => withPatternLayout(body, metadata));
     free(bodies.map(b => b.shape));
     return current;
   } catch (error) { if (current) free(current.map(b => b.shape)); throw error; }
@@ -2151,17 +2193,19 @@ function patternBodies(feature, bodies, history) {
 
 // Returns the new body list. `bodies` shapes are consumed only on success.
 function applyFeature(feature, bodies, history = []) {
-  const layouts = [...new Map(bodies.flatMap(b => b.patterns ?? []).map(p => [p.id, p])).values()];
+  const layouts = layoutsOf(bodies);
   const next = applyFeatureGeometry(feature, bodies, history);
   // Layout belongs to document history, not to one surviving shape. Keep it
   // through downstream moves, Boolean replacement and dress-ups as well.
-  return next.map(body => {
-    const threads = body.threads ?? bodies.find(prior => prior.id === body.id)?.threads;
-    const lineage = body.lineage ?? bodies.find(prior => prior.id === body.id)?.lineage;
-    const merged = [...new Map([...layouts, ...(body.patterns ?? [])].map(p => [p.id, p])).values()];
-    if (threads === body.threads && lineage === body.lineage && merged.length === (body.patterns?.length ?? 0) && merged.every((p, i) => p === body.patterns[i])) return body;
-    return { ...body, ...(threads ? { threads } : {}), ...(lineage ? { lineage } : {}), ...(merged.length ? { patterns: merged } : {}) };
-  });
+  return next.map(body => withLayouts(body, bodies, layouts));
+}
+const layoutsOf = (bodies) => [...new Map(bodies.flatMap(b => b.patterns ?? []).map(p => [p.id, p])).values()];
+function withLayouts(body, bodies, layouts) {
+  const threads = body.threads ?? bodies.find(prior => prior.id === body.id)?.threads;
+  const lineage = body.lineage ?? bodies.find(prior => prior.id === body.id)?.lineage;
+  const merged = [...new Map([...layouts, ...(body.patterns ?? [])].map(p => [p.id, p])).values()];
+  if (threads === body.threads && lineage === body.lineage && merged.length === (body.patterns?.length ?? 0) && merged.every((p, i) => p === body.patterns[i])) return body;
+  return { ...body, ...(threads ? { threads } : {}), ...(lineage ? { lineage } : {}), ...(merged.length ? { patterns: merged } : {}) };
 }
 // A joint step moves the bodies of its moving group (joint-kernel.js); a joint origin is checked so a lost reference is an error.
 function assemblyBodies(feature, bodies, history) {
@@ -2512,12 +2556,12 @@ function patternSourcesFrom(features, from = 0) {
 const releaseFact = (fact) => { if (fact?.record) free(fact.record.shapes.map((item) => item.shape)); };
 // An independent copy: its tool shapes are new handles on the same exact geometry, its marks and threads plain copies.
 function copyFact(fact) {
-  if (!fact.record) return { ...fact };
+  if (!fact.record) return carryFactToken(fact, { ...fact });
   const shapes = [];
   try { for (const item of fact.record.shapes) shapes.push({ ...item, shape: item.shape.clone() }); }
   catch (error) { free(shapes.map((item) => item.shape)); throw error; }
   const { record } = fact;
-  return { ...fact, record: { ...record, shapes, affected: [...record.affected], ...(record.marks ? { marks: structuredClone(record.marks) } : {}), ...(record.threads ? { threads: structuredClone(record.threads) } : {}) } };
+  return carryFactToken(fact, { ...fact, record: { ...record, shapes, affected: [...record.affected], ...(record.marks ? { marks: structuredClone(record.marks) } : {}), ...(record.threads ? { threads: structuredClone(record.threads) } : {}) } });
 }
 function copyFacts(facts, length = Infinity) {
   const copied = new Map();
@@ -2574,7 +2618,7 @@ function cloneBodies(bodies) {
   try {
     for (const body of bodies) {
       const display = body.display ??= {};
-      cloned.push({ ...body, shape: body.shape?.clone(), display });
+      cloned.push(carryToken(body, { ...body, shape: cloneShape(body.shape), display }));
     }
     return cloned;
   } catch (error) {
@@ -2835,7 +2879,24 @@ function historyBefore(features, index) {
   return slice.map((item) => { let version = item; while (version?.movedBy && (order.get(version.movedBy) ?? -1) >= index) version = version.before; return version; });
 }
 
-// `limits` (tests, benchmarks): { retainedCount, rungCount, retainedBytes, rungMs, rungSteps, rungMinMs } replace the defaults above.
+// What step reuse (step-reuse.js) may use of a replay: the step itself (replayStep), its reports and pattern records, and the reach
+// tests it watches.
+const stepReuseAccess = {
+  stepKey, now, free, copyFact, releaseFact, patternKept, clone: cloneShape,
+  reachBox: measuredReach, apart: boxesApart,
+  watch(watcher) { reachWatch = watcher; },
+  projected: () => projectedSketches,
+  reports: () => ({ projected: projectedSketches, boundary: boundaryReports, joints: jointReports }),
+  log: () => combinedLog,
+  facts: () => stepFacts,
+  setFact(index, fact) { const old = stepFacts.get(index); if (old && old !== fact) releaseFact(old); stepFacts.set(index, fact); },
+  wantsFact: (feature) => factSources.has(feature.id) && feature.type !== 'move',
+  wantsMove: (feature) => feature.type === 'move' && !feature.copy && carriesRecords(feature),
+  booleans: () => booleansOverride,
+};
+
+// `limits` (tests, benchmarks): { retainedCount, rungCount, retainedBytes, rungMs, rungSteps, rungMinMs } replace the defaults above;
+// `stepReuse: false` turns step reuse off, `stepCount` bounds how many step results it keeps.
 export function createDocumentEvaluator(limits = {}) {
   const retainedCount = limits.retainedCount ?? RETAINED_COUNT;
   const rungCount = limits.rungCount ?? RUNG_COUNT;
@@ -2846,12 +2907,18 @@ export function createDocumentEvaluator(limits = {}) {
   // Records of faces and edges a preview did not change, served again by exact identity (edge-table-kernel.js); `recordCache:
   // false` turns it off.
   const records = limits.recordCache === false ? null : createRecordCache(limits.recordCache ?? {});
+  // Step results reused when a step's own inputs are unchanged, however much earlier in the document changed (step-reuse.js).
+  // Its recordings are counted in the estimate below and evicted with the checkpoints (evict), and kept within the bound during an
+  // evaluation too (bound, in evaluate).
+  const reuse = limits.stepReuse === false ? null : createStepReuse(stepReuseAccess, { stepCount: limits.stepCount, bytesOf: (body) => bodyBytes(body) });
   let entries = []; // every retained checkpoint except the session's
   let last = { prefix: null, complete: null };
   let recent = null;
   let accepted = null;
   let session = null;
   let analysisSnapshot = null;
+  // How many steps the latest evaluation took from step recordings (kernel.worker.js checks those against a full replay on request).
+  let lastReused = 0;
   // Pattern > Features face picks: the last asked document and what each of its steps made (faceFeature).
   let provenance = null;
   let clock = 0;
@@ -2872,49 +2939,64 @@ export function createDocumentEvaluator(limits = {}) {
   });
   const matches = (checkpoint, keys, limit) => checkpoint.keys.length <= limit && checkpoint.keys.every((key, index) => key === keys[index]);
   const exact = (keys) => [...entries, ...(session ? [session] : [])].find((checkpoint) => sameKeys(checkpoint.keys, keys)) ?? null;
-  // The longest retained prefix of `keys` (at most `limit` steps) that holds what the document's later patterns need.
-  const resumable = (keys, limit, features) => {
+  // The longest retained prefix of `keys` (at most `limit` steps) that holds what the document's later patterns need. One that
+  // holds a round being edited (`edited`) must have built it with the stricter checks (`strict`, the positions that did).
+  const strictFor = (checkpoint, features, edited) => !edited?.size || features.slice(0, checkpoint.keys.length).every((feature, index) => !edited.has(feature.id) || checkpoint.strict?.has(index));
+  const resumable = (keys, limit, features, edited = null) => {
     let best = null;
     for (const checkpoint of [...entries, ...(session ? [session] : [])]) {
       if (best && checkpoint.keys.length <= best.keys.length) continue;
-      if (matches(checkpoint, keys, limit) && factsCover(checkpoint.facts, features, checkpoint.keys.length)) best = checkpoint;
+      if (matches(checkpoint, keys, limit) && factsCover(checkpoint.facts, features, checkpoint.keys.length) && strictFor(checkpoint, features, edited)) best = checkpoint;
     }
     return best;
   };
+  let strictOf = null;
   // A checkpoint of the replay's current state (or of `maps`, the reports as they were before a failed step).
   const snapshot = (keys, bodies, extra = {}, maps = null) => {
     const copied = cloneBodies(bodies);
     try {
-      return { keys, bodies: copied, projected: new Map(maps?.projected ?? projectedSketches), boundary: new Map(maps?.boundary ?? boundaryReports), joints: new Map(maps?.joints ?? jointReports), facts: copyFacts(stepFacts, keys.length), ...extra };
+      return { keys, bodies: copied, projected: new Map(maps?.projected ?? projectedSketches), boundary: new Map(maps?.boundary ?? boundaryReports), joints: new Map(maps?.joints ?? jointReports), facts: copyFacts(stepFacts, keys.length), ...(strictOf ? { strict: strictOf(keys.length) } : {}), ...extra };
     } catch (error) { free(copied.map((body) => body.shape)); throw error; }
   };
   // The estimate the memory bound uses, by kind: BRep shapes, drawn bodies (triangulation and display arrays), imported meshes.
-  const retainedParts = () => {
+  // One body's share of the estimate on its own (a step recording's): its drawn record and its shape.
+  const bodyBytes = (body) => {
+    const mesh = body.display?.mesh;
+    let total = mesh ? (mesh.vertices.length + mesh.normals.length + mesh.triangles.length) * 16 : 0;
+    if (body.meshData) total += ((body.meshData.vertices?.length ?? 0) + (body.meshData.triangles?.length ?? 0)) * 8;
+    if (body.shape) { try { total += (body.display?.faces?.[0]?.faceCount ?? faceCount(body.shape)) * FACE_BYTES; } catch { /* freed */ } }
+    return total;
+  };
+  // `also`: checkpoints an evaluation has made but not yet published (counted with the retained ones, each shape once).
+  const retainedParts = ({ steps = true, also = [] } = {}) => {
     const parts = new Map();
     const seen = new Set();
     const total = { brep: 0, drawn: 0, meshes: 0 };
     const add = (key, kind, bytes) => { if (!parts.has(key)) { parts.set(key, bytes); total[kind] += bytes; } };
-    for (const checkpoint of [...entries, ...(session ? [session] : [])]) {
-      for (const body of checkpoint.bodies) {
-        const mesh = body.display?.mesh;
-        if (mesh) add(body.display, 'drawn', (mesh.vertices.length + mesh.normals.length + mesh.triangles.length) * 16);
-        if (body.meshData) add(body.meshData, 'meshes', ((body.meshData.vertices?.length ?? 0) + (body.meshData.triangles?.length ?? 0)) * 8);
-        if (!body.shape) continue;
-        let hash;
-        try { hash = body.shape.hashCode; } catch { continue; }
-        seen.add(hash);
-        // A drawn body's display record already counts its faces; only an undrawn one is walked (once per shape).
-        if (!shapeBytes.has(hash)) shapeBytes.set(hash, (body.display?.faces?.[0]?.faceCount ?? faceCount(body.shape)) * FACE_BYTES);
-        add(hash, 'brep', shapeBytes.get(hash));
-      }
-    }
-    for (const hash of shapeBytes.keys()) if (!seen.has(hash)) shapeBytes.delete(hash);
+    const visit = (body) => {
+      const mesh = body.display?.mesh;
+      if (mesh) add(body.display, 'drawn', (mesh.vertices.length + mesh.normals.length + mesh.triangles.length) * 16);
+      if (body.meshData) add(body.meshData, 'meshes', ((body.meshData.vertices?.length ?? 0) + (body.meshData.triangles?.length ?? 0)) * 8);
+      if (!body.shape) return;
+      let hash;
+      try { hash = body.shape.hashCode; } catch { return; }
+      seen.add(hash);
+      // A drawn body's display record already counts its faces; only an undrawn one is walked (once per shape).
+      if (!shapeBytes.has(hash)) shapeBytes.set(hash, (body.display?.faces?.[0]?.faceCount ?? faceCount(body.shape)) * FACE_BYTES);
+      add(hash, 'brep', shapeBytes.get(hash));
+    };
+    for (const checkpoint of [...entries, ...(session ? [session] : []), ...also]) checkpoint.bodies.forEach(visit);
+    if (steps) reuse?.forEachBody(visit);
+    if (steps) for (const hash of shapeBytes.keys()) if (!seen.has(hash)) shapeBytes.delete(hash);
     return total;
   };
   const retainedBytes = () => { const total = retainedParts(); return total.brep + total.drawn + total.meshes; };
   const pinned = () => new Set([last.prefix, last.complete, recent, accepted].filter(Boolean));
   const evict = () => {
     const kept = pinned();
+    const over = () => retainedBytes() > retainedBytesLimit;
+    // Over the bound, step results the latest evaluation did not use go first, then checkpoints as below, then any step result.
+    reuse?.evict(over, { staleOnly: true });
     // Least recently used first; of one evaluation's rungs, the shortest (the cheapest to replay again).
     const oldest = (pool) => pool.reduce((a, b) => (b.used < a.used || (b.used === a.used && b.keys.length < a.keys.length) ? b : a));
     for (;;) {
@@ -2926,6 +3008,7 @@ export function createDocumentEvaluator(limits = {}) {
       entries = entries.filter((checkpoint) => checkpoint !== victim);
       release(victim);
     }
+    reuse?.evict(over);
     const live = new Set([...entries, ...(session ? [session] : [])].flatMap((checkpoint) => checkpoint.keys));
     for (const key of interned.keys()) if (!live.has(key)) interned.delete(key);
     for (const key of stepCost.keys()) if (!live.has(key)) stepCost.delete(key);
@@ -2991,7 +3074,8 @@ export function createDocumentEvaluator(limits = {}) {
       const sessionIndex = sessionId === null ? -1 : features.findIndex((feature) => feature.id === options.session.before);
       const keepSession = sessionIndex > 0 && sessionIndex < lastIndex;
       const origin = options.preview === true ? 'preview' : 'model';
-      const cached = resumable(keys, inferIndex < 0 ? keys.length : inferIndex, features);
+      const edited = new Set([options.edited ?? []].flat());
+      const cached = resumable(keys, inferIndex < 0 ? keys.length : inferIndex, features, edited);
       if (cached) cached.used = ++clock;
       let bodies = cached ? cloneBodies(cached.bodies) : [];
       projectedSketches = new Map(cached?.projected ?? []);
@@ -3005,34 +3089,59 @@ export function createDocumentEvaluator(limits = {}) {
       let sessionPrefix = null;
       let published = false;
       carryDisplays = options.preview === true;
-      editedFeatures = new Set([options.edited ?? []].flat());
+      editedFeatures = edited;
+      // The positions a checkpoint of this evaluation holds that were built with the stricter checks: the edited rounds before it
+      // (each ran, or came from a checkpoint that had them strict) and those its source had.
+      strictOf = (length) => new Set([...(cached?.strict ?? []), ...features.slice(0, length).flatMap((feature, index) => (edited.has(feature.id) ? [index] : []))]);
       recordCache = records;
       records?.begin();
-      timing = options.timing ? { steps: {}, phases: {}, rebuilt: [], cached: cached?.keys.length ?? 0 } : null;
+      timing = options.timing ? { steps: {}, phases: {}, rebuilt: [], cached: cached?.keys.length ?? 0, reused: 0 } : null;
       const evaluateStarted = timing ? now() : 0;
+      // `stepReuse: false` (step-reuse-setting.js, the user's switch): this evaluation neither reuses nor records step results.
+      const reusing = options.stepReuse === false ? null : reuse;
+      lastReused = 0;
+      reusing?.begin({ preview: origin === 'preview', session: sessionId });
+      // What the checkpoints leave of the bound for step recordings while this evaluation runs: the retained ones and those this
+      // evaluation makes (rungs, the end-prefix, the session input), measured again each time it makes one.
+      const room = () => {
+        if (!reusing) return { limit: 0, held: 0 };
+        const parts = retainedParts({ steps: false, also: [...made, prefix, sessionPrefix].filter((checkpoint) => checkpoint && !entries.includes(checkpoint)) });
+        const held = parts.brep + parts.drawn + parts.meshes;
+        return { limit: Math.max(0, retainedBytesLimit - held), held };
+      };
+      let recordingRoom = room();
       try {
         beginFacts(features, cached?.facts);
         const start = cached?.keys.length ?? 0;
+        const historyIds = new Set(features.slice(0, start).map((feature) => feature.id));
         // An identical evaluation (including confirming a settled preview) keeps its retained preceding checkpoint.
         if (start === keys.length) prefix = entries.find((checkpoint) => checkpoint.keys.length === keys.length - 1 && matches(checkpoint, keys, keys.length)) ?? null;
         let sinceMs = 0, sinceSteps = 0;
         let staleFrom = Infinity;
         for (let index = start; index < features.length; index++) {
-          if (index === lastIndex) { prefix = timed('checkpoint', () => snapshot(keys.slice(0, index), bodies)); sinceMs = 0; sinceSteps = 0; }
+          if (index === lastIndex) { prefix = timed('checkpoint', () => snapshot(keys.slice(0, index), bodies)); sinceMs = 0; sinceSteps = 0; recordingRoom = room(); reusing?.bound(recordingRoom.limit, recordingRoom.held, false); }
           // Replaying through the session's step means no retained checkpoint already holds its exact input.
-          if (keepSession && index === sessionIndex && (!session || cached !== session)) { sessionPrefix = snapshot(keys.slice(0, index), bodies, { id: sessionId }); sinceMs = 0; sinceSteps = 0; }
+          if (keepSession && index === sessionIndex && (!session || cached !== session)) { sessionPrefix = snapshot(keys.slice(0, index), bodies, { id: sessionId }); sinceMs = 0; sinceSteps = 0; recordingRoom = room(); reusing?.bound(recordingRoom.limit, recordingRoom.held, false); }
           const feature = features[index];
           onProgress?.({ phase: 'step', done: index - start, total: features.length - start, from: start, featureId: feature.id });
           const maps = { projected: new Map(projectedSketches), boundary: new Map(boundaryReports), joints: new Map(jointReports) };
           const stepStarted = now();
+          let reusedMs = null;
           try {
             refreshNamedFaces(features, index, bodies, (from) => { staleFrom = Math.min(staleFrom, from); });
             // Steps from `staleFrom` on were resolved again: each is keyed once, as the replay reaches it.
             if (index >= staleFrom) keys[index] = keysOf([features[index]], true)[0];
             const history = historyBefore(features, index);
-            bodies = index === inferIndex
-              ? replayStep(features, index, bodies, history, (step, input) => (isForm(step) ? formBodies : isPipe(step) ? pipeBodies : extrudeProfiles)(step, input, inference, history), false)
-              : replayStep(features, index, bodies, history);
+            if (index === inferIndex) bodies = replayStep(features, index, bodies, history, (step, input) => (isForm(step) ? formBodies : isPipe(step) ? pipeBodies : extrudeProfiles)(step, input, inference, history), false);
+            else if (reusing) {
+              // The step's recorded result when its own inputs are unchanged; otherwise it runs (and is recorded).
+              const input = bodies;
+              // A round being edited (`edited`) always runs: its stricter checks may refuse what a recording kept.
+              const step = reusing.step({ features, index, bodies: input, history, historyIds, key: keys[index], run: () => replayStep(features, index, input, history), force: editedFeatures.has(feature.id) });
+              bodies = step.bodies;
+              if (step.reused) { reusedMs = step.ms ?? 0; lastReused++; }
+              reusing.bound(recordingRoom.limit, recordingRoom.held);
+            } else bodies = replayStep(features, index, bodies, history);
           } catch (error) {
             // The failed step's exact input (its reports as they were before it ran) is kept for the retry. Not after a classified
             // step: those bodies are not what the document's keys give.
@@ -3041,15 +3150,18 @@ export function createDocumentEvaluator(limits = {}) {
             }
             throw stepFailure(feature, error);
           }
+          historyIds.add(feature.id);
           const ms = now() - stepStarted;
-          stepCost.set(keys[index], ms);
-          if (timing) timing.steps[feature.id] = ms;
+          // A reused step still costs what it took to build (what a cold rebuild would spend on it).
+          stepCost.set(keys[index], reusedMs ?? ms);
+          if (timing) { if (reusedMs === null) timing.steps[feature.id] = ms; else timing.reused++; }
           // A rung after this step, unless the prefix or the session input is about to be taken there.
           if (origin === 'model' && index + 1 < lastIndex && !(keepSession && index + 1 === sessionIndex)) {
             sinceMs += ms; sinceSteps++;
             if (sinceMs >= rungMs || (sinceSteps >= rungSteps && sinceMs >= rungMinMs)) {
               made.push(timed('checkpoint', () => snapshot(keys.slice(0, index + 1), bodies, { rung: true })));
               sinceMs = 0; sinceSteps = 0;
+              if (reusing) { recordingRoom = room(); reusing.bound(recordingRoom.limit, recordingRoom.held, false); }
             }
           }
         }
@@ -3078,8 +3190,10 @@ export function createDocumentEvaluator(limits = {}) {
         }
         throw error;
       } finally {
+        reusing?.end();
         carryDisplays = false;
         editedFeatures = new Set();
+        strictOf = null;
         recordCache = null;
         timing = null;
         endFacts();
@@ -3106,9 +3220,13 @@ export function createDocumentEvaluator(limits = {}) {
       try { return bodies.length ? (quality?.format === 'step' ? writeStepFile(bodies, quality) : exportBodies(bodies, quality)) : null; }
       finally { if (!hit) free(bodies.map((body) => body.shape)); }
     },
+    // How many steps the latest evaluation took from step recordings instead of running them.
+    lastStepReuse() { return lastReused; },
     // The editor ends its edit session (Apply, Cancel): the session's input checkpoint is released.
     endSession(id) {
       if (session && session.id === id) { release(session); session = null; }
+      // So are the step recordings its previews made that no evaluation since has used.
+      reuse?.endSession(id);
       // What the session's previews made is released, except what the last evaluation used (the accepted result's faces and edges).
       records?.prune(1);
     },
@@ -3124,6 +3242,7 @@ export function createDocumentEvaluator(limits = {}) {
         session: session ? { id: session.id, length: session.keys.length } : null,
         bytes: retainedBytes(),
         bytesBy: retainedParts(),
+        steps: reuse ? reuse.stats() : null,
         limits: { retainedCount, rungCount, retainedBytes: retainedBytesLimit, rungMs, rungSteps, rungMinMs },
       };
     },
@@ -3155,7 +3274,8 @@ export function createDocumentEvaluator(limits = {}) {
       features.forEach(validateFeature);
       const hit = exact(keysOf(features));
       if (!hit) return null;
-      const bodies = cloneBodies(hit.bodies);
+      // Each body with its shape's marks (`shapeMarks`, plain data the cache keeps beside the record).
+      const bodies = cloneBodies(hit.bodies).map((body) => { const marks = body.shape ? shapeMarks(body.shape) : null; return marks ? { ...body, shapeMarks: marks } : body; });
       let facts;
       try { facts = copyFacts(hit.facts ?? new Map()); } catch (error) { free(bodies.map((body) => body.shape)); throw error; }
       return {
@@ -3168,6 +3288,7 @@ export function createDocumentEvaluator(limits = {}) {
     // retained like the result of an evaluation of those steps, so the next evaluation of that document, or of one that continues it,
     // resumes from it.
     seedCheckpoint({ keys, bodies, projected, boundary, joints, facts, stepMs = [] }) {
+      for (const body of bodies) if ('shapeMarks' in body) { markShape(body.shape, body.shapeMarks); delete body.shapeMarks; }
       const held = keys.map((key) => { const known = interned.get(key); if (known !== undefined) return known; interned.set(key, key); return key; });
       const checkpoint = { keys: held, bodies, projected, boundary, joints, facts, isResult: true };
       const twin = entries.find((other) => sameKeys(other.keys, checkpoint.keys));
@@ -3260,6 +3381,7 @@ export function createDocumentEvaluator(limits = {}) {
       if (provenance) provenance.state.dispose();
       provenance = null;
       records?.dispose();
+      reuse?.dispose();
       entries.forEach(release);
       entries = [];
       last = { prefix: null, complete: null };

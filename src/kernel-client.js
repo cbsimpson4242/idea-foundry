@@ -1,5 +1,6 @@
 import { createAnalysisClient } from './analysis-client.js';
 import { dropGeometryCache } from './geometry-cache.js';
+import { stepReuseEnabled, withStepReuse } from './step-reuse-setting.js';
 import { answerFontRequest } from './sketch-text-font-provider.js';
 
 // The modeling worker. Its checkpoints (kernel.js createDocumentEvaluator) exist only inside it, so it is replaced only when it
@@ -54,6 +55,9 @@ const MAX_READS = 64;
 const remember = (set, sha) => { set.add(sha); for (const old of [...set].slice(0, Math.max(0, set.size - MAX_READS))) set.delete(old); };
 export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = true, share = null } = {}) {
   const analysis = createAnalysisClient();
+  // Drawing views (drawing-compute.js) have their own analysis worker, started on first use, so a sheet's views never displace an
+  // Inspect analysis or wait behind one.
+  let drawing = null;
   const timed = typeof location !== 'undefined' && new URLSearchParams(location.search).has('timing');
   const cacheOptions = globalThis.__geometryCacheOptions ?? null;
   const isolated = Boolean(globalThis.crossOriginIsolated);
@@ -74,6 +78,8 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
   let overdue = false;
   let nextId = 0;
   let generation = 0;
+  // The step reuse switch as this engine started with it (step-reuse-setting.js): it changes only with restart().
+  let reuse = stepReuseEnabled();
   let scratch = false; // Rebuild from scratch: the next accepted evaluation reads no kept or shared shapes
   let shared; // the share configuration this worker was last told (JSON), undefined for none yet
   let reading = null; // { sha256, project } of the fetched entry this worker is reading, or null
@@ -176,7 +182,8 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
         ready = true;
         // The geometry cache's settings (geometry-cache.js): read-only for a hidden document's engine; tests also set the threshold
         // and an engine key of their own. Sent before any request, so the first evaluation already sees them.
-        if (cacheOptions || !cacheWrites) worker.postMessage({ kind: 'cache-config', config: { ...cacheOptions, ...(cacheWrites ? {} : { readOnly: true }) } });
+        // With step reuse off the engine keeps its kept shapes apart from those built with it (`plain`).
+        if (cacheOptions || !cacheWrites || !reuse) worker.postMessage({ kind: 'cache-config', config: { ...cacheOptions, ...(cacheWrites ? {} : { readOnly: true }), ...(reuse ? {} : { plain: true }) } });
         tellShare();
         const sending = outbox;
         outbox = [];
@@ -201,6 +208,13 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
         if (typeof note?.read?.sha256 === 'string' && note.read.sha256 === reading?.sha256) reading = null;
         if (note?.crashed?.project) { noFetch.add(note.crashed.project); tellShare(); }
         if (timed || cacheOptions) (globalThis.__geometryCacheLog ??= []).push({ at: performance.now(), ...data.note });
+        return;
+      }
+      // The development self-check of step reuse (step-reuse-setting.js): a difference from a full replay is an error in the console;
+      // every check is kept on the page for tests.
+      if (data.type === 'step-reuse-check') {
+        (globalThis.__stepReuseChecks ??= []).push(data);
+        if (!data.ok) console.error(`Step reuse self-check: the incremental result of ${data.steps} steps (${data.reused} reused) differs from a full replay at ${data.path}${data.error ? ` (${data.error})` : ''}. Turn off Engine > Rebuild Only What Changed to work with plain replays.`);
         return;
       }
       // How far a running evaluation is: it has not finished (an abandoned one is still running), so this answers nothing.
@@ -277,6 +291,8 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
   onState('loading', '', {});
   start();
   return {
+    // Whether this engine reuses step results (the switch as it was when the engine last started).
+    get stepReuse() { return reuse; },
     // `features` is the resolved document (each feature carries its concrete `plane`). `options` pass through to the worker's
     // evaluator as they are: `preview`, `session`, `inferProfileOperation` (with `inferTargets` and `keepOperation`), `export`, and `accepted` (the editor's accepted document,
     // whose result the worker keeps for Inspect and Export until the next accepted one; kernel.js createDocumentEvaluator).
@@ -285,6 +301,8 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
       // `?timing` in the page address (benchmarks only) asks the kernel where each evaluation's time went (kernel.js timing).
       if (timed && (ready || queueing)) { options = { ...options, timing: true }; globalThis.__kernelRequests = (globalThis.__kernelRequests ?? 0) + 1; (globalThis.__kernelRequestLog ??= []).push({ at: performance.now(), stack: new Error().stack }); }
       if (onProgress) options = { ...options, progress: true };
+      // The step reuse switch, read now: turning it off needs no rebuild of the app (step-reuse-setting.js).
+      options = withStepReuse(options, Boolean(import.meta.env?.DEV), reuse);
       if (scratch && options?.accepted && options.preview !== true && !options.inferProfileOperation && !options.export) { options = { ...options, fromScratch: true }; scratch = false; }
       tellShare();
       return send({ features, options }, onProgress ? { onProgress } : {});
@@ -323,6 +341,14 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
     // an abandoned evaluation like any request.
     endSession(session) { post({ kind: 'end-session', session }); },
     cancelAnalysis() { analysis.cancel(); },
+    // One drawing view's line work (drawing-kernel.js), in the drawing worker; cancelDrawing stops it, releaseDrawing lets the worker go.
+    drawView(features, request, options = {}) {
+      if (!ready && !queueing) return Promise.reject(new Error(NOT_READY));
+      drawing ??= createAnalysisClient();
+      return drawing.analyze(features, request, { ...options, handover });
+    },
+    cancelDrawing() { drawing?.cancel(new Error('Drawing views stopped.')); },
+    releaseDrawing() { drawing?.dispose(); drawing = null; },
     // The document's tab is no longer shown (main.js document tabs): its analysis worker, and the exact bodies it holds, go; the next
     // analysis starts a fresh one. The modeling worker and its checkpoints stay.
     releaseAnalysis() { analysis.reset(); },
@@ -342,15 +368,19 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
     // Start a fresh engine (the Restart geometry engine command), from any state. The shapes kept on this computer go too
     // (geometry-cache.js): if one of them ever misled the engine, a restart is what the user reaches for. The new engine opens the
     // cache only after the deletion has finished (IndexedDB runs them in order).
-    restart() {
+    // `keepCache` (the step reuse switch, step-reuse-setting.js restartEngines): the kept shapes stay.
+    restart({ keepCache = false } = {}) {
       if (disposed) return;
-      terminate('stopped');
-      void dropGeometryCache();
+      // The Restart command is the user's stop; the step reuse switch restarting every engine is the page's own (closed).
+      terminate(keepCache ? 'closed' : 'stopped');
+      if (!keepCache) void dropGeometryCache();
+      reuse = stepReuseEnabled();
       rejectRequests('The geometry engine was restarted.', { cancelled: true });
       queueing = false;
       crashRestarts = 0;
       restarting = 'manual';
       analysis.reset();
+      drawing?.reset();
       onState('loading', '', { restarting: true });
       start();
     },
@@ -371,7 +401,7 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
       start();
       scratch = true;
     },
-    dispose() { disposed = true; terminate('closed'); rejectRequests(CANCELLED, { cancelled: true }); analysis.dispose(); },
+    dispose() { disposed = true; terminate('closed'); rejectRequests(CANCELLED, { cancelled: true }); analysis.dispose(); drawing?.dispose(); },
   };
 }
 

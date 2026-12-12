@@ -361,7 +361,7 @@ export async function exerciseDocumentTabs(page, { mode, dialogs }) {
   await onlyIn(page, '#canvas-notice', /^Could not save the project: the G disk is full/, { timeout: 10000 });
   // (A rename of the last step and its Undo: #status says "error" while the failure shows, so a Box is not waited for here.)
   const lastName = () => page.evaluate(() => JSON.parse(document.querySelector('#status').dataset.features || '[]').at(-1)?.name ?? '');
-  const before = await lastName();
+  const nameBefore = await lastName();
   await page.locator('.timeline-feature').last().focus();
   await page.keyboard.press('F2');
   await page.locator('#timeline-rename').waitFor({ state: 'visible' });
@@ -370,7 +370,7 @@ export async function exerciseDocumentTabs(page, { mode, dialogs }) {
   await page.waitForFunction(() => JSON.parse(document.querySelector('#status').dataset.features || '[]').at(-1)?.name === 'Renamed while the save failed', null, { timeout: 30000 });
   await onlyIn(page, '#canvas-notice', /Could not save the project: the G disk is full/, { timeout: 10000 });
   await page.locator('#undo').click();
-  await page.waitForFunction((name) => (JSON.parse(document.querySelector('#status').dataset.features || '[]').at(-1)?.name ?? '') === name, before, { timeout: 30000 });
+  await page.waitForFunction((name) => (JSON.parse(document.querySelector('#status').dataset.features || '[]').at(-1)?.name ?? '') === name, nameBefore, { timeout: 30000 });
   await onlyIn(page, '#canvas-notice', /Could not save the project: the G disk is full/, { timeout: 10000 });
   // Each document keeps its own: B's failed save does not erase G's.
   await tab(page, beta.id).click();

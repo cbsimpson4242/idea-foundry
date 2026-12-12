@@ -1,6 +1,6 @@
 import { coordinates, entityOf, entityPointIds, curveOf, MIN_SIZE } from './sketch-model.js';
 import { distance, circumcircle, curveSamples, ellipseAxes } from './sketch-geometry.js';
-import { changesSide, constraintResidual, dragPoint, fixedPoints, solveSketch, validateSketch } from './sketch-solver.js';
+import { changesSide, constraintResidual, dragPoint, dragReference, fixedPoints, solveSketch, validateSketch } from './sketch-solver.js';
 import { splineModel } from './sketch-curves.js';
 
 // Recover rectangular intent from the existing four-edge H/V loop; no new saved geometry.
@@ -27,7 +27,9 @@ const HELD_RADIUS='held-radius';
 // through dragPoint does: first with the handle's geometry where the pointer puts it, then (a circle or arc moved by its
 // centre) with the shape kept as it is but let give way, so that it slides along a line it cannot cross; where neither
 // can be solved, the edit is what it is without `drag`. Typed edits (editDimension) do not pass it.
-export function editHandle(sketch,id,action,value,{editDimension=false,drag=false}={}) {
+// `previous`: with `drag`, the last step of the same drag that was accepted (the sketch UI shows it); the sides are read from
+// it (sketch-solver.js dragReference), every step still being solved from `sketch`.
+export function editHandle(sketch,id,action,value,{editDimension=false,drag=false,previous=null}={}) {
  const s=structuredClone(sketch),e=entityOf(s,id),rect=rectangleOf(s,id);
  const fail=error=>({ok:false,error});
  if(!e)return fail('This sketch entity no longer exists.');
@@ -41,7 +43,7 @@ export function editHandle(sketch,id,action,value,{editDimension=false,drag=fals
   // way: it goes where the pointer is and whatever is constrained to it follows.
   if(action.startsWith('point:')&&!rect&&!(e.kind==='arc'&&action.slice(6)!==e.c)){
    const p=action.slice(6);if(!entityPointIds(e).includes(p))return fail('Unknown endpoint.');
-   const r=dragPoint(s,p,value,{drag});if(!r.ok)return fail(r.error);
+   const r=dragPoint(s,p,value,{drag,previous});if(!r.ok)return fail(r.error);
    validateSketch(r.sketch);return {ok:true,sketch:r.sketch};
   }
   if(action.startsWith('tangent:')&&e.kind==='spline'){
@@ -126,8 +128,9 @@ export function editHandle(sketch,id,action,value,{editDimension=false,drag=fals
   };
   // Only where the handle's geometry would put a Tangent circle or arc on the other side of its line in space, or the edit
   // without `drag` would: elsewhere the edit is what it was without `drag`, solve for solve.
-  const sides=drag&&changesSide(sketch,s),plain=sides?null:settle(null);
-  const done=sides?settle(sketch)||settle(null):plain&&drag&&changesSide(sketch,plain)?settle(sketch)||plain:plain;
+  const ref=drag?dragReference(sketch,previous):null;
+  const sides=drag&&changesSide(ref,s),plain=sides?null:settle(null);
+  const done=sides?settle(ref)||settle(null):plain&&drag&&changesSide(ref,plain,{solved:true})?settle(ref)||plain:plain;
   if(!done)throw new Error('locked');
   validateSketch(done);
   return {ok:true,sketch:done};

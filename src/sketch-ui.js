@@ -1696,8 +1696,9 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
    target=nearest||target.map(v=>Math.round(v/viewport.gridStep())*viewport.gridStep());
   }
   // A pointer drag (editHandle `drag`): every move starts again from where the drag began, and a circle or arc Tangent to a
-  // line keeps the side of it that it was on there.
-  const temporary=createSketchDraft(drag.initial),r=temporary.handle(drag.id,drag.action,target,{drag:true});
+  // line keeps the side of it that it was on in the move last accepted (shown: `previous`), so a line turned slowly round
+  // carries its circle with it.
+  const temporary=createSketchDraft(drag.initial),r=temporary.handle(drag.id,drag.action,target,{drag:true,previous:sketch()});
   if(r.ok){draft=temporary;error='';}else error=r.error;
   $('#sketch-error').textContent=error;$('#sketch-error').hidden=!error;
   container.dataset.sketchDraft=JSON.stringify(sketch());draw();

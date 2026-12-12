@@ -222,7 +222,8 @@ function namedFaces(bodies, bodyId, name, point) {
 // its references moved onto their faces, and just the fields that changed), or null when every named reference is still where it
 // was stored, or its face is not found (today's guard then decides). `namedLine(bodies, ref)`: the kernel's finding of a pattern's
 // named axis or direction (a `line` reference, face-names.js namedReferences): -> { body, index, n, at, center? | a?, m?, b?, still }
-// (`still`: the reference is where it was stored), or null (today's guard decides).
+// (`still`: the reference is where it was stored), or null (today's guard decides), or { refused: message } (found by its name, but it
+// gives no line of the kind picked). -> also { refused: message } then: the kernel refuses the step with it.
 export function refreshStep(feature, bodies, history, { namedLine = null } = {}) {
   let raw = feature;
   while (raw?.movedBy) raw = raw.before;
@@ -283,6 +284,9 @@ export function refreshStep(feature, bodies, history, { namedLine = null } = {})
     try { found = ref.kind === 'line' ? namedLine?.(bodies, ref) ?? null : findNamedFace(bodies, ref.body, ref.name, ref.kind, ref.stored); } catch { found = null; }
     if (found) resolved.set(ref, found);
   }
+  // A pattern's axis or direction whose name finds its face or edge, which no longer gives a line of the kind picked: refused (the
+  // kernel's namedLine), never left to the index guard.
+  for (const found of resolved.values()) if (found.refused) return { refused: found.refused };
   for (let [ref, found] of resolved) {
     if (ref.kind === 'line') {
       if (found.still) continue;

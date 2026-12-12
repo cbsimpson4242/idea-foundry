@@ -12,6 +12,8 @@ import { edgeLineRef, faceAxisRef } from '../src/move-pick.js';
 import { applyFaceRefresh, namedReferences } from '../src/face-names.js';
 import { validatePattern } from '../src/pattern.js';
 import { projectVersionFor } from '../src/project.js';
+import { analyzeSketch } from '../src/sketch-profiles.js';
+import { sketchOf } from './sketch-fixtures.js';
 
 before(async () => initializeKernel({ wasmBinary: await readFile(new URL(import.meta.resolve('replicad-opencascadejs/wasm'))) }));
 
@@ -123,4 +125,62 @@ test('an instance keeps its names whatever happens to the others: count, spacing
     if (options.suppressed) assert.equal(now['f2:1,0:f1'], undefined, 'the suppressed instance is not made');
     assert.deepEqual(now.f1, ['f1:+n'], 'the source keeps its own names');
   }
+});
+
+// A pattern's axis or direction whose name finds its face or edge, but the face or edge no longer gives a line of the kind picked: the
+// step is refused with the repairable error (kernel.js namedLine), never handed to the index guard, which with an unchanged count could
+// take another face or edge at the stored index. A D-shaped profile (e1 bottom, e2 an arc bulging along +X about (10, 5), e3 top, e4
+// left) extruded as a body: its side `f2:side:e2` is a cylinder and its top edge over e2 an arc; `straight` makes e2 a line (the same id,
+// the same number of faces and edges), whose side is flat and whose top edge is straight. `swapped` makes e2 a line and e1 an arc
+// bulging along -Y, listed so that the side faces start at e4: e1's cylinder then takes the index e2's side had, with the same count.
+function dBody({ straight = false, swapped = false } = {}) {
+  const sketch = swapped
+    ? sketchOf({ id: 'f1', points: { p1: [0, 0], p2: [10, 0], p3: [10, 10], p4: [0, 10], d: [5, 0] }, lines: { e4: ['p4', 'p1'], e2: ['p2', 'p3'], e3: ['p3', 'p4'] }, arcs: { e1: ['d', 'p1', 'p2', true] } })
+    : sketchOf({ id: 'f1', points: { p1: [0, 0], p2: [10, 0], p3: [10, 10], p4: [0, 10], c: [10, 5] },
+      lines: { e1: ['p1', 'p2'], e3: ['p3', 'p4'], e4: ['p4', 'p1'], ...(straight ? { e2: ['p2', 'p3'] } : {}) },
+      arcs: straight ? {} : { e2: ['c', 'p2', 'p3', true] } });
+  const key = analyzeSketch(sketch).profiles[0].key;
+  return [sketch, { id: 'f2', type: 'profile-extrude', sketch: 'f1', profiles: [key], operation: 'new', distance: 5 },
+    { id: 'f3', type: 'box', operation: 'new', placement: XY, u: 30, v: 0, length: 4, width: 4, height: 4 }];
+}
+
+test('a Circular pattern\'s axis whose named face is no longer cylindrical is refused, not left to the index guard', () => {
+  const steps = dBody();
+  const mesh = run(steps);
+  const side = mesh.faces.find((face) => face.body === 'f2' && face.axis?.kind === 'cylinder');
+  assert.deepEqual(side.name.faces, ['f2:side:e2']);
+  const pattern = { id: 'f4', type: 'pattern', kind: 'circular', objectType: 'bodies', objects: ['f3'], axis: patternAxisReference(faceAxisRef(mesh, side), { face: side }, { named: true }), count: 3, angle: 360 };
+  assert.ok(!run([...steps, pattern]).error);
+  const flat = dBody({ straight: true });
+  const after = run(flat);
+  assert.equal(after.faces.filter((face) => face.body === 'f2').length, mesh.faces.filter((face) => face.body === 'f2').length, 'the same face count');
+  assert.ok(after.faces.some((face) => face.body === 'f2' && face.name?.faces.includes('f2:side:e2') && !face.axis), 'the name still finds the face, flat now');
+  assert.throws(() => run([...flat, pattern]), /The cylindrical, conical or toroidal face on f2 that this step references no longer exists\. Edit the step and select it again\./);
+  // e2 made a line and e1 an arc: the stored index and count now find e1's cylinder, which the index guard alone would take (the
+  // pattern would turn about another axis); the name finds e2's side, flat, and the step is refused.
+  const swapped = dBody({ swapped: true });
+  const moved = run(swapped).faces.filter((face) => face.body === 'f2');
+  assert.equal(moved.length, mesh.faces.filter((face) => face.body === 'f2').length, 'the same face count');
+  assert.equal(moved.find((face) => face.index === side.index)?.axis?.kind, 'cylinder', 'another cylinder at the stored index');
+  assert.deepEqual(moved.find((face) => face.index === side.index).name.faces, ['f2:side:e1']);
+  const unnamed = { ...pattern, axis: { ...pattern.axis, face: { ...pattern.axis.face, name: undefined } } };
+  assert.ok(!run([...swapped, unnamed]).error, 'without the name, the index guard takes e1\'s cylinder (as before names)');
+  assert.throws(() => run([...swapped, pattern]), /The cylindrical, conical or toroidal face on f2 that this step references no longer exists\./);
+});
+
+test('a pattern\'s direction or axis whose named edge is no longer of the kind picked is refused, not moved onto another line', () => {
+  // The top edge over e2: picked circular (a Circular pattern's axis: the arc's axis), and the same edge picked straight once e2 is a
+  // line (a Rectangular pattern's direction); each edit turns it into the other kind, with the same count of edges.
+  const arcTop = (mesh) => mesh.selectionEdges.find((item) => item.body === 'f2' && !item.line && item.m[2] > 4.9 && item.m[0] > 10);
+  const lineTop = (mesh) => mesh.selectionEdges.find((item) => item.body === 'f2' && item.line && item.m[2] > 4.9 && Math.abs(item.m[0] - 10) < 1e-6);
+  const curved = run(dBody()), straight = run(dBody({ straight: true }));
+  const arc = arcTop(curved), line = lineTop(straight);
+  assert.ok(arc?.name && line?.name, 'both edges named');
+  assert.deepEqual(arc.name.faces, line.name.faces, 'by the same names');
+  const axis = { id: 'f4', type: 'pattern', kind: 'circular', objectType: 'bodies', objects: ['f3'], axis: patternAxisReference(edgeLineRef(arc), { edge: arc }, { named: true }), count: 3, angle: 360 };
+  assert.ok(!run([...dBody(), axis]).error, 'the circular edge\'s axis');
+  assert.throws(() => run([...dBody({ straight: true }), axis]), /The circular edge on f2 that this step references no longer exists\. Edit the step and select it again\./);
+  const direction = { id: 'f4', type: 'pattern', kind: 'rectangular', objectType: 'bodies', objects: ['f3'], directions: [{ reference: patternAxisReference(edgeLineRef(line), { edge: line }, { named: true }), count: 2, spacing: 10 }] };
+  assert.ok(!run([...dBody({ straight: true }), direction]).error, 'the straight edge\'s direction');
+  assert.throws(() => run([...dBody(), direction]), /The straight edge on f2 that this step references no longer exists\. Edit the step and select it again\./);
 });

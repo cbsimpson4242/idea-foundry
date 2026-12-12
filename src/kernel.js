@@ -982,6 +982,7 @@ function refreshNamedStep(features, index, bodies, onChange) {
   if (refreshFailures.has(feature.id)) throw failure(feature, refreshFailures.get(feature.id));
   const refreshed = refreshStep(feature, bodies, historyBefore(features, index), { namedLine });
   if (!refreshed) return;
+  if (refreshed.refused) throw failure(feature, refreshed.refused);
   const { list, failures } = reresolveFrom(features, index, refreshed.raw, historyBefore(features, index));
   if (list.length !== features.length) return;
   features.splice(0, features.length, ...list);
@@ -994,7 +995,10 @@ function refreshNamedStep(features, index, bodies, onChange) {
 // the reference's own body only (the face as a face reference is found, findNamedFace; the edge as a round's edge is, resolveEdge, by
 // its name alone: neither its stored coordinates nor its index decide here), with the line it gives now, read by today's resolver
 // from the found index and the body's count (move-kernel.js). -> { body, index, n, at: { point, dir }, center? | a?, m?, b?, still }
-// or null (not found: today's guard decides, which refuses a reference that is gone).
+// or null (not found: today's guard decides), or { refused: message } where the name finds the face or edge but it no longer gives
+// a line of the kind picked (the face is no longer cylindrical, conical or toroidal; the edge, picked straight or circular, is no
+// longer so): the step is refused with the repairable error, never handed to the index guard, which with an unchanged count could
+// take another face or edge at the stored index.
 function namedLine(bodies, ref) {
   const body = bodies.find((item) => item.id === ref.body && item.shape);
   if (!body) return null;
@@ -1006,7 +1010,8 @@ function namedLine(bodies, ref) {
     const face = findNamedFace(bodies, ref.body, ref.name, 'face', { index: ref.stored.index, center: ref.stored.center });
     if (!face || face.body !== ref.body) return null;
     const n = faceCount(body.shape);
-    const line = faceAxisLine({ kind: 'face-axis', body: ref.body, face: face.index, n, at: ref.stored.at }, bodies);
+    let line;
+    try { line = faceAxisLine({ kind: 'face-axis', body: ref.body, face: face.index, n, at: ref.stored.at }, bodies); } catch { return { refused: lineGone(ref, 'cylindrical, conical or toroidal face') }; }
     const at = { point: line.point, dir: line.dir };
     return { body: ref.body, index: face.index, n, at, center: face.center, still: still(face.index, at) };
   }
@@ -1020,10 +1025,24 @@ function namedLine(bodies, ref) {
   const match = resolveEdge({ a, m, b, name: ref.name }, items, names, edgeMatches, prior, main);
   if (!match || match.by === 'coordinates') return null;
   const index = items[match.index].edge, n = table.edges.length, edge = table.edges[index];
-  const line = resolveRefGeometry({ kind: 'edge', body: ref.body, edge: index, n, at: ref.stored.at }, bodies);
-  if (line.kind !== 'line') return null;
+  // Picked straight (its stored midpoint on the line of its ends) or circular: the edge found must still be so.
+  const straight = collinear(a, m, b);
+  const what = straight ? 'straight edge' : 'circular edge';
+  let line;
+  try { line = resolveRefGeometry({ kind: 'edge', body: ref.body, edge: index, n, at: ref.stored.at }, bodies); } catch { return { refused: lineGone(ref, what) }; }
+  if (line.kind !== 'line' || (line.source === 'line') !== straight) return { refused: lineGone(ref, what) };
   const at = { point: line.point, dir: line.dir };
   return { body: ref.body, index, n, at, a: [...edge.a], m: [...edge.m], b: [...edge.b], still: still(index, at) };
+}
+// The repairable error of a pattern's axis or direction whose face or edge no longer gives its line (as move-kernel.js words a gone one).
+const lineGone = (ref, what) => `The ${what} on ${ref.body} that this step references no longer exists. Edit the step and select it again.`;
+// Do three points lie on one line (a straight edge's ends and midpoint)?
+function collinear(a, m, b) {
+  const d = b.map((value, axis) => value - a[axis]), e = m.map((value, axis) => value - a[axis]);
+  const length = Math.hypot(...d);
+  if (!(length > 0)) return false;
+  const cross = [d[1] * e[2] - d[2] * e[1], d[2] * e[0] - d[0] * e[2], d[0] * e[1] - d[1] * e[0]];
+  return Math.hypot(...cross) / length <= 1e-6 * Math.max(1, length);
 }
 const projectionReport = () => Object.fromEntries([...projectedSketches].map(([id, sketch]) => [id, { points: sketch.points, entities: sketch.entities, constraints: sketch.constraints, projections: sketch.projections, next: sketch.next }]));
 // The exact tool solids of a profile extrude, one per selected profile, with every Extrude option applied. A Thin Extrude of an

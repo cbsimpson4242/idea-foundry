@@ -49,9 +49,9 @@ const steps = (s, id, target, n = 60, { kept = false } = {}) => {
   return { sketch: s, refused };
 };
 // What a drag's side-keeping solves give: dragPoint's hard solve, then the point moved alone with the rest of the sketch
-// held, every other point and every size but that of a circle centred on it (taken if that brings it nearer the target; an
-// end of the line is then slid along it to the point nearest the target), then the fallback, all with the side
-// read from before the target. A drag that returns exactly this (and this succeeded) did not need the retry that reads the
+// held, every other point and every size but that of a circle or ellipse centred on it ('r' in it, as dragPoint reads it;
+// taken if that brings it nearer the target; an end of the line is then slid along it to the point nearest the target), then
+// the fallback, all with the side read from before the target. A drag that returns exactly this (and this succeeded) did not need the retry that reads the
 // side with the target written.
 const keepingSide = (s, id, target) => {
   const hard = solveSketch(s, { fixed: { [id]: target }, before: s });
@@ -59,7 +59,7 @@ const keepingSide = (s, id, target) => {
   const moved = structuredClone(s);
   Object.assign(moved.points.find((p) => p.id === id), { u: target[0], v: target[1] });
   const fixed = fixedPoints(s), hold = Object.fromEntries(s.points.filter((p) => p.id !== id && !fixed.has(p.id)).map((p) => [p.id, [p.u, p.v]]));
-  const own = { except: new Set(s.entities.filter((e) => e.kind === 'circle' && e.c === id).map((e) => e.id)) };
+  const own = { except: new Set(s.entities.filter((e) => 'r' in e && e.c === id).map((e) => e.id)) };
   if (Object.keys(hold).length) {
     const alone = solveSketch(moved, { fixed: hold, mobility: { [id]: 1e-3 }, before: s, holdRadii: own });
     const gap = (t) => len(sub(P(t, id), target));
@@ -687,15 +687,18 @@ test('a circle dragged by its centre point across a fixed line does the same fro
     }
   }
   // Frame by frame through the line's end handle, as the sketch UI drags it (each move from where the drag began, the side read
-  // from the move shown before): once across, the circle stays across and never flickers back.
+  // from the move shown before): once across, the circle stays across and never flickers back while the pointer is across.
+  // Dragged back over the line, it cannot keep that side either (its size is free, the line fixed): it crosses back, its
+  // centre at the pointer, and again on the next crossing.
   const s0 = make(extras['a line from the centre'], false);
-  let shown = s0, across = false;
-  for (const target of [[0, 3], [0, 1], [1, -1], [2, -4], [3, -8], [0, -8], [-2, -6], [3, -12], [0, -8]]) {
+  let shown = s0;
+  for (const target of [[0, 3], [0, 1], [1, -1], [2, -4], [3, -8], [0, -8], [-2, -6], [3, -12], [0, -8], [0, -3], [0, -1], [0, 0.5], [1, 2], [0, 6], [-1, 4], [0, -0.5], [0, -6]]) {
     const draft = createSketchDraft(s0), r = draft.handle('M', 'point:c', target, { drag: true, previous: shown });
     assert.equal(r.ok, true, `(${target}): ${r.error}`);
     shown = draft.sketch;
     assert.deepEqual(P(shown, 'c'), target, `(${target}): the centre at the pointer`);
-    if (target[1] < 0) across = true;
+    close(radiusOf(shown, 'K'), Math.abs(target[1]), 1e-9, `(${target}): radius`);
+    const across = target[1] < 0;
     assert.equal(sideOf(shown, 'L', 'K'), across ? -1 : 1, `(${target}): ${across ? 'across' : 'above'} the line`);
   }
 });

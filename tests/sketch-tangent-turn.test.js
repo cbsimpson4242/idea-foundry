@@ -84,9 +84,11 @@ test('turned frame by frame, a move that changes no side against the move before
     const s0 = lineAndCircle(centre);
     let shown = s0;
     for (const target of turn(5)) {
-      const ref = dragReference(s0, shown), before = solveCount(), r = dragPoint(s0, 'b', target, { drag: true, previous: shown }), solves = solveCount() - before;
+      // Read as dragPoint reads it: from the move before, b the point dragged; the result as before read as solved, and (where
+      // that is refused) a target square to the line counted as a change.
+      const ref = dragReference(s0, shown, ['b']), before = solveCount(), r = dragPoint(s0, 'b', target, { drag: true, previous: shown }), solves = solveCount() - before;
       const start = solveCount(), was = asBefore(s0, 'b', target), wasSolves = solveCount() - start;
-      if (!changesSide(ref, written(s0, 'b', target)) && !(was.ok && changesSide(ref, was.sketch))) {
+      if (!changesSide(ref, written(s0, 'b', target)) && (was.ok ? !changesSide(ref, was.sketch, { solved: true }) : !changesSide(ref, written(s0, 'b', target), { square: true }))) {
         same++;
         assert.deepEqual(r, was, `(${target}): as before`);
         assert.equal(solves, wasSolves, `(${target}): as many solves`);

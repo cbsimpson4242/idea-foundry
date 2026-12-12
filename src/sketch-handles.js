@@ -23,10 +23,11 @@ const HELD_RADIUS='held-radius';
 // Handle edits deliberately preserve their geometric anchors. If other constraints would
 // require a different motion, refuse rather than silently moving the center/opposite corner.
 // `drag`: the edit is a pointer drag, `sketch` being the sketch where the drag began (the sketch UI starts every pointer move
-// from there). A circle or arc Tangent to a line then keeps the side of it that it was on in `sketch`, as a point dragged
-// through dragPoint does: first with the handle's geometry where the pointer puts it, then (a circle or arc moved by its
-// centre) with the shape kept as it is but let give way, so that it slides along a line it cannot cross; where neither
-// can be solved, the edit is what it is without `drag`. Typed edits (editDimension) do not pass it.
+// from there). A circle or arc Tangent to a line then keeps the side of it that it was on in the step of the drag shown before
+// (`previous`, or `sketch` for the first), as a point dragged through dragPoint does: first with the handle's geometry where
+// the pointer puts it, then (a circle or arc moved by its centre) with the shape kept as it is but let give way, so that it
+// slides along a line it cannot cross; where neither can be solved, the edit is what it is without `drag`. Typed edits
+// (editDimension) do not pass it.
 // `previous`: with `drag`, the last step of the same drag that was accepted (the sketch UI shows it); the sides are read from
 // it (sketch-solver.js dragReference), every step still being solved from `sketch`.
 export function editHandle(sketch,id,action,value,{editDimension=false,drag=false,previous=null}={}) {

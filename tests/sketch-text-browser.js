@@ -7,7 +7,7 @@ import { planePoint } from '../src/frames.js';
 import { originPlane } from './origin-pick.js';
 import { analyzeSketch } from '../src/sketch-profiles.js';
 import { armFileChooser } from './file-chooser.js';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -193,9 +193,15 @@ async function scenario(page, mode, fonts) {
   await finish(page);
   await volume(page, 12000 - 2 * changed.area, 1e-4);
   const target = page.locator(`#viewport path[data-text-target="${guide.id}"]`);
+  // Just after Finish Sketch the view is still moving (the camera turns back), and a finished sketch's targets are attached
+  // without geometry until it has been still for a frame (sketch-ui.js settleHits; any pointer move settles them at once, so a
+  // click always meets them). Wait for the target to be laid out, not for a fixed time.
   await target.waitFor({ state: 'attached' });
+  await page.waitForFunction((id) => {
+    const box = document.querySelector(`#viewport path[data-text-target="${id}"]`)?.getBoundingClientRect();
+    return Boolean(box && box.width > 0 && box.height > 0);
+  }, guide.id, { timeout: 10000 }).catch((error) => { throw new Error(`the construction text is drawn: its target has no extent (${error.message})`); });
   const box = await target.boundingBox();
-  assert.ok(box && box.width > 0, 'the construction text is drawn');
   const stem = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   await page.mouse.click(stem.x, stem.y); await page.mouse.click(stem.x, stem.y);
   await textPanel(page).waitFor({ state: 'visible' });
@@ -226,7 +232,11 @@ async function coldOpen(page, mode, { text, volume: engraved, inside }) {
   // The first Save of a document asks for its name (no file picker here), then downloads it.
   await page.locator('#file-menu-button').click(); await page.locator('#file-save').click();
   const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#project-dialog-ok').click()]);
-  const path = join(await mkdtemp(join(tmpdir(), 'foundry-text-')), 'text.foundry.json');
+  const folder = await mkdtemp(join(tmpdir(), 'foundry-text-'));
+  try { await openCold(page, mode, { text, volume: engraved, inside, download, path: join(folder, 'text.foundry.json') }); }
+  finally { await rm(folder, { recursive: true, force: true }); }
+}
+async function openCold(page, mode, { text, volume: engraved, inside, download, path }) {
   await download.saveAs(path);
   const saved = JSON.parse(await readFile(path, 'utf8'));
   assert.equal(saved.version, 19, 'a document with text is saved as version 19');

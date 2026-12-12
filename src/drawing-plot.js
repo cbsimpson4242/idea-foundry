@@ -4,9 +4,12 @@
 //
 // plot: { size: [w, h], strokes: [{ layer, weight, dash, curve, view?, source? }], texts: [{ layer, at, size, text, bold? }],
 //         views: [{ id, box: { min, max } | null, state }] }
-//   layer: 'visible' | 'hidden' | 'tangent' | 'centre' | 'border' | 'title'; weight: line width in mm (ISO 128-20 line widths);
+//   layer: 'visible' | 'hidden' | 'tangent' | 'centre' | 'border' | 'title' | 'note'; weight: line width in mm (ISO 128-20 line widths);
 //   dash: [dash, gap, ...] in mm or null; curve: drawing.js raw curves; text size: the font size (em) in mm, the text left-aligned at
 //   its baseline. `source` is the model edge or face a stroke came from (drawing-kernel.js), for dimensions later.
+// Notes (layer 'note') say what a sheet leaves out, on the sheet itself so every export carries them: under a view, what that view
+// does not draw (mesh bodies, bodies gone from the model, fitted curves), and at the top left of the sheet, how the model drawn
+// differs from the complete one (the timeline rolled back, steps that failed).
 import { multiply, scaling, transformCurve, translation } from './drawing.js';
 import { paperSize, TITLE_LABELS } from './drawing-sheet.js';
 import { formatScale, viewScale } from './drawing-views.js';
@@ -19,6 +22,8 @@ export const DASHES = { hidden: [3, 0.75], centre: [6, 1, 0.5, 1] };
 export const MARGIN = 10;
 export const TITLE_SIZE = [180, 36];
 export const CENTRE_OVERHANG = 2; // mm on paper beyond a circle or a cylinder's end
+export const NOTE_SIZE = 2.5;       // mm: a view's note, under its line work
+export const SHEET_NOTE_SIZE = 3;   // mm: the sheet's own note, at its top left
 
 // Helvetica's advance widths (the PDF standard font's AFM, 1/1000 em) for ASCII 32 to 126: to fit text in a title block cell.
 const HELVETICA = [278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
@@ -37,6 +42,18 @@ export function fitText(text, size, width, min = size * 0.6) {
   let cut = String(text);
   while (cut.length > 1 && textWidth(`${cut}...`, fitted) > width) cut = cut.slice(0, -1);
   return { text: `${cut}...`, size: fitted };
+}
+
+// `text` broken at spaces into lines no wider than `width` at `size` (a word longer than a line is a line of its own).
+export function wrapText(text, size, width) {
+  const lines = [];
+  let current = '';
+  for (const word of String(text).split(/\s+/).filter(Boolean)) {
+    const next = current ? `${current} ${word}` : word;
+    if (current && textWidth(next, size) > width) { lines.push(current); current = word; } else current = next;
+  }
+  if (current) lines.push(current);
+  return lines;
 }
 
 const line = (a, b) => ({ kind: 'line', a, b });
@@ -178,16 +195,38 @@ export function viewBox(sheet, view, result) {
   return { min: lo, max: hi };
 }
 
-// The whole sheet. `results`: view id -> { result, state } (state: 'current' | 'stale' | 'computing' | 'failed' | 'waiting'); a view
-// without a result is drawn as nothing (the interface shows its frame). `context`: { index, count, auto } for the title block.
+// The lines of a view's note on the sheet, under the view's box (or under its position when it has no line work), as wide as the view
+// but at least 70 mm, and never past the sheet's border.
+export function viewNoteTexts(sheet, view, box, note) {
+  if (!note) return [];
+  const [w] = paperSize(sheet);
+  const x = Math.max(MARGIN + 1, box ? box.min[0] : view.at[0]);
+  const top = (box ? box.min[1] : view.at[1]) - 2 - NOTE_SIZE;
+  const width = Math.max(10, Math.min(Math.max(70, box ? box.max[0] - box.min[0] : 0), w - MARGIN - 1 - x));
+  return wrapText(note, NOTE_SIZE, width).map((text, i) => ({ layer: 'note', at: [x, top - i * NOTE_SIZE * 1.3], size: NOTE_SIZE, text, view: view.id }));
+}
+// The lines of the sheet's own note (`notes`: strings, each its own paragraph) at the top left inside the border.
+export function sheetNoteTexts(sheet, notes = []) {
+  const [w, h] = paperSize(sheet);
+  const lines = notes.filter(Boolean).flatMap((note) => wrapText(note, SHEET_NOTE_SIZE, w - 2 * MARGIN - 6));
+  return lines.map((text, i) => ({ layer: 'note', at: [MARGIN + 3, h - MARGIN - 3 - SHEET_NOTE_SIZE - i * SHEET_NOTE_SIZE * 1.3], size: SHEET_NOTE_SIZE, text }));
+}
+
+// The whole sheet. `results`: view id -> { result, state, note? } (state: 'current' | 'stale' | 'computing' | 'failed' | 'waiting';
+// note: what the view leaves out, drawn under it); a view without a result is drawn as nothing (the interface shows its frame).
+// `context`: { index, count, auto } for the title block and `notes`, the sheet's own notes (how the model drawn differs from the
+// complete model).
 export function plotSheet(sheet, results = new Map(), context = {}) {
   const values = titleValues(sheet, { ...context, auto: { scale: sheetScale(sheet), ...(context.auto ?? {}) } });
   const { strokes, texts } = frameStrokes(sheet, values);
+  texts.push(...sheetNoteTexts(sheet, context.notes));
   const views = [];
   for (const view of sheet.views) {
     const entry = results.get(view.id);
     if (entry?.result) strokes.push(...viewStrokes(sheet, view, entry.result));
-    views.push({ id: view.id, box: entry?.result ? viewBox(sheet, view, entry.result) : null, state: entry?.state ?? 'waiting' });
+    const box = entry?.result ? viewBox(sheet, view, entry.result) : null;
+    texts.push(...viewNoteTexts(sheet, view, box, entry?.note));
+    views.push({ id: view.id, box, state: entry?.state ?? 'waiting', ...(entry?.note ? { note: entry.note } : {}) });
   }
   return { size: paperSize(sheet), strokes, texts, views };
 }
@@ -195,6 +234,7 @@ export function plotSheet(sheet, results = new Map(), context = {}) {
 // Layers in drawing order (thin under thick), with their DXF colours (AutoCAD colour index) and line types.
 export const LAYERS = [
   { name: 'title', dxf: 'TITLE', color: 7, linetype: 'CONTINUOUS' },
+  { name: 'note', dxf: 'NOTES', color: 30, linetype: 'CONTINUOUS' },
   { name: 'border', dxf: 'BORDER', color: 7, linetype: 'CONTINUOUS' },
   { name: 'centre', dxf: 'CENTER', color: 1, linetype: 'CENTER' },
   { name: 'hidden', dxf: 'HIDDEN', color: 8, linetype: 'DASHED' },

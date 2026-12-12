@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EMPTY_DRAWINGS, addSheet, addView, updateSheet } from '../src/drawing-sheet.js';
-import { MARGIN, TITLE_SIZE, WEIGHTS, fitText, plotSheet, projectionSymbol, textWidth, titleBlockCells } from '../src/drawing-plot.js';
+import { MARGIN, NOTE_SIZE, SHEET_NOTE_SIZE, TITLE_SIZE, WEIGHTS, fitText, plotSheet, projectionSymbol, textWidth, titleBlockCells, wrapText } from '../src/drawing-plot.js';
 import { conicBeziers, principalConic } from '../src/drawing-paths.js';
 import { writePdf, pdfString, PT_PER_MM } from '../src/drawing-pdf.js';
 import { writeSvg } from '../src/drawing-svg.js';
@@ -192,4 +192,54 @@ test('the DXF is AutoCAD 2000 in millimetres with layers, and the app\'s own DXF
   const ends = [conicAt(ellipse, 0), conicAt(ellipse, ellipse.sweep)].sort((a, b) => a[1] - b[1]);
   near(ends[0][0], 120, 1e-6); near(ends[0][1], 116, 1e-6);
   near(ends[1][0], 120, 1e-6); near(ends[1][1], 124, 1e-6);
+});
+
+// ---- Notes: what a sheet leaves out is on the sheet, so every export carries it ------------------------------------------------------
+const VIEW_NOTE = 'Not in the model any more: Bracket · Not drawn (mesh bodies have no exact edges): Scan (1), Scan (2) · 3 curves fitted within 0.0001 mm';
+const SHEET_NOTE = 'Drawn with the timeline rolled back to Extrude2: the 3 steps after it are not shown.';
+function notedPlot() {
+  let { drawings, id } = addSheet(EMPTY_DRAWINGS, { size: 'A4', projection: 'third', now });
+  ({ drawings } = addView(drawings, id, { kind: 'base', orientation: 'front', scale: 2, at: [100, 120], bodies: { mode: 'visible' } }));
+  const sheet = drawings.sheets[0];
+  return plotSheet(sheet, new Map([['v1', { result, state: 'current', note: VIEW_NOTE }]]), { index: 0, count: 1, notes: [SHEET_NOTE, 'Fillet3 failed and is not shown.'] });
+}
+const noteLines = (plot) => plot.texts.filter((text) => text.layer === 'note');
+
+test('a view\'s note is written under the view, wrapped to its width; the sheet\'s notes at its top left', () => {
+  const plot = notedPlot();
+  const notes = noteLines(plot);
+  const under = notes.filter((text) => text.view === 'v1');
+  // The view's box is x 70..130, y 110..130: its note starts at its left edge, below it, at least 70 mm wide.
+  assert.ok(under.length >= 2, 'a long note is wrapped, not cut short');
+  assert.equal(under.map((text) => text.text).join(' '), VIEW_NOTE.split(/\s+/).join(' '), 'every word of the note is on the sheet');
+  assert.ok(under.every((text) => text.at[0] === 70 && text.at[1] < 110 && text.size === NOTE_SIZE));
+  assert.ok(under.every((text) => textWidth(text.text, NOTE_SIZE) <= 70 + 1e-9));
+  for (let i = 1; i < under.length; i++) assert.ok(under[i].at[1] < under[i - 1].at[1], 'lines go down the sheet');
+  const sheetNotes = notes.filter((text) => !text.view);
+  assert.deepEqual(sheetNotes.map((text) => text.text), [SHEET_NOTE, 'Fillet3 failed and is not shown.']);
+  assert.ok(sheetNotes.every((text) => text.at[0] === MARGIN + 3 && text.at[1] > 210 - MARGIN - 10 && text.size === SHEET_NOTE_SIZE));
+  assert.deepEqual(plot.views[0].note, VIEW_NOTE);
+  // Nothing left out: no note lines.
+  assert.equal(noteLines(sheetPlot().plot).length, 0);
+  assert.deepEqual(wrapText('a b c', 2, 1000), ['a b c']);
+  assert.deepEqual(wrapText('', 2, 10), []);
+});
+
+test('the notes are in the PDF, the SVG and the DXF', () => {
+  const plot = notedPlot();
+  const lines = noteLines(plot);
+  const pdf = Buffer.from(writePdf([plot], { title: 'Plate', now })).toString('latin1');
+  for (const text of lines) assert.ok(pdf.includes(`${pdfString(text.text)} Tj`), `PDF: ${text.text}`);
+  const svg = writeSvg(plot, { title: 'Plate' });
+  const group = /<g id="notes"[^>]*>([\s\S]*?)<\/g>/.exec(svg);
+  assert.ok(group, 'the SVG has a notes group');
+  const svgTexts = [...group[1].matchAll(/<text [^>]*>([^<]*)<\/text>/g)].map((match) => match[1].replace(/&apos;/g, "'").replace(/&amp;/g, '&'));
+  assert.deepEqual(svgTexts, lines.map((text) => text.text));
+  const { text: dxf, counts } = writeDxf(plot);
+  assert.match(dxf, /\n2\nNOTES\n70\n0\n62\n/, 'a NOTES layer');
+  const notesInDxf = [...dxf.matchAll(/\n0\nTEXT\n(?:[\s\S]*?)\n8\n([A-Z]+)\n[\s\S]*?\n1\n([^\n]*)\n/g)].filter((match) => match[1] === 'NOTES').map((match) => match[2]);
+  assert.equal(notesInDxf.length, lines.length);
+  assert.ok(notesInDxf.some((text) => text.startsWith('Drawn with the timeline rolled back to Extrude2')));
+  assert.ok(notesInDxf.some((text) => text.includes('Not in the model any more')));
+  assert.equal(counts.TEXT, plot.texts.length);
 });

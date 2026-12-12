@@ -5671,6 +5671,8 @@ if (viewport) drawingUI = createDrawingUI({
   cameraPose: () => viewport?.viewPose() ?? null, projectName: () => projectUI?.name ?? '', saveFile,
   changed: () => render(editor.state), statusChanged: () => drawingStatusChanged(), stopOperation: () => stopOperation(),
   onModeChange: () => { closeMenu(); clearAllSelection(); render(editor.state); },
+  // `?drawing-results=N` keeps at most N view results (tests of exports larger than the cache); unset, the default bound.
+  resultLimit: Math.max(0, Math.floor(Number(new URLSearchParams(window.location.search).get('drawing-results')) || 0)),
 });
 if (viewport) assetUI = createAssetUI({
   editor, container, kernel, viewport, resolveDocument: activeDocument,

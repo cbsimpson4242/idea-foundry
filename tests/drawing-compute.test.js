@@ -178,3 +178,29 @@ test('progress alone is reported as progress, so the sheet is not redrawn for it
   await tick();
   assert.ok(kinds.includes('state'), 'the result is a change of state');
 });
+
+test('an export holds its views: with a bound of 2, all 5 results it waits for are kept until it lets go, then the bound applies', async () => {
+  const worker = fakeWorker();
+  const compute = createDrawingCompute({ draw: worker.draw, limit: 2 });
+  const jobs = [1, 2, 3, 4, 5].map((n) => job(`h1/s${n}/v1`, `h1|m|${n}`));
+  // Without a hold the bound evicts: only the last 2 of 5 stay, so an export of 5 views could never find them all.
+  compute.want(jobs);
+  for (let i = 0; i < 5; i++) { await tick(); worker.finish(i); await tick(); }
+  assert.equal(jobs.filter((item) => compute.has(item.key)).length, 2);
+  // With a hold (what an export does before it waits), every held result stays, past the bound.
+  const unhold = compute.hold(jobs.map((item) => item.key));
+  compute.want(jobs);
+  for (let i = 5; i < 8; i++) { await tick(); worker.finish(i); await tick(); }
+  assert.equal(worker.calls.length, 8, 'the 3 evicted views were computed again');
+  assert.equal(await compute.settled(), true);
+  assert.deepEqual(jobs.map((item) => compute.entry(item.slot, item.key).state), ['current', 'current', 'current', 'current', 'current']);
+  assert.deepEqual(compute.size().held, 5);
+  // A result that is not held still goes first when another arrives.
+  compute.want([job('h1/s9/v1', 'h1|m|other')]);
+  await tick(); worker.finish(8); await tick();
+  assert.equal(jobs.filter((item) => compute.has(item.key)).length, 5);
+  unhold();
+  unhold();
+  assert.equal(compute.size().held, 0);
+  assert.equal(compute.size().results, 2, 'the bound applies again when the export lets go');
+});

@@ -1,7 +1,7 @@
 // DXF export of a drawing sheet (docs/DRAWINGS.md): an ASCII AutoCAD 2000 (AC1015) file in millimetres ($INSUNITS 4) with the sheet at
 // 1:1 in model space. Layers VISIBLE, HIDDEN, CENTER, TANGENT, BORDER and TITLE, each with its line type (CONTINUOUS, DASHED, CENTER)
 // and ISO line weight. Lines are LINE; circles and circular arcs CIRCLE and ARC; other conics ELLIPSE; Bezier curves one-span cubic
-// SPLINE; title block text TEXT in the STANDARD style. Every object carries a handle, and the tables, blocks and objects an AutoCAD
+// SPLINE; title block text and notes TEXT in the STANDARD style (notes on layer NOTES). Every object carries a handle, and the tables, blocks and objects an AutoCAD
 // 2000 reader expects are present. The app's own Insert DXF reads the file back (tests/drawing-writers.test.js).
 import { fixed, isRound, principalConic } from './drawing-paths.js';
 import { LAYERS } from './drawing-plot.js';
@@ -157,7 +157,7 @@ export function writeDxf(plot) {
     }
   }
   for (const text of plot.texts) {
-    entity('TEXT', layerOf.get('title'));
+    entity('TEXT', layerOf.get(text.layer) ?? layerOf.get('title'));
     pair(100, 'AcDbText'); point(10, text.at);
     // The height of capitals: Helvetica's cap height is 0.718 of its size.
     pair(40, text.size * 0.718); pair(1, dxfText(text.text)); pair(7, 'STANDARD');

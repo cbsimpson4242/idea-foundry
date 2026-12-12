@@ -11,7 +11,7 @@
 // View results are keyed by the document (its editor history, `historyId`), the model and the view's request; the slot of a view is
 // the document, sheet and view id, and ids are never reused while a document is open (nextId), so a view never shows another view's
 // lines. A view whose result is not for its current inputs is drawn faded and marked (Out of date, Waiting, Computing, Failed).
-import { geometryFeatures, geometryToken } from './timeline-view.js';
+import { displayName, geometryFeatures, geometryToken, timelinePositionOf } from './timeline-view.js';
 import {
   SHEET_SIZES, SHEET_SIZE_NAMES, TITLE_FIELDS, TITLE_LABELS, addSheet, addView, defaultProjection, deleteSheet, deleteViews, drawingsOf,
   duplicateSheet, moveView, nextId, paperSize, renameSheet, updateSheet, updateView, withDrawings,
@@ -76,6 +76,7 @@ export function createDrawingUI({
   saveFile,
   changed = () => {},                 // something the app shows changed (a full render)
   statusChanged = changed,            // only the workspace's status words changed (views computing)
+  resultLimit = 0,                    // how many view results are kept (0: drawing-compute.js RESULT_LIMIT); lowered by tests
   onModeChange = () => {},
   stopOperation = () => {},
 }) {
@@ -97,6 +98,7 @@ export function createDrawingUI({
   const highWater = new Map();        // document -> { s, v }: the highest sheet and view numbers handed out (ids are never reused)
 
   const compute = createDrawingCompute({
+    ...(resultLimit ? { limit: resultLimit } : {}),
     draw: (features, request, options) => kernel.drawView(features, request, options),
     cancel: () => kernel.cancelDrawing(),
     onChange: (kind) => (kind === 'progress' ? queueProgress() : queueRefresh()),
@@ -199,6 +201,26 @@ export function createDrawingUI({
     if (result?.missing?.length) parts.push(`Not found in the model: ${names(result.missing)}`);
     if (result?.stats?.approximated) parts.push(`${result.stats.approximated === 1 ? '1 curve' : `${result.stats.approximated} curves`} fitted within 0.0001 mm`);
     return parts.join(' · ');
+  }
+
+  // How the model drawn differs from the complete model, said on the sheet (at its top left) and so in every export. Views draw the
+  // model as the timeline shows it, as the canvas does (their bodies are picked from it): with the marker rolled back the later steps
+  // are not drawn, and steps that failed are not drawn either. Suppressed steps are left out on purpose and need no note.
+  function modelNotes(state) {
+    const all = state.features ?? [];
+    const position = timelinePositionOf(state);
+    const notes = [];
+    const later = all.length - position;
+    if (later > 0) {
+      const steps = later === 1 ? 'the step after it is' : `the ${later} steps after it are`;
+      notes.push(position === 0 ? 'Drawn with the timeline rolled back to the start: no step is shown.' : `Drawn with the timeline rolled back to ${displayName(all, all[position - 1].id)}: ${steps} not shown.`);
+    }
+    const failed = (state.featureStates ?? []).flatMap((item, index) => (item?.status === 'error' && all[index] ? [displayName(all, all[index].id)] : []));
+    if (failed.length) {
+      const list = failed.length > 4 ? `${failed.slice(0, 4).join(', ')} and ${failed.length - 4} more` : failed.join(', ');
+      notes.push(`${list} failed and ${failed.length === 1 ? 'is' : 'are'} not shown.`);
+    }
+    return notes;
   }
 
   // ---- Commits ----------------------------------------------------------------------------------------------------------------------
@@ -525,14 +547,16 @@ export function createDrawingUI({
   function drawFrame(sheet, drawings, ctx) {
     const index = drawings.sheets.indexOf(sheet), count = drawings.sheets.length;
     const auto = autoTitle(sheet, ctx);
-    const signature = JSON.stringify([sheet.size, sheet.orientation, sheet.projection, sheet.title, index, count, auto]);
+    const notes = modelNotes(editor.state);
+    canvas.dataset.sheetNotes = JSON.stringify(notes);
+    const signature = JSON.stringify([sheet.size, sheet.orientation, sheet.projection, sheet.title, index, count, auto, notes]);
     if (signature === frameSignature) return;
     frameSignature = signature;
     const [w, h] = paperSize(sheet);
     paper.setAttribute('width', w);
     paper.setAttribute('height', h);
     flip.setAttribute('transform', `matrix(1 0 0 -1 0 ${h})`);
-    const plot = plotSheet({ ...sheet, views: [] }, new Map(), { index, count, auto });
+    const plot = plotSheet({ ...sheet, views: [] }, new Map(), { index, count, auto, notes });
     const parts = [];
     const byClass = new Map();
     for (const stroke of plot.strokes) {
@@ -541,7 +565,7 @@ export function createDrawingUI({
     }
     for (const [name, list] of byClass) parts.push(svg('path', { class: name, d: list.join('') }));
     for (const text of plot.texts) {
-      const node = svg('text', { class: text.bold ? 'dw-text dw-bold' : 'dw-text', transform: `matrix(1 0 0 -1 ${round(text.at[0])} ${round(text.at[1])})`, 'font-size': text.size });
+      const node = svg('text', { class: text.layer === 'note' ? 'dw-sheet-note' : text.bold ? 'dw-text dw-bold' : 'dw-text', transform: `matrix(1 0 0 -1 ${round(text.at[0])} ${round(text.at[1])})`, 'font-size': text.size });
       node.textContent = text.text;
       parts.push(node);
     }
@@ -645,6 +669,16 @@ export function createDrawingUI({
   };
 
   // ---- Computing ---------------------------------------------------------------------------------------------------------------------
+  // The results of the sheet on screen are held (drawing-compute.js hold) while it is shown: however small the cache, the views on
+  // screen never push each other out. The new hold is taken before the old one ends, so keys in both are never let go in between.
+  let shownHold = { keys: '', release: () => {} };
+  function holdShown(keys) {
+    const id = keys.join('\n');
+    if (id === shownHold.keys) return;
+    const release = compute.hold(keys);
+    shownHold.release();
+    shownHold = { keys: id, release };
+  }
   function want(state) {
     if (!active || !ready() || state.pending) return;
     const ctx = context(state);
@@ -657,6 +691,7 @@ export function createDrawingUI({
     // The command's new views first, then the sheet in order.
     const jobs = jobsOf(sheet, state, ctx).filter((job) => !job.empty);
     const first = new Set([session?.viewId, ...(session?.made ?? [])].filter(Boolean).map((id) => `${docKey(state)}/${sheet.id}/${id}`));
+    holdShown(jobs.map((job) => job.key));
     compute.want([...jobs.filter((job) => first.has(job.slot)), ...jobs.filter((job) => !first.has(job.slot))]);
   }
   // Progress alone changes only the status line's words: it is passed on a few times a second, never every frame, so the page keeps
@@ -1058,35 +1093,47 @@ export function createDrawingUI({
     const perSheet = sheets.map((sheet) => ({ sheet, jobs: jobsOf(sheet, state, ctx) }));
     exporting = { format, jobs: perSheet.flatMap(({ jobs }) => jobs), stopped: false };
     pausedHash = null;
+    // The results of every view the export takes are kept out of eviction until they have been collected (drawing-compute.js hold),
+    // however many views the sheets have and however large their results are.
+    const unhold = compute.hold(exporting.jobs.filter((job) => !job.empty).map((job) => job.key));
     refresh();
-    const complete = await compute.settled();
-    const run = exporting;
-    exporting = null;
-    if (!complete || run.stopped) { message = 'Export stopped.'; refresh(); return; }
-    // Every view must be current: an export never writes out-of-date or failed line work.
-    const plots = [];
-    const notes = [];
-    for (const { sheet, jobs } of perSheet) {
-      const results = new Map();
-      for (const [index, view] of sheet.views.entries()) {
-        const job = jobs[index];
-        if (!job) { message = `${sheet.name}: its views depend on each other in a cycle; nothing was exported.`; refresh(); return; }
-        if (job.empty) continue;
-        const entry = compute.entry(job.slot, job.key);
-        if (entry.state !== 'current') {
-          message = entry.state === 'failed' ? `${sheet.name}, ${viewName(sheet, view)}: ${entry.error} Nothing was exported.` : `${sheet.name}: a view is not up to date; nothing was exported.`;
-          refresh();
-          return;
+    let collected;
+    try { collected = await collect(); } finally { unhold(); }
+    if (!collected) return;
+    const { plots, notes, sheetNotes } = collected;
+    async function collect() {
+      const complete = await compute.settled();
+      const run = exporting;
+      exporting = null;
+      if (!complete || run.stopped) { message = 'Export stopped.'; refresh(); return null; }
+      // Every view must be current: an export never writes out-of-date or failed line work.
+      const plots = [];
+      const notes = [];
+      const sheetNotes = modelNotes(state);
+      for (const { sheet, jobs } of perSheet) {
+        const results = new Map();
+        for (const [index, view] of sheet.views.entries()) {
+          const job = jobs[index];
+          if (!job) { message = `${sheet.name}: its views depend on each other in a cycle; nothing was exported.`; refresh(); return null; }
+          if (job.empty) continue;
+          const entry = compute.entry(job.slot, job.key);
+          if (entry.state !== 'current') {
+            message = entry.state === 'failed' ? `${sheet.name}, ${viewName(sheet, view)}: ${entry.error} Nothing was exported.` : `${sheet.name}: a view is not up to date; nothing was exported.`;
+            refresh();
+            return null;
+          }
+          // What the view leaves out is written under it on the exported sheet, as on screen.
+          const note = noteOf({ ...entry, gone: job.gone }, ctx);
+          results.set(view.id, { result: entry.result, state: 'current', ...(note ? { note } : {}) });
+          if (note) notes.push(`${sheet.name}, ${viewName(sheet, view)}: ${note}`);
         }
-        results.set(view.id, { result: entry.result, state: 'current' });
-        const note = noteOf({ ...entry, gone: job.gone }, ctx);
-        if (note) notes.push(`${sheet.name}, ${viewName(sheet, view)}: ${note}`);
+        const index = drawings.sheets.indexOf(sheet);
+        plots.push({ sheet, plot: plotSheet(sheet, results, { index, count: drawings.sheets.length, auto: autoTitle(sheet, ctx), notes: sheetNotes }) });
       }
-      const index = drawings.sheets.indexOf(sheet);
-      plots.push({ sheet, plot: plotSheet(sheet, results, { index, count: drawings.sheets.length, auto: autoTitle(sheet, ctx) }) });
+      return { plots, notes, sheetNotes };
     }
     const stem = fileStem(projectName());
-    const leftOut = notes.length ? ` · ${notes[0]}${notes.length > 1 ? ` (and ${notes.length - 1} more views leave something out)` : ''}` : '';
+    const leftOut = (sheetNotes.length ? ` · ${sheetNotes.join(' ')}` : '') + (notes.length ? ` · ${notes[0]}${notes.length > 1 ? ` (and ${notes.length - 1} more views leave something out)` : ''}` : '');
     try {
       if (format === 'pdf' || format === 'print') {
         const bytes = writePdf(plots.map(({ plot }) => plot), { title: stem });
@@ -1157,6 +1204,7 @@ export function createDrawingUI({
     if (session) cancelSession();
     if (exporting) exporting.stopped = true;
     compute.stop();
+    holdShown([]);
     pausedHash = null;
     active = false;
     pointer = null;
@@ -1285,6 +1333,8 @@ export function createDrawingUI({
     const off = sheet.views.filter((view) => { const box = boxes.get(view.id); return box && (box.min[0] < 0 || box.min[1] < 0 || box.max[0] > w || box.max[1] > h); }).length;
     if (off) parts.push(`${off === 1 ? '1 view goes' : `${off} views go`} off the paper`);
     if (failed) parts.push(`${failed} failed · Update Views tries again`);
+    const model = modelNotes(editor.state);
+    if (model.length) parts.push(model.join(' '));
     if (noted) parts.push(noted === 1 ? `${Object.values(lastNotes)[0]}` : `${noted} views leave something out (see the notes under them)`);
     if (stale) parts.push(`${stale} out of date${pausedHash !== null ? ' · Update Views recomputes' : ''}`);
     if (selected.size) parts.push(`${selected.size === 1 ? '1 view' : `${selected.size} views`} selected · drag to move · double-click to edit · Delete removes`);

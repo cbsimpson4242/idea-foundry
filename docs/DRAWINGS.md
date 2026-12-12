@@ -37,10 +37,20 @@ and the links every drawn line keeps to the model are already shaped for them (s
   from its own results at once, and settings that only change how lines are drawn (hidden lines, tangent edges, centre marks,
   position, sheet) never recompute. The cache is bounded by count (200) and by an estimate of the results' size in memory (64 MB),
   least recently used first; a document's results are released when its tab closes or another project is opened in its place.
+  Results that are needed together are held out of eviction (`drawing-compute.js hold`): the views of the sheet on screen while it
+  is shown, and every view an export writes until it has collected them, so a sheet or an export with more views than the cache
+  keeps, or whose results pass 64 MB, still has all of them (the bounds apply again when the hold ends; tested with the bound
+  lowered to two results, `?drawing-results=2`).
   While views compute, the sheet is redrawn only when a view's state or result changes, and the progress words in the status line
-  are rewritten in place at most every 400 ms (no full render of the app), so panning and zooming stay smooth: ten views of a
-  40-body assembly take about 1.5 s on a desktop machine, with frames of about 17 ms (p95 under 20 ms) while they compute
-  (`npm run test:browser:drawing` prints these as TIMING).
+  are rewritten in place at most every 400 ms (no full render of the app), so panning and zooming stay smooth. *Measured* (the
+  browser runner, a generated assembly of 40 bodies in 8 components on an A1 sheet with ten views, five of them hidden-line views
+  and three pictorial; `npm run test:browser:drawing` prints the numbers as a TIMING line, and the Browser gate repeats it in its
+  job log): the time from opening the sheet until every view is current; the frame times (one `requestAnimationFrame` to the
+  next) while the sheet is zoomed by the wheel every other frame and panned with the middle button during that computation; the
+  same zoom with nothing computing (this machine's own frame time for the sheet); and main-thread tasks over 50 ms. On a desktop
+  machine the ten views take about 1.6 s, frames while computing have a median of 16.6 ms (p95 about 21 ms) against 16.7 ms idle,
+  and no task over 50 ms. The check allows a median frame of three times the idle median (at least 50 ms) and no task of 500 ms or
+  more: CI runners draw in software at a frame time many times a desktop's, and their timing varies from run to run.
 - **Out of date until recomputed.** A view whose model state has no result yet keeps showing its last line work, faded, with an
   orange dashed frame and *Out of date*; while its sheet is open it is recomputed automatically. Stop leaves the views out of date
   until Update Views (or the next model change). An export always waits for every view it writes and refuses to write a view that is
@@ -50,9 +60,19 @@ and the links every drawn line keeps to the model are already shaped for them (s
   or Undo and placing again, gives a new id), and a tab switch forgets every slot, so a view never shows another view's lines.
 - **Refuse, never approximate silently.** A body without exact geometry (an imported mesh) is left out of the view, and the view
   says so in a note under it naming the bodies (*Not drawn (mesh bodies have no exact edges): …*), as it does for bodies it was given
-  that are no longer in the model; curves fitted within 1e-4 mm are counted in the same note. The status line and the export message
-  repeat the notes. A view whose projection fails says why and offers Update Views to try again; no line is ever taken from the
+  that are no longer in the model; curves fitted within 1e-4 mm are counted in the same note. The note is part of the sheet, not
+  only of the screen: the plot (`drawing-plot.js`) writes it under the view as small text (2.5 mm, wrapped to the view's width,
+  at least 70 mm), so the PDF, the SVG (group `notes`) and the DXF (layer NOTES) carry it too. The status line and the export
+  message repeat the notes. A view whose projection fails says why and offers Update Views to try again; no line is ever taken from the
   display mesh.
+
+- **Which model a sheet draws.** Views draw the model as the timeline shows it, as the canvas does: the views' bodies are picked
+  from that model (visible bodies, chosen bodies, a component's bodies), and its body list is known only once it is built. This
+  is not always the complete model that STEP and the mesh exports write, so the sheet says when it differs, in a note at its top
+  left (3 mm text inside the border) that every export carries: *Drawn with the timeline rolled back to <step>: the n steps after
+  it are not shown.* when the marker is not at the end, and *<step> failed and is not shown.* (or *<steps> failed and are not
+  shown.*) for steps that failed. The status line and the export message say the same. Suppressed steps are left out on purpose
+  and get no note.
 
 ## Sheets
 
@@ -138,11 +158,16 @@ All three writers draw the same plot (`drawing-plot.js`: strokes and texts in sh
 - **SVG** (`drawing-svg.js`): the open sheet, `width`/`height` in mm and a millimetre `viewBox`, one group per layer, lines as `L`,
   conic arcs as exact elliptical arcs (`A`), Beziers as `C`.
 - **DXF** (`drawing-dxf.js`): the open sheet as ASCII AutoCAD 2000 (AC1015) in millimetres (`$INSUNITS` 4) at 1:1, layers VISIBLE,
-  HIDDEN, CENTER, TANGENT, BORDER and TITLE with line types CONTINUOUS, DASHED and CENTER and ISO line weights; LINE, CIRCLE, ARC,
+  HIDDEN, CENTER, TANGENT, BORDER, TITLE and NOTES with line types CONTINUOUS, DASHED and CENTER and ISO line weights; LINE, CIRCLE, ARC,
   ELLIPSE, one-span cubic SPLINE and TEXT entities, with handles, tables, blocks and objects. The app's own Insert DXF reads it back
   (tests).
 
-An export waits for every view it writes; a view that failed or is out of date stops the export with a message. PDF (and Print)
+Every export carries the sheet's notes: what a view leaves out, under it, and how the model drawn differs from the complete one
+(timeline rolled back, failed steps), at the sheet's top left. In the SVG they are the group `notes`; in the DXF, TEXT on layer
+NOTES.
+
+An export waits for every view it writes (held out of the cache's eviction until written); a view that failed or is out of date
+stops the export with a message. PDF (and Print)
 writes every sheet; an SVG or DXF file holds one sheet, so Export SVG and Export DXF write the open sheet, and say so in their names
 (*Export SVG (Open Sheet)*), in the save dialog's file type and in the message after the export.
 
@@ -169,8 +194,10 @@ follows its edge through rebuilds); values will be measured on the exact model, 
 
 Tests: `tests/drawing-sheet.test.js`, `tests/drawing-kernel.test.js` (real OCCT: a box, a cylinder, a body with a hole, visible
 against hidden, bodies hiding each other), `tests/drawing-writers.test.js` (PDF, SVG and DXF structure and coordinates; DXF and SVG
-read back through the app's importers), `tests/drawing-compute.test.js` (queue, cache bounds, release of a document), and the browser
+read back through the app's importers; notes in all three), `tests/drawing-compute.test.js` (queue, cache bounds, holds, release of a
+document), `tests/drawing-text.test.js` (file versions 19 and 20 together, a view of engraved sketch text), and the browser
 runners `npm run test:browser:drawing` (placing views with the pointer, Undo and panels, ids never reused, first angle, exports,
 save and open through a file, two document tabs, recovery after a reload, ten views of a 40-body assembly timed with pan and zoom
-while they compute, Stop) and `npm run test:browser:drawing-store` (save to and open from the project store, a linked part updated
+while they compute, Stop, notes of a gone body, a failed step and a rolled-back timeline on screen and in the PDF, SVG and DXF, and
+an export of eight views with room for two results) and `npm run test:browser:drawing-store` (save to and open from the project store, a linked part updated
 by Get Latest).

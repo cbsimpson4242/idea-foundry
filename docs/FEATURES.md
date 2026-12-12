@@ -2010,6 +2010,11 @@ Design choices, line work rules and file formats are in [DRAWINGS.md](DRAWINGS.m
   and marked *Out of date* until it is recomputed, automatically while its sheet is open. Mesh bodies are left out with a note under
   the view naming them (as are chosen bodies no longer in the model); fitted curves are counted in the same note. Every drawn line
   keeps a link to its model edge or face (topology names where available).
+- **Which model**: views draw the model as the timeline shows it (as the canvas does). When that is not the complete model, a note
+  at the sheet's top left says so: *Drawn with the timeline rolled back to <step>: …* with the marker rolled back, *<step> failed
+  and is not shown.* for a failed step.
 - **Export**: **Export PDF (All Sheets)** (every sheet, one page each at its exact paper size, vector lines and Helvetica text,
-  written by the app), **Export SVG (Open Sheet)** and **Export DXF (Open Sheet)** (one file holds one sheet: the open one, in millimetres; DXF layers VISIBLE, HIDDEN, CENTER, TANGENT, BORDER and
-  TITLE), and **Print** (through the PDF). An export waits for every view and refuses a view that failed.
+  written by the app), **Export SVG (Open Sheet)** and **Export DXF (Open Sheet)** (one file holds one sheet: the open one, in millimetres; DXF layers VISIBLE, HIDDEN, CENTER, TANGENT, BORDER,
+  TITLE and NOTES), and **Print** (through the PDF). An export waits for every view and refuses a view that failed. The notes (under a
+  view, and the sheet's own) are written on the exported sheet in all three formats. However many views the sheets have, an export
+  keeps every one of their results until it has written them (the result cache does not evict them).

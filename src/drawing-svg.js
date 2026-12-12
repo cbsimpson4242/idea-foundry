@@ -1,5 +1,5 @@
 // SVG export of a drawing sheet (docs/DRAWINGS.md): the paper size in millimetres, one group per layer, lines as L, conic arcs as exact
-// SVG elliptical arcs (A) and Beziers as C, ISO line widths and dash patterns, and the title block text. The geometry is written in the
+// SVG elliptical arcs (A) and Beziers as C, ISO line widths and dash patterns, the title block text and the notes. The geometry is written in the
 // sheet's own y-up millimetres under one flip transform, so coordinates in the file are the sheet's.
 import { conicAt } from './drawing.js';
 import { fixed, principalConic } from './drawing-paths.js';
@@ -53,10 +53,15 @@ export function writeSvg(plot, { title = 'Drawing' } = {}) {
     out.push('</g>');
   }
   out.push('</g>');
-  out.push('<g id="text" font-family="Helvetica, Arial, sans-serif" fill="#000">');
-  for (const text of plot.texts) {
-    out.push(`<text x="${fixed(text.at[0])}" y="${fixed(h - text.at[1])}" font-size="${fixed(text.size)}"${text.bold ? ' font-weight="bold"' : ''}>${escapeXml(text.text)}</text>`);
+  // Title block text, then the notes (what the sheet leaves out) in a group of their own.
+  for (const [id, texts] of [['text', plot.texts.filter((text) => text.layer !== 'note')], ['notes', plot.texts.filter((text) => text.layer === 'note')]]) {
+    if (!texts.length) continue;
+    out.push(`<g id="${id}" font-family="Helvetica, Arial, sans-serif" fill="#000">`);
+    for (const text of texts) {
+      out.push(`<text x="${fixed(text.at[0])}" y="${fixed(h - text.at[1])}" font-size="${fixed(text.size)}"${text.bold ? ' font-weight="bold"' : ''}>${escapeXml(text.text)}</text>`);
+    }
+    out.push('</g>');
   }
-  out.push('</g>', '</svg>', '');
+  out.push('</svg>', '');
   return out.join('\n');
 }

@@ -55,7 +55,7 @@ export async function makeBox(page, a, b, volume) {
   await page.keyboard.press('Enter');
   await page.waitForFunction((count) => { const s = document.querySelector('#status'); return s.dataset.state === 'ready' && s.dataset.tool === 'idle' && JSON.parse(s.dataset.features || '[]').length === count; }, before + 1);
 }
-async function download(page, text) {
+export async function download(page, text) {
   const [file] = await Promise.all([page.waitForEvent('download'), palette(page, text)]);
   return { name: file.suggestedFilename(), bytes: await readFile(await file.path()) };
 }

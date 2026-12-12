@@ -8,6 +8,8 @@
 // document ('<document>|…', '<document>/…'), so `release` drops everything of a document that closed.
 //
 // The results kept are bounded by count and by an estimate of their size in memory (resultBytes); the least recently used go first.
+// Keys held (`hold`: an export collecting every view of its sheets) are never evicted while held, even past the bounds; when the last
+// hold on them ends the bounds apply again.
 export const RESULT_LIMIT = 200;
 export const RESULT_BYTES = 64 * 1024 * 1024;
 
@@ -41,6 +43,7 @@ export function createDrawingCompute({ draw, cancel = () => {}, onChange = () =>
   let done = 0, planned = 0;          // jobs finished and asked for since the queue was last empty
   let stopped = false;
   let serial = 0;
+  const held = new Map();             // key -> number of holds
 
   const drop = (key) => {
     if (!results.delete(key)) return;
@@ -55,9 +58,19 @@ export function createDrawingCompute({ draw, cancel = () => {}, onChange = () =>
     results.set(key, result);
     sizes.set(key, size);
     total += size;
-    // The newest result stays even when it alone is over the limit (the view on screen needs it).
-    while (results.size > 1 && (results.size > limit || total > byteLimit)) drop(results.keys().next().value);
+    trim();
   };
+  // Least recently used first, but never a held key, and never the newest result even when it alone is over the limit (the view on
+  // screen needs it).
+  function trim() {
+    if (results.size <= limit && total <= byteLimit) return;
+    const keys = [...results.keys()];
+    const newest = keys.at(-1);
+    for (const key of keys) {
+      if (results.size <= limit && total <= byteLimit) break;
+      if (key !== newest && !held.has(key)) drop(key);
+    }
+  }
   const touch = (key) => { const result = results.get(key); if (result) { results.delete(key); results.set(key, result); } return result; };
 
   async function pump() {
@@ -106,6 +119,19 @@ export function createDrawingCompute({ draw, cancel = () => {}, onChange = () =>
         onChange();
       }
       void pump();
+    },
+    // Keep the results of these keys (when they arrive) out of eviction until the returned function is called: an export needs every
+    // view of its sheets at once, however many there are and however large.
+    hold(keys) {
+      const mine = [...new Set(keys)];
+      for (const key of mine) held.set(key, (held.get(key) ?? 0) + 1);
+      let done = false;
+      return () => {
+        if (done) return;
+        done = true;
+        for (const key of mine) { const count = (held.get(key) ?? 1) - 1; if (count > 0) held.set(key, count); else held.delete(key); }
+        trim();
+      };
     },
     // Forget the failures of these keys (the user asked to try again).
     retry(keys) { keys.forEach((key) => failures.delete(key)); },
@@ -161,8 +187,8 @@ export function createDrawingCompute({ draw, cancel = () => {}, onChange = () =>
       if (running?.key.startsWith(key)) { running.released = true; serial++; running = null; progress = null; done = planned = 0; void pump(); }
       onChange();
     },
-    // { results, bytes } kept now (tests, the status of a long session).
-    size: () => ({ results: results.size, bytes: total }),
+    // { results, bytes, held } kept now (tests, the status of a long session).
+    size: () => ({ results: results.size, bytes: total, held: held.size }),
     clear() { results.clear(); sizes.clear(); total = 0; latest.clear(); failures.clear(); queue = []; },
   };
 }

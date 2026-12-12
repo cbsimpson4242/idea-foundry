@@ -16,6 +16,8 @@ import { applyFaceRefresh, faceCandidates, faceNameRecords, insideExtent, mergeF
 import { planeFromNormal } from '../src/frames.js';
 import { parseProject, projectVersionFor, serializeProject } from '../src/project.js';
 import { circleSketch, rectangle } from './sketch-fixtures.js';
+import { createText } from '../src/sketch-text-edit.js';
+import { emptySketch } from '../src/sketch-model.js';
 
 before(async () => {
   await initializeKernel({ wasmBinary: await readFile(fileURLToPath(import.meta.resolve('replicad-opencascadejs/wasm'))) });
@@ -432,4 +434,19 @@ test('a face pushed ten times over keeps side names of one length: a side face a
     const rounded = run([...features, round]);
     assert.ok(rounded.faces.some((face) => face.round === 'f91'), `the fillet on the side edge after ${push + 1} pushes`);
   }
+});
+
+test('sketch text placed on a face follows the face, and its letters are embossed on the face where it now is', () => {
+  const top = faceNamed(run(base()), 'f2:end');
+  const made = createText({ ...emptySketch({ frame: top.plane, name: storedFaceName(top.name, top.body) }), id: 'f3' }, { at: [2, 2], font: 'Cantarell', height: 5, text: 'AB8' });
+  assert.ok(made.ok, made.error);
+  const emboss = extrude(made.sketch, 'f4', 1, 'join');
+  emboss.profiles = [`text:${made.id}`];
+  const flat = run([...base(), made.sketch, emboss]);
+  const letters = flat.volume - 2000;
+  assert.ok(letters > 5, `the letters' volume ${letters}`);
+  const taller = run([...base({ distance: 14 }), made.sketch, emboss]);
+  assert.deepEqual(taller.faceRefresh.f3.placement.frame, { axis: 'z', sign: 1, offset: 14 });
+  near(boundsOf(taller, 'f2').max[2], 15, 'the letters stand on the taller top');
+  near(taller.volume, 2800 + letters, 'the same letters', 1e-9);
 });

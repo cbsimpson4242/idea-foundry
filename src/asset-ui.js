@@ -856,18 +856,19 @@ export function createAssetUI({ editor, container, kernel, viewport, resolveDocu
     render: renderStatus,
     // The text its status line shows for this state, the editor's error included (main.js routes messages by it: docs/MESSAGES.md).
     panelMessage(st = state()) { return session && !panel.hidden ? session.error || (session.began ? st.error : '') : ''; },
-    // What the status line says: what the panel expects, never its problem (the panel's line says that, docs/MESSAGES.md).
+    // What the status line says: what the panel expects, never a problem. With the panel shown its line says the problem; the
+    // sessions without a panel (the file chooser, a canvas drop) report theirs through notify(text, true), the canvas notice
+    // (docs/MESSAGES.md).
     statusText() {
       if (!session) return '';
       const s = session;
-      const error = panel.hidden ? s.error : '';
       if (s.kind === 'mesh-convert' && s.previewDirty) return 'Convert Mesh to Solid · choose detail, then Preview';
       if (s.kind === 'stl-drop' || (s.kind === 'stl-batch' && (s.busy || s.committing))) return s.progress || 'Importing STL…';
       if (s.kind === 'stl-batch') {
         const readyCount = (s.files ?? []).filter((row) => row.parsed).length;
-        return error || `Import Mesh (STL) · ${readyCount} ${readyCount === 1 ? 'file' : 'files'} · Enter: Import · Esc: Cancel`;
+        return `Import Mesh (STL) · ${readyCount} ${readyCount === 1 ? 'file' : 'files'} · Enter: Import · Esc: Cancel`;
       }
-      return `${titleOf[s.kind]} · ${error || (s.phase === 'reading' ? 'reading…' : s.began ? 'preview · Enter: OK · Esc: Cancel' : 'choose options')}`;
+      return `${titleOf[s.kind]} · ${(s.phase === 'reading' ? 'reading…' : s.began ? 'preview · Enter: OK · Esc: Cancel' : 'choose options')}`;
     },
     isValidateCandidate: () => validateTarget(getSelection(), state().mesh?.bodies ?? []),
   };

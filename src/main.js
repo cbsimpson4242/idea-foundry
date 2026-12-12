@@ -2548,9 +2548,11 @@ function moduleNotify(text, failed = false) {
   render(editor.state);
 }
 // A refusal (a command's start or an action refused outside any panel) stays until the user does something next: a pointer press
-// (not on the notice itself, whose Dismiss and Edit must act on what they show), a key that is not only a modifier, or a change of
-// the commands that are open. An interaction that ends by itself (a joint drag ends on release) is not a command for this: a
-// refusal raised inside one outlives it, as the user has not done anything yet.
+// or a key, or a change of the commands that are open. Looking is not acting: a navigation press (the middle button orbits and pans,
+// the view cube, the navigation bar) and the wheel leave it. Neither do presses and keys in the notice itself (its Dismiss and Edit
+// act on what they show), Tab and Shift+Tab (the way a keyboard user reaches Dismiss), or a modifier key alone. An interaction that
+// ends by itself (a joint drag ends on release) is not a command for this: a refusal raised inside one outlives it, as the user has
+// not done anything yet.
 function refuse(text) {
   refusal = text ? { text, commands: lastingCommands() } : null;
   if (text) notice = '';
@@ -2558,10 +2560,17 @@ function refuse(text) {
 }
 const TRANSIENT_COMMANDS = ['jointDrag'];
 const lastingCommands = () => runningCommands(TRANSIENT_COMMANDS).join(',');
+const LOOKING = '#canvas-notice, #view-cube, #nav-bar';
 function userActed(event) {
   if (!refusal) return;
-  if (event.type === 'keydown' && ['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock'].includes(event.key)) return;
-  if (event.type === 'pointerdown' && event.target instanceof Element && event.target.closest('#canvas-notice')) return;
+  if (event.type === 'keydown') {
+    if (['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Tab'].includes(event.key)) return;
+    if (document.activeElement instanceof Element && document.activeElement.closest('#canvas-notice')) return;
+  }
+  if (event.type === 'pointerdown') {
+    if (event.button === 1) return;
+    if (event.target instanceof Element && event.target.closest(LOOKING)) return;
+  }
   refusal = null;
   render(editor.state);
 }
@@ -3407,9 +3416,11 @@ function render(state, { drag: dragging = false } = {}) {
     : 'Empty workspace · Create ▸ Box or Cylinder to begin');
   const openNow = openCommand(state);
   const dismissed = noticeDismissed();
+  // Panels that are not commands but say the editor's error in their own line (Parameters) own it as a command's panel does.
+  const sideLine = state.error ? parametersUI?.panelMessage?.(state) ?? '' : '';
   const routed = routeMessages({
-    open: openNow, editor: { raw: state.error, command: state.draft?.type ?? '' },
-    panelText: openNow && state.error ? panelLineText(openNow, state, { editing }) : '',
+    open: openNow ?? (sideLine ? { kind: 'parameters', id: 'parameters' } : null), editor: { raw: state.error, command: state.draft?.type ?? '' },
+    panelText: [openNow && state.error ? panelLineText(openNow, state, { editing }) : '', sideLine].filter(Boolean).join('\n'),
     blocked: flowNotice?.text ?? '', blockedLine: Boolean(flowNoteOf(openNow)),
     app: appFailures, steps: failedSteps(state, (id) => displayName(state.features, id)), dismissed, info: infoText,
   });

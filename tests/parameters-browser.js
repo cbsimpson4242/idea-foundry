@@ -245,6 +245,19 @@ export async function exerciseParameters(page) {
   await noteSays(page, /Pattern 1: .*quantity must be 1–100.*Nothing was changed/);
   // In the panel's note only: not the canvas notice or the status line as well (docs/MESSAGES.md).
   await onlyIn(page, '#parameters-note', /quantity must be 1–100/, { timeout: 10000 });
+  // The same refusal arriving after the panel was closed (Close while the change was being built: the engine's reply is held until
+  // then): the canvas notice says it, once; it is not lost in the closed panel's note.
+  await page.evaluate(() => { window.__holdNext = true; });
+  await setExpression(page, 'n', '101');
+  await page.waitForFunction(() => Boolean(window.__held), null, { timeout: 30000 });
+  await page.locator('#parameters-close').click();
+  await page.locator('#parameters-panel').waitFor({ state: 'hidden' });
+  await page.evaluate(() => { const held = window.__held; window.__held = null; held.worker.dispatchEvent(new MessageEvent('message', { data: held.data })); });
+  await onlyIn(page, '#canvas-notice', /quantity must be 1–100/, { timeout: 30000 });
+  await page.locator('#canvas-notice button[data-action="dismiss"]').click();
+  await page.locator('#modify-menu-button').click();
+  await page.locator('#modify-menu-parameters').click();
+  await page.locator('#parameters-panel').waitFor({ state: 'visible' });
   // A longer box moves the edge the fillet was made on: the fillet finds it again by name (docs/TOPOLOGY_NAMING.md) and follows it,
   // so the change is accepted: the box 60 × 40 × 20, the extrude 30 × 10 × 6, the two holes and the R2.4 fillet now 60 long. Undo
   // puts the accepted state back. (No parameter of this model removes that edge, so there is no refusal for the fillet.)

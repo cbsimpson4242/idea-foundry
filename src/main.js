@@ -123,6 +123,10 @@ import './create.css';
 import { createCreateUI } from './create-ui.js';
 import { isCreateFeature } from './document.js';
 import './move.css';
+import './drawing.css';
+import { createDrawingUI } from './drawing-ui.js';
+import { saveFile } from './file-io.js';
+import { drawingContext } from './drawing-context.js';
 import './parameters.css';
 import { createParametersUI } from './parameters-ui.js';
 import { TAB_HANDLES, componentKey, handleComponents, hasObjects, missingReference, moveFeature, movePrompt, moveTexts, newMoveSession, selectionText as moveSelectionText, sessionFromFeature as moveSessionFromFeature, turnedPose, turnedTexts, usesFreeTransform } from './move-session.js';
@@ -511,9 +515,11 @@ function openWork() {
   if (!draft) return null;
   return draft.type === 'sketch' && sketchUI?.active ? 'sketch' : 'command';
 }
+// The Drawing workspace (drawing-ui.js): sheets of views of the model; while it is shown no modeling command starts.
+let drawingUI;
 function canStartCommand({ skip = [], bodies = 0 } = {}) {
   const state = editor.state;
-  return kernelState === 'ready' && !state.pending && !state.draft && (state.mesh?.bodies.length ?? 0) >= bodies && !runningCommands(skip).length;
+  return kernelState === 'ready' && !state.pending && !state.draft && (state.mesh?.bodies.length ?? 0) >= bodies && !runningCommands(skip).length && !drawingUI?.active;
 }
 // ---- Command flow ---------------------------------------------------------------
 // Fusion's way of moving between commands: starting a Solid command (ribbon, menu, key, palette, radial or Repeat) while another
@@ -1424,7 +1430,7 @@ function selectionText(faces, state) {
   return `1 face selected · ${what}${owner} · ${bodyName(state, face.body)} · Esc clears`;
 }
 // Faces are selectable whenever no command or edit session is running.
-const pickingAllowed = (state) => !sketchUI?.active && current().state.phase === 'idle' && !state.draft && !state.pending && !moveSession && !faceSession && !extrudeSession && !extrudeEmpty && !roundSession && !combineSession && !shellSession && !splitUI?.active && !modifyUI?.active && !formUI?.active && !createUI?.active && !planeSession && !inspectUI?.active && !solidAnalysisUI?.active && !assetUI?.active && !libraryUI?.active && !patternUI?.active && !alignUI?.active && !assembleUI?.active && !appearanceUI?.armed && !materialUI?.armed && !insertUI?.active;
+const pickingAllowed = (state) => !sketchUI?.active && current().state.phase === 'idle' && !state.draft && !state.pending && !moveSession && !faceSession && !extrudeSession && !extrudeEmpty && !roundSession && !combineSession && !shellSession && !splitUI?.active && !modifyUI?.active && !formUI?.active && !createUI?.active && !planeSession && !inspectUI?.active && !solidAnalysisUI?.active && !assetUI?.active && !libraryUI?.active && !patternUI?.active && !alignUI?.active && !assembleUI?.active && !appearanceUI?.armed && !materialUI?.armed && !insertUI?.active && !drawingUI?.active;
 const selectionAllowed = (state) => pickingAllowed(state) && Boolean(state.mesh);
 const clearExtraSelection = () => { selectedVertexKeys = []; selectedComponentIds = []; selectedSketchKeys = []; preselectOther = null; };
 function setSelection(keys) {
@@ -2327,7 +2333,7 @@ let documentSerial = 0;
 let switching = false;
 // The camera of a new document: the start-up view.
 let homePose = null;
-const KERNEL_METHODS = ['evaluate', 'inspect', 'faceFeature', 'analyze', 'prepareAnalysis', 'endSession', 'cancelAnalysis', 'dropAnalysis', 'cancel', 'stop', 'restart'];
+const KERNEL_METHODS = ['evaluate', 'inspect', 'faceFeature', 'analyze', 'prepareAnalysis', 'endSession', 'cancelAnalysis', 'dropAnalysis', 'cancel', 'stop', 'restart', 'drawView', 'cancelDrawing', 'releaseDrawing'];
 const kernel = Object.fromEntries(KERNEL_METHODS.map((name) => [name, (...args) => activeDoc.kernel[name](...args)]));
 kernel.dispose = () => { for (const doc of documentList.docs) doc.kernel.dispose(); };
 function createDocument() {
@@ -2462,6 +2468,14 @@ function drawProgress() {
   runDrawn = performance.now();
   const next = nextDetailChange(runProgress, { now: runDrawn, began: runBegan });
   if (next !== null) { runTimerAt = Math.max(runDrawn + REDRAW_MS, next); runTimer = setTimeout(drawProgress, runTimerAt - runDrawn); }
+}
+// The Drawing workspace's views computing change only its status words: while the line shows them they are rewritten in place, so
+// a sheet of many views keeps its frames for panning and zooming; anything else on the line (an error, a notice) gets a full render.
+function drawingStatusChanged() {
+  const hint = statusWritten.drawingHint;
+  if (!drawingUI?.active || hint === null || hint === undefined) { render(editor.state); return; }
+  const text = drawingUI.statusText() + hint;
+  if (status.textContent !== text) { status.textContent = text; status.title = text; statusWritten = { ...statusWritten, text: text.trim() }; }
 }
 function noteProgress(update) {
   if (!runBegan) return;
@@ -3070,8 +3084,10 @@ function render(state, { drag: dragging = false } = {}) {
     }
     // The Appearance and Physical Material dialogs only edit metadata: Undo and Redo stay available while they are open.
     const historyBlocked = (moving || extrudeWaiting) && !((appearanceUI?.active || materialUI?.active) && !runningCommands(['appearance', 'material']).length);
-    undoButton.disabled = unavailable || toolOn || historyBlocked || !state.canUndo;
-    redoButton.disabled = unavailable || toolOn || historyBlocked || !state.canRedo;
+    // A drawing command panel is an edit session like any other: Undo and Redo wait until it is finished or cancelled.
+    const drawingEdit = Boolean(drawingUI?.editing);
+    undoButton.disabled = unavailable || toolOn || historyBlocked || drawingEdit || !state.canUndo;
+    redoButton.disabled = unavailable || toolOn || historyBlocked || drawingEdit || !state.canRedo;
     moveButton.disabled = unavailable || !bodyIds.length || state.pending || held;
     moveButton.setAttribute('aria-pressed', String(Boolean(moveSession) || Boolean(faceSession)));
     const cannotExtrude = unavailable || (!bodyIds.length && !geometryFeatures(state).some(feature => feature.type === 'sketch')) || state.pending || held;
@@ -3332,6 +3348,7 @@ function render(state, { drag: dragging = false } = {}) {
     : profileShown ? `${describeFeature(instant.candidate)} · refining…`
     : assetUI?.active ? assetUI.statusText()
     : libraryUI?.active ? libraryUI.statusText()
+    : drawingUI?.active ? drawingUI.statusText()
     : solidAnalysisUI?.active ? solidAnalysisUI.statusText()
     : planing ? (planeDraft ? `Preview · ${isValid(state.draft) ? describeFeature(state.draft) : 'enter a value'}` : `${planeToolState.state.label} · ${planeToolState.state.prompt}`)
     : rounding ? (isRoundValid(roundSession) ? `${describeFeature(candidateRound())}${roundHeldNote(roundSession)}${instant ? ' · refining…' : ''}` : `${roundSession.kind === 'chamfer' ? 'Chamfer' : 'Fillet'} · drag the handle out for a fillet, in for a chamfer, or type the size · click edges or faces to add or remove them`)
@@ -3365,7 +3382,9 @@ function render(state, { drag: dragging = false } = {}) {
     : 'Empty workspace · Create ▸ Box or Cylinder to begin')) + hint;
   // The pending operation's text (and the hint after it), which drawProgress() keeps up to date between renders.
   const pendingShown = !flowNotice?.text && !error && !state.exporting && state.pending && !state.draft;
-  statusWritten = { text: status.textContent.trim(), state: status.dataset.state, pendingHint: pendingShown ? hint : null };
+  // Whether the line shows the Drawing workspace's own words (drawingStatusChanged rewrites them in place between renders).
+  const drawingWords = drawingUI?.active ? drawingUI.statusText() + hint : null;
+  statusWritten = { text: status.textContent.trim(), state: status.dataset.state, pendingHint: pendingShown ? hint : null, drawingHint: drawingWords !== null && status.textContent === drawingWords ? hint : null };
   // The line is one ellipsised line: its tooltip holds the whole text, and the raw text of a translated failure is kept.
   if (status.title !== status.textContent) status.title = status.textContent;
   const rawError = error && !flowNotice && state.error && error === plainFailure(state.error, { command: state.draft?.type ?? '' }) ? state.error : '';
@@ -3472,6 +3491,7 @@ function render(state, { drag: dragging = false } = {}) {
   setData('moveDragView', dragTarget && viewMesh !== mesh ? JSON.stringify({ ids: dragTarget.ids, bounds: bodyBounds(viewMesh, dragTarget.ids) }) : null);
   // The sketch layer changes in a drag only when the drag is a sketch profile Extrude (sketch-ui.js draws its handle).
   if (!dragging || sketchDraft) sketchUI?.render(state);
+  if (!dragging) drawingUI?.render(state);
   // Sketch curves: only shown sketches count; the sketch layer draws what is selected and pre-selected (and the Browser rows).
   if (picking) {
     const curveKeys = new Set((sketchUI?.idleGeometry() ?? []).map((curve) => curve.key));
@@ -5675,6 +5695,16 @@ if (viewport) solidAnalysisUI=createSolidAnalysisUI({
   // One density per body (materials.js): its physical material; a body with none has no density.
   physicalDensity:(body)=>{const found=bodyMaterial(materialsOf(editor.state.metadata),body,ownerChainOf(assemblyOf(editor.state.metadata)));return found?{density:found.material.density,material:found.material}:null;},
 });
+if (viewport) drawingUI = createDrawingUI({
+  editor, kernel, viewport: container, ribbon: $('#ribbon'), browserList: $('#browser .tree'), workspaceButton: $('#ribbon .workspace-button'),
+  resolveFeatures: activeDocument, context: (state) => drawingContext(state, { bodyName }),
+  canEnter: () => canStartCommand() || (kernelState !== 'ready' && !editor.state.draft && !runningCommands().length), ready: () => kernelState === 'ready',
+  cameraPose: () => viewport?.viewPose() ?? null, projectName: () => projectUI?.name ?? '', saveFile,
+  changed: () => render(editor.state), statusChanged: () => drawingStatusChanged(), stopOperation: () => stopOperation(),
+  onModeChange: () => { closeMenu(); clearAllSelection(); render(editor.state); },
+  // `?drawing-results=N` keeps at most N view results (tests of exports larger than the cache); unset, the default bound.
+  resultLimit: Math.max(0, Math.floor(Number(new URLSearchParams(window.location.search).get('drawing-results')) || 0)),
+});
 if (viewport) assetUI = createAssetUI({
   editor, container, kernel, viewport, resolveDocument: activeDocument,
   getSelection: () => selection, canStart: () => canStartCommand(), notify: (text) => { notice = text; render(editor.state); }, changed: () => render(editor.state),
@@ -5803,7 +5833,9 @@ function showDocument(doc) {
     // Analysis work for the document that is no longer shown is not wanted any more, nor its analysis worker (it is started again,
     // and given the exact bodies, by the next analysis there); its modeling engine is kept warm.
     previous.kernel.releaseAnalysis();
+    previous.kernel.releaseDrawing();
   }
+  if (previous !== doc) drawingUI?.reset();
   if (inspectUI?.active) inspectUI.close();
   if (solidAnalysisUI?.active) solidAnalysisUI.close();
   libraryUI?.closeSimilar({ restoreFocus: false });
@@ -5876,6 +5908,7 @@ async function closeDocumentTab(doc) {
   }
   documentList.remove(doc);
   doc.closed = true;
+  drawingUI?.release(doc.editor.state.historyId);
   for (const resolve of doc.readyWaiters.splice(0)) resolve(false);
   doc.kernel.dispose();
   projectUI?.documentChanged();
@@ -6072,6 +6105,7 @@ const closeMenu = () => {
   assembleMenu.hidden = true;
   assembleMenuButton.setAttribute('aria-expanded', 'false');
   sketchUI?.closeMenus();
+  drawingUI?.closeMenus();
 };
 // Inspect > Measure (ribbon, Inspect menu, I): read-only, so it opens only when nothing else is in progress and there is a
 // solid or a shown finished sketch to measure.
@@ -7325,7 +7359,7 @@ selectMenu.addEventListener('focusout', (event) => {
 // Ribbon menus float under their buttons (position: fixed), and the mouse wheel scrolls the ribbon sideways.
 installRibbon({
   ribbon: $('#ribbon'), close: closeMenu,
-  popups: [[selectMenuButton, selectMenu], [createMenuButton, createMenu], [modifyMenuButton, modifyMenu], [constructMenuButton, constructMenu], [inspectMenuButton, inspectMenu], [insertMenuButton, insertMenu], [assembleMenuButton, assembleMenu]].map(([button, menu]) => ({ button, menu })).concat(sketchUI?.popups ?? []),
+  popups: [[selectMenuButton, selectMenu], [createMenuButton, createMenu], [modifyMenuButton, modifyMenu], [constructMenuButton, constructMenu], [inspectMenuButton, inspectMenu], [insertMenuButton, insertMenu], [assembleMenuButton, assembleMenu]].map(([button, menu]) => ({ button, menu })).concat(sketchUI?.popups ?? [], drawingUI?.popups ?? []),
 });
 // The ribbon can be hidden; its open menu closes with it, and the sketch palette's own Finish / Cancel stand in.
 const ribbonToggle = installRibbonToggle({ root: document.body, button: $('#ribbon-toggle'), storage: window.localStorage, onChange: () => closeMenu() });
@@ -7867,8 +7901,8 @@ function moveDrag(event) {
 window.addEventListener('blur', () => { endDrag(); modifyUI?.cancelDrag(); gizmo?.cancelDrag(); faceGizmo?.cancelDrag(); roundGizmo?.cancelDrag(); shellGizmo?.cancelDrag(); planeGizmo?.cancelDrag(); });
 
 // ---- History and keyboard -----------------------------------------------------
-undoButton.addEventListener('click', () => { void editor.undo(); });
-redoButton.addEventListener('click', () => { void editor.redo(); });
+undoButton.addEventListener('click', () => { if (!drawingUI?.editing) void editor.undo(); });
+redoButton.addEventListener('click', () => { if (!drawingUI?.editing) void editor.redo(); });
 // While a sketch is being drawn, Fit frames the model along the current view (as Fusion's Fit does), so the sketch's square,
 // orthographic plan view stays; elsewhere it returns to the Home direction.
 fitButton.addEventListener('click', () => viewport?.fit(!['draw', 'spat'].includes(container.dataset.sketchPhase)));
@@ -7947,6 +7981,8 @@ window.addEventListener('keydown', (event) => {
       return;
     }
   }
+  // The Drawing workspace takes its own keys (Esc, Enter, Delete, F, Undo / Redo); no modeling key reaches the hidden model.
+  if (drawingUI?.active) { drawingUI.key(event); return; }
   // A sketch takes its own keys. Its profile Extrude is a Solid command like any other: a command key accepts it and starts that command.
   if (sketchUI?.active) { if (!sketchUI.key(event) && !(sketchUI.extrudeOptions && commandKey(event))) displayKey(event); return; }
   const state = editor.state;

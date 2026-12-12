@@ -2041,5 +2041,6 @@ Design choices, line work rules and file formats are in [DRAWINGS.md](DRAWINGS.m
 - **Export**: **Export PDF (All Sheets)** (every sheet, one page each at its exact paper size, vector lines and Helvetica text,
   written by the app), **Export SVG (Open Sheet)** and **Export DXF (Open Sheet)** (one file holds one sheet: the open one, in millimetres; DXF layers VISIBLE, HIDDEN, CENTER, TANGENT, BORDER,
   TITLE and NOTES), and **Print** (through the PDF). An export waits for every view and refuses a view that failed. The notes (under a
-  view, and the sheet's own) are written on the exported sheet in all three formats. However many views the sheets have, an export
-  keeps every one of their results until it has written them (the result cache does not evict them).
+  view, even a view whose every body is gone, and the sheet's own) are written on the exported sheet in all three formats, inside
+  the border and off the title block. However many views the sheets have, the result cache does not evict their results while the
+  export waits for them; it lets go of them once the export has collected them, before it writes the files.

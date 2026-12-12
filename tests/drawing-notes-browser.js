@@ -28,6 +28,11 @@ const finish = async (page) => {
   await palette(page, 'Finish Drawing');
   await page.waitForFunction(() => !document.body.classList.contains('drawing-mode'));
 };
+// Every view of the open sheet computed, or with nothing to draw (`count` of them).
+const drawn = (page, count) => page.waitForFunction((expected) => {
+  const values = Object.values(JSON.parse(document.querySelector('#drawing-canvas')?.dataset.states || '{}'));
+  return values.length === expected && values.every((state) => state === 'current' || state === 'empty');
+}, count, { timeout: 120000 });
 const sheetNotes = async (page) => JSON.parse(await page.locator('#drawing-canvas').getAttribute('data-sheet-notes') || '[]');
 const viewNotes = async (page) => JSON.parse(await page.locator('#drawing-canvas').getAttribute('data-notes') || '{}');
 const box = (id, name, u) => ({ id, name, type: 'box', operation: 'new', placement: { origin: 'XY' }, u, v: 0, length: 20, width: 20, height: 10 });
@@ -36,7 +41,8 @@ const sheet = (id, name, views) => ({ id, name, size: 'A3', orientation: 'landsc
 const project = (name, features, sheets) => JSON.stringify({ format: 'idea-foundry-project', version: 20, name, document: { features, metadata: { drawings: { sheets } } } });
 
 // Three boxes side by side (x 0..20, 30..50, 60..80) and, between the second and the third, an Extrude of a sketch that is gone (it
-// fails). Front view of every visible body at 1:1; top view of "Left Box" and a body that is not in the model ("f9").
+// fails). Front view of every visible body at 1:1; top view of "Left Box" and a body that is not in the model ("f9"); a right view of
+// only a body that is not in the model ("f8"): nothing to draw, but its note.
 export function notesProject() {
   const features = [box('f1', 'Left Box', 0), box('f2', 'Middle Box', 30),
     { id: 'f3', name: 'Broken Extrude', type: 'profile-extrude', sketch: 'f99', profiles: ['e1+e2+e3+e4'], operation: 'new', distance: 5 },
@@ -44,6 +50,7 @@ export function notesProject() {
   return project('Notes', features, [sheet('s1', 'Notes', [
     { id: 'v1', kind: 'base', orientation: 'front', scale: 1, at: [120, 200], bodies: { mode: 'visible' }, hidden: 'dashed', tangent: 'off', centres: false },
     { id: 'v2', kind: 'base', orientation: 'top', scale: 1, at: [120, 90], bodies: { mode: 'bodies', ids: ['f1', 'f9'] }, hidden: 'dashed', tangent: 'off', centres: false },
+    { id: 'v3', kind: 'base', orientation: 'right', scale: 1, at: [300, 200], bodies: { mode: 'bodies', ids: ['f8'] }, hidden: 'dashed', tangent: 'off', centres: false },
   ])]);
 }
 const exports = async (page) => {
@@ -61,10 +68,12 @@ export async function exerciseDrawingNotes(page, directory) {
   await writeFile(file, notesProject());
   await openFile(page, file, 4);
   await openSheet(page, 'Notes');
-  await allCurrent(page, 2);
+  await drawn(page, 3);
   // On screen: the failed step at the top left of the sheet, the gone body under the top view.
   assert.deepEqual(await sheetNotes(page), ['Broken Extrude failed and is not shown.']);
   assert.match((await viewNotes(page)).v2 ?? '', /^Not in the model any more: f9$/);
+  assert.match((await viewNotes(page)).v3 ?? '', /^Not in the model any more: f8$/, 'a view with every body gone says so on screen');
+  assert.equal((await views(page)).v3.state, 'empty');
   assert.equal(await page.locator('#drawing-canvas .dw-sheet-note').first().textContent(), 'Broken Extrude failed and is not shown.');
   assert.match(await page.locator('#status').textContent(), /Broken Extrude failed and is not shown/);
   // Front view at 1:1: the three boxes, 80 mm.
@@ -75,8 +84,11 @@ export async function exerciseDrawingNotes(page, directory) {
   let out = await exports(page);
   assert.ok(out.pdf.includes('(Broken Extrude failed and is not shown.) Tj'), 'PDF: the sheet note');
   assert.ok(out.pdf.includes('(Not in the model any more: f9) Tj'), 'PDF: the view note');
-  assert.deepEqual(svgNotes(out.svg), ['Broken Extrude failed and is not shown.', 'Not in the model any more: f9']);
-  assert.deepEqual(dxfNotes(out.dxf), ['Broken Extrude failed and is not shown.', 'Not in the model any more: f9']);
+  // The view whose every body is gone is in all three as its note (it has no lines).
+  assert.ok(out.pdf.includes('(Not in the model any more: f8) Tj'), 'PDF: the note of the view with nothing to draw');
+  const expected = ['Broken Extrude failed and is not shown.', 'Not in the model any more: f9', 'Not in the model any more: f8'];
+  assert.deepEqual(svgNotes(out.svg), expected);
+  assert.deepEqual(dxfNotes(out.dxf), expected);
   await page.waitForFunction(() => /Exported Notes as DXF.*Broken Extrude failed and is not shown/.test(document.querySelector('#status').textContent), null, { timeout: 30000 });
 
   // The timeline rolled back one step (Right Box not shown): the views draw that model, and the sheet says so.
@@ -86,7 +98,7 @@ export async function exerciseDrawingNotes(page, directory) {
   await openSheet(page, 'Notes');
   const rolled = 'Drawn with the timeline rolled back to Broken Extrude: the step after it is not shown.';
   await page.waitForFunction((text) => JSON.parse(document.querySelector('#drawing-canvas').dataset.sheetNotes || '[]')[0] === text, rolled);
-  await allCurrent(page, 2);
+  await drawn(page, 3);
   assert.deepEqual(await sheetNotes(page), [rolled, 'Broken Extrude failed and is not shown.']);
   assert.ok(Math.abs((await views(page)).v1.lines.width - 50) < 0.01, 'the front view draws the two boxes before the marker');
   out = await exports(page);
@@ -100,7 +112,7 @@ export async function exerciseDrawingNotes(page, directory) {
   await page.waitForFunction(() => document.querySelector('#status').dataset.state === 'ready');
   await openSheet(page, 'Notes');
   await page.waitForFunction(() => JSON.parse(document.querySelector('#drawing-canvas').dataset.sheetNotes || '[]').length === 1);
-  await allCurrent(page, 2);
+  await drawn(page, 3);
   assert.deepEqual(await sheetNotes(page), ['Broken Extrude failed and is not shown.']);
   assert.ok(Math.abs((await views(page)).v1.lines.width - 80) < 0.01);
   await finish(page);

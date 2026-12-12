@@ -38,7 +38,8 @@ and the links every drawn line keeps to the model are already shaped for them (s
   position, sheet) never recompute. The cache is bounded by count (200) and by an estimate of the results' size in memory (64 MB),
   least recently used first; a document's results are released when its tab closes or another project is opened in its place.
   Results that are needed together are held out of eviction (`drawing-compute.js hold`): the views of the sheet on screen while it
-  is shown, and every view an export writes until it has collected them, so a sheet or an export with more views than the cache
+  is shown, and every view an export writes until the export has collected them (taken their results into the sheets it plots,
+  before it writes any file; the hold ends there, and the plots keep what they took), so a sheet or an export with more views than the cache
   keeps, or whose results pass 64 MB, still has all of them (the bounds apply again when the hold ends; tested with the bound
   lowered to two results, `?drawing-results=2`).
   While views compute, the sheet is redrawn only when a view's state or result changes, and the progress words in the status line
@@ -63,7 +64,9 @@ and the links every drawn line keeps to the model are already shaped for them (s
   says so in a note under it naming the bodies (*Not drawn (mesh bodies have no exact edges): …*), as it does for bodies it was given
   that are no longer in the model; curves fitted within 1e-4 mm are counted in the same note. The note is part of the sheet, not
   only of the screen: the plot (`drawing-plot.js`) writes it under the view as small text (2.5 mm, wrapped to the view's width,
-  at least 70 mm), so the PDF, the SVG (group `notes`) and the DXF (layer NOTES) carry it too. The status line and the export
+  at least 70 mm; a name too long for a line is cut short with an ellipsis), so the PDF, the SVG (group `notes`) and the DXF
+  (layer NOTES) carry it too. A view whose every body is gone draws no lines but still has its note, under its position. A note
+  stays inside the border and off the title block: when there is no room under the view it is written above it. The status line and the export
   message repeat the notes. A view whose projection fails says why and offers Update Views to try again; no line is ever taken from the
   display mesh.
 
@@ -167,7 +170,8 @@ Every export carries the sheet's notes: what a view leaves out, under it, and ho
 (timeline rolled back, failed steps), at the sheet's top left. In the SVG they are the group `notes`; in the DXF, TEXT on layer
 NOTES.
 
-An export waits for every view it writes (held out of the cache's eviction until written); a view that failed or is out of date
+An export waits for every view it writes (their results held out of the cache's eviction until the export has collected them,
+just before it writes the files); a view that failed or is out of date
 stops the export with a message. PDF (and Print)
 writes every sheet; an SVG or DXF file holds one sheet, so Export SVG and Export DXF write the open sheet, and say so in their names
 (*Export SVG (Open Sheet)*), in the save dialog's file type and in the message after the export.

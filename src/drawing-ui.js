@@ -1115,7 +1115,13 @@ export function createDrawingUI({
         for (const [index, view] of sheet.views.entries()) {
           const job = jobs[index];
           if (!job) { message = `${sheet.name}: its views depend on each other in a cycle; nothing was exported.`; refresh(); return null; }
-          if (job.empty) continue;
+          if (job.empty) {
+            // Nothing to draw (every body it was given is gone, or none is visible): the sheet still says why, as on screen.
+            const note = noteOf({ state: 'empty', gone: job.gone }, ctx) || 'No bodies to draw.';
+            results.set(view.id, { result: null, state: 'empty', note });
+            notes.push(`${sheet.name}, ${viewName(sheet, view)}: ${note}`);
+            continue;
+          }
           const entry = compute.entry(job.slot, job.key);
           if (entry.state !== 'current') {
             message = entry.state === 'failed' ? `${sheet.name}, ${viewName(sheet, view)}: ${entry.error} Nothing was exported.` : `${sheet.name}: a view is not up to date; nothing was exported.`;

@@ -243,3 +243,40 @@ test('the notes are in the PDF, the SVG and the DXF', () => {
   assert.ok(notesInDxf.some((text) => text.includes('Not in the model any more')));
   assert.equal(counts.TEXT, plot.texts.length);
 });
+
+test('a view note stays inside the frame and off the title block; a name without spaces is cut short with an ellipsis', () => {
+  // A4 landscape: the title block is x 107..287, y 10..46. A view low on the sheet, over the title block, and one low at the left.
+  let { drawings, id } = addSheet(EMPTY_DRAWINGS, { size: 'A4', projection: 'third', now });
+  ({ drawings } = addView(drawings, id, { kind: 'base', orientation: 'front', scale: 1, at: [200, 60], bodies: { mode: 'visible' } }));
+  ({ drawings } = addView(drawings, id, { kind: 'base', orientation: 'top', scale: 1, at: [40, 14], bodies: { mode: 'visible' } }));
+  const sheet = drawings.sheets[0];
+  const low = { anchor: [0, 0], extent: { min: [-15, -5], max: [15, 5] }, curves: [], centres: [] };
+  const long = `Not in the model any more: ${'Housing_Left_Half_'.repeat(8)}Rev7`;
+  const plot = plotSheet(sheet, new Map([['v1', { result: low, state: 'current', note: VIEW_NOTE }], ['v2', { result: low, state: 'current', note: long }]]), {});
+  const block = titleBlockCells([297, 210]).box;
+  for (const text of noteLines(plot)) {
+    const right = text.at[0] + textWidth(text.text, text.size);
+    assert.ok(text.at[0] >= MARGIN && right <= 297 - MARGIN, `inside the border: ${JSON.stringify(text)}`);
+    assert.ok(text.at[1] - 0.3 * text.size >= MARGIN && text.at[1] + text.size <= 210 - MARGIN, `inside the border: ${JSON.stringify(text)}`);
+    const overBlock = text.at[0] < block[2] && right > block[0];
+    assert.ok(!overBlock || text.at[1] - 0.3 * text.size > block[3], `off the title block: ${JSON.stringify(text)}`);
+  }
+  // v1 (box y 55..65) has no room under it above the title block: its note is above the view.
+  assert.ok(noteLines(plot).filter((text) => text.view === 'v1').every((text) => text.at[1] > 65));
+  // v2's long name is one line of its own, cut short with an ellipsis, no wider than the note.
+  const cut = noteLines(plot).filter((text) => text.view === 'v2');
+  assert.deepEqual(cut.slice(0, -1).map((text) => text.text).join(' '), 'Not in the model any more:');
+  assert.match(cut.at(-1).text, /^Housing_Left_Half_.*\.\.\.$/);
+  assert.ok(textWidth(cut.at(-1).text, NOTE_SIZE) <= 70 + 1e-9);
+  assert.deepEqual(wrapText('Supercalifragilistic', 2.5, 10).map((line) => textWidth(line, 2.5) <= 10), [true]);
+});
+
+test('a view with nothing to draw still gets its note on the sheet, under its position', () => {
+  let { drawings, id } = addSheet(EMPTY_DRAWINGS, { size: 'A3', projection: 'third', now });
+  ({ drawings } = addView(drawings, id, { kind: 'base', orientation: 'front', scale: 1, at: [150, 150], bodies: { mode: 'bodies', ids: ['f8'] } }));
+  const plot = plotSheet(drawings.sheets[0], new Map([['v1', { result: null, state: 'empty', note: 'Not in the model any more: f8' }]]), {});
+  assert.deepEqual(noteLines(plot).map((text) => [text.text, text.at[0], text.at[1] < 150]), [['Not in the model any more: f8', 150, true]]);
+  assert.equal(plot.strokes.filter((stroke) => stroke.view === 'v1').length, 0);
+  assert.deepEqual(plot.views, [{ id: 'v1', box: null, state: 'empty', note: 'Not in the model any more: f8' }]);
+  for (const text of [Buffer.from(writePdf([plot], { now })).toString('latin1'), writeSvg(plot, {}), writeDxf(plot).text]) assert.ok(text.includes('Not in the model any more: f8'));
+});

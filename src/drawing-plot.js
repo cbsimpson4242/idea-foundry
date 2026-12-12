@@ -44,13 +44,20 @@ export function fitText(text, size, width, min = size * 0.6) {
   return { text: `${cut}...`, size: fitted };
 }
 
-// `text` broken at spaces into lines no wider than `width` at `size` (a word longer than a line is a line of its own).
+// `text` broken at spaces into lines no wider than `width` at `size`. A word longer than a line (a body name without spaces) is a line
+// of its own, cut short with an ellipsis.
 export function wrapText(text, size, width) {
+  const clip = (word) => {
+    if (textWidth(word, size) <= width) return word;
+    let cut = word;
+    while (cut.length > 1 && textWidth(`${cut}...`, size) > width) cut = cut.slice(0, -1);
+    return `${cut}...`;
+  };
   const lines = [];
   let current = '';
   for (const word of String(text).split(/\s+/).filter(Boolean)) {
     const next = current ? `${current} ${word}` : word;
-    if (current && textWidth(next, size) > width) { lines.push(current); current = word; } else current = next;
+    if (current && textWidth(next, size) > width) { lines.push(current); current = clip(word); } else current = current ? next : clip(word);
   }
   if (current) lines.push(current);
   return lines;
@@ -196,14 +203,25 @@ export function viewBox(sheet, view, result) {
 }
 
 // The lines of a view's note on the sheet, under the view's box (or under its position when it has no line work), as wide as the view
-// but at least 70 mm, and never past the sheet's border.
+// but at least 70 mm. The note stays inside the border and off the title block: where there is no room under the view it goes above
+// it, and it is never placed past the frame.
 export function viewNoteTexts(sheet, view, box, note) {
   if (!note) return [];
-  const [w] = paperSize(sheet);
-  const x = Math.max(MARGIN + 1, box ? box.min[0] : view.at[0]);
-  const top = (box ? box.min[1] : view.at[1]) - 2 - NOTE_SIZE;
-  const width = Math.max(10, Math.min(Math.max(70, box ? box.max[0] - box.min[0] : 0), w - MARGIN - 1 - x));
-  return wrapText(note, NOTE_SIZE, width).map((text, i) => ({ layer: 'note', at: [x, top - i * NOTE_SIZE * 1.3], size: NOTE_SIZE, text, view: view.id }));
+  const paper = paperSize(sheet);
+  const [w, h] = paper;
+  const width = Math.min(w - 2 * MARGIN - 2, Math.max(70, box ? box.max[0] - box.min[0] : 0));
+  const x = Math.min(Math.max(MARGIN + 1, box ? box.min[0] : view.at[0]), w - MARGIN - 1 - width);
+  const lines = wrapText(note, NOTE_SIZE, width);
+  const step = NOTE_SIZE * 1.3;
+  const span = (lines.length - 1) * step;
+  // The lowest a baseline may be (clear of the border, or of the title block where the note is above it), the highest a first one.
+  const [tx0, , tx1, ty1] = titleBlockCells(paper).box;
+  const floor = (x < tx1 && x + width > tx0 ? ty1 : MARGIN) + 1 + NOTE_SIZE * 0.3;
+  const ceiling = h - MARGIN - 1 - NOTE_SIZE;
+  let top = (box ? box.min[1] : view.at[1]) - 2 - NOTE_SIZE;
+  if (top - span < floor) top = (box ? box.max[1] : view.at[1]) + 2 + span;
+  top = Math.max(floor + span, Math.min(ceiling, top));
+  return lines.map((text, i) => ({ layer: 'note', at: [x, top - i * step], size: NOTE_SIZE, text, view: view.id }));
 }
 // The lines of the sheet's own note (`notes`: strings, each its own paragraph) at the top left inside the border.
 export function sheetNoteTexts(sheet, notes = []) {

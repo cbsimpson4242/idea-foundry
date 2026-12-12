@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { createProjector } from './projection.js';
 import { planePoint } from '../src/frames.js';
 import { originPlane } from './origin-pick.js';
+import { nowhere, onlyIn } from './message-places.js';
 
 const status = (page) => page.locator('#status');
 const panel = (page) => page.locator('#extrude-panel');
@@ -232,6 +233,8 @@ export async function exerciseExtrudeMixed(page, mode) {
   const failed = (await states(page)).at(-1);
   assert.match(failed.error, /face/i, `the error names the face (${failed.error})`);
   console.log(`  the error: ${failed.error}`);
+  // A rebuild failure (docs/MESSAGES.md rule 2): said once, by the canvas notice (the timeline marks the step).
+  await onlyIn(page, '#canvas-notice', /no longer/i, { timeout: 15000 });
   await waitVolume(page, 7200, 'the mixed step is not built from its profile alone');
   await shot('3-repairable');
   // Undo the inserted cut: the step builds again.
@@ -254,6 +257,8 @@ export async function exerciseExtrudeMixed(page, mode) {
   const count = (await features(page)).length;
   await clickAt(page, [15, 10, 19]);
   await page.waitForFunction(() => /a face cannot be added/.test(document.querySelector('#extrude-error').textContent), null, { timeout: 10000 });
+  // An input problem (docs/MESSAGES.md rule 1): in the Extrude panel's line only, never also the status line or the canvas notice.
+  await onlyIn(page, '#extrude-error', /a face cannot be added/, { timeout: 10000 });
   assert.equal(await panel(page).getAttribute('data-pick'), 'curves', 'still the Thin Extrude of the curve');
   assert.equal(await page.locator('#extrude-thin').isDisabled(), true);
   await shot('4-curves-refuse-face');
@@ -261,4 +266,98 @@ export async function exerciseExtrudeMixed(page, mode) {
   await panel(page).waitFor({ state: 'hidden' });
   assert.equal((await features(page)).length, count);
   console.log(`PASS ${mode}: a Thin Extrude of open sketch curves refuses a face and says why`);
+}
+
+// A new mix's Objects (inferred: the faces' own bodies first, then the shown bodies its tools reach), shown in the panel; a tool that
+// then reaches no listed body is refused in the panel's line only; and × beside the Profile chip clears the whole mix (faces and
+// profiles) back to the empty Extrude. Runs on a fresh page.
+export async function exerciseExtrudeMixedPanel(page, mode) {
+  const shot = (name) => page.screenshot({ path: `.cache/extrude-mixed-${mode}-${name}.png` });
+  const targets = () => page.locator('#viewport').evaluate((node) => node.dataset.extrudeTargets ?? null).catch(() => null);
+  const waitTargets = (value) => page.waitForFunction((want) => document.querySelector('[data-extrude-targets]')?.dataset.extrudeTargets === want, value, { timeout: 30000 })
+    .catch(async (error) => { throw new Error(`Objects ${await targets()} (expected ${value}): ${error.message}`); });
+
+  // ---- 1. A base (30 x 20 x 10), a block apart (x 40..50, 10 high) and a rectangle touching the block's right wall ------------
+  await sketchRectangle(page, [0, 0], [30, 20]);
+  await page.keyboard.press('e');
+  await pickIs(page, 'profiles');
+  await ready(page);
+  await page.locator('#extrude-distance').fill('10');
+  await ready(page);
+  await page.locator('#extrude-distance').press('Enter');
+  await panel(page).waitFor({ state: 'hidden' });
+  await waitVolume(page, 6000, 'the base');
+  await sketchRectangle(page, [40, 0], [50, 10]);
+  await page.keyboard.press('e');
+  await pickIs(page, 'profiles');
+  await ready(page);
+  await page.locator('#extrude-distance').fill('10');
+  await ready(page);
+  await page.locator('#extrude-distance').press('Enter');
+  await panel(page).waitFor({ state: 'hidden' });
+  await waitVolume(page, 7000, 'the block apart');
+  const list = await features(page);
+  const [base, block] = [list[1].id, list[3].id];
+  await sketchRectangle(page, [50, 0], [55, 10]);
+  await page.getByRole('button', { name: 'Fit view' }).click().catch(() => {});
+
+  // ---- 2. Its profile Extrude touches the block: Join, Objects the block. A click on the base's top makes the mix ------------------
+  await page.keyboard.press('e');
+  await pickIs(page, 'profiles');
+  await ready(page);
+  await page.locator('#extrude-distance').fill('10');
+  await waitTargets(JSON.stringify([block]));
+  assert.equal(await page.locator('#extrude-operation').inputValue(), 'join', 'touching the block: Join');
+  await page.mouse.move(8, 8);
+  await frames(page);
+  const count = (await features(page)).length;
+  await clickAt(page, [15, 10, 10]);
+  await pickIs(page, 'mixed');
+  await waitChip(page, '1 sketch profile, 1 face');
+  await ready(page);
+  // The face's own body first, then the shown body the profile's tool reaches; the panel's Objects says so.
+  await waitTargets(JSON.stringify([base, block]));
+  await page.locator('#extrude-objects-row').waitFor({ state: 'visible', timeout: 10000 });
+  assert.equal(await page.locator('#extrude-objects').textContent(), '2 bodies');
+  assert.deepEqual((await draft(page)).targets, [base, block], 'the candidate lists them');
+  // The exact preview: the base 20 high (its top pushed 10), the block with the 5 x 10 x 10 tab joined on.
+  await waitPreview(page, 6000 + 6000 + 1000 + 500, 'the exact preview of the mix');
+  await shot('5-objects');
+  console.log(`PASS ${mode}: a new mix's Objects are inferred (the face's body, then the body its profile reaches) and shown in the panel`);
+
+  // ---- 3. The block taken out of Objects: the profile's tool reaches no listed body. Refused in the panel's line only ------------
+  await page.locator('#extrude-objects').click();
+  await page.waitForFunction(() => document.querySelector('[data-extrude-objects="picking"]'), null, { timeout: 10000 });
+  await clickAt(page, [45, 5, 10]);
+  await waitTargets(JSON.stringify([base]));
+  const refusal = /touch or overlap one of the bodies in Objects/;
+  await onlyIn(page, '#extrude-error', refusal, { timeout: 30000 });
+  await shot('6-no-listed-body');
+  // Listed again: the refusal goes from every place.
+  await clickAt(page, [45, 5, 10]);
+  await waitTargets(JSON.stringify([base, block]));
+  await nowhere(page, refusal, { timeout: 30000 });
+  await page.locator('#extrude-objects').click();
+  await page.waitForFunction(() => !document.querySelector('[data-extrude-objects="picking"]'), null, { timeout: 10000 });
+  console.log(`PASS ${mode}: a tool that reaches no listed body is refused once, in the Extrude panel's line, and the refusal clears`);
+
+  // ---- 4. × beside the chip clears the mix: the empty Extrude, nothing picked, no draft, no step ---------------------------------
+  const clear = page.locator('#extrude-profile-clear');
+  assert.equal(await clear.isVisible(), true, 'a new mix offers ×');
+  await clear.click();
+  await pickIs(page, 'none');
+  await waitChip(page, 'Select');
+  assert.equal(await draft(page), null, 'no face Extrude draft');
+  assert.notEqual(await page.locator('#viewport').evaluate((node) => node.dataset.sketchPhase), 'extrude', 'no sketch-profile Extrude either');
+  assert.equal(await page.locator('#extrude-profile-clear').isVisible(), false);
+  assert.equal(await page.locator('svg [data-profile].selected').count(), 0, 'no profile drawn picked');
+  // A profile picked now starts a fresh sketch-profile Extrude: neither the face nor the old profile comes back.
+  await clickProfile(page, [52.5, 5, 0]);
+  await pickIs(page, 'profiles');
+  await waitChip(page, '1 sketch profile');
+  await page.keyboard.press('Escape');
+  await panel(page).waitFor({ state: 'hidden' });
+  assert.equal((await features(page)).length, count, 'no step was made');
+  await waitVolume(page, 7000, 'the model as it was');
+  console.log(`PASS ${mode}: × beside the Profile chip clears a mix to the empty Extrude`);
 }

@@ -86,26 +86,39 @@ local files exactly as follows:
   reopen. Without browser storage (a private window, no room) nothing is kept and everything
   else works as before.
 - **Shapes shared through the project store** (`src/geometry-share.js`). With a project store,
-  the shapes one computer has kept for a store project are also sent to the store, in the
-  background (compressed, about an eighth of their size), and every other computer that opens
-  that project fetches them instead of rebuilding it: a project that takes a minute to build
-  the first time opens on the next computer in the time it takes to download its shapes. While
-  they download the status line says "Opening the project… fetching the shapes built on another
-  computer (12 of 40 MB)"; afterwards the open is announced as for shapes kept on this computer.
-  It applies to a tab bound to a store project or being opened from one (also a save opened as a
-  copy, for the open itself); an unsaved document, a file and a linked part built in the
-  background share nothing, and without a store nothing changes. Fetched shapes go into this
-  browser's own kept shapes and are checked exactly like them before they are used (format,
-  engine build, every step, counts, a fingerprint of their parts, shapes that read back);
-  anything doubtful is deleted, here and in the store, and the project rebuilt. A store that
-  does not answer within 5 seconds, a download that stalls for 15 seconds, or one so slow that it
-  would take longer than the steps took to build, is given up quietly and the project is rebuilt,
-  with no error. Shapes are only shared between computers on the same release of the app (the
-  engine build is part of their key): after an update, the first computer to open a project
-  builds it once and shares it again. Closing the tab stops its transfers. The store keeps at
-  most 4 sets of shapes per project, 256 MB each, and 4 GB in all by default, the least recently
-  used going first, as derived data that is never copied to the backup folder (see
-  [PROJECT_STORE.md](PROJECT_STORE.md), *Shared geometry cache entries*).
+  the shapes one computer has built for a store project **as saved** are also sent to the store,
+  in the background (gzip-compressed: the 297-step benchmark's 21 MB of shapes travel as 3 MB),
+  and every other computer that opens that project fetches them instead of rebuilding it: the
+  benchmark opens in about 2 seconds instead of 11 (see [PROJECT_STORE.md](PROJECT_STORE.md),
+  *Measured*). Only a saved state is sent (a tab unchanged since its save, or opened from the
+  store), never unsaved changes, never while you are in a command, one at a time per project.
+  While shapes download the status line says "Opening the project… fetching the shapes built on
+  Workshop PC (1.2 of 3.1 MB)", naming the computer that sent them (its label); afterwards
+  "Opened "Name" · save 12 · 297 steps · shapes from Workshop PC (save 12)", with the save they
+  were built from. It applies to a tab bound to a store project or being opened from one (also a
+  save opened as a copy, for the open itself); an unsaved document, a file and a linked part built
+  in the background share nothing, and without a store nothing changes. Fetched shapes arrive
+  whole and must match the store's checksum, then go into this browser's own kept shapes and are
+  checked exactly like them before they are used (format, engine build, every step, counts, a
+  fingerprint of their parts, shapes that read back). Shapes that fail a check, or that crash or
+  hang the engine while it reads them, are deleted from the store and refused there from then on,
+  and the project is rebuilt; after a crash nothing more is fetched for that project in that page.
+  A transfer that fails or arrives damaged changes nothing in the store (it is tried again next
+  time). A store that does not answer within 5 seconds, a download that stalls for 15 seconds, or
+  one so slow that fetching would take longer than building the steps did, is given up quietly and
+  the project is rebuilt, with no error. Shapes are only shared between computers on the same
+  release of the app (the engine build is part of their key): after an update, the first computer
+  to open a project builds it once and shares it again. Closing the tab stops its transfers. The
+  store keeps at most 4 sets of shapes per project, 256 MB each, and 4 GB in all by default, the
+  least recently used going first, as derived data that is never copied to the backup folder.
+  Anyone who can write to the store could plant wrong shapes for a project without a new save; see
+  *Trust* in [PROJECT_STORE.md](PROJECT_STORE.md), *Shared geometry cache entries*.
+- **Rebuild From Scratch** (Engine menu, command palette) builds every step of the open document
+  again on a fresh engine, without the shapes kept on this computer or shapes shared through the
+  project store, and says "Rebuilt from scratch: every step was built again here." The model's
+  history is unchanged. This computer's kept shapes of the document are replaced by the new build,
+  nothing more is fetched from the store for that project in this page, and the new build replaces
+  the store's shapes when the saved document's are sent. Use it when you doubt the shapes on screen.
 - **Export 3MF…** writes every solid body in millimetres; **Export STL…** writes a binary STL
   of the selected bodies or the whole model, in a chosen unit. Both export the complete model
   (every step, whatever the timeline marker shows), reached from the File menu or the command
@@ -1336,8 +1349,8 @@ a marker move, Suppress, Delete, a parameter change) also says how far it is onc
 project… step 161 of 309 · Esc stops it", or "step 3 of the last 9" when the first steps came from a checkpoint the engine
 already held; a step that has been running for a second and a half is named ("step 161 of 309 (Pattern 2)"), so a slow step
 can be found; after the last step it says "preparing the display", while kept shapes are read "reading the shapes kept from
-last time", and while shapes another computer built download from the project store "fetching the shapes built on another
-computer (12 of 40 MB)" (`src/evaluation-progress.js`). Previews never show counts. An error has a small mark in the error colour before
+last time", and while shapes another computer built download from the project store "fetching the shapes built on Workshop PC
+(1.2 of 3.1 MB)", naming the computer that sent them (`src/evaluation-progress.js`). Previews never show counts. An error has a small mark in the error colour before
 it. The last error stays in the line until your next click, key or typing, or until the model moves on without it (a newer
 preview, a committed change): a redraw for something else (the camera, a resize) no longer wipes it. The whole text is in the
 line's tooltip when it does not fit.

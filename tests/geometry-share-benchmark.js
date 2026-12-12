@@ -2,13 +2,14 @@
 // first). Not part of any gate.
 //
 //   npm run bench:geometry-share
-//   BENCH_BLOCKS=27 BENCH_MBIT=none,100,20 npm run bench:geometry-share
+//   BENCH_BLOCKS=27 BENCH_MBIT=none,100,20,5,2 npm run bench:geometry-share
 //
-// A real deploy/store.py behind deploy/serve.py, on free ports with temp folders. One browser profile opens the project from the store,
-// builds it (every step) and uploads its shapes; then, for each BENCH_MBIT (none: unthrottled; else that bandwidth both ways, with
-// 2 ms latency, by the browser's network emulation), a fresh profile opens the same project and is served from the store. Each line
-// printed is JSON: the open's wall time (from Open to a settled page), what the evaluator replayed, and the share's own note (bytes
-// sent, decoded size, transfer time).
+// A real deploy/store.py behind deploy/serve.py, on free ports with temp folders. For each BENCH_MBIT (none: unthrottled; else that
+// bandwidth both ways, with 2 ms latency, by the browser's network emulation), a copy of the project is put in the store; one fresh
+// browser profile opens it, builds it (every step) and uploads its shapes (the document is the saved one), then another fresh profile
+// on the same link opens it and is served from the store, or rebuilds it when fetching would not be worth it. Each line printed is
+// JSON: the open's wall time (from Open to a settled page), what the evaluator replayed, and the share's own notes (bytes sent,
+// decoded size, transfer time; or why it was not fetched).
 import { chromium } from 'playwright';
 import { cacheInitScript } from './geometry-cache-browser.js';
 import { idle, openFromPanel, seed } from './linked-parts-browser.js';
@@ -18,7 +19,7 @@ import { removeTempDirs } from './store-helpers.js';
 import { createStoreClient } from '../src/store-client.js';
 
 const BLOCKS = Number(process.env.BENCH_BLOCKS || 27);
-const MBITS = (process.env.BENCH_MBIT || 'none,100,20').split(',').map((word) => word.trim());
+const MBITS = (process.env.BENCH_MBIT || 'none,100,20,5,2').split(',').map((word) => word.trim());
 // Each block: a box, eight holes through it, and a Features pattern of a ninth hole (3 × 3): 11 steps.
 function project() {
   const features = [];
@@ -39,8 +40,7 @@ const app = await startStoreApp({ serve: true });
 try {
   const features = project();
   const client = createStoreClient({ base: `http://127.0.0.1:${app.storePort}/api/store/` });
-  await seed(client, 'Benchmark blocks', features);
-  const open = async (label, mbit) => {
+  const open = async (label, mbit, name) => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
     await context.addInitScript(storeInitScript, { machine: label });
     await context.addInitScript(cacheInitScript);
@@ -55,7 +55,7 @@ try {
     }
     await page.evaluate(() => { globalThis.__geometryCacheLog = []; globalThis.__kernelTimings = []; });
     const started = Date.now();
-    await openFromPanel(page, 'Benchmark blocks');
+    await openFromPanel(page, name);
     await idle(page, features.length);
     const wallMs = Date.now() - started;
     return { context, page, wallMs };
@@ -63,15 +63,18 @@ try {
   const notes = (page) => page.evaluate(() => globalThis.__geometryCacheLog ?? []);
   const replayed = (page) => page.evaluate(() => (globalThis.__kernelTimings ?? []).map((t) => Object.keys(t.steps).length));
 
-  const first = await open('Builder', 'none');
-  await first.page.waitForFunction(() => (globalThis.__geometryCacheLog ?? []).some((note) => note.shared?.uploaded || note.shared?.failed), null, { timeout: 600000 });
-  const built = await notes(first.page);
-  console.log(JSON.stringify({ phase: 'build and upload', steps: features.length, wallMs: first.wallMs, replayed: await replayed(first.page), written: built.find((note) => note.written)?.written, uploaded: built.find((note) => note.shared?.uploaded)?.shared.uploaded ?? built.find((note) => note.shared)?.shared }));
-  await first.context.close();
   for (const mbit of MBITS) {
-    const other = await open(`Reader ${mbit}`, mbit);
+    const link = mbit === 'none' ? 'unthrottled' : `${mbit} Mbit/s`;
+    const name = `Benchmark blocks ${mbit}`;
+    await seed(client, name, features);
+    const first = await open('Builder', mbit, name);
+    await first.page.waitForFunction(() => (globalThis.__geometryCacheLog ?? []).some((note) => note.shared?.uploaded || note.shared?.failed), null, { timeout: 600000 });
+    const built = await notes(first.page);
+    console.log(JSON.stringify({ phase: `build and upload (${link})`, steps: features.length, wallMs: first.wallMs, replayed: await replayed(first.page), written: built.find((note) => note.written)?.written, uploaded: built.find((note) => note.shared?.uploaded)?.shared.uploaded ?? built.find((note) => note.shared)?.shared }));
+    await first.context.close();
+    const other = await open('Reader', mbit, name);
     const seen = await notes(other.page);
-    console.log(JSON.stringify({ phase: `open from the store (${mbit === 'none' ? 'unthrottled' : `${mbit} Mbit/s`})`, wallMs: other.wallMs, replayed: await replayed(other.page), fetched: seen.find((note) => note.shared?.fetched)?.shared.fetched ?? seen.find((note) => note.shared)?.shared, read: seen.find((note) => note.read)?.read }));
+    console.log(JSON.stringify({ phase: `open from the store (${link})`, wallMs: other.wallMs, replayed: await replayed(other.page), fetched: seen.find((note) => note.shared?.fetched)?.shared.fetched ?? seen.filter((note) => note.shared).map((note) => note.shared), read: seen.find((note) => note.read)?.read }));
     await other.context.close();
   }
 } finally {

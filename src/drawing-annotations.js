@@ -54,7 +54,12 @@ export const usesAnnotations = (metadata) => Array.isArray(metadata?.drawings?.s
 
 // ---- Validation -------------------------------------------------------------------------------------------------------------------------
 const finite = (value) => typeof value === 'number' && Number.isFinite(value);
-const vector3 = (value) => Array.isArray(value) && value.length === 3 && value.every(finite);
+// Model coordinates and sizes in mm: finite and at most 1e9 (a kilometre is 1e6), so nothing measured or laid out from them overflows.
+const MODEL_LIMIT = 1e9;
+const vector3 = (value) => Array.isArray(value) && value.length === 3 && value.every((item) => finite(item) && Math.abs(item) <= MODEL_LIMIT);
+const size = (value) => finite(value) && value > 0 && value <= MODEL_LIMIT;
+// A direction: not the zero vector (a unit vector as the kernel gives it; any length is accepted, it is only normalised).
+const direction3 = (value) => vector3(value) && Math.hypot(...value) > 1e-9;
 const point2 = (value) => Array.isArray(value) && value.length === 2 && value.every(finite) && value.every((item) => Math.abs(item) <= 1e5);
 const plain = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const only = (object, keys, what) => { for (const key of Object.keys(object)) if (!keys.includes(key)) throw new Error(`${what} has an unknown setting ${key}.`); };
@@ -78,7 +83,7 @@ function validateGeometry(g, face, what) {
     only(g, ['c', 'y'], what);
     if (!vector3(g.c)) throw new Error(`${what} has an invalid face centre.`);
     if (g.y !== undefined) {
-      if (!plain(g.y) || !vector3(g.y.x) || !vector3(g.y.p) || !finite(g.y.r) || !(g.y.r > 0)) throw new Error(`${what} has an invalid cylinder.`);
+      if (!plain(g.y) || !direction3(g.y.x) || !vector3(g.y.p) || !size(g.y.r)) throw new Error(`${what} has an invalid cylinder.`);
       only(g.y, ['x', 'p', 'r'], what);
     }
     return;
@@ -86,7 +91,11 @@ function validateGeometry(g, face, what) {
   only(g, ['a', 'm', 'b', 'k', 'c', 'x', 'r'], what);
   if (!vector3(g.a) || !vector3(g.m) || !vector3(g.b)) throw new Error(`${what} has an invalid edge position.`);
   if (!['line', 'circle', 'curve'].includes(g.k)) throw new Error(`${what} has an invalid edge kind.`);
-  if (g.k === 'circle' && !(vector3(g.c) && vector3(g.x) && finite(g.r) && g.r > 0)) throw new Error(`${what} has an invalid circle.`);
+  if (g.k === 'circle' && !(vector3(g.c) && direction3(g.x) && size(g.r))) throw new Error(`${what} has an invalid circle.`);
+  if (g.k === 'line') {
+    const span = Math.hypot(g.b[0] - g.a[0], g.b[1] - g.a[1], g.b[2] - g.a[2]);
+    if (!(span > 1e-9 * Math.max(1, ...g.a.map(Math.abs)))) throw new Error(`${what} has a straight edge of no length.`);
+  }
   if (g.k !== 'circle' && (g.c !== undefined || g.x !== undefined || g.r !== undefined)) throw new Error(`${what} has circle data on an edge that is not a circle.`);
 }
 

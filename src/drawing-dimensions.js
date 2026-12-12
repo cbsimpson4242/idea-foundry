@@ -158,6 +158,12 @@ export function annotationGraphics(measured, style, view) {
   return { strokes, fills, texts, hit: { curves: [], boxes }, label };
 }
 
+// annotationGraphics, or null where an annotation cannot be laid out (data that no validation lets in): one such annotation never
+// stops a sheet from being drawn or exported.
+export function graphicsOf(measured, style, view) {
+  try { return annotationGraphics(measured, style, view); } catch { return null; }
+}
+
 // Where a new dimension's label goes by default (sheet mm from its anchor, drawing-measure.js), given its shape and the sheet point
 // the user clicked: the click itself. Kept as a function so the editor and the tests place labels the same way.
 export const labelOffset = (anchor, click) => [click[0] - anchor[0], click[1] - anchor[1]];

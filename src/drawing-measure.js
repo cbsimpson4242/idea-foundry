@@ -180,6 +180,7 @@ export function measureAnnotation(annotation, geometries, frame, at) {
         if (!cylinder) return fail('its face is no longer a cylinder');
         if (Math.abs(dot3(cylinder.x, frame.normal)) > ALONG_AXIS) return fail('its cylinder is not seen from the side in this view');
         const axis = unit(direction2(frame, cylinder.x));
+        if (!axis) return fail('its cylinder is not seen from the side in this view');
         const p0 = P(cylinder.p), c = P(g1.c);
         const a = add(p0, scale(axis, dot(sub(c, p0), axis)));
         const n = [-axis[1], axis[0]];
@@ -222,6 +223,7 @@ function noteTarget(ref, g, frame) {
   if (ref.f !== undefined) {
     if (g.y && Math.abs(dot3(g.y.x, frame.normal)) <= ALONG_AXIS) {
       const axis = unit(direction2(frame, g.y.x)), p0 = P(g.y.p), c = P(g.c);
+      if (!axis) return { kind: 'point', p: c };
       return { kind: 'band', a: add(p0, scale(axis, dot(sub(c, p0), axis))), axis, r: g.y.r };
     }
     return { kind: 'point', p: P(g.c) };
@@ -237,51 +239,108 @@ function noteTarget(ref, g, frame) {
 
 // Every annotation of a sheet measured against its view's result, one pass per view: view id -> its result entry ({ result, state }).
 // -> Map(annotation id -> { annotation, view, state: 'ok' | 'lost' | 'waiting', reason?, value, text, trueLength?, shape, anchor,
-//    place (view-plane point -> sheet point), k (sheet mm per model mm) }). `last`: annotation id -> the text it showed before it was
-// lost (the session's memory); without it a lost dimension shows the value of its stored geometry.
+//    place (view-plane point -> sheet point), k (sheet mm per model mm) }). `last`: annotation id -> what it measured before it was
+// lost ({ value, trueLength? }, model mm or degrees: the session's memory, formatted here with the sheet's style as it is now);
+// without it a lost dimension shows the value of its stored geometry.
 // `memo`: a WeakMap kept by the caller (result -> refs -> resolutions), so a sheet redrawn while nothing but positions changed (a
 // dimension dragged, a view moved) does not resolve its references again; a new result (the model changed) resolves each once.
+//
+// States: 'waiting' only while the view's result is still to come (being computed, or its view failed and has none); a view that has
+// a result drawing no bodies (state 'empty': every body it draws deleted or hidden, the timeline at its start; or a result without
+// exact bodies: only meshes) makes its dimensions and leaders 'lost' (its view draws no bodies now), drawn from their stored geometry,
+// and a note without a leader is drawn as always (it needs only its view's position). One annotation that cannot be measured (data
+// no validation lets in, a geometry that cannot be drawn) is 'lost' with why; it never stops the others.
+export const NO_BODIES = 'its view draws no bodies now';
 export function measureSheet(sheet, results, { last = null, memo = null } = {}) {
   const out = new Map();
-  const annotations = annotationsOf(sheet);
+  // (Anything in the list that is not an annotation at all cannot be shown or selected: left out.)
+  const list = annotationsOf(sheet);
+  const annotations = Array.isArray(list) ? list.filter((item) => item && typeof item === 'object' && !Array.isArray(item)) : [];
   if (!annotations.length) return out;
   let frames;
   try { frames = sheetFrames(sheet); } catch { frames = new Map(); }
   const style = styleOf(sheet);
   const byView = new Map();
-  for (const annotation of annotations) (byView.get(annotation.view) ?? byView.set(annotation.view, []).get(annotation.view)).push(annotation);
+  for (const annotation of annotations) {
+    const viewId = annotation.view;
+    (byView.get(viewId) ?? byView.set(viewId, []).get(viewId)).push(annotation);
+  }
   for (const [viewId, list] of byView) {
-    const view = sheet.views.find((item) => item.id === viewId);
+    const view = (sheet.views ?? []).find((item) => item.id === viewId);
     const frame = frames.get(viewId);
-    const entry = results.get(viewId);
+    const entry = results?.get?.(viewId);
     const result = entry?.result ?? null;
-    if (!view || !frame || !result?.anchor) {
-      for (const annotation of list) out.set(annotation.id, { annotation, view: viewId, state: 'waiting', value: NaN, text: '', shape: null, anchor: null });
-      continue;
+    const drawsNothing = entry?.state === 'empty' || Boolean(result && !result.anchor);
+    const waiting = !drawsNothing && !result?.anchor;
+    let k = 1, anchor = null, place = null;
+    if (view && frame) {
+      k = viewScale(sheet, view);
+      // A view drawing no bodies has no anchor of its own (its bodies' centre): its annotations are placed about the centre of their
+      // stored geometry, so they stay about where they were (on the screen and in every export alike).
+      anchor = result?.anchor ?? storedCentre(list, frame);
+      place = (p) => [view.at[0] + k * (p[0] - anchor[0]), view.at[1] + k * (p[1] - anchor[1])];
     }
-    const k = viewScale(sheet, view), anchor = result.anchor;
-    const place = (p) => [view.at[0] + k * (p[0] - anchor[0]), view.at[1] + k * (p[1] - anchor[1])];
     for (const annotation of list) {
-      let byResult = memo?.get(result);
-      if (memo && !byResult) { byResult = new WeakMap(); memo.set(result, byResult); }
-      let found = byResult?.get(annotation.refs);
-      if (!found) { found = annotation.refs.map((ref) => resolveRef(result, ref)); byResult?.set(annotation.refs, found); }
-      const lostRef = found.find((item) => item.lost);
-      const geometries = found.map((item, index) => item.geometry ?? annotation.refs[index].g);
-      const measured = measureAnnotation(annotation, geometries, frame, annotation.at);
-      let state = 'ok', reason = '';
-      if (lostRef) { state = 'lost'; reason = lostRef.lost; } else if (measured.problem) { state = 'lost'; reason = measured.problem; }
-      let shape = measured.shape, anchorPoint = measured.anchor, value = measured.value, trueLength = measured.trueLength;
-      if (state === 'lost') {
-        // Drawn where it was, from the geometry it stored, with its last value.
-        const stored = measureAnnotation(annotation, annotation.refs.map((ref) => ref.g), frame, annotation.at);
-        shape = stored.shape; anchorPoint = stored.anchor; value = stored.value; trueLength = stored.trueLength;
+      const id = annotation?.id;
+      try {
+        if (!view || !frame) { out.set(id, lostEntry(annotation, viewId, view ? 'its view cannot be placed' : 'its view is not on the sheet')); continue; }
+        const free = annotation.kind === 'note' && !annotation.refs.length;
+        if (waiting && !free) { out.set(id, { annotation, view: viewId, state: 'waiting', value: NaN, text: '', shape: null, anchor: null }); continue; }
+        let found;
+        if (waiting || drawsNothing) found = annotation.refs.map(() => ({ lost: NO_BODIES }));
+        else {
+          let byResult = memo?.get(result);
+          if (memo && !byResult) { byResult = new WeakMap(); memo.set(result, byResult); }
+          found = byResult?.get(annotation.refs);
+          if (!found) { found = annotation.refs.map((ref) => resolveRef(result, ref)); byResult?.set(annotation.refs, found); }
+        }
+        const lostRef = found.find((item) => item.lost);
+        const geometries = found.map((item, index) => item.geometry ?? annotation.refs[index].g);
+        const measured = measureAnnotation(annotation, geometries, frame, annotation.at);
+        let state = 'ok', reason = '';
+        if (lostRef) { state = 'lost'; reason = lostRef.lost; } else if (measured.problem) { state = 'lost'; reason = measured.problem; }
+        let shape = measured.shape, anchorPoint = measured.anchor, value = measured.value, trueLength = measured.trueLength;
+        if (state === 'lost') {
+          // Drawn where it was, from the geometry it stored, with its last value.
+          const stored = measureAnnotation(annotation, annotation.refs.map((ref) => ref.g), frame, annotation.at);
+          shape = stored.shape; anchorPoint = stored.anchor; value = stored.value; trueLength = stored.trueLength;
+        }
+        if (!drawable(shape) || (anchorPoint !== null && !finitePoint(anchorPoint))) {
+          // Nothing that can be drawn (degenerate or non-finite numbers): kept and listed, not drawn.
+          if (state === 'ok') { state = 'lost'; reason = 'its geometry cannot be drawn in this view'; }
+          shape = null; anchorPoint = null;
+        }
+        const remembered = state === 'lost' && annotation.kind !== 'note' ? last?.get(id) : null;
+        if (remembered && Number.isFinite(remembered.value)) { value = remembered.value; trueLength = remembered.trueLength; }
+        const text = annotation.kind === 'note' ? annotation.text : valueText(annotation.kind, value, style, { trueLength });
+        out.set(id, { annotation, view: viewId, state, ...(reason ? { reason } : {}), value, text, trueLength: Boolean(trueLength), shape, anchor: anchorPoint, place, k, found });
+      } catch {
+        out.set(id, { ...lostEntry(annotation, viewId, 'its stored data cannot be measured'), place, k });
       }
-      let text = annotation.kind === 'note' ? annotation.text : valueText(annotation.kind, value, style, { trueLength });
-      if (state === 'lost' && annotation.kind !== 'note' && last?.has(annotation.id)) text = last.get(annotation.id);
-      out.set(annotation.id, { annotation, view: viewId, state, ...(reason ? { reason } : {}), value, text, trueLength: Boolean(trueLength), shape, anchor: anchorPoint, place, k, found });
     }
   }
   // In the sheet's order (the order they are drawn and listed in).
   return new Map(annotations.map((annotation) => [annotation.id, out.get(annotation.id)]));
+}
+const lostEntry = (annotation, view, reason) => ({ annotation, view, state: 'lost', reason, value: NaN, text: annotation?.kind === 'note' && typeof annotation.text === 'string' ? annotation.text : '?', trueLength: false, shape: null, anchor: null, place: null, k: 1, found: [] });
+const finitePoint = (p) => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]);
+// Whether a measured shape can be laid out: every number in it finite (a note without a leader has no shape to check).
+function drawable(shape) {
+  if (shape === null) return true;
+  const numbers = [];
+  const walk = (value) => { if (typeof value === 'number') numbers.push(value); else if (Array.isArray(value)) value.forEach(walk); else if (value && typeof value === 'object') Object.values(value).forEach(walk); };
+  walk(shape);
+  return numbers.every(Number.isFinite);
+}
+// The centre (view plane, model mm) of the stored geometry of a view's annotations: where they are placed about when the view draws no
+// bodies. [0, 0] when they store none (notes without leaders, which do not need it).
+function storedCentre(list, frame) {
+  const P = projector(frame);
+  const points = [];
+  for (const annotation of list) for (const ref of annotation?.refs ?? []) {
+    for (const key of ['a', 'm', 'b', 'c']) if (Array.isArray(ref?.g?.[key]) && ref.g[key].length === 3 && ref.g[key].every(Number.isFinite)) points.push(P(ref.g[key]));
+  }
+  if (!points.length) return [0, 0];
+  const lo = [0, 1].map((axis) => Math.min(...points.map((p) => p[axis]))), hi = [0, 1].map((axis) => Math.max(...points.map((p) => p[axis])));
+  return [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2];
 }

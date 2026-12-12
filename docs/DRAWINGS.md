@@ -293,12 +293,21 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
   the same Undo step, as a round's edge references are when the round is edited.
 - **Lost geometry** (its edge or face gone, its body not drawn in the view any more, or the dimension no longer measurable in that view:
   edges no longer parallel, a circle now at a slant): the dimension is kept, drawn where it was from its stored geometry, in the
-  warning colour with its last value struck through (the value it showed last in this session, else the value of its stored
-  geometry), and listed in one canvas notice: *Dims: 1 dimension lost its geometry (radius R5 on the top view: its edge is gone from
+  warning colour with its last value struck through (the number it measured last in this session, written with the sheet's precision
+  and units as they are now, else the value of its stored geometry), and listed in one canvas notice: *Dims: 1 dimension lost its geometry (radius R5 on the top view: its edge is gone from
   the model). Select it to re-attach or delete it.* (with several, how many and the first). Its tooltip says the same. **Re-attach
   Dimension** (the selected dimension) opens the Dimension tool: the new picks replace its references (and maybe its kind and view),
   as one Undo step; Delete removes it. It is never attached to other geometry by itself, and never dropped. A lost dimension goes into
   exports struck through, and the message after an export counts it.
+- **A view that draws no bodies** (every body it draws deleted or hidden, a view of only mesh bodies, the timeline rolled back to
+  its start): its dimensions and notes with a leader are lost for the reason *its view draws no bodies now*, drawn from their stored
+  geometry (placed about the centre of that geometry, as the view has no bodies to centre on) in the lost style, counted in the notice
+  and in the message after an export; a note without a leader is drawn as always, from its view's position. When the bodies come back
+  they are found again. Only while a view's result is still being computed (or its view failed and has none) are its dimensions
+  *waiting* and not drawn; a note without a leader is drawn meanwhile.
+- **Never stopped by one annotation.** Each annotation is measured on its own: one that cannot be measured or drawn (data no validation
+  lets in) is lost with why, and the others, the sheet and every export are drawn as usual. Validation already refuses a stored
+  geometry with a zero axis or radius, a straight edge of no length, or a coordinate that is not finite or beyond 1e9 mm.
 - Tested on real solids (`tests/drawing-dimensions.test.js`): a box with a hole, a filleted plate, a cylinder, an angled cut (a
   chamfer of two distances), every kind's value; a resize; a step inserted upstream that renumbers the edges (found by name); a
   pattern's count lowered (the copy's dimension is lost, kept with its value, and found again when the count is raised); an edge

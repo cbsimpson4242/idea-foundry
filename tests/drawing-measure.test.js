@@ -1,11 +1,16 @@
 // Dimensions measured on a view result's model table (drawing-measure.js) and laid out on paper (drawing-dimensions.js), on tables
-// made by hand (no kernel): the sector an angle is measured in, and that the arc drawn is in it.
+// made by hand (no kernel): the sector an angle is measured in, and that the arc drawn is in it; dimensions and notes of a view that
+// draws no bodies; malformed annotations never stopping a sheet from being measured, drawn or exported.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { EMPTY_DRAWINGS, addAnnotation, addSheet, addView } from '../src/drawing-sheet.js';
-import { measureSheet } from '../src/drawing-measure.js';
+import { EMPTY_DRAWINGS, addAnnotation, addSheet, addView, validateDrawings } from '../src/drawing-sheet.js';
+import { NO_BODIES, measureSheet } from '../src/drawing-measure.js';
 import { annotationGraphics } from '../src/drawing-dimensions.js';
 import { styleOf } from '../src/drawing-annotations.js';
+import { plotSheet } from '../src/drawing-plot.js';
+import { writePdf } from '../src/drawing-pdf.js';
+import { writeSvg } from '../src/drawing-svg.js';
+import { writeDxf } from '../src/drawing-dxf.js';
 
 const now = new Date(2026, 0, 2);
 const rad = (degrees) => degrees * Math.PI / 180;
@@ -59,3 +64,128 @@ for (const opening of [120, 150]) {
     }
   });
 }
+
+// A 30 x 20 box seen from the top (anchor at its centre) with its model table: the front edge (0) and the right edge (1).
+function boxResult() {
+  const corners = [[0, 0], [30, 0], [30, 20], [0, 20]];
+  const curves = corners.map((p, i) => ({ c: 'visible', g: { kind: 'line', a: p, b: corners[(i + 1) % 4] }, s: { b: 'f1', e: i } }));
+  const edges = corners.map((p, i) => lineEdge([...p, 10], [...corners[(i + 1) % 4], 10]));
+  return { curves, centres: [], model: { f1: { edges, faces: [] } }, anchor: [15, 10], extent: { min: [0, 0], max: [30, 20] }, skipped: [], missing: [], stats: {} };
+}
+// A sheet with a length on the box's front edge (a1), a note with a leader to its right edge (a2) and a note without one (a3).
+function annotatedSheet() {
+  const box = boxResult();
+  let { drawings, id } = sheetOf();
+  ({ drawings } = addAnnotation(drawings, id, { kind: 'length', view: 'v1', refs: [refOf(box, 0)], at: [0, -12] }));
+  ({ drawings } = addAnnotation(drawings, id, { kind: 'note', view: 'v1', refs: [{ ...refOf(box, 1), u: 0.5 }], at: [40, 30], text: 'Ground face' }));
+  ({ drawings } = addAnnotation(drawings, id, { kind: 'note', view: 'v1', refs: [], at: [-40, 40], text: 'General note' }));
+  return drawings.sheets[0];
+}
+const writers = (plot) => ({ svg: writeSvg(plot), pdf: new TextDecoder('latin1').decode(writePdf([plot], { now })), dxf: writeDxf(plot).text });
+
+// What the editor and an export hand over for a view that draws no bodies: every body it draws deleted or hidden, or the timeline
+// at its start (no body to ask for: state 'empty', no result), and a view of only mesh bodies (a current result without an anchor).
+const NOTHING = {
+  'every body deleted or hidden, or the timeline at its start': { result: null, state: 'empty' },
+  'only mesh bodies': { result: { curves: [], centres: [], model: {}, anchor: null, extent: null, skipped: ['f9'], missing: [], stats: {} }, state: 'current' },
+};
+for (const [situation, entry] of Object.entries(NOTHING)) {
+  test(`a view that draws no bodies (${situation}): its dimensions and leaders are lost and drawn from their stored geometry, its notes drawn`, () => {
+    const sheet = annotatedSheet();
+    const measured = measureSheet(sheet, new Map([['v1', entry]]));
+    assert.deepEqual([...measured.values()].map((item) => [item.annotation.id, item.state, item.reason ?? '', item.text]),
+      [['a1', 'lost', NO_BODIES, '30'], ['a2', 'lost', NO_BODIES, 'Ground face'], ['a3', 'ok', '', 'General note']]);
+    // Drawn: the length from its stored geometry (two arrowheads and its value struck through), the note at its place from the view.
+    const plot = plotSheet(sheet, new Map([['v1', entry]]), { index: 0, count: 1 });
+    assert.deepEqual(plot.annotations.map((item) => item.state), ['lost', 'lost', 'ok']);
+    const lengthText = plot.texts.find((text) => text.annotation === 'a1');
+    assert.equal(lengthText.text, '30');
+    assert.ok(plot.strokes.some((stroke) => stroke.annotation === 'a1' && stroke.lost), 'the length is drawn, struck through');
+    assert.equal(plot.fills.filter((fill) => fill.annotation === 'a1').length, 2);
+    assert.deepEqual(plot.texts.find((text) => text.annotation === 'a3').at, [200 - 40, 150 + 40], 'a note is placed from its view');
+    assert.ok(plot.texts.some((text) => text.annotation === 'a2' && text.text === 'Ground face'));
+    // In every export.
+    const { svg, pdf, dxf } = writers(plot);
+    for (const [format, text] of [['SVG', svg], ['PDF', pdf], ['DXF', dxf]]) {
+      for (const value of ['30', 'Ground face', 'General note']) assert.ok(text.includes(value), `${format} carries ${value}`);
+    }
+    // When the bodies come back, they are found again: not lost.
+    const back = measureSheet(sheet, new Map([['v1', { result: boxResult(), state: 'current' }]]));
+    assert.deepEqual([...back.values()].map((item) => item.state), ['ok', 'ok', 'ok']);
+  });
+}
+
+test('only a view whose result is still to come keeps its dimensions waiting; a note without a leader is drawn meanwhile', () => {
+  const sheet = annotatedSheet();
+  for (const entry of [{ result: null, state: 'computing' }, { result: null, state: 'waiting' }, undefined]) {
+    const measured = measureSheet(sheet, new Map(entry ? [['v1', entry]] : []));
+    assert.deepEqual([...measured.values()].map((item) => item.state), ['waiting', 'waiting', 'ok'], JSON.stringify(entry));
+  }
+  // A result out of date is used as it is (faded by the editor): found, not waiting.
+  const stale = measureSheet(sheet, new Map([['v1', { result: boxResult(), state: 'stale' }]]));
+  assert.deepEqual([...stale.values()].map((item) => item.state), ['ok', 'ok', 'ok']);
+});
+
+// Annotations a file could hold: each is refused by validation, or measured, drawn and exported without an error.
+test('malformed annotations are refused by validation or measured without throwing, never stopping the sheet', () => {
+  const box = boxResult();
+  const good = refOf(box, 0);
+  const circle = { b: 'f1', e: 0, g: { a: [10, 0, 0], m: [0, 10, 0], b: [10, 0, 0], k: 'circle', c: [0, 0, 0], x: [0, 0, 1], r: 10 } };
+  const cylinder = { b: 'f1', f: 0, g: { c: [0, 0, 0], y: { x: [0, 0, 1], p: [0, 0, 0], r: 5 } } };
+  const malformed = [
+    { kind: 'diameter', refs: [{ ...cylinder, g: { ...cylinder.g, y: { ...cylinder.g.y, x: [0, 0, 0] } } }] },
+    { kind: 'radius', refs: [{ ...circle, g: { ...circle.g, x: [0, 0, 0] } }] },
+    { kind: 'radius', refs: [{ ...circle, g: { ...circle.g, r: 0 } }] },
+    { kind: 'length', refs: [{ ...good, g: { ...good.g, b: [...good.g.a] } }] },
+    { kind: 'length', refs: [{ ...good, g: { ...good.g, a: [NaN, 0, 0] } }] },
+    { kind: 'length', refs: [{ ...good, g: { ...good.g, a: [1e300, 0, 0] } }] },
+    { kind: 'length', refs: [{ ...good, g: { ...good.g, a: [Infinity, 0, 0] } }] },
+    { kind: 'length', refs: [{ ...good, g: { ...good.g, a: [0, 0] } }] },
+    { kind: 'length', refs: [{ ...good, g: undefined }] },
+    { kind: 'length', refs: [{ b: 'f1', e: 0 }] },
+    { kind: 'length', refs: undefined },
+    { kind: 'length', refs: [good], at: undefined },
+    { kind: 'length', refs: [good], at: [1e300, 0] },
+    { kind: 'length', refs: [good], view: 'v9' },
+    { kind: 'length', refs: [good], view: undefined },
+    { kind: 'size', refs: [good] },
+    { kind: undefined, refs: [good] },
+    { kind: 'angle', refs: [good, good] },
+    { kind: 'parallel', refs: [good, { ...good, g: { ...good.g, k: 'curve' } }] },
+    { kind: 'note', refs: [{ ...cylinder, g: { ...cylinder.g, y: { ...cylinder.g.y, x: [0, 0, 0] } } }], text: 'Leader to nothing' },
+    { kind: 'note', refs: [{ ...good, u: NaN }], text: 'Bad place' },
+    { kind: 'note', refs: [], text: undefined },
+    { kind: 'distance', refs: [{ ...good, p: 'c' }, { ...good, p: 'a' }], orient: 'aligned' },
+    { kind: 'distance', refs: [{ ...good, p: 'a' }, { ...good, p: 'a' }], orient: 'aligned' },
+    { kind: 'diameter', refs: [{ ...cylinder, g: { c: [0, 0, 0] } }] },
+    null,
+    'a1',
+  ].map((item, index) => (item && typeof item === 'object' ? { id: `a${index + 10}`, view: 'v1', at: [5, 5], ...item } : item));
+  const base = annotatedSheet();
+  const results = new Map([['v1', { result: box, state: 'current' }]]);
+  const check = (sheet, what) => {
+    const measured = measureSheet(sheet, results);
+    assert.equal(measured.get('a1').state, 'ok', `${what}: the good dimension is still measured`);
+    const plot = plotSheet(sheet, results, { index: 0, count: 1 });
+    const { svg, pdf, dxf } = writers(plot);
+    for (const [format, text] of [['SVG', svg], ['PDF', pdf], ['DXF', dxf]]) assert.doesNotMatch(text, /NaN|Infinity/, `${what}: ${format}`);
+    return measured;
+  };
+  let refused = 0;
+  for (const annotation of malformed) {
+    const sheet = { ...base, annotations: [...base.annotations, annotation] };
+    const what = JSON.stringify(annotation);
+    let valid = true;
+    try { validateDrawings({ sheets: [sheet] }); } catch { valid = false; refused++; }
+    // Refused or not, measuring, drawing and exporting such a sheet does not throw (an editor bypassing validation, a bug elsewhere).
+    const measured = check(sheet, what);
+    if (valid) assert.ok(measured.size >= 3, what);
+  }
+  assert.ok(refused >= malformed.length - 3, `validation refuses nearly all of them (${refused} of ${malformed.length})`);
+  // The zero axis, zero radius and a straight edge of no length are refused by validation.
+  for (const index of [0, 1, 2, 3]) assert.throws(() => validateDrawings({ sheets: [{ ...base, annotations: [...base.annotations, malformed[index]] }] }), /invalid|no length/);
+  // All of them on one sheet at once, and twice the same id: measured, drawn and written.
+  const all = { ...base, annotations: [...base.annotations, ...malformed, malformed[4], { ...base.annotations[0] }] };
+  const measured = check(all, 'every malformed annotation together');
+  assert.equal(measured.get('a2').state, 'ok');
+});

@@ -24,7 +24,7 @@ import {
 } from './drawing-sheet.js';
 import { DIM_UNITS, KIND_LABELS, NOTE_LIMIT, STYLE_LIMITS, annotationsOf, styleOf } from './drawing-annotations.js';
 import { measureSheet, refreshedRef } from './drawing-measure.js';
-import { annotationGraphics } from './drawing-dimensions.js';
+import { annotationGraphics, graphicsOf } from './drawing-dimensions.js';
 import { dimensionFor, leaderFor, pickAt } from './drawing-dimension-tool.js';
 import { multiply, scaling, transformCurve, translation } from './drawing.js';
 import {
@@ -656,7 +656,7 @@ export function createDrawingUI({
   // and nothing here ever asks for a view to be computed.
   const annotationsDrawn = new Map();  // annotation id -> { signature, group }
   const resolveMemo = new WeakMap();   // result -> refs -> resolutions: a model edit resolves each view's references once
-  const lastValues = new Map();        // '<document>/<sheet>' -> Map(annotation id -> the text it showed while measured)
+  const lastValues = new Map();        // '<document>/<sheet>' -> Map(annotation id -> { value, trueLength } it measured while found)
   let lastMeasured = new Map();        // annotation id -> measureSheet entry, for the sheet on screen
   const memoryOf = (sheet) => {
     const key = `${docKey()}/${sheet.id}`;
@@ -692,10 +692,12 @@ export function createDrawingUI({
     const keep = new Set(), order = [];
     for (const item of measured.values()) {
       const id = item.annotation.id;
-      if (item.state === 'ok' && item.annotation.kind !== 'note') memory.set(id, item.text);
-      const faded = entries.get(item.view)?.state !== 'current';
+      // The number it measured, formatted when it is drawn (so a lost dimension follows a later change of precision or units).
+      if (item.state === 'ok' && item.annotation.kind !== 'note') memory.set(id, { value: item.value, trueLength: item.trueLength });
+      // Faded while its view is not current (a view that draws no bodies is current: its annotations are lost, not out of date).
+      const faded = !['current', 'empty'].includes(entries.get(item.view)?.state);
       const view = sheet.views.find((other) => other.id === item.view);
-      const graphics = item.state === 'waiting' || !view ? null : annotationGraphics(item, style, view);
+      const graphics = item.state === 'waiting' || !view ? null : graphicsOf(item, style, view);
       const signature = JSON.stringify([graphics, item.state, item.reason ?? '', item.text, faded, marked.has(id)]);
       let drawnItem = annotationsDrawn.get(id);
       if (!drawnItem || drawnItem.signature !== signature) {
@@ -1138,7 +1140,7 @@ export function createDrawingUI({
     const first = lost[0];
     const notes = lost.every((item) => item.annotation.kind === 'note'), dimensions = lost.every((item) => item.annotation.kind !== 'note');
     const noun = lost.length === 1 ? (notes ? '1 note' : '1 dimension') : `${lost.length} ${notes ? 'notes' : dimensions ? 'dimensions' : 'dimensions and notes'}`;
-    const label = first.annotation.kind === 'note' ? `the note "${first.text.length > 30 ? `${first.text.slice(0, 29)}…` : first.text}"` : `${KIND_LABELS[first.annotation.kind].toLowerCase()} ${first.text}`;
+    const label = first.annotation.kind === 'note' ? `the note "${first.text.length > 30 ? `${first.text.slice(0, 29)}…` : first.text}"` : `${(KIND_LABELS[first.annotation.kind] ?? 'Dimension').toLowerCase()} ${first.text}`;
     const view = sheet.views.find((item) => item.id === first.view);
     return `${sheet.name}: ${noun} lost ${lost.length === 1 ? 'its' : 'their'} geometry (${label} on the ${viewName(sheet, view).replace(/^./, (c) => c.toLowerCase())}: ${first.reason}). Select ${lost.length === 1 ? 'it' : 'one'} to re-attach or delete ${lost.length === 1 ? 'it' : 'it'}.`;
   }
@@ -1691,9 +1693,12 @@ export function createDrawingUI({
     const stem = fileStem(projectName());
     // What the drawing leaves out is printed on its sheets (their notes); the status line only points to them.
     const noteCount = sheetNotes.length + notes.length;
-    const lostCount = plots.reduce((sum, { plot }) => sum + (plot.annotations ?? []).filter((item) => item.state === 'lost').length, 0);
+    // Dimensions and notes whose geometry is gone (an edge removed, their view drawing no bodies now) are written in the lost style.
+    const lostItems = plots.flatMap(({ plot }) => (plot.annotations ?? []).filter((item) => item.state === 'lost'));
+    const lostNotes = lostItems.filter((item) => item.kind === 'note').length, lostCount = lostItems.length - lostNotes;
     const leftOut = (noteCount ? ` · ${noteCount === 1 ? '1 note on the drawing says' : `${noteCount} notes on the drawing say`} what it leaves out` : '')
-      + (lostCount ? ` · ${lostCount === 1 ? '1 dimension whose geometry is gone is' : `${lostCount} dimensions whose geometry is gone are`} struck through` : '');
+      + (lostCount ? ` · ${lostCount === 1 ? '1 dimension whose geometry is gone is' : `${lostCount} dimensions whose geometry is gone are`} struck through` : '')
+      + (lostNotes ? ` · ${lostNotes === 1 ? '1 note points' : `${lostNotes} notes point`} to geometry that is gone` : '');
     try {
       if (format === 'pdf' || format === 'print') {
         const bytes = writePdf(plots.map(({ plot }) => plot), { title: stem });

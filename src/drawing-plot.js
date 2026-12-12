@@ -19,7 +19,7 @@ import { paperSize, TITLE_LABELS } from './drawing-sheet.js';
 import { formatScale, viewScale } from './drawing-views.js';
 import { DIM_UNITS, annotationsOf, styleOf } from './drawing-annotations.js';
 import { measureSheet } from './drawing-measure.js';
-import { UNITS_SIZE, annotationGraphics } from './drawing-dimensions.js';
+import { UNITS_SIZE, graphicsOf } from './drawing-dimensions.js';
 
 // ISO 128-20 line groups: 0.5 for visible outlines, 0.25 for hidden lines, 0.18 (thin) for centre lines and thin tangent edges.
 export const WEIGHTS = { visible: 0.5, hidden: 0.25, tangent: 0.18, centre: 0.18, border: 0.7, title: 0.35, titleThin: 0.18 };
@@ -275,7 +275,8 @@ export function annotationPlot(sheet, results, context = {}) {
     annotations.push({ id: item.annotation.id, kind: item.annotation.kind, view: item.view, state: item.state, ...(item.reason ? { reason: item.reason } : {}), text: item.text });
     if (item.state === 'waiting') continue;
     const view = sheet.views.find((other) => other.id === item.view);
-    const made = annotationGraphics(item, style, view);
+    const made = view ? graphicsOf(item, style, view) : null;
+    if (!made) continue;
     strokes.push(...made.strokes); fills.push(...made.fills); texts.push(...made.texts);
   }
   const units = unitsText(sheet);

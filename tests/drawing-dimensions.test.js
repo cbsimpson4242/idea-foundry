@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises';
 import { resolveFeatures } from '../src/document.js';
 import { createDocumentEvaluator, evaluateDocument, initializeKernel } from '../src/kernel.js';
 import { orientationFrame, sheetFrames, viewRequest } from '../src/drawing-views.js';
-import { EMPTY_DRAWINGS, addAnnotation, addSheet, addView, updateAnnotation } from '../src/drawing-sheet.js';
+import { EMPTY_DRAWINGS, addAnnotation, addSheet, addView, updateAnnotation, updateDimStyle } from '../src/drawing-sheet.js';
 import { measureSheet, projector, refFromSource, refreshedRef, resolveRef } from '../src/drawing-measure.js';
 import { plotSheet } from '../src/drawing-plot.js';
 
@@ -245,8 +245,15 @@ test('lost geometry: kept, drawn where it was with its last value struck through
   assert.equal(note.state, 'lost', 'a note whose leader lost its edge is marked too');
   assert.equal(note.text, 'Sharp edge');
   // The session's memory of what it showed last wins over the stored geometry.
-  const remembered = measureSheet(drawings.sheets[0], new Map([['v1', { result: rounded, state: 'current' }]]), { last: new Map([['a1', '31.5']]) });
+  // (The memory holds the number it measured, so the text follows the sheet's style when it is drawn.)
+  const remembered = measureSheet(drawings.sheets[0], new Map([['v1', { result: rounded, state: 'current' }]]), { last: new Map([['a1', { value: 31.5 }]]) });
   assert.equal(remembered.get('a1').text, '31.5');
+  // After a change of precision and units, the remembered value is written in them, not as it was shown before.
+  const restyled = updateDimStyle(drawings, drawings.sheets[0].id, { decimals: 0, units: 'cm' });
+  const later = measureSheet(restyled.sheets[0], new Map([['v1', { result: rounded, state: 'current' }]]), { last: new Map([['a1', { value: 31.5 }]]) });
+  assert.equal(later.get('a1').text, '3');
+  const finer = measureSheet(updateDimStyle(drawings, drawings.sheets[0].id, { decimals: 3, units: 'in' }).sheets[0], new Map([['v1', { result: rounded, state: 'current' }]]), { last: new Map([['a1', { value: 31.5 }]]) });
+  assert.equal(finer.get('a1').text, '1.24');
   const plot = plotSheet(drawings.sheets[0], new Map([['v1', { result: rounded, state: 'current' }]]));
   assert.deepEqual(plot.annotations.map((item) => item.state), ['lost', 'lost']);
   const struck = plot.strokes.filter((stroke) => stroke.annotation === 'a1' && stroke.lost);
@@ -314,4 +321,26 @@ test('the Dimension tool: what is under the pointer, and the dimension one or tw
   const first = measureSheet(sheetWith, new Map([['v1', { result: top, state: 'current' }]]), { memo }).get('a1').found;
   const moved = { ...sheetWith, annotations: [{ ...sheetWith.annotations[0], at: [3, -20] }] };
   assert.equal(measureSheet(moved, new Map([['v1', { result: top, state: 'current' }]]), { memo }).get('a1').found, first, 'not resolved again');
+});
+
+test('a view that draws no bodies keeps its dimensions as lost (deleted body, only meshes, timeline at its start) until they come back', () => {
+  const top = view([boxStep()], 'top');
+  const front = ref(top, 'f1', edgeWhere(top, 'f1', lineFrom([0, 0, 10], [30, 0, 10])));
+  const drawings = place(sheetOf('top'), [{ kind: 'length', refs: [front], at: [0, -12] }, { kind: 'note', refs: [{ ...front, u: 0.5 }], at: [10, -30], text: 'Sharp edge' }]);
+  const triangle = { id: 'f7', type: 'mesh', name: 'Triangle', vertices: [0, 0, 20, 10, 0, 20, 0, 10, 20], triangles: [0, 1, 2], groupAngle: 30 };
+  const frame = orientationFrame('top');
+  const nothing = {
+    'its body deleted': evaluator.analyze(resolveFeatures([triangle]), viewRequest(frame, ['f1'])),
+    'only a mesh body': evaluator.analyze(resolveFeatures([triangle]), viewRequest(frame, null)),
+    'the timeline at its start': evaluator.analyze(resolveFeatures([]), viewRequest(frame, null)),
+  };
+  for (const [what, result] of Object.entries(nothing)) {
+    assert.equal(result.anchor, null, `${what}: the kernel draws no body`);
+    const measured = measure(drawings, result);
+    assert.deepEqual([...measured.values()].map((item) => [item.state, item.reason, item.text]), [['lost', 'its view draws no bodies now', '30'], ['lost', 'its view draws no bodies now', 'Sharp edge']], what);
+    const plot = plotSheet(drawings.sheets[0], new Map([['v1', { result, state: 'current' }]]));
+    assert.ok(plot.texts.some((text) => text.annotation === 'a1' && text.text === '30'), `${what}: the length is drawn`);
+  }
+  // The body back: found again by its name.
+  assert.deepEqual([...measure(drawings, view([boxStep()], 'top')).values()].map((item) => item.state), ['ok', 'ok']);
 });

@@ -7,7 +7,7 @@
 // Picks are made on the model as it was before the step (the editor's input mesh) and on the sketches before it. Releasing a
 // handle drag, a pick or a typed value only previews; OK / Enter commits one timeline step and one Undo step; Cancel / Esc
 // restores the accepted model.
-import { showFailure } from './failure-view.js';
+import { showPanelMessage } from './messages.js';
 import { reachableSpot } from './handle-reach.js';
 import {
   FORM_LABELS, chainPolylines, describeForm, isForm, pathFraction, pointAtFraction, revolveSpan, sectionKey, validateForm,
@@ -706,6 +706,14 @@ export function createFormUI({ editor, viewport, container, changed, canStart, p
     clear.disabled = locked;
   }
   const setText = (input, text) => { if (document.activeElement !== input && input.value !== text) input.value = text; };
+  // What the panel's message line shows for `state` (messages.js routes the editor's error by it, from the state, not the page).
+  function panelMessage(state) {
+    if (!session) return '';
+    const kind = session.kind, t = session.texts;
+    // Until every required pick is made the fields say what is missing; after that a refused recipe says why.
+    const missing = kind === 'loft' ? session.sections.length < 2 : !session.profile || (kind === 'revolve' ? !session.axis || (t.extent === 'object' && !session.object) : !session.path.length);
+    return session.notice || (state.error && isDraft() ? state.error : '') || (!missing ? reason() : '');
+  }
   function render(state, { unavailable = false } = {}) {
     el.panel.hidden = !session;
     if (!session) { draw(); return; }
@@ -774,10 +782,7 @@ export function createFormUI({ editor, viewport, container, changed, canStart, p
       input.readOnly = locked;
       input.setAttribute('aria-invalid', String(!Number.isFinite(number(t[key], key === 'distance' ? '' : 'deg'))));
     }
-    // Until every required pick is made the fields say what is missing; after that a refused recipe says why.
-    const missing = kind === 'loft' ? session.sections.length < 2 : !session.profile || (kind === 'revolve' ? !session.axis || (t.extent === 'object' && !session.object) : !session.path.length);
-    const text = session.notice || (state.error && isDraft() ? state.error : '') || (!missing ? reason() : '');
-    showFailure(el.note, text, { command: kind });
+    showPanelMessage(el.note, panelMessage(state), { command: kind });
     el.info.title = `${PROMPTS[FIELDS[kind][0]]}. Enter: OK · Esc: Cancel`;
     el.ok.disabled = locked || !isValid() || Boolean(state.error) || Boolean(drag);
     el.panel.dataset.formState = JSON.stringify({ field: session.field, texts: t, operation: session.operation, explicit: session.explicitOperation, sections: session.sections.map((section) => section.value), valid: isValid(), reason: reason() });
@@ -834,6 +839,7 @@ export function createFormUI({ editor, viewport, container, changed, canStart, p
     // Cancel is main.js's: it also discards the editor draft.
   }
   return {
+    panelMessage,
     get active() { return Boolean(session); },
     get kind() { return session?.kind ?? null; },
     get dragging() { return Boolean(drag); },

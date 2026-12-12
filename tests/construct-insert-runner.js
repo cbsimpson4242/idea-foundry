@@ -40,7 +40,7 @@ try {
       await writeFile(`.cache/${mode}-construct-insert-failure.json`, JSON.stringify(await page.evaluate(() => ({
         status: { ...document.querySelector('#status').dataset },
         viewport: { ...document.querySelector('#viewport').dataset },
-        message: document.querySelector('#dimension-error').textContent,
+        message: document.querySelector('#canvas-notice').textContent,
       })), null, 2));
       console.error('Browser errors:', errors);
       throw error;

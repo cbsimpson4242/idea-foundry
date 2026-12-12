@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { createProjector } from './projection.js';
 import { armFileChooser } from './file-chooser.js';
 import { expectTool, field, previewVolume } from './box-tool-browser.js';
+import { carriers, onlyIn } from './message-places.js';
 
 // A Cylinder Cut on the flat underside of a plate, with Height -20 (into the plate), in an assembly of several bodies: a rod
 // (chamfered to a cone and filleted) and fins hanging from the same underside, and imported parts that are not sound solids.
@@ -104,7 +105,7 @@ export async function exerciseCutBeside(page, mode) {
   await cylinderCutOnUnderside(page);
   // The preview: the pocket only, nothing else changed (the spacer the cut merely touches keeps its volume).
   await previewVolume(page, before.volume - POCKET);
-  assert.equal(await page.locator('#dimension-error').innerText(), '', 'no error in the panel');
+  assert.deepEqual(await carriers(page, /sound solid|could not|cannot/i), [], 'no error in the panel or anywhere else');
   assert.equal(await page.locator('#box-ok').isDisabled(), false, 'OK is available');
   await page.screenshot({ path: `.cache/evidence/cut-bodies/cut-beside-${mode}-preview.png` });
   await page.keyboard.press('Enter');
@@ -129,24 +130,22 @@ export async function exerciseCutInto(page, mode) {
   const features = await scene({ insert: true });
   const before = await openScene(page, features, 'cut-into');
   await cylinderCutOnUnderside(page);
-  await page.waitForFunction(() => document.querySelector('#dimension-error').innerText.trim() !== '', null, { timeout: 20000 });
-  const panel = await page.locator('#dimension-error').innerText();
-  const line = await status(page).innerText();
+  // The refusal is the Box panel's, in its line only (docs/MESSAGES.md): not the status line or the canvas notice as well.
+  await onlyIn(page, '#box-error', /not a sound solid/, { timeout: 20000 });
+  const panel = await page.locator('#box-error').innerText();
   await page.screenshot({ path: `.cache/evidence/cut-bodies/cut-into-${mode}-refused.png` });
   // The name is the one the Browser shows for the insert.
   const shown = await page.locator('.body-row[data-body="f9"] .body-name').innerText();
   assert.equal(shown, 'Body7');
-  for (const [where, text] of [['panel', panel], ['status bar', line]]) {
-    assert.match(text, /from Body7: /, `the ${where} names the body as the Browser does: ${text}`);
-    assert.match(text, /not a sound solid/, `the ${where} says why: ${text}`);
-    assert.doesNotMatch(text, /sizes/i, `the ${where} does not blame the sizes: ${text}`);
-  }
+  assert.match(panel, /from Body7: /, `the panel names the body as the Browser does: ${panel}`);
+  assert.match(panel, /not a sound solid/, `the panel says why: ${panel}`);
+  assert.doesNotMatch(panel, /sizes/i, `the panel does not blame the sizes: ${panel}`);
   // OK / Enter evaluates the candidate again and is refused: nothing is committed and the named reason stays.
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => { const s = document.querySelector('#status'); return s.dataset.state !== 'working' && s.dataset.editing === 'true'; }, null, { timeout: 20000 });
   await page.waitForTimeout(300);
   assert.equal((await read(page, 'features')).length, features.length, 'OK commits nothing');
-  assert.match(await page.locator('#dimension-error').innerText(), /from Body7: it is not a sound solid/);
+  await onlyIn(page, '#box-error', /from Body7: it is not a sound solid/, { timeout: 5000 });
   await page.keyboard.press('Escape');
   await page.waitForFunction(({ volume, count }) => {
     const s = document.querySelector('#status');

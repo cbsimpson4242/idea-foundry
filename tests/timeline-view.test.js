@@ -77,6 +77,8 @@ test('a missing status falls back to the marker; an error without text still rea
   const partial = timelineModel({ features: [box('a'), box('b')], timelinePosition: 1 });
   assert.deepEqual(partial.steps.map((step) => step.status), ['active', 'future']);
   assert.match(stepTitle({ name: '', description: 'Box', status: 'error', error: '', suppressed: false }), /Error: this step could not be rebuilt/);
+  // The live detail line says only that the step failed: the failure's own words have one place (docs/MESSAGES.md).
+  assert.equal(stepTitle({ name: '', description: 'Box', status: 'error', error: 'Body f1 no longer exists.', suppressed: false, brief: true }), 'Box — Error');
 });
 
 test('custom names win; default names are ordinals of the complete list', () => {

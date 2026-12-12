@@ -303,9 +303,10 @@ export async function exerciseBoxTool(page, emptyCanvas, screenshots) {
   assert.equal(await field(page, 'Length').inputValue(), '');
   await field(page, 'Length').fill('1e-12');
   // The kernel's refusal in plain words (kernel-failure.js plainFailure); the raw "OCCT …" text stays in data-raw-error.
-  await page.waitForFunction(() => /OCCT/.test(document.querySelector('#dimension-error').dataset.rawError ?? ''));
-  assert.doesNotMatch(await page.locator('#dimension-error').textContent(), /OCCT/);
-  assert.match(await page.locator('#box-error').textContent(), /\S/, 'the Box panel shows it too');
+  await page.waitForFunction(() => /OCCT/.test(document.querySelector('#box-error').dataset.rawError ?? ''));
+  assert.doesNotMatch(await page.locator('#box-error').textContent(), /OCCT/);
+  assert.match(await page.locator('#box-error').textContent(), /\S/, 'the Box panel shows it');
+  assert.equal(await page.locator('#canvas-notice').isVisible(), false, 'and only the Box panel (docs/MESSAGES.md)');
   assert.equal(await dataset(page, 'editing'), 'true');
   await field(page, 'Length').fill('7.5');
   await previewVolume(page, 7.5 * 30 * 20);

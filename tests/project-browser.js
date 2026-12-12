@@ -36,6 +36,7 @@ const addBox = async (page, a, b, expected, plane = 'XY') => {
 const openMenu = async (page) => { await page.locator('#file-menu-button').click(); await page.locator('#file-menu').waitFor({ state: 'visible' }); };
 const choose = async (page, id) => { await openMenu(page); await page.locator(id).click(); };
 const statusText = async (page) => (await status(page).innerText()).trim();
+const noticeText = async (page) => ((await page.locator('#canvas-notice').isVisible()) ? (await page.locator('#canvas-notice .canvas-notice-text').innerText()).trim() : '');
 const QUALITY_TEXTS = ['Fine (0.01 mm chord, 0.1 rad)', 'Standard (0.05 mm chord, 0.15 rad)', 'Draft, same as screen (0.1 mm chord, 0.2 rad)'];
 const checkOpen = (page) => page.evaluate(() => document.querySelector('#export-check-dialog')?.open === true);
 const checkText = (page, kind) => page.locator(`#export-check-dialog [data-check="${kind}"]`).innerText();
@@ -247,9 +248,11 @@ export async function exerciseProjectFiles(page) {
     const chooser = page.waitForEvent('filechooser');
     await choose(page, '#file-open');
     await (await chooser).setFiles(path);
-    await page.waitForFunction((file) => document.querySelector('#status').dataset.state === 'error' && document.querySelector('#status').textContent.includes(`Could not open ${file}`), name, { timeout: 10000 });
-    assert.match(await statusText(page), message);
-    assert.match(await statusText(page), new RegExp(`Could not open ${name.replace('.', '\\.')}`));
+    await page.waitForFunction((file) => document.querySelector('#status').dataset.state === 'error' && document.querySelector('#canvas-notice').textContent.includes(`Could not open ${file}`), name, { timeout: 10000 });
+    // A failed open is the canvas notice (docs/MESSAGES.md), not the status line.
+    assert.match(await noticeText(page), message);
+    assert.match(await noticeText(page), new RegExp(`Could not open ${name.replace('.', '\\.')}`));
+    assert.doesNotMatch(await statusText(page), /Could not open/);
     assert.equal((await features(page)).length, 3, `${name}: the document is untouched`);
     await expectTab(page, 'Test / Bracket*');
   }
@@ -291,7 +294,7 @@ export async function exerciseProjectFiles(page) {
   assert.equal(written, 0, 'neither Enter nor Cancel writes a file');
   const anyway = await download(async () => { await openCheck(); await page.locator('#export-check-ok').click(); }, 'failing.stl');
   assert.equal((await readFile(anyway.path)).byteLength, 84 + 12 * 50, 'only the box that builds');
-  assert.match(await statusText(page), /1 body, 12 triangles[\s\S]*1 step with errors left out/);
+  assert.match(await noticeText(page), /1 body, 12 triangles[\s\S]*1 step with errors left out/, 'an export that left steps out says so in the canvas notice');
 
   // ---- 9. Rename by double-click; New Project opens an empty Untitled tab ------------------------------------------------------------
   await tab(page).dblclick();

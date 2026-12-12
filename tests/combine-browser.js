@@ -160,18 +160,19 @@ export async function exerciseCombine(page, screenshots = null, mode = 'developm
   // 5. Browser rows pick into the active field. A tool that cannot join is refused visibly, and retryable.
   await row(page, 2).click();
   await page.waitForFunction(() => document.querySelector('#combine-tools').textContent === '2 selected');
-  await page.waitForFunction(() => /connected/.test(document.querySelector('#dimension-error').textContent));
-  assert.equal(await page.locator('#dimension-error').isVisible(), true, 'the refusal is on screen');
+  await page.waitForFunction(() => /connected/.test(document.querySelector('#combine-note').textContent));
+  assert.equal(await page.locator('#combine-note').isVisible(), true, 'the refusal is on screen');
   await waitTriangles(page, 36);
   await press(page, 'Enter');
   await page.waitForTimeout(1000);
-  assert.match(await status(page).innerText(), /connected/);
+  assert.match(await page.locator('#combine-note').innerText(), /connected/, 'the refusal stays in the Combine panel');
+  assert.doesNotMatch(await status(page).innerText(), /connected/, 'and only there');
   assert.equal(await panel.isVisible(), true, 'a refused OK keeps the session open');
   assert.equal((await read(page, 'features')).length, 3, 'a refused combine leaves the accepted history unchanged');
   assert.equal(await status(page).getAttribute('data-volume'), '40000');
   await page.getByRole('button', { name: 'Remove Body3 from the tools' }).click();
   await previewIs(page, 25000 + 10000, 2);
-  assert.equal(await page.locator('#dimension-error').isVisible(), false, 'the retry clears the refusal');
+  assert.equal(await page.locator('#combine-note').isVisible(), false, 'the retry clears the refusal');
   assert.equal(await toolChips.count(), 1);
 
   // 6. Field switching: Target takes the next pick; a body already used as a tool moves over.
@@ -231,7 +232,7 @@ export async function exerciseCombine(page, screenshots = null, mode = 'developm
   await operation.selectOption('intersect');
   await previewIs(page, 5000, 1);
   await operation.selectOption('join');
-  await page.waitForFunction(() => /connected/.test(document.querySelector('#dimension-error').textContent));
+  await page.waitForFunction(() => /connected/.test(document.querySelector('#combine-note').textContent));
   await page.getByRole('button', { name: 'Remove Body3 from the tools' }).click();
   await previewIs(page, 25000 + 10000, 2);
   assert.equal((await read(page, 'features')).length, 3);
@@ -308,12 +309,12 @@ export async function exerciseCombine(page, screenshots = null, mode = 'developm
   await panel.waitFor({ state: 'visible' });
   assert.equal(await target.innerText(), 'Body1');
   assert.equal(await chipName(), 'Body2');
-  await page.waitForFunction(() => /connected/.test(document.querySelector('#dimension-error').textContent));
+  await page.waitForFunction(() => /connected/.test(document.querySelector('#combine-note').textContent));
   assert.equal(await ok.isEnabled(), true);
   await operation.selectOption('cut');
-  await page.waitForFunction(() => /does not remove material/.test(document.querySelector('#dimension-error').textContent));
+  await page.waitForFunction(() => /does not remove material/.test(document.querySelector('#combine-note').textContent));
   await operation.selectOption('intersect');
-  await page.waitForFunction(() => /no overlap/.test(document.querySelector('#dimension-error').textContent));
+  await page.waitForFunction(() => /no overlap/.test(document.querySelector('#combine-note').textContent));
   assert.equal((await read(page, 'features')).length, 4);
   await press(page, 'Escape');
   await accepted(page, 4);
@@ -372,7 +373,7 @@ export async function exerciseCombine(page, screenshots = null, mode = 'developm
   // Keep Tools retains f1 for the Move, so the re-edit succeeds in one step.
   await keep.check();
   await previewIs(page, 25000 + 15000 + 10000, 3);
-  await page.waitForFunction(() => document.querySelector('#dimension-error').hidden);
+  await page.waitForFunction(() => document.querySelector('#combine-note').hidden);
   await heading.click();
   await press(page, 'Enter');
   await panel.waitFor({ state: 'hidden' });

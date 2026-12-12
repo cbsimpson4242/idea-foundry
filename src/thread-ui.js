@@ -203,7 +203,13 @@ export function createThreadUI({editor,viewport,changed}) {
  $('thread-faces').addEventListener('click',()=>{session.notice='Click cylindrical faces in the viewport to add or remove them.';changed();});
  $('thread-ok').addEventListener('click',()=>void confirm());
  $('thread-cancel').addEventListener('click',cancel);
- return {get active(){return Boolean(session);},get inputMesh(){return session?.inputMesh;},start,edit,cancel,confirm,render,pick,
+ // The message part of the panel's note for `state` (messages.js routes the editor's error by it, from the state, not the page).
+ function panelMessage(state){
+  if(!session)return '';
+  const problem=error()||state.error;
+  return session.notice||(problem?'Preview unavailable: '+plainFailure(problem,{command:'thread'}):'');
+ }
+ return {panelMessage,get active(){return Boolean(session);},get inputMesh(){return session?.inputMesh;},start,edit,cancel,confirm,render,pick,
   visibleMesh(){
    if(!session)return null;
    const state=editor.state,problem=error()||state.error;

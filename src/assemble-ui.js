@@ -4,7 +4,7 @@
 // assemble-session.js; which joint moves what: joint-graph.js; the exact solve: joint-kernel.js (in the CAD worker). Every command
 // previews through the kernel; OK / Enter is one timeline step (or one re-edit) and one Undo; Esc / Cancel leaves the model as it was.
 // main.js routes canvas clicks, pointer moves, Browser rows, Enter / Esc and timeline Edit here while a command is active.
-import { showFailure } from './failure-view.js';
+import { showPanelMessage } from './messages.js';
 import { MOTIONS, MOTION_LABELS, clampToLimits, dofsOf, driveValue, isAssemblyFeature, isJoint, isJointOrigin, motionOptions, restDrive } from './joint-math.js';
 import { drivingJoint, groundPlan, jointSide2, lockedBy } from './joint-graph.js';
 import {
@@ -334,14 +334,14 @@ export function createAssembleUI({
   // Ground (Browser): the component never moves by a joint or a drag. Joints that moved it so far keep it where it is: they now
   // move their other side instead (joint-graph.js groundPlan), all in one Undo step with the metadata change.
   async function ground(component, on) {
-    if (state().pending || state().draft) { notify('Finish the current command before grounding.'); return false; }
+    if (state().pending || state().draft) { notify('Finish the current command before grounding.', true); return false; }
     let metadata;
-    try { metadata = applyComponentAction(state().metadata, { type: 'ground', component, grounded: on }, bodyIds()); } catch (error) { notify(error.message); return false; }
+    try { metadata = applyComponentAction(state().metadata, { type: 'ground', component, grounded: on }, bodyIds()); } catch (error) { notify(error.message, true); return false; }
     if (!on) return editor.setMetadata(metadata);
     const active = state().activeFeatures;
     const reports = new Map(report().joints.map((item) => [item.id, item]));
     const plan = groundPlan(active, componentBodies(component), { grounded: groundedBodies(component), applied: (id, side) => reports.get(id)?.applied?.[side] ?? null, name: nameOf });
-    if (plan.error) { notify(`${componentName(component)} cannot be grounded: ${plan.error}`); return false; }
+    if (plan.error) { notify(`${componentName(component)} cannot be grounded: ${plan.error}`, true); return false; }
     if (!plan.flips.length) return editor.setMetadata(metadata);
     const flips = new Map(plan.flips.map((flip) => [active[flip.index].id, flip]));
     const document = state().features.map((feature) => {
@@ -352,7 +352,8 @@ export function createAssembleUI({
       return next;
     });
     const ok = await editor.replaceDocument(document, metadata);
-    if (!ok) notify(state().error || `${componentName(component)} could not be grounded.`);
+    // One message: the refusal says what was refused; the editor's copy of the same error is dropped (docs/MESSAGES.md).
+    if (!ok) { const why = state().error; editor.dismissError?.(); notify(why || `${componentName(component)} could not be grounded.`, true); }
     return ok;
   }
   const isGrounded = (component) => Boolean(assembly().components.find((item) => item.id === component)?.grounded);
@@ -424,11 +425,11 @@ export function createAssembleUI({
     if (!drag.started) {
       if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) <= 5) return true;
       drag.started = true;
-      if (!drag.found.joint) { notify(drag.found.error); drag.refused = true; lastDrag.refused = true; changed(); return true; }
+      if (!drag.found.joint) { notify(drag.found.error, true); drag.refused = true; lastDrag.refused = true; changed(); return true; }
       const joint = drag.found.joint;
       const index = state().features.findIndex((item) => item.id === joint.id);
       const frame = report().joints.find((item) => item.id === joint.id)?.frame;
-      if (!frame || !editor.begin(null, index)) { drag.refused = true; lastDrag.refused = true; lastDrag.error = frame ? 'busy' : 'no frame'; notify(frame ? 'Finish the current command first.' : `${nameOf(joint.id)} has no solved position.`); changed(); return true; }
+      if (!frame || !editor.begin(null, index)) { drag.refused = true; lastDrag.refused = true; lastDrag.error = frame ? 'busy' : 'no frame'; notify(frame ? 'Finish the current command first.' : `${nameOf(joint.id)} has no solved position.`, true); changed(); return true; }
       const all = dofsOf(joint.motion, joint).map((dof) => dof.key);
       const keys = joint.motion === 'planar' ? (event.shiftKey ? ['rotate'] : ['slide', 'slide2']) : ['cylindrical', 'pin-slot'].includes(joint.motion) ? [event.shiftKey ? 'slide' : 'rotate'] : all;
       const ray = viewport.ray(drag.x, drag.y);
@@ -457,8 +458,8 @@ export function createAssembleUI({
     if (gesture.refused || !gesture.feature) { if (state().draft && !gesture.refused) editor.cancel(); changed(); return true; }
     if (gesture.previewing) await gesture.previewing;
     const broken = brokenSteps(gesture.joint.id);
-    if (broken) { lastDrag.error = broken; notify(`Refused: ${broken}`); editor.cancel(); changed(); return true; }
-    if (!(await editor.apply(gesture.feature))) { lastDrag.error = state().error || 'refused'; notify(state().error || 'The joint was refused.'); if (state().draft) editor.cancel(); }
+    if (broken) { lastDrag.error = broken; notify(`Refused: ${broken}`, true); editor.cancel(); changed(); return true; }
+    if (!(await editor.apply(gesture.feature))) { lastDrag.error = state().error || 'refused'; notify(state().error || 'The joint was refused.', true); if (state().draft) editor.cancel(); }
     selectedJoint = gesture.joint.id;
     changed();
     return true;
@@ -472,6 +473,10 @@ export function createAssembleUI({
     if (!session) return null;
     if (session.command === 'drive' || session.command === 'limits') return session.index !== null ? state().features[session.index] : null;
     return { motion: session.motion, axis: session.axis, slide: session.slide };
+  }
+  // What the panel's message line shows for `state` (messages.js routes the editor's error by it, from the state, not the page).
+  function panelMessage(current) {
+    return session ? session.notice || (owns(current.draft) && current.error) || '' : '';
   }
   function render(current, { unavailable = false } = {}) {
     el.panel.hidden = !session;
@@ -552,8 +557,7 @@ export function createAssembleUI({
     });
     el.reverse.checked = session.reverse;
     el.ok.disabled = locked || (session.command !== 'component' && !owns(current.draft));
-    const text = session.notice || (owns(current.draft) && current.error) || '';
-    showFailure(el.note, text, { command: session.command });
+    showPanelMessage(el.note, panelMessage(current), { command: session.command });
   }
   function markers() {
     if (!session) return [];
@@ -638,6 +642,7 @@ export function createAssembleUI({
     el.cancel.addEventListener('click', () => cancel());
   }
   return {
+    panelMessage,
     get active() { return Boolean(session); },
     get command() { return session?.command ?? null; },
     get field() { return session?.field ?? null; },

@@ -6,6 +6,7 @@ import { storeInitScript } from './project-store-browser.js';
 import { browserModes } from './browser-modes.js';
 import { exerciseStoreCache } from './store-cache-browser.js';
 import { exerciseStoreShare } from './store-share-browser.js';
+import { exerciseShareMarks } from './share-marks-browser.js';
 import { startStoreApp } from './store-app-helpers.js';
 import { removeTempDirs } from './store-helpers.js';
 
@@ -38,6 +39,14 @@ try {
       const timing = await exerciseGeometryCache(context, { origin, mode, files, shots: '.cache', track });
       if (errors.length) throw new Error(errors.join('\n'));
       console.log(`TIMING ${mode}: ${JSON.stringify(timing)}`);
+      // The marks of shared geometry across their database versions (tests/share-marks-browser.js): the development server serves
+      // the modules as they are.
+      if (mode === 'development') {
+        const marksPage = track(await context.newPage());
+        await exerciseShareMarks(marksPage, { origin, log: (text) => console.log(`PASS ${mode} (marks): ${text}`) });
+        await marksPage.close();
+        if (errors.length) throw new Error(errors.join('\n'));
+      }
       // Several tabs sharing the cache (the production build: the development build keeps nothing).
       if (mode === 'production') {
         const tabs = await exerciseCacheAcrossTabs(context, { origin, files: { one: resolve(`.cache/geometry-cache-${mode}-one.foundry.json`), two: resolve(`.cache/geometry-cache-${mode}-two.foundry.json`), big: resolve(`.cache/geometry-cache-${mode}-big.foundry.json`) }, track });

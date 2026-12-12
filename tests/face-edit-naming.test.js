@@ -314,25 +314,31 @@ const holePlate = (columns, rows) => {
 
 test('naming a face edit makes a bounded number of exact distance computations', () => {
   // A 4 x 6 plate (30 faces). History names every face the splitter and the Booleans hand on; only the merge of one surface's faces
-  // that follows (whose history is not reachable) asks a point of each face it did not keep as it was, and one distance to the face it
-  // lies on: at most two per face of the result, for each kind. Draft and a Split Face by a plane ask none.
+  // that follows (whose history is not reachable) asks a point inside each face it did not keep as it was, and one distance to the
+  // face it lies on: at most two per face of the result where the merge joins pieces of a few faces (Press Pull, Offset Face, Move
+  // Face, Delete Face of a hole's wall), at most four where every hole wall is joined to its extension (Replace Face of the top by a
+  // plane above it: each wall is two faces before the merge). Draft and a Split Face by a plane ask none.
   const plate = holePlate(4, 6);
   const mesh = run(plate);
   const right = mesh.faces.find((face) => face.normal === '+x');
   const top = mesh.faces.find((face) => face.normal === '+z');
+  const hole = mesh.faces.find((face) => face.surface === 'CYLINDRE');
   const steps = {
     'Press Pull': pressPull('f3', top, mesh, 2),
     'Offset Face': { id: 'f3', type: 'offset-face', body: 'f2', faces: [shellFaceReference(right)], distance: 2 },
     'Move Face': { id: 'f3', type: 'move-face', body: 'f2', faces: [shellFaceReference(right)], translation: [2, 0, 0] },
     Draft: { id: 'f3', type: 'draft', body: 'f2', faces: [shellFaceReference(right)], pull: XY, angle: 3, sides: 'one' },
     'Split Face': { id: 'f3', type: 'split-face', body: 'f2', faces: [shellFaceReference(top)], tool: { kind: 'plane', ref: { frame: { axis: 'x', sign: 1, offset: 12 } } }, extend: true },
+    'Delete Face': { id: 'f3', type: 'delete-face', body: 'f2', faces: [shellFaceReference(hole)] },
+    'Replace Face': { id: 'f3', type: 'replace-face', body: 'f2', faces: [shellFaceReference(top)], tool: { kind: 'plane', ref: { frame: { axis: 'z', sign: 1, offset: 6 } } } },
   };
   for (const [kind, step] of Object.entries(steps)) {
     const edited = run([...plate, step]);
     const cost = faceEditNamingCost();
     const faces = edited.faces.filter((face) => face.body === 'f2').length;
     assert.ok(edited.faces.every((face) => face.name), `${kind}: every face is named`);
-    assert.ok(cost.distances <= 2 * faces, `${kind}: ${cost.distances} exact distances for ${faces} faces (bound: two per face)`);
+    const bound = kind === 'Replace Face' ? 4 : 2;
+    assert.ok(cost.distances <= bound * faces, `${kind}: ${cost.distances} exact distances for ${faces} faces (bound: ${bound} per face)`);
     if (kind === 'Draft' || kind === 'Split Face') assert.equal(cost.distances, 0, `${kind}: no distance`);
   }
 });

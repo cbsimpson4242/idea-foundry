@@ -223,6 +223,10 @@ export function createDrawingUI({
     return notes;
   }
 
+  // The note a view carries on the sheet, under it on screen and in every export: what it leaves out, and for a view with nothing to
+  // draw, why (the bodies it was given are gone) or that it has no bodies to draw.
+  const sheetNoteOf = (entry, ctx) => noteOf(entry, ctx) || (entry.state === 'empty' ? 'No bodies to draw' : '');
+
   // ---- Commits ----------------------------------------------------------------------------------------------------------------------
   function commit(drawings, note = '') {
     const state = editor.state;
@@ -571,7 +575,8 @@ export function createDrawingUI({
     }
     frameGroup.replaceChildren(...parts);
   }
-  const STATE_LABEL = { stale: 'Out of date', computing: 'Computing…', waiting: 'Waiting…', failed: 'Failed', empty: 'No bodies to draw' };
+  // A view with nothing to draw has no state label: its note says why, on screen as on the exported sheet (sheetNoteOf).
+  const STATE_LABEL = { stale: 'Out of date', computing: 'Computing…', waiting: 'Waiting…', failed: 'Failed' };
   function viewGroup(sheet, view, entry, note) {
     const g = svg('g', { class: 'dw-view', 'data-view': view.id });
     const result = entry.result;
@@ -632,10 +637,11 @@ export function createDrawingUI({
       const entry = entries.get(view.id);
       const note = noteOf(entry, ctx);
       if (note) notes[view.id] = note;
-      const signature = JSON.stringify([resultId(entry.result), entry.state, entry.error ?? '', baseScale(sheet, view), view.hidden, view.tangent, view.centres, note]);
+      const shownNote = sheetNoteOf(entry, ctx);
+      const signature = JSON.stringify([resultId(entry.result), entry.state, entry.error ?? '', baseScale(sheet, view), view.hidden, view.tangent, view.centres, shownNote]);
       let item = drawn.get(view.id);
       if (!item || item.signature !== signature) {
-        const made = viewGroup(sheet, view, entry, note);
+        const made = viewGroup(sheet, view, entry, shownNote);
         item?.group.remove();
         item = { signature, group: made.group, box: made.box };
         drawn.set(view.id, item);
@@ -1117,7 +1123,7 @@ export function createDrawingUI({
           if (!job) { message = `${sheet.name}: its views depend on each other in a cycle; nothing was exported.`; refresh(); return null; }
           if (job.empty) {
             // Nothing to draw (every body it was given is gone, or none is visible): the sheet still says why, as on screen.
-            const note = noteOf({ state: 'empty', gone: job.gone }, ctx) || 'No bodies to draw.';
+            const note = sheetNoteOf({ state: 'empty', gone: job.gone }, ctx);
             results.set(view.id, { result: null, state: 'empty', note });
             notes.push(`${sheet.name}, ${viewName(sheet, view)}: ${note}`);
             continue;
@@ -1358,6 +1364,10 @@ export function createDrawingUI({
     compute.release(key);
     highWater.delete(key);
   }
+  // Rebuild from scratch (main.js): the shown document's results were drawn from the bodies before the rebuild, and their keys (the
+  // feature list and the view requests) do not change with it, so they go: every view is computed again from the rebuilt model.
+  // Sheet and view ids stay as handed out (never reused).
+  function rebuilt() { compute.release(docKey()); }
 
   render(lastState);
   return {
@@ -1374,6 +1384,7 @@ export function createDrawingUI({
     leave: () => leave(),
     reset,
     release: (historyId) => release(historyId),
+    rebuilt: () => rebuilt(),
     run,
     clearMessage() { message = ''; },
   };

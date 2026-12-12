@@ -12,7 +12,7 @@ import { resolveFeatures, validateFeature } from '../src/document.js';
 import { analyzeSketch } from '../src/sketch-profiles.js';
 import { faceObject } from '../src/extrude-options.js';
 import { exactFaceReference } from '../src/face-reference.js';
-import { applyFaceRefresh, faceCandidates, faceNameRecords, insideExtent, mergeFaceRefresh, refreshFields, storedFaceName, validFaceName } from '../src/face-names.js';
+import { applyFaceRefresh, faceCandidates, faceNameRecords, insideExtent, mergeFaceRefresh, refreshFields, storedFaceName, validFaceName, withinSize } from '../src/face-names.js';
 import { planeFromNormal } from '../src/frames.js';
 import { parseProject, projectVersionFor, serializeProject } from '../src/project.js';
 import { circleSketch, rectangle } from './sketch-fixtures.js';
@@ -117,6 +117,44 @@ test('a sketch on the face of a moved body follows the Move when it is edited', 
     const result = run([...base(), move(t), boss, extrude(boss, 'f5', 5)]);
     near(boundsOf(result, 'f2').max[2], 10 + t[2] + 5, `the boss on the moved top at ${t}`);
     near(result.volume, 2000 + Math.PI * 9 * 5, 'the boss is joined', 1e-6);
+  }
+});
+
+test('a face Extrude, a Hole, an Extrude To Object face and a construction plane on a face follow a Move of the body', () => {
+  // All picked on the part as it was; then a Move of the part is inserted before them: carried up, carried sideways and down, and
+  // turned onto its side about the top's centre (the top then faces -y, through y = 5).
+  const top = faceNamed(run(base()), 'f2:end');
+  const push = { id: 'f4', type: 'extrude', body: 'f2', plane: top.plane, pivot: [10, 5, 10], faceRef: exactFaceReference(top, { named: true }), distance: 5, operation: 'join' };
+  const hole = { id: 'f4', type: 'hole', placement: 'point', face: faceObject(top), point: [10, 5, 10], holeType: 'simple', tap: 'simple', diameter: 6, extent: 'distance', depth: 4, drillPoint: 'flat' };
+  const post = circleSketch(2, [40, 5], { id: 'f4' });
+  const toTop = extrude(post, 'f5', 1, 'new', { extent: { type: 'object', object: faceObject(top) } });
+  const plane = { id: 'f4', type: 'plane', method: 'offset', support: { frame: top.plane }, faceNames: { support: storedFaceName(top.name, top.body) }, distance: 5 };
+  const lid = { ...rectangle(4, 4, { id: 'f5' }), placement: { construction: 'f4' } };
+  const motions = [
+    { t: [0, 0, 7], r: [0, 0, 0], pivot: [0, 0, 0], normal: [0, 0, 1], at: 17 },
+    { t: [5, 0, -3], r: [0, 0, 0], pivot: [0, 0, 0], normal: [0, 0, 1], at: 7 },
+    { t: [0, 0, 0], r: [90, 0, 0], pivot: [10, 5, 10], normal: [0, -1, 0], at: 5 },
+  ];
+  for (const { normal, at, ...motion } of motions) {
+    const move = { id: 'f3', type: 'move', bodies: ['f2'], ...motion };
+    const what = JSON.stringify(motion);
+    const axis = normal.findIndex((value) => value !== 0), sign = normal[axis];
+    // The face Extrude pushes the top out 5 mm along its normal as it is now.
+    const pushed = run([...base(), move, push]);
+    near(pushed.volume, 2000 + 1000, `pushed ${what}`, 1e-6);
+    near(sign > 0 ? boundsOf(pushed, 'f2').max[axis] : -boundsOf(pushed, 'f2').min[axis], sign * at + 5, `the pushed top ${what}`);
+    assert.equal(pushed.faceRefresh.f4.plane.axis, ['x', 'y', 'z'][axis]);
+    // The Hole is drilled into the top as it is now.
+    const drilled = run([...base(), move, hole]);
+    near(drilled.volume, 2000 - Math.PI * 9 * 4, `drilled ${what}`, 1e-6);
+    // (Turned about the face's own centre, its index and centre are unchanged: nothing to bring up to date.)
+    near((drilled.faceRefresh?.f4?.face ?? hole.face).center[axis], at, `the Hole's face ${what}`);
+    // The plane 5 mm off the top, and a small lid extruded 1 mm from it, are carried with it.
+    const lidded = run([...base(), move, plane, lid, extrude(lid, 'f6', 1, 'new')]);
+    const lidBox = boundsOf(lidded, 'f6');
+    near(sign > 0 ? lidBox.min[axis] : -lidBox.max[axis], sign * at + 5, `the lid on the plane ${what}`);
+    // A post beside the part extruded up to the top (where the top still faces up).
+    if (sign > 0 && axis === 2) near(boundsOf(run([...base(), move, post, toTop]), 'f5').max[2], at, `the post ends on the top ${what}`);
   }
 });
 
@@ -298,6 +336,14 @@ test('a face\'s pieces lie inside the box it covered, seen in its plane', () => 
   assert.equal(insideExtent([[[10, -1, -10], [12, 1, -8]]], slab, tilted), false);
   // Nothing stored to compare with: not inside.
   assert.equal(insideExtent([[[0, 0, 10], [9, 10, 10]]], [undefined], top), false);
+  // Wherever they are and however turned, the outline points of the pieces of a 20 x 10 face are no further apart than its diagonal;
+  // with a face 10 mm beside it, they are.
+  const pieces = [[0, 0, 0], [9, 0, 0], [9, 10, 0], [0, 10, 0], [11, 0, 0], [20, 0, 0], [20, 10, 0], [11, 10, 0]];
+  const turned = pieces.map(([x, y]) => [100 + y, 50 - x, -7]);
+  assert.equal(withinSize(pieces, region), true);
+  assert.equal(withinSize(turned, region), true);
+  assert.equal(withinSize([...pieces, [30, 0, 0], [30, 10, 0]], region), false);
+  assert.equal(withinSize(pieces, [undefined]), false);
 });
 
 test('names of a copy of a copy, eight levels deep, stay short: a face and an edge picked there are stored and followed', () => {

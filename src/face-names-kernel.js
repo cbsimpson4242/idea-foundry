@@ -1,13 +1,14 @@
 // Persistent face names on face references (docs/TOPOLOGY_NAMING.md, stage 2), the OpenCascade part: finding the face a stored
 // name means on the bodies a step sees, bringing a step's stored references up to date with it (face-names.js), resolving the
 // steps after it again, and naming the side faces of a face Extrude after the source face's neighbours.
-import { makeVertex } from 'replicad';
+import { getOC, makeVertex } from 'replicad';
 import { shapeFaces } from './edge-table-kernel.js';
 import { namesOf } from './topology-names-kernel.js';
-import { extrudeOnFaces, faceCandidates, faceNameIndex, facePlane, faceStillStored, insideExtent, namedReferences, pickCandidate, planesAgree, refreshFields } from './face-names.js';
+import { extrudeOnFaces, faceCandidates, faceNameIndex, facePlane, faceStillStored, insideExtent, namedReferences, pickCandidate, planesAgree, refreshFields, withinSize } from './face-names.js';
 import { resolveFeatureStep, resolvePlacement, stepReplacesResolved } from './document.js';
 import { resolveSupport } from './construction.js';
 import { distance } from './extrude-kernel.js';
+import { frameOf, isValidPlane } from './frames.js';
 
 const free = (items) => items.forEach((item) => { try { item?.delete(); } catch { /* already freed */ } });
 const tuple = (vector) => { try { return vector.toTuple(); } finally { vector.delete(); } };
@@ -105,8 +106,10 @@ function bodiesFor(bodies, bodyId) {
 // gone). `kind`: 'plane' (the face's plane is what counts: several faces of the name all in one plane are that plane) or 'face'
 // (one face, told apart by the stored guard `stored`: { index, center, point? }, pickCandidate). The name is looked for on `bodyId`
 // while that body exists, and only there; when it no longer exists under its id, on the bodies it went into (successorOf), where
-// it must be found on exactly one (or on several, the one the stored point lies on); a sibling piece only where the stored point (a Hole's point, else the stored centre) lies on the
-// face found, and never for a plane reference, which stores no point. -> { body, index, center, planar, normal?, plane? }
+// it must be found on exactly one. A face reference stores a point (a Hole's point, else the stored centre): found on several, or
+// after the body was cut in two (a sibling piece is among those bodies), only the face that point lies on, so a point where the cut
+// took the face away finds nothing. A plane reference stores no point: found on one body (never a sibling piece), that face's plane.
+// -> { body, index, center, planar, normal?, plane? }
 export function findNamedFace(bodies, bodyId, name, kind, stored = {}) {
   const look = (body, own, sibling = false) => {
     const facts = factsOf(body);
@@ -130,28 +133,58 @@ export function findNamedFace(bodies, bodyId, name, kind, stored = {}) {
   const { own, others } = bodiesFor(bodies, bodyId);
   if (own) return look(own, true);
   const found = others.map(({ body, sibling }) => look(body, false, sibling)).filter(Boolean);
-  if (found.length <= 1) return found[0] ?? null;
-  // Found on several of the bodies it went into: only the one whose face the stored point lies on.
+  // Found on several of the bodies it went into, or the body was cut in two before it went into another (a sibling piece is among
+  // them): only the face the stored point lies on. A point on neither piece (where the cut took the face away) finds nothing.
+  // (A plane reference stores no point and never takes a sibling piece: found on one body, it is that face's plane.)
+  if (found.length === 1 && (kind === 'plane' || !others.some((other) => other.sibling))) return found[0];
+  if (!found.length || kind === 'plane') return null;
   const point = isVector(stored.point) ? stored.point : stored.center;
   const on = isVector(point) ? found.filter((item) => contains(bodies.find((body) => body.id === item.body), item, point)) : [];
   return on.length === 1 ? on[0] : null;
 }
-// The exact box of faces `indices` of `body` (BRepBndLib), [[min], [max]] (a face Extrude face's stored `bounds`).
+// The exact box of faces `indices` of `body`, [[min], [max]] (a face Extrude face's stored `bounds`): from the face's geometry
+// (BRepBndLib::AddOptimal, without its triangulation, which replicad's boundingBox would use and widen, and without the shape's
+// tolerance), so a piece of a face is never outside the box the face had by more than rounding.
 function faceBounds(body, facts, indices) {
   facts.bounds ??= new Map();
   const missing = indices.filter((index) => !facts.bounds.has(index));
   if (missing.length) {
+    const oc = getOC();
     const faces = shapeFaces(body.shape);
     try {
       for (const index of missing) {
         const face = faces[index];
         let bounds = null;
-        if (face) { const box = face.boundingBox; try { bounds = box.bounds.map((corner) => [...corner]); } finally { box.delete(); } }
+        if (face) {
+          const box = new oc.Bnd_Box();
+          try {
+            oc.BRepBndLib.AddOptimal(face.wrapped, box, false, false);
+            if (!box.IsVoid()) {
+              const low = box.CornerMin(), high = box.CornerMax();
+              bounds = [[low.X(), low.Y(), low.Z()], [high.X(), high.Y(), high.Z()]];
+              low.delete(); high.delete();
+              if (!bounds.flat().every(Number.isFinite)) bounds = null;
+            }
+          } finally { box.delete(); }
+        }
         facts.bounds.set(index, bounds);
       }
     } finally { free(faces); }
   }
   return indices.map((index) => facts.bounds.get(index));
+}
+// Points of the outline of faces `indices` of `body` (each edge's ends, quarter points and middle, exact): how far apart a face's
+// points lie, wherever the face has been moved or turned.
+function outlinePoints(body, indices) {
+  const faces = shapeFaces(body.shape);
+  try {
+    return indices.flatMap((index) => {
+      const face = faces[index];
+      if (!face) return [];
+      const edges = face.edges;
+      try { return edges.flatMap((edge) => [0, 0.25, 0.5, 0.75, 1].map((t) => tuple(edge.pointAt(t)))); } finally { free(edges); }
+    });
+  } finally { free(faces); }
 }
 // Found faces with their exact boxes (measured only where a box is compared or stored).
 function measured(bodies, items) {
@@ -204,15 +237,24 @@ export function refreshStep(feature, bodies, history) {
     let faces = null;
     try { faces = namedFaces(bodies, group[0].body, group[0].name, group[0].stored.center); } catch { faces = null; }
     if (!faces || !faces.every((item) => item.planar)) continue; // not found, or not flat: today's guard reports it
-    // Several faces of the name, or several stored: they are the pieces of the face that was picked only when each is a stored face
-    // (a stored centre lies on it) or lies inside what the stored faces covered (their stored boxes, seen in the face's plane).
-    // Another face of the same name (a sibling body's, joined on since) is not a piece of it: today's guard then decides, which gives
-    // the repairable error.
+    // Several faces of the name, or several stored: are they the pieces of the face that was picked? A face fits when it faces as the
+    // stored face did and a stored centre lies on it or it lies inside what the stored faces covered (their stored boxes, seen in the
+    // face's plane). Every face fits: they are the pieces. Otherwise (an earlier Move or rotation carried them away or turned them,
+    // or another face of the same name is there, a sibling body's joined on since) they are the pieces only when they lie in one
+    // plane and together within the size of what the stored faces covered (no two points of their outlines further apart than the
+    // stored boxes' diagonal), wherever they now are; if not, today's guard decides, which gives the repairable error.
     if (faces.length > 1 || group.length > 1) {
       faces = measured(bodies, faces);
       const region = group.map((ref) => ref.stored.bounds);
       const stored = (item) => group.some((ref) => isVector(ref.stored.center) && contains(bodies.find((body) => body.id === item.body), item, ref.stored.center));
-      if (!faces.every((item) => insideExtent([item.bounds], region, group[0].stored.plane) || stored(item))) continue;
+      // (Only a face still facing as the stored face did is compared with the stored boxes and centres: a turned face is not.)
+      const facing = isValidPlane(group[0].stored.plane) ? frameOf(group[0].stored.plane).normal : null;
+      const same = (item) => facing && isVector(item.normal) && dot(item.normal, facing) > 1 - 1e-9;
+      const fits = faces.map((item) => same(item) && (insideExtent([item.bounds], region, group[0].stored.plane) || stored(item)));
+      if (!fits.every(Boolean)) {
+        const points = faces.flatMap((item) => outlinePoints(bodies.find((body) => body.id === item.body), [item.index]));
+        if (!faces.every((item) => planesAgree(item.plane, faces[0].plane)) || !withinSize(points, region)) continue;
+      }
     }
     const assigned = new Map();
     const left = [...faces];

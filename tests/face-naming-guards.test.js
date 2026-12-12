@@ -160,6 +160,19 @@ test('a face split in two: a Hole or object face takes the piece its point lies 
   // centre still lies on its piece, so both are still the pieces of the face.
   const longer = rectangle(26, 10, { id: 'f1' });
   near(run([longer, extrude(longer, 'f2', 10, 'new'), slot(10), stored]).volume, 2600 - 40 + (90 + 150) * 5, 'stored pieces of a longer part');
+  // The boxes stored for the pieces are their exact boxes (not the display mesh's, widened).
+  const pieceBoxes = [stored.faceRef.bounds, ...stored.extraFaces.map((face) => face.faceRef.bounds)].sort((a, b) => a[0][0] - b[0][0]);
+  pieceBoxes.flat(2).forEach((value, at) => near(value, [0, 0, 10, 9, 10, 10, 11, 0, 10, 20, 10, 10][at], 'an exact piece box', 1e-12));
+  // A Move inserted before the Extrude carries the part (and both pieces) away, a little (one piece still inside the stored box, the
+  // other not) or far, or turns it, flat or on its side: together they are no larger than the face was, so they are its pieces, and
+  // both are extruded.
+  const moves = [{ t: [30, 7, 4], r: [0, 0, 0], pivot: [0, 0, 0] }, { t: [3, 0, 0], r: [0, 0, 0], pivot: [0, 0, 0] }, { t: [0, 0, 0], r: [0, 0, 90], pivot: [0, 0, 0] }, { t: [5, 0, 0], r: [90, 0, 0], pivot: [10, 5, 10] }];
+  for (const motion of moves) {
+    const move = { id: 'f9', type: 'move', bodies: ['f2'], ...motion };
+    const result = run([...base(), slot(10), move, stored]);
+    near(result.volume, 2000 - 40 + 900, `both pieces extruded after the Move ${JSON.stringify(motion)}`);
+    assert.equal(result.faceRefresh.f4.extraFaces.length, 1, 'still the two pieces');
+  }
   // The slot removed again: the pieces are one face, which the Extrude takes, once. The extra face is reported removed, so the step
   // the editor stores is a one-face Extrude again, and building that stored step brings nothing more up to date.
   const merged = run([...base({ distance: 12 }), stored]);
@@ -251,6 +264,9 @@ test('a piece split off a body is taken only where the reference\'s stored point
   const onSibling = run(list(hole(siblingX)));
   assert.equal(onSibling.faceRefresh.f5.face.body, 'f2.2');
   near(onSibling.bodies.find((body) => body.id === 'f2.2').volume, 900 - Math.PI * 3, 'the hole is drilled into the sibling piece');
+  // A Hole placed where the slot now is lies on neither piece: not taken on the block either (the one body left with the name), as
+  // without names.
+  assert.equal(asWithoutNames(list(hole(10)), 'the hole in the slot').failed, 'f5');
   // A sketch on the part's top stores no point: the sibling's top is not taken; the top in the block is (one body only).
   const boss = { ...circleSketch(1, [siblingX, 5], { id: 'f5' }), placement: placementOn(top) };
   const result = run(list(boss));
@@ -272,6 +288,12 @@ test('a face Extrude never takes a face of the same name that is not a piece of 
   const bridge = { id: 'f3', type: 'box', operation: 'join', placement: { origin: 'XY' }, u: 8, v: 0, length: 14, width: 10, height: 4 };
   const result = asWithoutNames([two, pads, bridge, push], 'the sibling\'s top is not extruded');
   if (!result.failed) assert.ok(result.bodies.every(([, volume]) => volume < 2000 + 400 + 500 + 1), 'only one top is extruded');
+  // The joined body then moved, or turned, before the Extrude: neither top is where it was, and the two together are larger than the
+  // face was: not its pieces, as without names.
+  for (const motion of [{ t: [0, 30, 0], r: [0, 0, 0], pivot: [0, 0, 0] }, { t: [0, 0, 0], r: [0, 0, 90], pivot: [0, 0, 0] }]) {
+    const move = { id: 'f9', type: 'move', bodies: ['f2'], ...motion };
+    asWithoutNames([two, pads, bridge, move, push], `the sibling's top is not extruded after the Move ${JSON.stringify(motion)}`);
+  }
   // A copy of the part placed beside it and bridged on: the copy's top is named under the copy, so the Extrude takes its own top.
   const copy = { id: 'f3', type: 'move', bodies: ['f2'], t: [15, 0, 0], r: [0, 0, 0], pivot: [0, 0, 0], copy: true };
   const one = rectangle(10, 10, { id: 'f1' });

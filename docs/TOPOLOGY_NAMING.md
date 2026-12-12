@@ -121,14 +121,16 @@ today's guard decides; it is never moved onto another face.
 
 1. **Which body.** The body the reference names, while a body of that id exists, and only that body: a face gone from it is not
    looked for elsewhere. Only when no body has that id any more (it went into another body: a Join that kept the other body's id)
-   is the name looked for on the bodies that it went into, those whose lineage names it, and it must be found on exactly one (found
-   on several: only the one whose face the reference's stored point lies on). Never on a copy: a copy's faces are named under the
-   copy (`<copy id>#<name>`, see Propagation), so neither a copy of the referenced body nor a copy of a body it went into, nor
-   anything made from such a copy later, carries the name, although its lineage names the referenced body. A piece split off the
-   body (a Cut or Split cut it in two: one piece keeps the id, the other is `<id>.2`, whose lineage names `<id>`; the piece that kept
-   the id went on into another body since) is a sibling of the face's body rather than its continuation: its face is taken only
-   where the reference's stored point (a Hole's point, else the stored centre) lies on it, and never for a plane reference, which
-   stores no point. Separate profiles made as New Bodies by one step (`<step>`, `<step>.2`) all carry `<step>:start` /
+   is the name looked for on the bodies that it went into, those whose lineage names it, and it must be found on exactly one. Never
+   on a copy: a copy's faces are named under the Move that made it (`<move id>:copy#<name>`, see Propagation), so neither a copy of
+   the referenced body nor a copy of a body it went into, nor anything made from such a copy later, carries the name, although its
+   lineage names the referenced body. A piece split off the body (a Cut or Split cut it in two: one piece keeps the id, the other is
+   `<id>.2`, whose lineage names `<id>`; the piece that kept the id went on into another body since) is a sibling of the face's body
+   rather than its continuation. A face reference stores a point (a Hole's point, else the stored centre): when the name is found
+   on several of those bodies, or a sibling piece is among them (the body was cut in two before it went on), only the face that
+   point lies on is taken; a point where the cut took the face away (on neither piece) finds nothing, and today's guard gives the
+   repairable error, even when only one body has a face of the name. A plane reference stores no point: it never takes a sibling
+   piece, and found on exactly one body it is that face's plane. Separate profiles made as New Bodies by one step (`<step>`, `<step>.2`) all carry `<step>:start` /
    `<step>:end`, and their lineage does not name each other: a reference to one is never looked for on the other while it exists.
    Combine keeps no names (its results are unnamed), so a face of a body combined into another is not followed: today's guard.
 2. **Name.** The faces of that body whose name set is the stored one, otherwise those whose names meet the stored ones (a merged face
@@ -141,15 +143,22 @@ today's guard decides; it is never moved onto another face.
    takes the face still at its stored index and exact centre, otherwise only the piece on which its stored point lies (a Hole's
    placed point, an object face's stored centre, taken onto the piece's plane; exact, BRepExtrema), never the nearest; no such piece,
    and today's guard decides. A face Extrude of a face that is now in several pieces extrudes **every piece** of it: the user chose
-   that face, and every piece of it is that face. The pieces are the faces carrying the name that are a stored face (a stored
-   centre lies on it, so stored pieces stay pieces when an earlier edit makes the part larger) or lie inside what the picked face
-   covered: the piece's exact box, seen in the face's plane (its two in-plane axes, frames.js), within the stored `bounds` of the
-   face (or of the faces stored), with a tolerance of a micrometre plus a millionth of its size (`face-names.js insideExtent`). A
-   face of the same name that is not a piece of it (a sibling body's top, Joined on since; a face of another New Body of the same
-   step) lies outside it: then none is taken and today's guard decides, which gives the repairable error where the face is gone,
-   never the other face. The pieces are stored as the Extrude's face and more `extraFaces` with the same name and their own
-   `bounds` (each found again at its own stored index and centre next time); when they merge back into one face, the Extrude takes
-   it once and `extraFaces` is removed from the recipe.
+   that face, and every piece of it is that face. Which faces carrying the name are its pieces is decided in two ways. (a) A face
+   *fits* when it still faces as the stored face did and either a stored centre lies on it (stored pieces stay pieces when an
+   earlier edit makes the part larger) or it lies inside what the picked face covered: its exact box (BRepBndLib::AddOptimal on the
+   face's geometry, not the display mesh), seen in the face's plane (its two in-plane axes, frames.js), within the stored `bounds`
+   (the box the face covered when picked, or of the faces stored), within a micrometre plus a millionth of its size
+   (`face-names.js insideExtent`). When every face fits, they are the pieces. (b) Otherwise (an earlier Move carried the part a
+   little or far, or turned it, flat or onto its side; or a face of the same name that is not a piece of it is there, a sibling
+   body's top Joined on since or another New Body's of the same step) they are the pieces only when they lie in one plane and
+   together within the size of what the stored faces covered: no two points of their outlines (each edge's ends, quarter points and
+   middle, exact) further apart than the diagonal of the stored boxes (`face-names.js withinSize`). That does not depend on where
+   the part is or how it is turned, and a face beside the picked one makes the faces together larger than it was. If not, none is
+   taken and today's guard decides, which gives the repairable error where the face is gone, never the other face. The box is a
+   world box: a frame carried with the body (its pose) would not do, as a Join or a Cut starts its result with no pose. The pieces
+   are stored as the Extrude's face and more `extraFaces` with the same name and their own `bounds` (each found again at its own
+   stored index, centre and plane next time; a turn about the face's own centre keeps its index and centre, so the plane is
+   compared too); when they merge back into one face, the Extrude takes it once and `extraFaces` is removed from the recipe.
 4. **Guard.** Not found: nothing changes, and today's guard decides as it always did (the fixed plane, the primitive face, the index
    and centre); a face that was really removed still gives the repairable error (*The selected face no longer matches this body*,
    *The picked face no longer exists*), and is never replaced by another face.
@@ -157,8 +166,10 @@ today's guard decides; it is never moved onto another face.
 **Copies are prefixed.** Earlier, a copy kept its source's names, and rule 1 told a copy from its source by its `:copy:` id. That
 did not hold for copies of the bodies a face went into, nor for bodies made from them later (their ids are not copy ids, their
 lineage names the referenced body), nor for a copy joined back onto its source (the same names twice on one body). Naming a copy's
-faces under the copy settles all of them at the name: a copy is a new part of the model whose faces no reference picked on the
-source means. A reference picked on the copy stores the prefixed names and follows the copy.
+faces under the Move that made it settles all of them at the name: a copy is a new part of the model whose faces no reference
+picked on the source means. A reference picked on the copy stores the prefixed names and follows the copy. Face names stored on a
+reference are new with stage 2, so no file saved before copies were prefixed has a face name to read otherwise; an edge name saved
+then is read as it was then (*References and resolution* above).
 
 When the face is found and it is no longer where the stored values say (its plane, for a plane reference; its index and exact
 centre, for a face reference), the step's stored values are **brought up to date** with the face as it is now (`face-names.js

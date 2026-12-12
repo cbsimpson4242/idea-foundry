@@ -254,6 +254,19 @@ export function insideExtent(boxes, region, plane) {
   const tolerance = 1e-3 + 1e-6 * Math.max(...covered.map(Math.abs));
   return boxes.map(flat).every((box) => box[0] >= covered[0] - tolerance && box[1] >= covered[1] - tolerance && box[2] <= covered[2] + tolerance && box[3] <= covered[3] + tolerance);
 }
+// Do `points` lie within the size of what the boxes `region` covered: no two further apart than the diagonal of their union (with
+// insideExtent's tolerance)? Unchanged by a move or a turn of the points: what tells the pieces of a face, carried away together by an
+// earlier Move, from faces of the same name elsewhere.
+export function withinSize(points, region) {
+  if (!points.length || !region.length || !region.every(Boolean)) return false;
+  const low = [0, 1, 2].map((axis) => Math.min(...region.map((box) => box[0][axis])));
+  const high = [0, 1, 2].map((axis) => Math.max(...region.map((box) => box[1][axis])));
+  const diagonal = Math.hypot(...high.map((value, axis) => value - low[axis]));
+  const tolerance = 1e-3 + 1e-6 * Math.max(...low.map(Math.abs), ...high.map(Math.abs));
+  let widest = 0;
+  for (let i = 0; i < points.length; i++) for (let j = i + 1; j < points.length; j++) widest = Math.max(widest, Math.hypot(...points[i].map((value, axis) => value - points[j][axis])));
+  return widest <= diagonal + tolerance;
+}
 function onPlane(point, found) {
   const n = found.normal;
   if (!isVector(n)) return point;
@@ -267,8 +280,10 @@ function setPath(value, path, leaf) {
 }
 
 // Does a found face still match what a face reference stored (so the step stays as it is)? The same body, index and exact centre
-// (both OpenCascade's centre of the face: the same bits while the face has not changed); its plane then has not changed either.
-export const faceStillStored = (stored, found, body) => found.body === body && found.index === stored.index && closeTo(found.center, stored.center);
+// (both OpenCascade's centre of the face: the same bits while the face has not changed), and the stored plane where there is one.
+// A face Extrude's face also stores its plane, which must still be the face's (a turn about the face's own centre keeps the centre).
+export const faceStillStored = (stored, found, body) => found.body === body && found.index === stored.index && closeTo(found.center, stored.center)
+  && (!stored.plane || !found.plane || planesAgree(stored.plane, found.plane));
 
 // Steps brought up to date by the kernel come back as patches (mesh.faceRefresh: step id -> the recipe fields to replace, and under
 // `$removed` the names of the fields to remove: a face Extrude's `extraFaces` once the pieces of its face are one face again).

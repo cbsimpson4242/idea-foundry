@@ -1861,14 +1861,15 @@ it is now and its stored plane, face index and centre are brought up to date in 
 model is. Where the name is not found, the reference is found as before (its fixed plane, the primitive face, or the face's index
 and centre), and a face that is really gone still gives the repairable error (*The selected face no longer matches this body*, *The
 picked face no longer exists*); it is never moved to another face: not onto a copy (Move with Create Copy names a copy's faces
-under the copy, so neither a copy of the body nor a copy of a body it went into carries its faces), not onto a sibling body made by
-the same step, not onto a piece split off the body unless the reference's stored point lies on it, not onto the one face left of
-several faces of the same name. The name is looked for only on the reference's own body, or, when that body was merged into another
+under the Move that made it, so neither a copy of the body nor a copy of a body it went into carries its faces), not onto a sibling
+body made by the same step, not onto a piece split off the body unless the reference's stored point lies on it (a point where the
+split took the face away finds nothing), not onto the one face left of several faces of the same name. The name is looked for only on the reference's own body, or, when that body was merged into another
 (a Join that kept the other's id), on the body it went into. A face cut in two by a step inserted before the reference: a Hole takes
 the piece its point is on and an Extrude To / From Object face the piece its stored centre is on (neither, the repairable error); a
-face Extrude extrudes every piece of the face, each stored as one of its faces, and only faces inside what the picked face covered
-(a face of the same name Joined on from another body is not a piece of it: the repairable error); when the pieces merge back into
-one face, it extrudes that face once. Combine results carry no face names yet. A sketch's plane follows the face; its coordinates stay measured
+face Extrude extrudes every piece of the face, each stored as one of its faces, also after an earlier Move carries or turns the
+part, and only faces that together are no larger than the picked face (a face of the same name Joined on from another body is not a
+piece of it: the repairable error); when the pieces merge back into one face, it extrudes that face once. All of these references
+follow a Move of their body inserted before them, whether it carries the body or turns it. Combine results carry no face names yet. A sketch's plane follows the face; its coordinates stay measured
 from the world origin projected onto that plane, so a sideways move of the face does not slide the sketch, as before. References
 saved before names existed, and faces of steps not converted yet (Shell, the face edits, patterns, Revolve, Sweep, Loft), resolve
 exactly as before. See `docs/TOPOLOGY_NAMING.md`.

@@ -2,6 +2,7 @@ import { getOC } from 'replicad';
 import { shapeEdges, shapeFaces } from './edge-table-kernel.js';
 import { namesOf } from './topology-names-kernel.js';
 import { edgeNames, publicNames } from './topology-names.js';
+import { faceNameRecords } from './face-names.js';
 import { validateViewRequest } from './drawing-views.js';
 
 // Drawing views (docs/DRAWINGS.md): the exact line work of one view of the model, by OpenCascade's hidden-line removal
@@ -21,6 +22,8 @@ import { validateViewRequest } from './drawing-views.js';
 //             null when no model edge could be found (never expected; reported in `stats.unlinked`).
 //   centres: [{ kind: 'mark', c, r, s }  a circle seen along its axis (its centre and radius),
 //             { kind: 'line', a, b, s }  the axis of a cylinder seen from the side, between the ends of the cylinder]
+//   model: { [body id]: { edges, faces } }   every edge and face of each drawn body as exact model geometry (modelTable below),
+//     for the sheet's dimensions,
 //   anchor: the view-plane position of the centre of the bodies' bounding box (views of the same bodies line up on it),
 //   extent: { min, max } of the drawn curves, skipped: body ids without exact geometry (meshes), missing: ids not in the model,
 //   stats: { edges, approximated, unlinked, ms }
@@ -201,6 +204,9 @@ function sourceOf(body, frame) {
         const record = { index, points, t0, t1, faces: edgeFaces[index], m3: null, circle: null };
         const mid = tuple(adaptor.Value((t0 + t1) / 2));
         record.m3 = mid;
+        record.a3 = tuple(adaptor.Value(t0));
+        record.b3 = tuple(adaptor.Value(t1));
+        record.line = adaptor.GetType() === oc.GeomAbs_CurveType.GeomAbs_Line;
         if (adaptor.GetType() === oc.GeomAbs_CurveType.GeomAbs_Circle) {
           const circle = adaptor.Circle();
           try {
@@ -224,7 +230,7 @@ function sourceOf(body, frame) {
         const low = tuple(box.CornerMin()), high = tuple(box.CornerMax());
         const corners = [];
         for (const x of [low[0], high[0]]) for (const y of [low[1], high[1]]) for (const z of [low[2], high[2]]) corners.push(project([x, y, z]));
-        const record = { index, type, box: boxOf(corners), edges: records.filter((edge) => edge.faces.includes(index)).map((edge) => edge.index) };
+        const record = { index, type, box: boxOf(corners), edges: records.filter((edge) => edge.faces.includes(index)).map((edge) => edge.index), center: low.map((value, axis) => (value + high[axis]) / 2) };
         // The face's names as the page sees them (the public view: topology-names.js, "Two views"; the kernel's marks never leave it).
         const shown = publicNames(faceNames?.[index] ?? null);
         if (shown) record.name = shown;
@@ -240,6 +246,10 @@ function sourceOf(body, frame) {
         return record;
       } finally { box.delete(); }
     });
+    // The faces' names with their order among faces of the same names (face-names.js faceNameRecords), for the model table.
+    const publicSets = faceNames && faceNames.length === faces.length ? faceNames.map((set) => publicNames(set)) : null;
+    const ordered = faceNameRecords(faceRecords.map((record) => ({ index: record.index, center: record.center })), publicSets);
+    faceRecords.forEach((record, index) => { if (ordered[index]) record.ordered = ordered[index]; });
     return { edges: records, faces: faceRecords, shapes: { faces, edges } };
   } catch (error) {
     free(faces); free(edges);
@@ -454,6 +464,30 @@ function mergeCentres(centres, tolerance) {
   return out;
 }
 
+// ---- The model table: what dimensions measure ------------------------------------------------------------------------------------
+// Every edge and face of a drawn body as exact model geometry (model millimetres), so the sheet's dimensions are measured on the exact
+// model and find their edges and faces again after the model changes, by name first (topology-names.js resolveEdge, face-names.js
+// faceCandidates on the names here), without another kernel request (docs/DRAWINGS.md, Dimensions and notes).
+//   edges[i] (the body's edge index i): { a, m, b: start, middle and end, n?: name (edgeNames), k: 'line' | 'circle' | 'curve',
+//              c?, x?, r?, w?: a circle's centre, axis, radius and sweep }
+//   faces[i]: { c: centre of its box, n?: name (faceNameRecords: its public names and order), y?: { x: axis, p: a point on it, r } for a
+//              cylinder }
+function modelTable(source) {
+  const edges = source.edges.map((record) => {
+    const item = { a: record.a3, m: record.m3, b: record.b3, k: record.line ? 'line' : record.circle ? 'circle' : 'curve' };
+    if (record.circle) Object.assign(item, { c: record.circle.c, x: record.circle.axis, r: record.circle.r, w: record.circle.sweep });
+    if (record.name) item.n = record.name;
+    return item;
+  });
+  const faces = source.faces.map((record) => {
+    const item = { c: record.center };
+    if (record.ordered) item.n = record.ordered;
+    if (record.cylinder) item.y = { x: record.cylinder.axis, p: record.cylinder.at, r: record.cylinder.r };
+    return item;
+  });
+  return { edges, faces };
+}
+
 // ---- The view ---------------------------------------------------------------------------------------------------------------------------
 export function projectDrawingView(bodies, request, progress = () => {}) {
   const started = Date.now();
@@ -466,7 +500,7 @@ export function projectDrawingView(bodies, request, progress = () => {}) {
   const skipped = chosen.filter((body) => !body.shape).map((body) => body.id);
   const missing = wanted ? request.bodies.filter((id) => !bodies.some((body) => body.id === id)) : [];
   const stats = { edges: 0, approximated: 0, unlinked: 0, covered: 0, ms: 0 };
-  if (!exact.length) return { curves: [], centres: [], anchor: null, extent: null, skipped, missing, stats };
+  if (!exact.length) return { curves: [], centres: [], model: {}, anchor: null, extent: null, skipped, missing, stats };
   // The bodies' bounding box: its centre is the view's anchor, its depth range bounds the silhouette rays.
   const box = new oc.Bnd_Box();
   let low, high;
@@ -489,6 +523,7 @@ export function projectDrawingView(bodies, request, progress = () => {}) {
   const projector = new oc.HLRAlgo_Projector(axes);
   let toShape = null;
   const curves = [], centres = [];
+  const model = {};
   const extent = { min: [Infinity, Infinity], max: [-Infinity, -Infinity] };
   try {
     for (const body of exact) algo.Add(body.shape.wrapped, 0);
@@ -500,6 +535,7 @@ export function projectDrawingView(bodies, request, progress = () => {}) {
       progress({ phase: 'drawingLink', current: bodyIndex, total: exact.length });
       const source = sourceOf(body, frame);
       try {
+        model[body.id] = modelTable(source);
         const drawnEdges = new Set(), drawnFaces = new Set();
         for (const [cls, method] of [...CLASSES, ...OUTLINES]) {
           const compound = toShape[method](body.shape.wrapped);
@@ -531,7 +567,7 @@ export function projectDrawingView(bodies, request, progress = () => {}) {
   const drawn = dropCovered(curves, tolerance);
   stats.covered = curves.length - drawn.length;
   return {
-    curves: drawn, centres: mergeCentres(centres, tolerance),
+    curves: drawn, centres: mergeCentres(centres, tolerance), model,
     anchor: [dot3(centre, right), dot3(centre, up)],
     extent: Number.isFinite(extent.min[0]) ? extent : null,
     skipped, missing, stats,

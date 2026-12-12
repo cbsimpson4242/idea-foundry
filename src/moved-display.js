@@ -49,9 +49,11 @@ export function rigidMaps(move) {
   return { m, turn, place };
 }
 
-// A flat array of xyz triples mapped by `map`, in an array of the same kind.
+// A flat array of xyz triples mapped by `map`, in an array of the same kind. A plain array is filled from empty, in order, so it is a
+// packed array like the one it maps: `new Array(n)` (and Array.from of it) is a holey one, which structuredClone (every merge of the
+// model, meshBodies) copies several times slower.
 function mapTriples(source, map) {
-  const out = new source.constructor(source.length);
+  const out = Array.isArray(source) ? [] : new source.constructor(source.length);
   for (let i = 0; i < source.length; i += 3) {
     const [x, y, z] = map([source[i], source[i + 1], source[i + 2]]);
     out[i] = x; out[i + 1] = y; out[i + 2] = z;
@@ -70,7 +72,7 @@ function movedEdge(edge, body, { turn, place }) {
   if (swapped) [a, b] = [b, a];
   Object.assign(next, { a, m, b, key: edgeKey(body, a, m, b) });
   if (swapped && typeof edge.sa === 'boolean') next.sa = !edge.sa;
-  if (edge.points) next.points = Array.from(mapTriples(edge.points, place));
+  if (edge.points) next.points = Array.isArray(edge.points) ? mapTriples(edge.points, place) : Array.from(mapTriples(edge.points, place));
   if (edge.d) next.d = turn(edge.d);
   if (Array.isArray(edge.u) && edge.u.length === 2) {
     const u = edge.u.map(turn);

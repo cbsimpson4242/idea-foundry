@@ -600,6 +600,35 @@ test('a quiet preview: a refusal sets no error, keeps the last good preview and 
   assert.notEqual(editor.state.error, '');
 });
 
+test('a refused quiet preview leaves the draft at the preview on screen, not at a request that was never shown', async () => {
+  const editor = editorWithRealKernel();
+  assert.equal(await create(editor, seed(40, 30, 20)), true);
+  const edge = editor.state.mesh.edges.find((item) => item.curve === 'LINE' && item.a[2] === 20 && item.b[2] === 20);
+  const round = (size) => ({ type: 'round', body: 'f1', edges: [{ a: edge.a, m: edge.m, b: edge.b }], kind: 'fillet', size });
+  assert.equal(editor.begin(round(2)), true);
+  const id = editor.state.draft.id;
+  assert.equal((await editor.preview({ ...round(2), id }, { quiet: true })).ok, true);
+  // A drag outruns the kernel: 50 mm is being built when 60 mm is asked for, so 60 waits. Both are refused (neither fits the 30 x 20
+  // face); 60 is the newest request, so its refusal settles the preview. Asked while 50 was the draft, it used to put the draft back
+  // to 50, a size never shown, while the screen still showed 2 mm (Fillet's hold at the largest size that fits then left the draft
+  // at the dragged size: the draft, the preview and the panel disagreed).
+  const first = editor.preview({ ...round(50), id }, { quiet: true });
+  const second = editor.preview({ ...round(60), id }, { quiet: true });
+  assert.deepEqual([(await first).ok, (await first).stale], [false, true]);
+  assert.deepEqual([(await second).ok, (await second).stale], [false, false]);
+  assert.equal(editor.state.previewPending, false);
+  assert.equal(editor.state.error, '');
+  assert.equal(editor.state.previewFeature.size, 2);
+  assert.equal(editor.state.draft.size, 2, 'the draft is the feature on screen');
+  // Nothing on screen yet (a refused first request): the draft goes back to what it was before the refused request.
+  editor.discardPreview();
+  const third = editor.preview({ ...round(50), id }, { quiet: true });
+  const fourth = editor.preview({ ...round(60), id }, { quiet: true });
+  await Promise.all([third, fourth]);
+  assert.equal(editor.state.previewFeature, null);
+  assert.equal(editor.state.draft.size, 2, 'with nothing on screen, the draft before the refused requests');
+});
+
 test('only a new or changed round is evaluated as edited (the stricter Fillet / Chamfer checks); other steps\' options are unchanged', async () => {
   const asked = [];
   const editor = createEditor({ evaluate: async (resolved, options) => { asked.push(options ?? {}); return evaluateDocument(resolved); }, cancel() {} });

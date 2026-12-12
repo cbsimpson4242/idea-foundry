@@ -100,13 +100,18 @@ local files exactly as follows:
   in the background share nothing, and without a store nothing changes. Fetched shapes arrive
   whole and must match the store's checksum, then go into this browser's own kept shapes and are
   checked exactly like them before they are used (format, engine build, every step, counts, a
-  fingerprint of their parts, shapes that read back). Shapes that fail a check, or that crash or
-  hang the engine while it reads them, are deleted from the store and refused there from then on,
-  and the project is rebuilt; after a crash nothing more is fetched for that project in that page.
-  A transfer that fails or arrives damaged changes nothing in the store (it is tried again next
-  time). A store that does not answer within 5 seconds, a download that stalls for 15 seconds, or
-  one so slow that fetching would take longer than building the steps did, is given up quietly and
-  the project is rebuilt, with no error. Shapes are only shared between computers on the same
+  fingerprint of their parts, shapes that read back). Nothing a computer finds is sent to the store:
+  shapes that fail a check here, or that crash the engine while it reads them (or are interrupted
+  twice in a row by a reload or a closed tab), are skipped by this browser only, until the next
+  release, and the project is rebuilt; every other computer still uses them. Stopping the engine
+  while it reads them is not held against them. Either way nothing more is fetched for that project
+  in that page. A transfer that fails or arrives damaged changes nothing (it is tried again later).
+  The store is asked when a project is opened, not on every edit; a store that does not answer
+  within 5 seconds, a download that stalls for 15 seconds, or one so slow that fetching would take
+  longer than building the steps did, is given up quietly and the project is rebuilt, with no
+  error, and a store that did not answer is asked again only after 30 seconds, then longer each
+  time. A save sends at most one set of shapes (the saved state's, 256 MB at most, a seventh of its
+  size typically), in the background after the save: it never delays Save or closing the tab. Shapes are only shared between computers on the same
   release of the app (the engine build is part of their key): after an update, the first computer
   to open a project builds it once and shares it again. Closing the tab stops its transfers. The
   store keeps at most 4 sets of shapes per project, 256 MB each, and 4 GB in all by default, the
@@ -118,7 +123,8 @@ local files exactly as follows:
   project store, and says "Rebuilt from scratch: every step was built again here." The model's
   history is unchanged. This computer's kept shapes of the document are replaced by the new build,
   nothing more is fetched from the store for that project in this page, and the new build replaces
-  the store's shapes when the saved document's are sent. Use it when you doubt the shapes on screen.
+  the store's shapes when the saved document's are sent (the only way shapes in the store are
+  replaced from a computer). Use it when you doubt the shapes on screen.
 - **Export 3MF…** writes every solid body in millimetres; **Export STL…** writes a binary STL
   of the selected bodies or the whole model, in a chosen unit. Both export the complete model
   (every step, whatever the timeline marker shows), reached from the File menu or the command

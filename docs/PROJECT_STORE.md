@@ -243,9 +243,17 @@ project is built once again, on the first computer that opens it. Nothing clever
 | Request | Answer |
 | --- | --- |
 | `GET projects/<id>/geometry-cache[?engine=<e>&cacheFormat=<n>&codec=<n>]` | `{id, entries: [{key, engine, cacheFormat, codec, kind, steps, seal, size, costMs, bytes, sha256, save, savedAt, usedAt, machine}]}`, most recently used first, only those matching the query's fields when given. `kind` is `result` or `failure`; `seal` the app's 16-hex fingerprint of the entry's parts; `size` its decoded byte count; `costMs` how long its steps took to build; `bytes` and `sha256` those of the bytes kept; `save` the project save it was built from. `{id, entries: [], off: true}` when the store keeps none (`--geometry-cache-mb 0`). Answers for a deleted project too. |
-| `PUT projects/<id>/geometry-cache/<hash>.<steps>` | The entry's bytes with `X-Foundry-Entry` (percent-encoded JSON `{engine, cacheFormat, codec, kind, steps, seal, size, costMs, save, sha256}`, at most 2,048 characters; `steps` must be the address's, `sha256` 64 hex digits; else 400) and optional `X-Foundry-Machine`. No `Content-Encoding` (415): the bytes are kept as sent. At most 256 MB, and never more than the whole room (413). **The bytes must match `sha256`:** else `400 {error, damaged: true}` and nothing is kept (they were damaged on the way). `201` with the entry's record when none is kept at that address; `200` with `unchanged: true` when the same bytes are (nothing written). **The first entry kept at an address wins:** other bytes answer `409 {error, conflict: true}`, unless `X-Foundry-Replace-Entry: 1` (any other value: 400), which the app sends only after Rebuild from scratch; then `200` and replaced. Bytes proved bad (below) answer `409 {error, refused: true}`. 410 while the project is deleted, 507 when the upload would leave less than 656 MB free (as for a part's geometry) and `507 {error, off: true}` when the store keeps no entries. |
+| `PUT projects/<id>/geometry-cache/<hash>.<steps>` | The entry's bytes with `X-Foundry-Entry` (percent-encoded JSON `{engine, cacheFormat, codec, kind, steps, seal, size, costMs, save, sha256}`, at most 2,048 characters; `steps` must be the address's, `sha256` 64 hex digits; else 400) and optional `X-Foundry-Machine`. No `Content-Encoding` (415): the bytes are kept as sent. At most 256 MB, and never more than the whole room (413). **The bytes must match `sha256`:** else `400 {error, damaged: true}` and nothing is kept (they were damaged on the way). `201` with the entry's record when none is kept at that address; `200` with `unchanged: true` when the same bytes are (nothing written). **The first entry kept at an address wins:** other bytes answer `409 {error, conflict: true}`, unless `X-Foundry-Replace-Entry: 1` (any other value: 400), which the app sends only after Rebuild From Scratch; then `200` and replaced, but only by an entry built from the kept entry's save or a later one (else `409 {error, conflict: true}`). `save` must be a save the project has (404 before the body is read). 410 while the project is deleted, 507 when the upload would leave less than 656 MB free (as for a part's geometry) and `507 {error, off: true}` when the store keeps no entries. |
 | `GET projects/<id>/geometry-cache/<hash>.<steps>` | The bytes (`application/octet-stream`, with `Content-Length`, never compressed again), `ETag: "<sha256>"` and `X-Foundry-Entry` (the record, percent-encoded JSON). `If-None-Match` gives 304; `HEAD` says whether it exists. `404 {error, entry: false}` when none is kept. A read makes it the most recently used. The bytes are checked against their sha256 as they are sent, and the last chunk is held back until the whole matches: bytes damaged on the store's disk are never sent whole (the connection is closed short) and the entry is removed. |
-| `DELETE projects/<id>/geometry-cache/<hash>.<steps>` | The app proved the entry bad. `{deleted: true, refused: true}`; with `If-Match: "<sha256>"` only while the entry still holds those bytes (else 412). Those bytes (the `If-Match` ones, or the kept entry's) are **refused for the project from then on**, also when the answer is 404 or 412 (a computer that reports an entry bad after it was evicted still keeps it from coming back); the newest 64 per project are kept in `<project id>/refused.json`. 404 `{entry: false}` when none is kept. |
+
+**What a client may do with entries, and no more:** list a project's entries, read one, add one at an
+address that has none (the bytes must match the sha256 it sends and the save must exist), and replace
+one with `X-Foundry-Replace-Entry: 1` by an entry built from the same save or a later one (the app does
+this only for Rebuild From Scratch). There is no request to delete an entry or to have bytes refused:
+**the service drops an entry only when its own check fails** (bytes that do not match their sha256
+on the way in, a header or bytes found damaged on its disk) **or to make room** (below). Nothing one
+computer finds wrong with an entry reaches the store; it stays in that browser (below). There is no
+refusal list.
 
 The store never looks inside an entry and the app never trusts one more than its own: it checks a
 fetched entry exactly as it checks one from its own browser (format, engine build, every step key
@@ -263,7 +271,9 @@ in full, counts, the seal, shapes that read back) and rebuilds when anything is 
   restart). This is, with pruning a part's geometry, the only place the service deletes, and only
   files of its own names in that folder.
 - *Never in the way of project data:* entries have their own folder and their own lock, which no save,
-  draft, export or move takes, so a slow or failing entry never slows or fails a save. Their uploads
+  draft, export or move takes, so a slow or failing entry never slows or fails a save; an upload's body
+  is received with no lock held, so a save, a listing or a download of the same project goes ahead
+  while a slow upload is still arriving (tested). Their uploads
   are refused (507) while less than 656 MB would be left, so a save of the largest size still fits.
   They are not in `project.json`, not in the change feed and **not copied to the mirror**; they do not
   move with a project folder (they are kept by project id) and stay readable while a project is
@@ -283,26 +293,50 @@ without a store):
   again after). Unsaved states are never uploaded. One upload at a time per project in a browser, the
   newest saved state replacing one still waiting; nothing is sent when the store keeps an entry at
   that address already.
+- *What a save uploads at most:* one entry, the saved state's, and only when the cache keeps it (its
+  steps took 3 s or more to build, `WORTH_MS`, and it is at most 512 MB decoded, the browser's own
+  room); at most 256 MB as sent (larger ones are not sent), typically a seventh of its decoded size
+  (3.05 MB for the 21 MB entry measured below). Nothing when the store keeps that entry already (a
+  document opened from the store and saved unchanged, or a save that only renames). Before sending,
+  the app asks the store for the project's list once. Saves only ever change what is uploaded next:
+  ten quick saves of a growing document upload the last one that is still the saved state when the
+  worker is idle, not ten.
+- *An upload never delays Save or Close:* it runs in the document's modeling worker after the save
+  has finished, on its own connection; Save and the store's answer to it do not wait for it (the store
+  receives it with no lock held, above), and closing the document ends the worker and the upload with
+  it (nothing is kept from a body that did not arrive whole). Tested in the browser with an upload held
+  back: Save and Close take as long as without one.
 - *Fetch:* when a document opened through the store would rebuild steps and the store has a longer
   matching entry than the browser's own cache. The download is shown in the opening progress
   ("fetching the shapes built on Workshop PC (1.2 of 3.1 MB)"), stops when the document is closed,
-  and gives up quietly (the document is rebuilt, no error shown) when the store does not answer, stalls
-  for 15 s, or the fetch would not be worth it (below).
-- *Only whole bytes matching the store's sha256 can prove an entry bad.* A transfer that fails, is
-  cut short or arrives damaged, and memory the browser could not get, change nothing in the store:
-  the document is rebuilt and the entry tried again next time. Bytes that match and then do not
-  decode, fail a check, or whose shapes do not read back are reported bad (`DELETE` with `If-Match`):
-  removed and refused from then on.
-- *An entry that crashes or hangs the engine:* the read of a fetched entry is marked in the browser
-  (its own IndexedDB database, with a Web Lock held while it reads) before the shapes go to OCCT's
-  reader, until the evaluation using them has finished. A mark left up by an engine that crashed, or
-  that was stopped or closed while reading, is found by the next engine: the entry is reported bad to
-  the store, remembered as bad in this browser (never fetched again even if the store could not be
-  told), and nothing more is fetched for that project in that page.
+  and gives up quietly (the document is rebuilt, no error shown) when the store does not answer within
+  5 s, stalls for 15 s, or the fetch would not be worth it (below).
+- *Asked once per opening:* the store is asked for a project's entries when the project is opened into
+  a tab (the first evaluation that would read the cache), not on every edit, commit, Undo or marker
+  move. A store that did not answer, or a transfer that failed, is asked again no sooner than 30 s
+  later, then 60 s, doubling up to 10 minutes (opening the project again asks at once). With a store
+  that never answers, editing a long document is as fast as with no store (tested).
+- *Nothing a browser finds is told to the store.* A transfer that fails, is cut short or arrives
+  damaged, and memory the browser could not get, say nothing about the entry: the document is rebuilt
+  and the entry tried again later. Whole bytes that match the store's sha256 and then do not decode,
+  fail a check, or whose shapes the cache refuses to read are skipped **by that browser only** (its
+  own IndexedDB database, for that engine build: a new release starts afresh); every other computer
+  still uses the entry. An entry another tab's cache evicted before it was read is a plain miss.
+- *An engine that goes while reading fetched shapes:* the read is marked in the browser (with a Web
+  Lock held while it reads) before the shapes go to OCCT's reader, until the evaluation using them has
+  finished, and the page knows which entry its engine is reading. When the engine goes with the mark
+  up, the next engine is told why: one the page stopped (Stop, the engine replaced after a cancel,
+  Rebuild From Scratch, Restart, closing the document) is no evidence against the entry; one that
+  crashed or became unusable (out of memory, say) makes that browser skip the entry; one nobody knows
+  of (the tab was reloaded or closed, or crashed whole) counts as an interruption, and two in a row
+  make that browser skip it. Either way that page fetches nothing more for the project, and the store
+  keeps the entry for everyone else (tested: Stop, reload and out of memory during the read, each
+  leaving the entry usable by another computer).
 - *Rebuild From Scratch* (Engine menu): every step of the open document is built again on a fresh
   engine, reading neither the shapes kept on this computer nor shared ones; this computer's entries of
   the document are deleted, nothing more is fetched for the project in that page, and when the saved
-  document's entry is uploaded it replaces the store's entry at that address.
+  document's entry is uploaded it replaces the store's entry at that address. This is the only way an
+  entry is removed or replaced from a client.
 
 *Trust.* Shared entries add a way to change what a project shows without changing the project:
 **anyone who can write to the store can put an entry whose step keys match a project but whose shapes
@@ -317,6 +351,9 @@ and the seal are computed from the entry itself. This is the same trust the stor
   (save 12)", instead of "shapes kept from last time";
 - Rebuild From Scratch shows the model as this computer builds it, and its build replaces the shared
   entry;
+- an entry can only be added where none is, or replaced through Rebuild From Scratch by one built from
+  the same save or a later one: no client can delete an entry or keep other computers from using it,
+  and one computer's failed read never removes an entry for the others;
 - a store that should not be trusted this way can turn shared entries off (`--geometry-cache-mb 0`).
 
 *Measured* (`npm run bench:geometry-share`: the built app, a real store on the same machine, Chromium's

@@ -41,7 +41,15 @@ export const REPLACED = 'The geometry engine was replaced while it was busy.';
 // geometry-share.js), asked before every evaluation and by `shareChanged()`, and told to the worker when it changes (and to every new
 // worker). A project whose fetched shapes stopped an engine ({ shared: { crashed } }), or that was rebuilt from scratch, is fetched
 // for no more in this page (`fetch: false`, for every document's engine).
+// An engine reading shapes it fetched ({ shared: { reading } } until { shared: { read } }) that this page stops on purpose (Stop, a
+// replacement, Rebuild from scratch, Restart, closing the document) is named in `stopped`, one that crashed or became unusable in
+// `crashed`, to every later engine: geometry-share.js then knows why its mark is still up. Neither is ever told to the store. Either
+// way this page fetches that project's shapes no more (a hang the user stopped would only come back).
 const noFetch = new Set();
+const stoppedReads = new Set();
+const crashedReads = new Set();
+const MAX_READS = 64;
+const remember = (set, sha) => { set.add(sha); for (const old of [...set].slice(0, Math.max(0, set.size - MAX_READS))) set.delete(old); };
 export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = true, share = null } = {}) {
   const analysis = createAnalysisClient();
   const timed = typeof location !== 'undefined' && new URLSearchParams(location.search).has('timing');
@@ -66,6 +74,7 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
   let generation = 0;
   let scratch = false; // Rebuild from scratch: the next accepted evaluation reads no kept or shared shapes
   let shared; // the share configuration this worker was last told (JSON), undefined for none yet
+  let reading = null; // { sha256, project } of the fetched entry this worker is reading, or null
   const requests = new Map();
   const abandoned = new Set();
   const reject = (request, message, extra) => request.reject(Object.assign(new Error(message), extra));
@@ -78,7 +87,10 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
     clearTimeout(startupTimer);
     startupTimer = setTimeout(() => lost(current, 'it took too long to start'), ms);
   };
-  const terminate = () => {
+  // `crashed`: the worker failed by itself (lost), not stopped by this page.
+  const terminate = (crashed = false) => {
+    if (reading) { remember(crashed ? crashedReads : stoppedReads, reading.sha256); if (reading.project) noFetch.add(reading.project); }
+    reading = null;
     clearTimeout(startupTimer);
     clearTimeout(graceTimer);
     graceTimer = null;
@@ -125,7 +137,7 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
   const lost = (current, detail, scriptError = false) => {
     if (current !== generation) return;
     const wasReady = ready;
-    terminate();
+    terminate(true);
     if (!wasReady) { void startFailed(current, detail, scriptError); return; }
     rejectRequests(CRASHED, { crashed: true });
     queueing = false;
@@ -182,7 +194,10 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
       }
       // What the geometry cache did (geometry-cache.js), kept for benchmarks and tests only.
       if (data.type === 'cache') {
-        if (data.note?.shared?.crashed?.project) { noFetch.add(data.note.shared.crashed.project); tellShare(); }
+        const note = data.note?.shared;
+        if (typeof note?.reading?.sha256 === 'string') reading = { sha256: note.reading.sha256, project: String(note.reading.project ?? '') };
+        if (typeof note?.read?.sha256 === 'string' && note.read.sha256 === reading?.sha256) reading = null;
+        if (note?.crashed?.project) { noFetch.add(note.crashed.project); tellShare(); }
         if (timed || cacheOptions) (globalThis.__geometryCacheLog ??= []).push({ at: performance.now(), ...data.note });
         return;
       }
@@ -224,7 +239,8 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
     let text = 'null';
     try {
       const config = share() ?? null;
-      text = JSON.stringify(config?.project && noFetch.has(config.project) ? { ...config, fetch: false } : config);
+      const reads = { ...(stoppedReads.size ? { stopped: [...stoppedReads] } : {}), ...(crashedReads.size ? { crashed: [...crashedReads] } : {}) };
+      text = JSON.stringify(config?.project ? { ...config, ...(noFetch.has(config.project) ? { fetch: false } : {}), ...reads } : config);
     } catch { text = 'null'; }
     if (text === shared) return;
     shared = text;

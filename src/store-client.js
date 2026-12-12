@@ -297,9 +297,9 @@ export function createStoreClient({ fetch = globalThis.fetch?.bind(globalThis), 
     // project, only those of `engine`, `cacheFormat` and `codec` when given. `openGeometryEntry`: { body (a ReadableStream the
     // caller reads or cancels), bytes, sha256, record } or null when none is kept; it has no timeout of its own (the caller's
     // signal stops it). `putGeometryEntry`: `blob` kept as it is (compressed by the caller; `record` carries its sha256, which the
-    // store checks, and the save it was built from), resolves the record, { conflict: true } (another entry is kept there;
-    // `replace` replaces it) or { refused: true } (these bytes were proved bad). `dropGeometryEntry`: the entry proved bad: deleted
-    // only while it still holds `sha256`, whose bytes the store refuses from then on (also when it answers 404 or 412).
+    // store checks, and the save it was built from), resolves the record or { conflict: true } (another entry is kept there;
+    // `replace`, Rebuild from scratch, replaces one built from the same save or an earlier one). No request deletes an entry: the
+    // store drops one only when its own sha256 check fails, or to make room.
     geometryEntries: async (id, { engine, cacheFormat, codec, signal, ms } = {}) => {
       const query = new URLSearchParams({ ...(engine ? { engine } : {}), ...(cacheFormat ? { cacheFormat: String(cacheFormat) } : {}), ...(codec ? { codec: String(codec) } : {}) });
       const answer = await json('GET', `projects/${checkId(id)}/geometry-cache?${query}`, { signal, ms });
@@ -324,13 +324,11 @@ export function createStoreClient({ fetch = globalThis.fetch?.bind(globalThis), 
         if (!response.ok) {
           const error = await errorFrom(response);
           if (error.status === 409 && error.body?.conflict === true) return { conflict: true };
-          if (error.status === 409 && error.body?.refused === true) return { refused: true };
           throw error;
         }
         return await response.json();
       } catch (cause) { throw failure(cause, signal, timer.signal); } finally { if (handle) clearTimeout(handle); }
     },
-    dropGeometryEntry: (id, key, sha256, { signal } = {}) => json('DELETE', `projects/${checkId(id)}/geometry-cache/${checkEntryKey(key)}`, { headers: sha256 ? { 'If-Match': `"${sha256}"` } : {}, signal }),
     // The live projects whose latest save links to this one: [{ id, name, save, pinned }].
     usedIn: async (id, { signal } = {}) => numbered((await json('GET', `projects/${checkId(id)}/used-in`, { signal })).usedIn, ['save', 'pinned']),
     // The latest save (save: null) or save N, as { text, save, name, savedAt, machine, sha256, deleted } (`asBlob`: { blob, ... }).

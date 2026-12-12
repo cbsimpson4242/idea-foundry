@@ -200,7 +200,9 @@ try {
     if (cache?.wanted(features, options)) {
       // Shapes another computer built (the project store) come into this browser's cache first, when it has none as long.
       const fetched = share && !cache.off ? share.fill(features, { onProgress: progress }).catch(() => null) : Promise.resolve(null);
-      return fetched.then((got) => cache.restore(features, { onProgress: progress }).catch(() => null).then((found) => { if (got) void share?.settle(got, found); return { got, found }; })).then(({ got, found }) => {
+      let rejected = null;
+      const restored = () => cache.restore(features, { onProgress: progress, onRejected: (what) => { rejected = what; } }).catch(() => null);
+      return fetched.then((got) => restored().then((found) => { if (got) void share?.settle(got, found, rejected); return { got, found }; })).then(({ got, found }) => {
         if (broken) return undefined;
         if (found?.failure) self.postMessage({ id, featureId: found.failure.featureId, error: found.failure.error });
         else {

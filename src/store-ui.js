@@ -1491,7 +1491,9 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
       if (!project) return null;
       const state = doc.editor?.state;
       const save = binding && !doc.restoring && !record(doc).incoming && !host.isDirty(doc) && Number.isSafeInteger(binding.save) ? binding.save : null;
-      return { project, machine, save, command: Boolean(state?.draft) };
+      // `opening`: the project is being opened into this tab (the engine asks the store for its shapes again, geometry-share.js).
+      const opening = Boolean(per.get(doc)?.opening || record(doc).incoming || doc.restoring);
+      return { project, machine, save, command: Boolean(state?.draft), opening };
     },
     // A project chosen in the Projects panel without opening it (for a later linked-parts command), or null.
     pickProject: (options) => panel?.pick(options) ?? Promise.resolve(null),

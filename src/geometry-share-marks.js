@@ -1,12 +1,14 @@
 // What this browser remembers about shared geometry entries (geometry-share.js), apart from the geometry cache itself: which fetched
-// entry an engine is reading right now, and which entries proved bad here. Kept in its own small IndexedDB database, so Restart
-// geometry engine (which deletes the cache's database) does not forget them.
+// entry an engine is reading right now, which reads were interrupted, and which entries this browser skips. Kept in its own small
+// IndexedDB database, so Restart geometry engine (which deletes the cache's database) does not forget them. Never told to the store.
 //
-// A record per entry, by the sha256 of its bytes as the store keeps them: { sha256, project, key, state, at }. `state`:
-//   'reading'  an engine is reading the entry's shapes, or one stopped while reading them (geometry-share.js tells the two apart
-//              with a Web Lock held while it reads, as the cache does for its own mark);
-//   'bad'      the entry proved bad here (it crashed or hung the engine, or its content failed a check): it is never fetched again by
-//              this browser, even while the store cannot be told.
+// A record per entry, by the sha256 of its bytes as the store keeps them: { sha256, project, key, engine, state, count?, why?, at }.
+// `engine`: the engine build that wrote it; a mark of another build has expired (geometry-share.js deletes it). `state`:
+//   'reading'      an engine is reading the entry's shapes, or one went while reading them (geometry-share.js tells the two apart
+//                  with a Web Lock held while it reads, as the cache does for its own mark); `count`: interruptions before this read;
+//   'interrupted'  reads of it were interrupted `count` times in a row, for a reason nobody knew (a reload, a closed tab);
+//   'bad'          this browser skips the entry (an engine crashed reading it, it was interrupted too often, or its content failed a
+//                  check here).
 // At most MAX_MARKS are kept, the newest. Without IndexedDB the marks live as long as the engine (createMemoryShareMarks).
 export const SHARE_DATABASE = 'idea-foundry-geometry-share';
 export const MAX_MARKS = 64;

@@ -1,9 +1,9 @@
 // deploy/store.py's shared geometry cache entries (EntryCache; the app's side is src/geometry-share.js): opaque bytes kept per
 // project under their index key, listed by engine and format, read back as sent, the first one kept at an address winning unless
-// replaced; bytes that do not match their sha256 refused on the way in and never served whole on the way out; a delete only while
-// the entry still holds the bytes the app proved bad, which are refused from then on; bounded per project and in all (least recently
+// replaced (Rebuild From Scratch: from the kept entry's save or a later one); bytes that do not match their sha256 refused on the way
+// in and never served whole on the way out; no client can delete or refuse an entry; bounded per project and in all (least recently
 // used out, which survives a restart); kept atomically in their own area, which start-up checks, the mirror never copies, and a
-// full disk or a failing entry never turns into a failed save. Every test uses its own temp folders.
+// full disk, a failing entry or a slow upload never turns into a failed or delayed save. Every test uses its own temp folders.
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
@@ -48,7 +48,8 @@ const bytes = (seed, size) => { const out = Buffer.alloc(size); for (let i = 0; 
 const keyOf = (n, steps = 12) => `${n.toString(16).padStart(16, '0')}.${steps}`;
 
 test('an entry is kept as sent, listed by engine and format, read back with its record, and the first one kept wins', { skip }, async () => {
-  const store = await launch({ data: tempDir() });
+  const data = tempDir();
+  const store = await launch({ data });
   const { id } = await create(store, 'Gearbox');
   assert.deepEqual(await list(store, id), { id, entries: [] });
   const missing = await call(store.port, 'GET', entryPath(id));
@@ -83,7 +84,7 @@ test('an entry is kept as sent, listed by engine and format, read back with its 
   assert.equal((await list(store, id, '?codec=2')).entries.length, 0);
   assert.equal((await call(store.port, 'GET', `/api/store/projects/${id}/geometry-cache?cacheFormat=x`)).status, 400);
 
-  // The same bytes again: nothing written. Other bytes: refused, unless the app proved the kept entry bad.
+  // The same bytes again: nothing written. Other bytes: refused, unless replaced (Rebuild From Scratch).
   const again = await putEntry(store, id, KEY, body);
   assert.equal(again.status, 200);
   assert.equal(again.json().unchanged, true);
@@ -96,26 +97,27 @@ test('an entry is kept as sent, listed by engine and format, read back with its 
   const replaced = await putEntry(store, id, KEY, other, { headers: { 'X-Foundry-Replace-Entry': '1' } });
   assert.equal(replaced.status, 200);
   assert.deepEqual((await call(store.port, 'GET', entryPath(id))).body, other);
+  // An entry names a save the project has; a replacement is built from the kept entry's save or a later one.
+  assert.equal((await putEntry(store, id, KEY, body, { meta: fields({ save: 2 }), headers: { 'X-Foundry-Replace-Entry': '1' } })).status, 404, 'no save 2 yet');
+  assert.equal((await call(store.port, 'PUT', `/api/store/projects/${id}`, { headers: { 'X-Foundry-Base-Save': '1' }, body: project('Gearbox 2') })).status, 201);
+  const third = gzipSync(bytes(3, 5000));
+  assert.equal((await putEntry(store, id, KEY, third, { meta: fields({ save: 2 }), headers: { 'X-Foundry-Replace-Entry': '1' } })).status, 200);
+  const older = await putEntry(store, id, KEY, body, { headers: { 'X-Foundry-Replace-Entry': '1' } });
+  assert.equal(older.status, 409, 'an entry built from an earlier save never replaces one built from a later save');
+  assert.equal(older.json().conflict, true);
+  assert.deepEqual((await call(store.port, 'GET', entryPath(id))).body, third);
 
-  // A delete names the bytes it proved bad: an entry replaced meanwhile stays.
-  assert.equal((await call(store.port, 'DELETE', entryPath(id), { headers: { 'If-Match': `"${sha256(body)}"` } })).status, 412);
-  assert.equal((await call(store.port, 'DELETE', entryPath(id), { headers: { 'If-Match': 'nonsense' } })).status, 400);
-  assert.equal((await call(store.port, 'DELETE', entryPath(id), { headers: { 'If-Match': `"${sha256(other)}"` } })).status, 200);
-  assert.equal((await call(store.port, 'GET', entryPath(id))).status, 404);
-  assert.equal((await call(store.port, 'DELETE', entryPath(id))).status, 404);
-  // Bytes proved bad are refused from then on (the 412 above named the first ones too); other bytes are kept as usual.
-  for (const bad of [other, body]) {
-    const again = await putEntry(store, id, KEY, bad);
-    assert.equal(again.status, 409, again.body.toString());
-    assert.equal(again.json().refused, true);
-  }
-  assert.equal((await list(store, id)).entries.length, 0);
+  // No client deletes an entry or has bytes refused: there is no such request.
+  for (const headers of [{}, { 'If-Match': `"${sha256(third)}"` }]) assert.notEqual((await call(store.port, 'DELETE', entryPath(id), { headers })).status, 200);
+  assert.deepEqual((await call(store.port, 'GET', entryPath(id))).body, third);
+  assert.equal((await list(store, id)).entries.length, 1);
+  assert.ok(!existsSync(join(data, '.store', 'geometry-cache', id, 'refused.json')));
 
   // Derived data: the project's record, saves and change feed know nothing of it.
   const saves = (await call(store.port, 'GET', `/api/store/projects/${id}/saves`)).json().saves;
-  assert.equal(saves.length, 1);
+  assert.equal(saves.length, 2);
   const status = (await call(store.port, 'GET', '/api/store/status')).json();
-  assert.deepEqual(status.data.geometryCache, { entries: 0, bytes: 0, limit: 4096 * 1024 * 1024 });
+  assert.deepEqual(status.data.geometryCache, { entries: 1, bytes: third.length, limit: 4096 * 1024 * 1024 });
 });
 
 test('the request rules: the address, the record, the encoding, the project', { skip }, async () => {
@@ -257,21 +259,34 @@ test('bytes that do not match their sha256 are refused; a body shorter than its 
   assert.deepEqual(readdirSync(join(data, '.store', 'tmp')), []);
 });
 
-test('refused bytes stay refused after a restart, also when they were reported after the entry was gone', { skip }, async () => {
+test('an upload in progress never delays a save, a listing or a download of the same project', { skip }, async () => {
   const data = tempDir();
-  let store = await launch({ data });
-  const { id } = await create(store, 'Refused');
-  const bad = gzipSync(bytes(9, 3000)), late = gzipSync(bytes(10, 3000));
-  assert.equal((await putEntry(store, id, KEY, bad)).status, 201);
-  assert.equal((await call(store.port, 'DELETE', entryPath(id), { headers: { 'If-Match': `"${sha256(bad)}"` } })).json().refused, true);
-  // An entry evicted before a computer reported it bad: the report still refuses its bytes.
-  assert.equal((await call(store.port, 'DELETE', entryPath(id, keyOf(3)), { headers: { 'If-Match': `"${sha256(late)}"` } })).status, 404);
-  await store.kill();
-  store = await launch({ data });
-  for (const [key, body] of [[KEY, bad], [keyOf(3), late], [keyOf(4), bad]]) assert.equal((await putEntry(store, id, key, body)).json().refused, true, key);
-  assert.equal((await putEntry(store, id, KEY, gzipSync(bytes(11, 3000)))).status, 201);
-  const kept = JSON.parse(readFileSync(join(data, '.store', 'geometry-cache', id, 'refused.json'), 'utf8'));
-  assert.deepEqual(kept, { format: 'idea-foundry-refused-entries', sha256: [sha256(bad), sha256(late)] });
+  const store = await launch({ data });
+  const { id } = await create(store, 'Busy');
+  const kept = gzipSync(bytes(5, 4000));
+  assert.equal((await putEntry(store, id, keyOf(5), kept)).status, 201);
+  // An upload whose body arrives slowly (a slow link): its headers and part of its body, then nothing for a while.
+  const body = randomBytes(4 * 1024 * 1024);
+  const meta = enc(JSON.stringify(fields({ sha256: sha256(body) })));
+  const socket = connect(store.port, '127.0.0.1');
+  await new Promise((resolve) => socket.once('connect', resolve));
+  socket.write(`PUT ${entryPath(id)} HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Foundry-Store: 1\r\nContent-Type: application/octet-stream\r\n`
+    + `X-Foundry-Entry: ${meta}\r\nContent-Length: ${body.length}\r\n\r\n`);
+  socket.write(body.subarray(0, 256 * 1024));
+  await delay(200);
+  try {
+    for (let save = 2; save <= 4; save++) {
+      const started = Date.now();
+      const saved = await call(store.port, 'PUT', `/api/store/projects/${id}`, { headers: { 'X-Foundry-Base-Save': String(save - 1) }, body: project(`Busy ${save}`) });
+      assert.equal(saved.status, 201, saved.body.toString());
+      assert.equal((await list(store, id)).entries.length, 1);
+      assert.deepEqual((await call(store.port, 'GET', entryPath(id, keyOf(5)))).body, kept);
+      assert.ok(Date.now() - started < 2000, `save ${save} took ${Date.now() - started} ms while an upload was running`);
+    }
+  } finally { socket.destroy(); }
+  await delay(200);
+  assert.equal((await list(store, id)).entries.length, 1, 'the upload that never finished keeps nothing');
+  assert.deepEqual(readdirSync(join(data, '.store', 'tmp')), []);
 });
 
 test('never mirrored, never in the way of a save: a full disk refuses entries first, and the store can turn them off', { skip }, async () => {

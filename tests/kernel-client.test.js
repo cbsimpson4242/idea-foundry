@@ -470,3 +470,24 @@ test('a worker waiting for a font the page is still fetching is not hung: the gr
     client.dispose();
   } finally { setFontSource(null); }
 });
+
+test('a fetched entry whose engine the page stopped, or saw crash, while reading it is named to every later engine; nothing else is', async () => {
+  const project = 'kcreadkcreadkcread01';
+  const client = createKernelClient(() => {}, { share: () => ({ project, machine: 'Test PC', save: 1, command: false }) });
+  const configs = (worker) => worker.sent.filter((message) => message.kind === 'geometry-share').map((message) => message.config);
+  const [a, b, c] = ['a', 'b', 'c'].map((letter) => letter.repeat(64));
+  FakeWorker.all[0].reply({ type: 'ready', execution: 'parallel-cpu' });
+  assert.deepEqual(configs(FakeWorker.all[0]).at(-1), { project, machine: 'Test PC', save: 1, command: false });
+  // A read that finished is nothing to report.
+  FakeWorker.all[0].reply({ type: 'cache', note: { shared: { reading: { sha256: c, project } } } });
+  FakeWorker.all[0].reply({ type: 'cache', note: { shared: { read: { sha256: c } } } });
+  FakeWorker.all[0].reply({ type: 'cache', note: { shared: { reading: { sha256: a, project } } } });
+  client.stop();
+  FakeWorker.all[1].reply({ type: 'ready', execution: 'parallel-cpu' });
+  assert.deepEqual(configs(FakeWorker.all[1]).at(-1), { project, machine: 'Test PC', save: 1, command: false, fetch: false, stopped: [a] }, 'stopped on purpose, and not fetched again in this page');
+  FakeWorker.all[1].reply({ type: 'cache', note: { shared: { reading: { sha256: b, project } } } });
+  FakeWorker.all[1].onerror({ message: 'out of memory' });
+  FakeWorker.all[2].reply({ type: 'ready', execution: 'parallel-cpu' });
+  assert.deepEqual(configs(FakeWorker.all[2]).at(-1), { project, machine: 'Test PC', save: 1, command: false, fetch: false, stopped: [a], crashed: [b] });
+  client.dispose();
+});

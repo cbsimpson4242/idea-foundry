@@ -192,20 +192,20 @@ Cache-Control: no-store and never any CORS header)
                                     with X-Foundry-Entry (percent-encoded JSON {engine, cacheFormat, codec, kind, steps,
                                     seal, size, costMs, save, sha256}: save is the project save the entry was built from,
                                     sha256 that of the bytes sent) -> 201 record; 200 unchanged (same bytes); 400
-                                    {damaged: true} when the bytes do not match sha256; 409 {conflict: true} (other bytes:
-                                    the first one kept wins) unless X-Foundry-Replace-Entry: 1; 409 {refused: true} for
-                                    bytes proved bad; 410 deleted; 507 under GEOMETRY_RESERVE free or off.
+                                    {damaged: true} when the bytes do not match sha256; 404 when the project has no such
+                                    save; 409 {conflict: true} (other bytes: the first one kept wins) unless
+                                    X-Foundry-Replace-Entry: 1 (the app's Rebuild From Scratch: allowed when built from the
+                                    kept entry's save or a later one, else 409); 410 deleted; 507 under GEOMETRY_RESERVE
+                                    free or off.
     GET    projects/<id>/geometry-cache/<key>  the bytes (octet-stream, Content-Length, ETag "<sha256>", X-Foundry-Entry);
                                     404 {entry: false} when none. A read counts as a use. The bytes are checked against
                                     their sha256 as they are sent: damaged ones are cut short (the last chunk is never
                                     sent) and the entry removed, as is one whose header is found damaged.
-    DELETE projects/<id>/geometry-cache/<key>  the app proved the entry bad [If-Match: "<sha256>": only while it holds
-                                    those bytes, else 412] -> {deleted, refused}; those bytes are refused for the project
-                                    from then on (also after a 404 or 412 when If-Match names them; the newest 64).
+    No client deletes or refuses an entry: the service drops one only when its own check fails (above), or to make room.
     Kept in .store/geometry-cache/<id>/<key>.entry (a 4096-byte JSON header, then the bytes), written via .store/tmp and
-    renamed, and <id>/refused.json; at most 4 entries per project and --geometry-cache-mb in all, least recently used out
-    (file times keep the order across restarts). Derived data under its own leaf lock: never in project.json or the feed,
-    never mirrored, never taken by a save.
+    renamed; at most 4 entries per project and --geometry-cache-mb in all, least recently used out (file times keep the
+    order across restarts). Derived data under its own leaf lock: never in project.json or the feed, never mirrored, never
+    taken by a save.
   POST mirror/reconcile  {deep?: bool} -> 202 {queued: true}; result in status.mirror.lastReconcile.
   Limits: project, draft and export bodies 400 MB (413); JSON requests 64 KB; display names 400
   characters; machine labels 100, notes 1000; 20 drafts per project, 50 unsaved drafts, 500
@@ -364,9 +364,6 @@ ENTRY_KEY_RE = re.compile(r"\A[0-9a-f]{16}\.[1-9][0-9]{0,6}\Z")
 ENTRY_FILE_RE = re.compile(r"\A([0-9a-f]{16}\.[1-9][0-9]{0,6})\.entry\Z")
 SEAL_RE = re.compile(r"\A[0-9a-f]{16}\Z")
 MAX_ENTRY_HEADER = 2048  # Characters of X-Foundry-Entry, percent-encoded.
-REFUSED_FILE = "refused.json"  # --data/.store/geometry-cache/<project id>/refused.json: the sha256 of entries proved bad
-REFUSED_FORMAT = "idea-foundry-refused-entries"
-REFUSED_PER_PROJECT = 64  # The newest are kept.
 MAX_USES_HEADER = 48 * 1024  # Characters of X-Foundry-Uses, percent-encoded (500 pairs need at most about 42 KB).
 SPACE_CHECK_EVERY = 8 * 1024 * 1024  # Free space is checked again after each 8 MB an upload writes.
 DRAFT_MAX_AGE = 30 * 86400
@@ -2508,9 +2505,9 @@ class EntryCache:
 
     An upload carries the sha256 of its bytes, which must match what arrives (a body damaged on the way is refused), and a read
     checks the bytes against it as they are sent: an entry found damaged is removed at once (its last bytes are held back and the
-    connection closed, so the app sees a transfer that failed, never a whole body). An entry the app proved bad is deleted with
-    its sha256 (If-Match) and that sha256 is refused for the project from then on (the newest REFUSED_PER_PROJECT, kept in
-    REFUSED_FILE), so the same bytes are never offered again."""
+    connection closed, so the app sees a transfer that failed, never a whole body). These checks of its own are the only reason
+    the service drops an entry other than room: no client can delete one or have its bytes refused. A client can replace one
+    (`replace`: the app's Rebuild From Scratch) only with an entry built from the same save or a later one."""
 
     def __init__(self, store, limit):
         self.store = store
@@ -2518,7 +2515,6 @@ class EntryCache:
         self.lock = threading.Lock()  # A leaf: nothing else is acquired under it.
         self.entries = {}  # (project id, key) -> record (with "used": epoch seconds); replaced whole, never mutated
         self.total = 0
-        self.refused = {}  # project id -> [sha256, ...] proved bad, oldest first
 
     def folder(self, pid=None):
         return self.store.path(".store", CACHE_DIR, *([pid] if pid else []))
@@ -2532,9 +2528,6 @@ class EntryCache:
                 folder = os.path.join(root, pid)
                 if not ID_RE.match(pid) or not stat.S_ISDIR(os.lstat(folder).st_mode):
                     continue
-                refused = self._read_refused(folder, pid)
-                if refused:
-                    self.refused[pid] = refused
                 for name in sorted(os.listdir(folder)):
                     path = os.path.join(folder, name)
                     try:
@@ -2558,36 +2551,6 @@ class EntryCache:
         except (OSError, Unsafe) as error:
             log(f"geometry cache: could not index {CACHE_DIR}: {error}")
         self._evict(None, 0)
-
-    @staticmethod
-    def _read_refused(folder, pid):
-        """The refused sha256 list kept in `folder` ([] when there is none, or it is not one: then it is logged and left)."""
-        path = os.path.join(folder, REFUSED_FILE)
-        try:
-            with open_entry_file(path) as source:
-                value = loads(source.read(64 * 1024 + 1))
-        except FileNotFoundError:
-            return []
-        except (OSError, ValueError) as error:
-            log(f"geometry cache: could not read {pid}/{REFUSED_FILE}: {error}")
-            return []
-        found = value.get("sha256") if isinstance(value, dict) and value.get("format") == REFUSED_FORMAT else None
-        if not isinstance(found, list) or not all(isinstance(sha, str) and SHA_RE.match(sha) for sha in found):
-            log(f"geometry cache: {pid}/{REFUSED_FILE} is not a list of refused entries; ignored")
-            return []
-        return found[-REFUSED_PER_PROJECT:]
-
-    def _refuse(self, pid, sha):
-        """Under the lock: refuse `sha` for `pid` from now on (written atomically; kept in memory even when the write fails)."""
-        known = self.refused.get(pid, [])
-        if sha in known:
-            return
-        self.refused[pid] = (known + [sha])[-REFUSED_PER_PROJECT:]
-        try:
-            folder = self.store.ensure_dir(".store", CACHE_DIR, pid)
-            write_atomic(os.path.join(folder, REFUSED_FILE), json.dumps({"format": REFUSED_FORMAT, "sha256": self.refused[pid]}).encode("ascii"))
-        except (OSError, Unsafe) as error:
-            log(f"geometry cache: could not write {pid}/{REFUSED_FILE}: {error}")
 
     def _forget(self, pid, key, record):
         """Under the lock: an entry found damaged leaves the index and the disk (derived data)."""
@@ -2677,17 +2640,21 @@ class EntryCache:
     def put(self, pid, key, path, record, replace=False):
         """Keep the received entry: (status, body). 201 when none is kept at this address; 200 unchanged when the same bytes are;
         409 conflict when other bytes are (the first one kept wins: both were made from the same steps on the same engine
-        build), unless `replace` (the app proved the kept one bad). Least recently used entries go first to make room."""
+        build), unless `replace` (the app's Rebuild From Scratch) with an entry built from the kept one's save or a later one.
+        Least recently used entries go first to make room."""
         try:
             with self.lock:
-                if record["sha256"] in self.refused.get(pid, ()):
-                    raise StoreError(409, "these bytes were proved bad as a geometry entry of this project and are refused", refused=True)
                 old = self.entries.get((pid, key))
+                if old is not None and old["sha256"] == record["sha256"]:
+                    return 200, dict(public_entry(old), unchanged=True)
                 if old is not None and not replace:
-                    if old["sha256"] == record["sha256"]:
-                        return 200, dict(public_entry(old), unchanged=True)
-                    raise StoreError(409, "another entry is already kept at this address; the first one kept wins (send "
-                                     "X-Foundry-Replace-Entry: 1 to replace an entry proved bad)", conflict=True)
+                    raise StoreError(409, "another entry is already kept at this address; the first one kept wins (Rebuild From "
+                                     "Scratch sends X-Foundry-Replace-Entry: 1 to replace it)", conflict=True)
+                if old is not None and record["save"] < old["save"]:
+                    raise StoreError(409, f"the entry kept at this address was built from save {old['save']}; only an entry built "
+                                     f"from that save or a later one replaces it", conflict=True)
+                if old is not None:
+                    log(f"geometry cache: {pid}/{key} replaced by a rebuild from save {record['save']}")
                 self._evict(pid, record["bytes"], keep=key)
                 folder = self.store.ensure_dir(".store", CACHE_DIR, pid)
                 os.replace(path, self.store.path(".store", CACHE_DIR, pid, f"{key}.entry"))
@@ -2747,23 +2714,6 @@ class EntryCache:
             except OSError:
                 pass
             return source, record
-
-    def delete(self, pid, key, sha=None):
-        """Remove an entry the app proved bad (only if it still holds `sha`, when given: 412 when it holds other bytes). The bytes
-        it held (`sha`, or the kept entry's) are refused for the project from then on, also when no entry is kept here any more
-        (404): a computer that reports an entry bad after it was evicted still stops it from coming back."""
-        with self.lock:
-            record = self.entries.get((pid, key))
-            refused = sha or (record or {}).get("sha256")
-            if refused and self.limit:
-                self._refuse(pid, refused)
-            if record is None:
-                raise StoreError(404, "no geometry entry is kept at this address", entry=False)
-            if sha is not None and sha != record["sha256"]:
-                raise StoreError(412, "the geometry entry at this address has other bytes now")
-            self.entries.pop((pid, key))
-            self.total -= record["bytes"]
-            remove_quietly(self.store.path(".store", CACHE_DIR, pid, f"{key}.entry"))
 
     def totals(self):
         with self.lock:
@@ -3840,7 +3790,6 @@ ROUTES = [
     ("GET", ("projects", "{id}", "geometry-cache"), "list_entries"),
     ("GET", ("projects", "{id}", "geometry-cache", "{key}"), "get_entry"),
     ("PUT", ("projects", "{id}", "geometry-cache", "{key}"), "put_entry"),
-    ("DELETE", ("projects", "{id}", "geometry-cache", "{key}"), "delete_entry"),
     ("POST", ("projects", "{id}", "rename"), "rename"),
     ("POST", ("projects", "{id}", "duplicate"), "duplicate"),
     ("GET", ("projects", "{id}", "drafts"), "list_drafts"),
@@ -4415,7 +4364,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(held)
 
     def route_put_entry(self, id, key):
-        self.store.record(id, stuck_ok=True)
+        project = self.store.record(id, stuck_ok=True)
         cache = self.store.entry_cache
         if not cache.limit:
             raise StoreError(507, "this store keeps no geometry entries (--geometry-cache-mb 0)", off=True)
@@ -4428,6 +4377,7 @@ class Handler(BaseHTTPRequestHandler):
             raise StoreError(400, "X-Foundry-Entry is not percent-encoded JSON") from None
         if fields["steps"] != int(key.split(".")[1]):
             raise StoreError(400, "the entry's steps are not those of its address")
+        self.store._save_of(project, fields["save"])  # Built from a save the project has (404 before reading a large body).
         replace = self.headers.get("X-Foundry-Replace-Entry")
         if replace not in (None, "1"):
             raise StoreError(400, "X-Foundry-Replace-Entry must be 1")
@@ -4435,18 +4385,6 @@ class Handler(BaseHTTPRequestHandler):
         path, record = cache.receive(self, id, key, fields, machine)
         status, body = cache.put(id, key, path, record, replace=replace == "1")
         self.send_json(status, body)
-
-    def route_delete_entry(self, id, key):
-        self.store.record(id, live=False, stuck_ok=True)
-        match = self.headers.get("If-Match")
-        sha = None
-        if match is not None:
-            found = re.fullmatch(r'\s*"([0-9a-f]{64})"\s*', match)
-            if not found:
-                raise StoreError(400, 'If-Match must be the entry\'s ETag ("<sha256>")')
-            sha = found.group(1)
-        self.store.entry_cache.delete(id, key, sha)
-        self.send_json(200, {"deleted": True, "refused": True})
 
     def route_restore(self, id):
         record = self.store.restore(id)

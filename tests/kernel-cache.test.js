@@ -102,8 +102,9 @@ test('mutable caller inputs and returned picking records cannot change a cached 
 });
 
 // With no room for superseded checkpoints (retainedCount 0) only the pinned ones stay: the latest result, its prefix and one recent.
+// (Checkpoints alone: a step recording, step-reuse.js, would serve B again.)
 test('returning to the previous dimensions reuses a bounded recent result and still evicts older variants', () => {
-  const session=kernel.createDocumentEvaluator({retainedCount:0}),build=kernel.BUILDERS.box;let builds=0;
+  const session=kernel.createDocumentEvaluator({retainedCount:0,stepReuse:false}),build=kernel.BUILDERS.box;let builds=0;
   kernel.BUILDERS.box=(...args)=>{builds++;return build(...args);};
   try {
     const a=[base],b=[{...base,length:31}],c=[{...base,length:32}];

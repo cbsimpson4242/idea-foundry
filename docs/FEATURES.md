@@ -1371,6 +1371,21 @@ as its new source. A sketch with a missing support requires repairing its suppor
 Boolean tools without a named target conservatively depend on preceding stock operations;
 the deletion dialog shows those possible dependencies before any cascade.
 
+**Rebuilding only what an edit affects.** Editing, previewing, suppressing or deleting an early
+step no longer runs every later step again: a later step whose inputs did not change (its own
+settings, the bodies it names or its Boolean reaches, the steps it repeats) takes its earlier
+result, so editing one part of a 300-step assembly costs that part's steps. The result is
+exactly a full rebuild's. Steps that read every body (Mirror, joints, Split, anything with an
+extent of All, imports) run again after any change before them, and suppressing or deleting a
+step that makes a body replays everything after it, as before. **Engine > Rebuild Only What
+Changed** (also in the command palette) turns this off, so a result can be checked against a
+plain replay of every step: the setting is kept in the browser, every geometry engine of the page
+restarts (every tab's, and those building linked parts), and shapes kept on this PC with the
+setting on, or shared through the project store with it on, are never read with it off (each setting keeps its own). `?stepReuse=off` in the
+address does the same for one page load. A Fillet or Chamfer being edited is always built again
+with its stricter checks, never taken from an earlier result or from shapes kept on this PC. See
+`docs/STEP_REUSE.md`.
+
 Names, suppression, parameter edits and deletion are undoable transactions. Pattern instance
 suppression remains independent of whole-feature suppression. Names, suppression and the marker are saved with the project file.
 

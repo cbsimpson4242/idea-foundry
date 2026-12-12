@@ -1,6 +1,7 @@
 import wasmUrl from 'replicad-opencascadejs/wasm?url';
 import { getOC } from 'replicad';
-import { initializeKernel, createDocumentEvaluator } from './kernel.js';
+import { initializeKernel, createDocumentEvaluator, evaluateDocument, patternBooleanReport } from './kernel.js';
+import { checkAgainstReplay } from './step-reuse-setting.js';
 import { fetchFonts, fontsMissing, receiveFont } from './sketch-text-font-worker.js';
 import { brokenInstance, failureMessage, instanceHealthy } from './kernel-failure.js';
 import { readExactBodies, transferList, writeExactBodies } from './brep-transfer.js';
@@ -87,15 +88,35 @@ try {
   // Requests are handled one at a time and in order; one that must read the cache first waits for it, and so do those behind it.
   const queue = [];
   let handling = false;
+  // Development self-check (step-reuse-setting.js, `stepReuseCheck`): evaluations that reused step results, rebuilt again in full
+  // once the queue is empty, newest last; a difference is reported to the page (kernel-client.js logs it).
+  const checks = [];
+  const runChecks = () => {
+    while (checks.length && !queue.length && !broken) {
+      const { features, mesh, reused } = checks.shift();
+      const started = performance.now();
+      let path = null, error = '';
+      try {
+        path = checkAgainstReplay(features, mesh, { evaluateDocument, patternBooleanReport });
+      } catch (cause) { error = cause?.message ?? String(cause); path = '(the full replay failed)'; }
+      self.postMessage({ type: 'step-reuse-check', ok: !path, path, error, steps: features.length, reused, ms: Math.round(performance.now() - started) });
+    }
+  };
   // `readOnly`: an engine of a hidden document (linked parts) reads kept shapes but never writes or evicts any (geometry-cache.js).
-  const configure = ({ worthMs, engine: extra = '', readOnly = false } = {}) => {
+  // `plain`: this engine runs with step reuse off (step-reuse-setting.js): it reads and writes only kept shapes built the same way
+  // (its own engine key), and evaluations of the other setting neither read nor write any.
+  let plain = false;
+  const cacheFor = (options) => ((options?.stepReuse === false) === plain ? cache : null);
+  const configure = ({ worthMs, engine: extra = '', readOnly = false, plain: plainReplay = false } = {}) => {
     if (!modeling) return;
     // The cache it replaces lets go of its connection to the database first.
     void cache?.close();
     share?.close();
     cache = null;
     share = null;
-    const engine = engineKey({ workerUrl: self.location.href, wasmUrl: parallel ? __OCCT_MULTI_WASM__ : wasmUrl, extra, fonts: Object.values(FONT_URLS) });
+    plain = Boolean(plainReplay);
+    const tag = plain ? [extra, 'plain'].filter(Boolean).join('|') : extra;
+    const engine = engineKey({ workerUrl: self.location.href, wasmUrl: parallel ? __OCCT_MULTI_WASM__ : wasmUrl, extra: tag, fonts: Object.values(FONT_URLS) });
     let store = null;
     try { store = engine ? createIndexedGeometryStore() : null; } catch { store = null; }
     const report = (note) => self.postMessage({ type: 'cache', note });
@@ -119,7 +140,7 @@ try {
     if (kind === 'cache-config') {
       configure(config);
       // Said back (kernel-client.js keeps it for tests): whether this engine's cache is on, and whether it only reads.
-      self.postMessage({ type: 'cache', note: { configured: { on: Boolean(cache), readOnly: Boolean(cache && config?.readOnly) } } });
+      self.postMessage({ type: 'cache', note: { configured: { on: Boolean(cache), readOnly: Boolean(cache && config?.readOnly), ...(plain ? { plain } : {}) } } });
       return;
     }
     if (kind === 'geometry-share') { shareConfig = config ?? null; share?.configure(shareConfig); return; }
@@ -197,14 +218,15 @@ try {
       return dropLocalEntries({ store: cacheStore, evaluator, engine: cacheEngine, features }).catch(() => 0).then(() => { if (!broken) evaluate(id, features, options, progress, 0); });
     }
     // An evaluation with a long replay ahead looks for the document's shapes in the cache first (geometry-cache.js).
-    if (cache?.wanted(features, options)) {
+    if (cacheFor(options)?.wanted(features, options)) {
       // Shapes another computer built (the project store) come into this browser's cache first, when it has none as long.
       const fetched = share && !cache.off ? share.fill(features, { onProgress: progress }).catch(() => null) : Promise.resolve(null);
       let rejected = null;
       const restored = () => cache.restore(features, { onProgress: progress, onRejected: (what) => { rejected = what; } }).catch(() => null);
       return fetched.then((got) => restored().then((found) => { if (got) void share?.settle(got, found, rejected); return { got, found }; })).then(({ got, found }) => {
         if (broken) return undefined;
-        if (found?.failure) self.postMessage({ id, featureId: found.failure.featureId, error: found.failure.error });
+        // The document's rebuild fails there; with a round being edited the stricter checks may refuse an earlier step instead.
+        if (found?.failure && !options.edited) self.postMessage({ id, featureId: found.failure.featureId, error: found.failure.error });
         else {
           // `from`: the shapes came from the store (the computer that sent them, and the save they were built from).
           const from = got && found?.kept === got.steps ? { from: { machine: got.machine, save: got.save } } : {};
@@ -225,17 +247,23 @@ try {
       // An abort that the modeling code caught and recovered from still leaves the instance unusable: its result is not trusted.
       if (aborted && unusable(null)) return;
       const mesh = options?.inferProfileOperation ? result.mesh : result;
+      // Copied before its buffers are handed over: the self-check compares it with a full replay later.
+      const reused = evaluator.lastStepReuse();
+      if (options?.stepReuseCheck && !options.inferProfileOperation && reused > 0 && mesh && !mesh.step) {
+        checks.push({ features, mesh: structuredClone(mesh), reused });
+        if (checks.length > 4) checks.shift();
+      }
       // A timed evaluation (benchmarks) also measures the hand-over: the reply is stamped as it leaves.
       if (mesh?.timing) { mesh.timing.postedAt = performance.timeOrigin + performance.now(); if (kept) mesh.timing.kept = kept; }
       // A STEP export (step-export-kernel.js) answers with the file's bytes instead of a mesh, its body list with no arrays at all.
       self.postMessage({ id, mesh: result }, mesh?.step ? [mesh.step.bytes.buffer] : mesh?.vertices ? [mesh.vertices.buffer, mesh.normals.buffer, mesh.triangles.buffer] : []);
-      if (options?.accepted && options.preview !== true && !options.inferProfileOperation) cache?.noteResult(features);
+      if (options?.accepted && options.preview !== true && !options.inferProfileOperation) cacheFor(options)?.noteResult(features);
     } catch (error) {
       if (unusable(error)) return;
       const message = failureMessage(error, { features, oc });
       self.postMessage({ id, featureId: error?.featureId, error: message });
       // A refusal of the step being edited (options.edited: the stricter round checks) says nothing about the document rebuilt.
-      if (error?.featureId && options?.accepted && options.preview !== true && !options.inferProfileOperation && !options.edited) cache?.noteFailure(features, { featureId: error.featureId, error: message }, performance.now() - started);
+      if (error?.featureId && options?.accepted && options.preview !== true && !options.inferProfileOperation && !options.edited) cacheFor(options)?.noteFailure(features, { featureId: error.featureId, error: message }, performance.now() - started);
     }
   };
   const pump = async () => {
@@ -250,6 +278,7 @@ try {
       // Something no handler caught reaches the page as the worker's own error, as it did before requests were queued.
       setTimeout(() => { throw error; });
     } finally { handling = false; }
+    if (!broken) runChecks();
     if (!broken) cache?.idle();
   };
   self.onmessage = ({ data }) => {

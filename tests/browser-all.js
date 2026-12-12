@@ -112,6 +112,7 @@ const SUITES = [
   ['parameters', 'tests/parameters-browser-runner.js'],
   ['drawing', 'tests/drawing-browser-runner.js'],
   ['drawing-store', 'tests/drawing-store-browser-runner.js'],
+  ['step-reuse', 'tests/step-reuse-browser-runner.js'],
 ];
 
 let modeOverride = null;

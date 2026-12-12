@@ -25,12 +25,13 @@
 // (its hole loops carry `unite` too). A letter that reaches into the counter of another letter of its cluster is refused, naming
 // both: the counter would no longer be one region.
 //
-// Region keys are `text:<id>:<letter>.<contour>`: the letter's identity (sketch-text-model.js charIdsOf: it stays with the letter
-// when the string is edited around it) and the contour's number in its glyph. A key whose letter is gone gives "The picked letter
-// is no longer in this text". The key `text:<id>` stands for all the ink regions of the text, so an Extrude that picked the whole
+// Region keys are `text:<id>:<letter>.<path>`: the letter's identity (sketch-text-model.js charIdsOf: it stays with the letter
+// when the string is edited around it) and which region of the letter it is, by meaning (regionKeys: the outline or the n-th hole,
+// ordered by position, with their counts), so a change of font or style keeps a picked counter a counter. A key whose letter, or
+// whose region of the letter, is gone gives "The picked letter is no longer in this text". The key `text:<id>` stands for all the ink regions of the text, so an Extrude that picked the whole
 // text follows its string when it changes.
 import { fontFace, glyphIndex, glyphOf, glyphOverlaps, kerning, contoursMeet } from './sketch-text-fonts.js';
-import { charIdsOf, isText, textKey, TEXT_KEY, wholeTextId } from './sketch-text-model.js';
+import { charIdsOf, fontFile, isText, textKey, TEXT_KEY, wholeTextId } from './sketch-text-model.js';
 import { boxOf, boxesApart, pieceArea, samplePiece, toCubic } from './text-geometry.js';
 import { curveSamples, pointInPolygon, widestStretch } from './sketch-geometry.js';
 import { curveHits } from './sketch-curves.js';
@@ -137,7 +138,8 @@ function localOutline(entity) {
       const polygon = [];
       for (const piece of pieces) samplePiece(piece.p, sampling, polygon);
       const area = pieces.reduce((sum, piece) => sum + pieceArea(piece.p), 0);
-      contours.push({ n: contours.length, char: item.char, index: item.index, id: item.id, glyph: g, contour: j, key: `${item.id}.${j}`, pieces, box: boxOf(polygon.concat(pieces.flatMap((piece) => piece.p))), polygon, area, ink: true, parent: -1, children: [], cluster: null, union: null });
+      const own = boxOf(contour.segments.flatMap((segment) => segment.p));
+      contours.push({ n: contours.length, char: item.char, index: item.index, id: item.id, glyph: g, contour: j, key: null, centre: [(own[0] + own[2]) / 2, (own[1] + own[3]) / 2], pieces, box: boxOf(polygon.concat(pieces.flatMap((piece) => piece.p))), polygon, area, ink: true, parent: -1, children: [], cluster: null, union: null });
     });
   });
   const clusters = [], unions = [];
@@ -213,10 +215,49 @@ function localOutline(entity) {
         for (const n of ns) contours[n].union = union;
       }
     }
+    regionKeys(contours, Math.abs(entity.height / s), String(fontFile(entity.font, Boolean(entity.bold), Boolean(entity.italic))).replace(/\.ttf$/, ''));
     // A point inside each contour's region (its own contours directly inside it are holes), for the region's centre.
     for (const contour of contours) contour.hint = widestStretch([contour.polygon, ...contour.children.map((c) => contours[c].polygon)]);
   }
   return cacheSet(outlines, key, { contours, clusters, unions, intrusion, tolerance, layout, loading: false }, 128);
+}
+// Each contour's key, `<letter>.<path>`, by what the contour is in its letter rather than by the font's contour order (another font
+// or style draws the same letter with its contours in another order): the path is a step per nesting level inside the letter,
+// `o<k>/<n>` for the k-th of n outlines (islands: the stem and the dot of an "i") and `h<k>/<n>` for the k-th of n holes in the
+// outline above it (the lower and upper counters of a "B"). Siblings are ordered by the centres of their boxes in the glyph's own
+// units (before mirroring), bottom to top, or left to right when they are side by side. The counts are part of the key, so a
+// letter drawn with another structure (a "Q" whose tail is a separate island) has no region for the old key and the feature says
+// so. Siblings whose order is not clear (neither clearly one above the other nor side by side: the two halves of the counter of
+// an "ø", split diagonally) cannot be told apart in another font, so their steps also name the font file (`~<file>`): their keys
+// hold only in that font and style, and after a change of font the feature asks for the region again instead of guessing.
+// `cap` is the capital height in the same units.
+function regionKeys(contours, cap, font) {
+  const own = (c) => (c.parent >= 0 && contours[c.parent].glyph === c.glyph ? contours[c.parent] : null);
+  const roots = new Map(), inside = new Map();
+  for (const contour of contours) {
+    const parent = own(contour);
+    const list = parent ? inside : roots, at = parent ? parent.n : contour.glyph;
+    if (!list.has(at)) list.set(at, []);
+    list.get(at).push(contour);
+  }
+  // -1 / 1: a before / after b; 0: no clear order.
+  const order = (a, b) => {
+    const dx = b.centre[0] - a.centre[0], dy = b.centre[1] - a.centre[1];
+    if (Math.abs(dy) >= 0.15 * cap) return dy > 0 ? -1 : 1;
+    if (Math.abs(dy) <= 0.05 * cap && Math.abs(dx) >= 0.1 * cap) return dx > 0 ? -1 : 1;
+    return 0;
+  };
+  const name = (siblings, prefix, depth) => {
+    let clear = true;
+    siblings.sort((a, b) => order(a, b) || a.centre[1] - b.centre[1] || a.centre[0] - b.centre[0]);
+    for (let i = 0; i < siblings.length && clear; i++) for (let j = i + 1; j < siblings.length; j++) if (order(siblings[i], siblings[j]) !== -1) { clear = false; break; }
+    siblings.forEach((contour, k) => {
+      const path = `${prefix}${depth % 2 ? 'h' : 'o'}${k}/${siblings.length}${clear ? '' : `~${font}`}`;
+      contour.key = `${contour.id}.${path}`;
+      name(inside.get(contour.n) ?? [], path, depth + 1);
+    });
+  };
+  for (const siblings of roots.values()) name(siblings, '', 0);
 }
 // Contours grouped by glyph, each group with the box of its contours, in order along x.
 function groupGlyphs(contours) {

@@ -45,7 +45,7 @@ test('letter identities: kept letters keep theirs through insertions, deletions 
 test('a picked letter follows the string edit: "B" stays "B" when "X" goes in front, and is refused, not replaced, when it goes', () => {
   const { sketch, id } = withText({ text: 'AB', height: 10 });
   const before = analyzeSketch(sketch).profiles;
-  // The "B"'s ink region (its outer contour; the glyph's contour numbers are the font's own order).
+  // The "B"'s ink region (its outline: the first of one outline, `o0/1`).
   const b = before.find((p) => p.ink && p.key.startsWith(`text:${id}:1.`));
   const bKey = b.key;
   // Insert before the picked letter: its key still picks the "B" (same area, now one letter further along).
@@ -68,7 +68,7 @@ test('a picked letter follows the string edit: "B" stays "B" when "X" goes in fr
   // A picked counter: "O" changed to "B" does not hand the "O"'s counter to the "B".
   const o = withText({ text: 'O', height: 10 });
   const counter = analyzeSketch(o.sketch).profiles.find((p) => p.text === o.id && !p.ink);
-  assert.equal(counter.key, `text:${o.id}:0.1`);
+  assert.equal(counter.key, `text:${o.id}:0.o0/1h0/1`, 'the first of one hole in the first of one outline');
   const changed = pickProfiles(analyzeSketch(edit(o.sketch, o.id, 'B')).profiles, [counter.key]);
   assert.match(changed.error, /The picked letter is no longer in this text/);
   // The whole-text key still follows any string; a text that is gone says so.
@@ -187,4 +187,56 @@ test('an engine worker asks the page once per font file and takes the transferre
   const answers = [];
   answerFontRequest({ postMessage: (m) => answers.push(m) }, ['Cantarell-Regular.ttf']);
   assert.deepEqual(answers, [{ kind: 'font', file: 'Cantarell-Regular.ttf', error: 'The font file Cantarell-Regular.ttf is not available here.' }]);
+});
+
+test('a picked region keeps its meaning through a change of font or style, or is refused: never another region of the letter', () => {
+  const styles = [{ font: 'Cantarell', bold: true }, { font: 'Cantarell', italic: true }, { font: 'Cantarell', bold: true, italic: true }, { font: 'B612 Mono', bold: false, italic: false }];
+  const restyle = (sketch, id, style) => ok(updateText(sketch, id, { bold: false, italic: false, ...style })).sketch;
+  const regions = (sketch, id) => analyzeSketch(sketch).profiles.filter((p) => p.text === id);
+  const pick = (sketch, id, key) => pickProfiles(regions(sketch, id), [key]);
+  const same = (a, b, what) => { assert.ok(a && b, what); assert.equal(a.key, b.key, what); near(a.area, b.area, 1e-12, what); near(a.centroid[1], b.centroid[1], 1e-12, what); };
+  // "iBO" in Cantarell Regular: the dot of the "i", the lower counter of the "B", the counter of the "O".
+  const { sketch, id } = withText({ text: 'iBO', height: 10 });
+  const first = regions(sketch, id);
+  const ofLetter = (list, n) => list.filter((p) => p.key.startsWith(`text:${id}:${n}.`));
+  const [stem, dot] = ofLetter(first, 0).sort((a, b) => a.centroid[1] - b.centroid[1]);
+  const bCounters = ofLetter(first, 1).filter((p) => !p.ink).sort((a, b) => a.centroid[1] - b.centroid[1]);
+  const oCounter = ofLetter(first, 2).find((p) => !p.ink);
+  assert.equal(dot.key, `text:${id}:0.o1/2`, 'the dot is the upper of two outlines');
+  assert.equal(stem.key, `text:${id}:0.o0/2`);
+  assert.deepEqual(bCounters.map((p) => p.key), [`text:${id}:1.o0/1h0/2`, `text:${id}:1.o0/1h1/2`], 'lower and upper counter');
+  assert.equal(oCounter.key, `text:${id}:2.o0/1h0/1`);
+  for (const style of styles) {
+    const what = JSON.stringify(style);
+    const changed = restyle(sketch, id, style);
+    assert.deepEqual(textOf(changed, id).charIds, undefined, `${what}: the letters keep their identities`);
+    const now = regions(changed, id);
+    // The same keys pick the same parts of the letters, drawn by the new font.
+    const [newStem, newDot] = ofLetter(now, 0).sort((a, b) => a.centroid[1] - b.centroid[1]);
+    same(pick(changed, id, dot.key).profiles[0], newDot, `${what}: the dot is still the dot`);
+    same(pick(changed, id, stem.key).profiles[0], newStem, `${what}: the stem is still the stem`);
+    const [lower, upper] = ofLetter(now, 1).filter((p) => !p.ink).sort((a, b) => a.centroid[1] - b.centroid[1]);
+    same(pick(changed, id, bCounters[0].key).profiles[0], lower, `${what}: the lower counter of "B"`);
+    same(pick(changed, id, bCounters[1].key).profiles[0], upper, `${what}: the upper counter of "B"`);
+    const counter = pick(changed, id, oCounter.key).profiles[0];
+    assert.equal(counter?.ink, false, `${what}: the counter of "O" is still a counter`);
+    assert.ok(counter.key.startsWith(`text:${id}:2.`), `${what}: of the "O"`);
+    // And back to Regular: the very same regions again.
+    const back = restyle(changed, id, { font: 'Cantarell' });
+    for (const p of [dot, stem, ...bCounters, oCounter]) near(pick(back, id, p.key).profiles[0].area, p.area, 1e-9, `${what}: back to Regular`);
+  }
+  // A region the new font does not draw is refused with the repairable message. Cantarell Bold draws the "®" with two holes where
+  // Regular has one hole holding an island.
+  const reg = withText({ text: '®', height: 10 });
+  const inner = regions(reg.sketch, reg.id).find((p) => p.key.endsWith('h0/1o0/1'));
+  assert.ok(inner, 'Regular: the "R" inside the ring');
+  const bold = pick(restyle(reg.sketch, reg.id, { bold: true }), reg.id, inner.key);
+  assert.equal(bold.missing, inner.key);
+  assert.match(bold.error, /The picked letter is no longer in this text: select the letter again/);
+  // The two halves of the counter of "ø" are split diagonally: their order is not clear, so they are picked in one font only.
+  const slashed = withText({ text: 'ø', height: 10 });
+  const half = regions(slashed.sketch, slashed.id).find((p) => !p.ink);
+  assert.match(half.key, /~Cantarell-Regular$/);
+  same(pick(slashed.sketch, slashed.id, half.key).profiles[0], half, 'picked in its own font');
+  for (const style of styles) assert.match(pick(restyle(slashed.sketch, slashed.id, style), slashed.id, half.key).error, /The picked letter is no longer in this text/, JSON.stringify(style));
 });

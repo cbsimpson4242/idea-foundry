@@ -40,7 +40,8 @@ export function namedRecord(shape, faces) {
   return { hash: shape.hashCode, faces };
 }
 
-// Finds a face of a list by identity (IsSame), through hash buckets.
+// Finds a face of a list by identity (IsSame), through hash buckets: -> (wrapped) -> its index, or -1.
+export const faceIdentity = (list) => identity(list);
 function identity(list) {
   const oc = getOC();
   const buckets = new Map();

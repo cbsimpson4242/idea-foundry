@@ -58,6 +58,7 @@ import { checkJointOrigin, finalAssembly, solveJointStep, solveRigidGroup } from
 import { runSolidAnalysis } from './solid-analysis.js';
 import { readExactBodies, writeExactBodies } from './brep-transfer.js';
 import { extrudeNames, historyNames, namedBoolean, namedRecord, namesOf, primitiveNames, sameFaceNames } from './topology-names-kernel.js';
+import { faceEditNaming, finishedNames, startFaceEditNaming, unifyNames } from './face-ops-names-kernel.js';
 import { copyNames, edgeNames, publicNames, resolveEdge, timelineRank } from './topology-names.js';
 import { faceNameRecords, mergeFaceRefresh } from './face-names.js';
 import { nameFaceExtrudeSides, refreshStep, reresolveFrom } from './face-names-kernel.js';
@@ -693,7 +694,11 @@ function wallsRunAlong(face, shape, direction) {
       .every((edge) => Math.abs(dot3(other.normalAt(edge.pointAt(0.5)).toTuple(), direction)) <= 1e-6));
 }
 
-function editFace(edit, shape) {
+// `naming`: the edit's naming of `shape` (face-ops-names-kernel.js), or null. -> { shape, names } (names: of the result's faces, or
+// null): the pushed face's new place carries the face's names (the face of the half-space on the new plane is named after it before the
+// Booleans, whose history carries it on), the walls lengthened or shortened keep theirs, and the faces merged after (simplify) are
+// matched by a point of each.
+function editFace(edit, shape, naming = null) {
   const matches = findFlatFace(edit, shape);
   try {
   if (!matches.length) throw failure(edit, 'The face this edit sits on no longer exists.');
@@ -713,30 +718,61 @@ function editFace(edit, shape) {
     const plane = planeFromNormal(tilted, centre);
     const [u, v] = toPlaneCoordinates(plane, centre);
     const above = keep(BUILDERS.box({ plane, u: u - 2 * reach, v: v - 2 * reach, length: 4 * reach, width: 4 * reach, height: 2 * reach }));
+    // The half-space's face on the new plane (its outward normal against the tilted normal) is the pushed face's new place.
+    const aboveNames = naming ? pushedFaceNames(above, tilted, naming.setOf(face)) : null;
     const column = (sign) => keep(basicFaceExtrusion(face, new Vector(normal.map((value) => value * sign * reach))));
-    let next = keep(shape.clone());
-    const added = keep(column(1).cut(above));
-    if (volumeOf(added) > EMPTY_VOLUME) { const fused = keep(next.fuse(added)); next.delete(); next = fused; }
-    const removed = keep(column(-1).intersect(above));
-    if (volumeOf(removed) > EMPTY_VOLUME) { const cutDown = keep(next.cut(removed)); next.delete(); next = cutDown; }
-    const solids = solidsOf(next);
+    let next = keep(shape.clone()), names = naming?.sets ?? null;
+    // The same Booleans as replicad's cut, fuse and intersect (namedBoolean), with the names of their results.
+    const boolean = (kind, left, leftNames, right, rightNames) => { const made = namedBoolean(kind, left, leftNames, right, rightNames); keep(made.shape); return made; };
+    const added = boolean('cut', column(1), null, above, aboveNames);
+    if (volumeOf(added.shape) > EMPTY_VOLUME) { const fused = boolean('fuse', next, names, added.shape, added.names); next.delete(); next = fused.shape; names = fused.names; }
+    const removed = boolean('intersect', column(-1), null, above, aboveNames);
+    if (volumeOf(removed.shape) > EMPTY_VOLUME) { const cutDown = boolean('cut', next, names, removed.shape, removed.names); next.delete(); next = cutDown.shape; names = cutDown.names; }
+    // (`next` is freed with the temporaries, after its solid's names are read from it.)
+    const solids = next.solids;
     if (solids.length !== 1) { free(solids); throw failure(edit, solids.length ? 'The result would split the body.' : 'The result would remove the whole body.'); }
-    const result = simplified(solids[0]);
+    let solidNames = null;
+    try { solidNames = names ? sameFaceNames(next, names, solids[0]) : null; } catch { solidNames = null; }
+    const result = solids[0].simplify();
+    let resultNames = null;
+    try { resultNames = solidNames ? unifyNames(solids[0], solidNames, result) : null; } catch { resultNames = null; }
+    if (result !== solids[0]) solids[0].delete();
     if (!(measureVolume(result) > EMPTY_VOLUME)) { result.delete(); throw failure(edit, 'The result would remove the whole body.'); }
-    return result;
+    return { shape: result, names: resultNames };
   } finally {
     free(temporaries);
   }
   } finally { free(matches); }
 }
-function editFaceOfBody(edit, bodies) {
-  if (edit.extraFaces?.length) return pushFaceEditBodies(edit, bodies); // several faces: one rigid Move Face of them all
+function editFaceOfBody(edit, bodies, history = []) {
+  if (edit.extraFaces?.length) return pushFaceEditBodies(edit, bodies, history); // several faces: one rigid Move Face of them all
   const target = bodies.find((body) => body.id === edit.body);
   if (!target) throw failure(edit, `Body ${edit.body} no longer exists.`);
-  const shape = editFace(edit, target.shape);
+  const sets = namesOf(target);
+  if (sets) startFaceEditNaming();
+  let naming = null;
+  try { naming = sets ? faceEditNaming(target.shape, sets, edit.id, timelineRank(history)) : null; } catch { naming = null; }
+  let edited;
+  try { edited = editFace(edit, target.shape, naming); } finally { naming?.dispose(); }
   target.shape.delete();
-  // Edited geometry is no longer where its features built it, so its faces are fixed planes.
-  return bodies.map((body) => (body === target ? { id: body.id, shape, moved: true, marks: body.marks } : body));
+  // Edited geometry is no longer where its features built it, so its faces are fixed planes. Its faces keep or get names (of the
+  // public view alone: the version before left a face-edited body unnamed).
+  const record = edited.names ? namedRecord(edited.shape, finishedNames(edited.names)) : undefined;
+  return bodies.map((body) => (body === target ? { id: body.id, shape: edited.shape, moved: true, marks: body.marks, ...(record ? { names: record } : {}) } : body));
+}
+// The names of the faces of the half-space `above` of a face edit: its face on the new plane (outward normal against `tilted`) takes
+// the pushed face's names `set`; -> names by face, or null.
+function pushedFaceNames(above, tilted, set) {
+  if (!set) return null;
+  const faces = shapeFaces(above);
+  try {
+    const out = faces.map((item) => {
+      if (item.geomType !== 'PLANE') return null;
+      const n = item.normalAt();
+      try { return dot3(n.toTuple(), tilted) <= -(1 - 1e-9) ? set : null; } finally { n.delete(); }
+    });
+    return out.filter(Boolean).length === 1 ? out : null;
+  } finally { free(faces); }
 }
 
 // An extrude turns one flat face of one body into a prism along the face's outward normal
@@ -2248,7 +2284,7 @@ function applySolidFeatureGeometry(feature, bodies, history = []) {
   if (isMirror(feature)) return mirrorBodies(feature, bodies, history);
   if (isCombine(feature)) return combineBodies(feature, bodies);
   if (isExtrude(feature)) return extrudeFace(feature, bodies, history);
-  if (feature.type === 'face') return editFaceOfBody(feature, bodies);
+  if (feature.type === 'face') return editFaceOfBody(feature, bodies, history);
   if (feature.type === 'round') return roundBodies(feature, bodies);
   if (feature.type === 'shell') return shellBodies(feature, bodies, history);
   if (feature.type === 'offset-face') return offsetFaceBodies(feature, bodies, history);

@@ -5,6 +5,7 @@ import { isIdentityMove } from './move-math.js';
 import { assetNameRequired } from './asset-features.js';
 import { deletionImpact, timelinePlan } from './timeline.js';
 import { deepFreeze, jsonEqual, stateFreezing } from './immutable.js';
+import { nameBodies } from './body-mention.js';
 import { withTargets } from './extrude-targets.js';
 
 // Undo/Redo visits document transactions. The timeline marker is an independent view
@@ -61,8 +62,27 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
   let previewStates = null;
   let activePreview = null;
   let queuedPreview = null;
-  const message = (cause) => cause instanceof Error ? cause.message : String(cause);
+  const rawMessage = (cause) => cause instanceof Error ? cause.message : String(cause);
   const features = () => history[cursor];
+  // A failure as the views show it: a body the kernel mentions (body-mention.js) gets the name the Browser shows for it now, the
+  // position of that body in the accepted model's mesh, or else the step that made it. Step states keep the kernel's mention and
+  // are named as they are handed out (state()), so that they follow the model on screen.
+  const stepOf = (id) => {
+    const document = features();
+    const maker = document.filter((feature) => id === feature.id || id.startsWith(`${feature.id}.`)).sort((a, b) => b.id.length - a.id.length)[0];
+    return maker ? maker.name || featureName(document, maker.id) : '';
+  };
+  const named = (text) => nameBodies(text, mesh?.bodies, stepOf);
+  const message = (cause) => named(rawMessage(cause));
+  const namedLists = new WeakMap();
+  const namedStates = (states) => {
+    if (!Array.isArray(states) || !states.some((item) => typeof item?.error === 'string' && item.error.includes('{body:'))) return states;
+    const kept = namedLists.get(states);
+    if (kept && kept.mesh === mesh && kept.features === features()) return kept.list;
+    const list = states.map((item) => (typeof item?.error === 'string' && item.error.includes('{body:') ? { ...item, error: named(item.error) } : item));
+    namedLists.set(states, { mesh, features: features(), list });
+    return list;
+  };
   const metadataCopy = value => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Document metadata must be an object.');
     const seen = new Set();
@@ -126,10 +146,10 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
   let shown = null;
   const state = () => {
     const next = {
-      features: features(), metadata: metadataHistory[cursor], documentId: entryIds[cursor], timelinePosition, activeFeatures, featureStates,
+      features: features(), metadata: metadataHistory[cursor], documentId: entryIds[cursor], timelinePosition, activeFeatures, featureStates: namedStates(featureStates),
       mesh, draft: draft?.feature ?? null, draftIndex: draft ? draft.index : null,
       draftResolved: draft?.resolved ?? null, pending, exporting, operation: pending ? operation : '', error,
-      previewMesh, previewFeature, previewPending, previewStates,
+      previewMesh, previewFeature, previewPending, previewStates: namedStates(previewStates),
       canUndo: cursor > 0 && !pending && !draft,
       canRedo: cursor < history.length - 1 && !pending && !draft,
     };
@@ -179,7 +199,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         const id = cause?.featureId;
         if (!id || id === requiredId || failures.has(id) || !plan.active.some((feature) => feature.id === id)) throw cause;
         if (!retry()) return null;
-        failures.set(id, message(cause));
+        failures.set(id, rawMessage(cause));
       }
     }
   }
@@ -295,7 +315,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
   }
 
   // Failed steps of a built plan, for reports ({ id, error } in document order).
-  const failedSteps = (document, states) => document.flatMap((feature, index) => states[index]?.status === 'error' ? [{ id: feature.id, error: states[index].error }] : []);
+  const failedSteps = (document, states) => document.flatMap((feature, index) => states[index]?.status === 'error' ? [{ id: feature.id, error: named(states[index].error) }] : []);
 
   return {
     get state() { return state(); },
@@ -368,7 +388,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
       const token = revision;
       // Steps already known to fail (before the marker) fail in the complete document too: the export starts without them.
       const failures = prepared(document).failures;
-      for (const step of failedSteps(document, featureStates)) if (!failures.has(step.id)) failures.set(step.id, step.error);
+      document.forEach((feature, index) => { if (featureStates[index]?.status === 'error' && !failures.has(feature.id)) failures.set(feature.id, featureStates[index].error); });
       const options = list ? { export: { format: 'step-bodies' } }
         : step ? { export: { ...step, format: 'step' } }
         : quality ? { export: { tolerance: quality.tolerance, angularTolerance: quality.angularTolerance, ...(Array.isArray(quality.bodies) ? { bodies: [...quality.bodies] } : {}) } } : undefined;

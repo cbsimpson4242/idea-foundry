@@ -192,10 +192,20 @@ export function withStyle(sheet, patch) {
 }
 
 // ---- Text ---------------------------------------------------------------------------------------------------------------------------------
-// A number at `decimals` places at most, trailing zeros dropped (ISO 129-1), never '-0'.
+// A number at `decimals` places at most, trailing zeros after the decimal point dropped (ISO 129-1; a whole number keeps its own
+// zeros: 10, 250), never '-0'. Rounded half away from zero on the number as it is written (1.005 at two places is 1.01, as typed),
+// not on its binary value (which toFixed rounds, giving 1.00).
 export function formatNumber(value, decimals) {
-  const text = Number(value).toFixed(decimals).replace(/\.?0+$/, '').replace(/^\.$/, '0');
-  return text === '-0' || text === '' ? '0' : text;
+  const number = Number(value);
+  if (!Number.isFinite(number)) return String(number);
+  const magnitude = Math.abs(number);
+  // (Written with an exponent, a number is too small or too large for a tie at these places to matter.)
+  const written = String(magnitude);
+  const rounded = written.includes('e') || magnitude >= 1e15 ? magnitude : Number(`${Math.round(Number(`${written}e${decimals}`))}e-${decimals}`);
+  let text = rounded.toFixed(decimals);
+  if (text.includes('.')) text = text.replace(/0+$/, '').replace(/\.$/, '');
+  if (/^0*$/.test(text.replace('.', ''))) return '0';
+  return number < 0 ? `-${text}` : text;
 }
 // The text of a measured dimension: `measured` from drawing-measure.js ({ kind, value, trueLength? }).
 export function valueText(kind, value, style, { trueLength = false } = {}) {

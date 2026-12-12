@@ -228,3 +228,31 @@ test('a vertical dimension\'s text is turned to read from the right, in every wr
   assert.match(new TextDecoder('latin1').decode(writePdf([plot], { now })), /0 1 -1 0 [0-9.]+ [0-9.]+ Tm \(20\) Tj/);
   assert.match(writeDxf(plot).text, /\n1\n20\n50\n90\n/);
 });
+
+test('precision 0 keeps a whole number\'s own zeros; only zeros after the decimal point are dropped', () => {
+  for (const [value, decimals, text] of [[10, 0, '10'], [100, 0, '100'], [250, 0, '250'], [0, 0, '0'], [-0, 0, '0'], [0.5, 0, '1'], [-0.5, 0, '-1'],
+    [1.005, 2, '1.01'], [10.10, 2, '10.1'], [10, 2, '10'], [100.004, 2, '100'], [-0.004, 2, '0'], [120, 3, '120'], [1e-7, 2, '0']]) {
+    assert.equal(formatNumber(value, decimals), text, `${value} at ${decimals} decimals`);
+  }
+  const at = (decimals, units = 'mm') => ({ ...DIM_STYLE, decimals, units });
+  assert.equal(valueText('diameter', 20, at(0)), 'Ø20');
+  assert.equal(valueText('radius', 50, at(0)), 'R50');
+  assert.equal(valueText('angle', 90, at(0)), '90°');
+  assert.equal(valueText('length', 250, at(0)), '250');
+  assert.equal(valueText('length', 250, at(0, 'cm')), '25');
+  // Inches: 254 mm is 10 in at every precision; 10 mm is 0.3937... in.
+  for (const decimals of [0, 1, 2, 3]) assert.equal(valueText('length', 254, at(decimals, 'in')), '10');
+  assert.deepEqual([0, 1, 2, 3, 4].map((decimals) => valueText('length', 10, at(decimals, 'in'))), ['0', '0.4', '0.39', '0.394', '0.3937']);
+  assert.equal(valueText('length', 508, at(0, 'in')), '20');
+});
+
+test('a 30 mm length at precision 0 is written 30 on the sheet and in the PDF, SVG and DXF', () => {
+  let { drawings, id } = sheet();
+  ({ drawings } = addAnnotation(drawings, id, { kind: 'length', view: 'v1', refs: [edge(0, [0, 0, 10], [30, 0, 10])], at: [0, -15] }));
+  drawings = updateDimStyle(drawings, id, { decimals: 0 });
+  const plot = plotSheet(drawings.sheets[0], new Map([['v1', { result: boxResult(), state: 'current' }]]), { index: 0, count: 1 });
+  assert.deepEqual(plot.annotations.map((item) => item.text), ['30']);
+  assert.match(writeSvg(plot), />30<\/text>/);
+  assert.match(new TextDecoder('latin1').decode(writePdf([plot], { now })), /\(30\) Tj/);
+  assert.match(writeDxf(plot).text, /\n1\n30\n/);
+});

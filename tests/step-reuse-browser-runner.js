@@ -2,9 +2,11 @@
 // File > Open, an early step is re-edited from the timeline, previewed, committed, undone and redone, and another early step is
 // suppressed and unsuppressed. Every model shown has exactly the volumes (in all and per body) of a fresh rebuild in Node, and the
 // engine's timing (`?timing`) shows that the preview and the suppress ran only a few steps and reused the other parts.
-// The switch (step-reuse-setting.js): Engine > Rebuild Only What Changed off (from the command palette) restarts the engine and the
-// next preview replays every step, exactly; `?stepReuse=off` does the same from the page address. In development, `?stepReuseCheck`
-// rebuilds every incremental result in full after answering and reports that it matched (production builds never check).
+// The switch (step-reuse-setting.js): Engine > Rebuild Only What Changed off (from the command palette) restarts every engine of the
+// page (two document tabs here) and from then on each one replays every step, exactly; `?stepReuse=off` does the same from the page
+// address. Kept shapes (geometry-cache.js) are kept apart by the setting: an engine with reuse off never reads those built with it,
+// and reads its own. In development, `?stepReuseCheck` rebuilds every incremental result in full after answering and reports that it
+// matched (production builds never check).
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -29,7 +31,7 @@ const id = (name) => ids.get(name);
 const changed = (list, id, changes) => list.map((feature) => (feature.id === id ? { ...feature, ...changes } : feature));
 const model = (list) => { const mesh = evaluateDocument(resolveFeatures(list)); return { volume: mesh.volume, bodies: mesh.bodies.map(({ id, volume }) => [id, volume]) }; };
 const edited = changed(features, id('c0a'), { diameter: 7 });
-const expected = { original: model(features), edited: model(edited), suppressed: model(edited.filter((feature) => feature.id !== id('c1b'))), larger: model(changed(edited, id('c0a'), { diameter: 7.5 })) };
+const expected = { original: model(features), edited: model(edited), suppressed: model(edited.filter((feature) => feature.id !== id('c1b'))), larger: model(changed(edited, id('c0a'), { diameter: 7.5 })), narrow: model(changed(edited, id('c0a'), { diameter: 6.5 })) };
 const directory = await mkdtemp(join(tmpdir(), 'step-reuse-'));
 const path = join(directory, 'Assembly.foundry.json');
 await writeFile(path, serializeProject({ name: 'Assembly', features, metadata: {}, timelinePosition: features.length }));
@@ -96,27 +98,72 @@ async function exercise(page) {
   await page.locator('#timeline-menu').getByRole('menuitem', { name: 'Unsuppress', exact: true }).click();
   await shows(page, expected.edited);
 
-  // The switch off from the command palette: the engine restarts and the next preview replays every step, exactly.
-  const toggle = async () => {
-    await page.keyboard.press('Control+k');
-    await page.locator('#command-palette-input').fill('Rebuild Only What Changed');
-    await page.keyboard.press('Enter');
-    await page.waitForSelector('#status[data-state="ready"]', { timeout: 60000 });
-  };
-  await toggle();
-  assert.equal(await page.locator('#step-reuse-toggle').getAttribute('aria-checked'), 'false');
-  assert.equal(await page.evaluate(() => localStorage.getItem('idea-foundry.step-reuse')), 'off');
-  from = await mark(page);
+}
+
+const toggle = async (page) => {
+  await page.keyboard.press('Control+k');
+  await page.locator('#command-palette-input').fill('Rebuild Only What Changed');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#status[data-state="ready"]', { timeout: 60000 });
+};
+// Two previews of the shown document's early hole: the second would be served from the first's recordings by an engine that reuses
+// steps; with the switch off it reuses none (and both are exactly a fresh rebuild).
+async function plainPreviews(page, back) {
   await tile(page, 'c0a').dblclick();
   await page.getByLabel('Diameter', { exact: true }).fill('7.5');
   await shows(page, expected.larger, true);
+  const from = await mark(page);
+  await page.getByLabel('Diameter', { exact: true }).fill('6.5');
+  await shows(page, expected.narrow, true);
   const plain = (await timings(page, from)).at(-1);
-  assert.ok(plain.reused === 0 && plain.ran === features.length, `with the switch off every step ran: ${JSON.stringify(plain)}`);
+  // Checkpoints work as without step reuse (the edit session's input before the edited step).
+  assert.ok(plain.reused === 0 && plain.ran + plain.cached === features.length && plain.ran >= features.length - indexOf('c0a'), `with the switch off nothing was reused, every step after the edit ran: ${JSON.stringify(plain)}`);
   await page.keyboard.press('Escape');
-  await shows(page, expected.edited);
-  await toggle();
+  await shows(page, back);
+}
+
+// The switch from the command palette with two documents open: both engines restart and replay every step from then on.
+async function tabs(page, base) {
+  await page.goto(`${base}/?timing`);
+  await page.waitForSelector('#status[data-state="ready"]', { timeout: 60000 });
+  await open(page);
+  await open(page);
+  assert.equal(await page.locator('#doc-tabs .doc-tab').count(), 2, 'the project is open in two tabs');
+  await toggle(page);
+  assert.equal(await page.locator('#step-reuse-toggle').getAttribute('aria-checked'), 'false');
+  assert.equal(await page.evaluate(() => localStorage.getItem('idea-foundry.step-reuse')), 'off');
+  await plainPreviews(page, expected.original);
+  await page.locator('#doc-tabs .doc-tab').first().click();
+  await page.waitForSelector('#status[data-state="ready"]', { timeout: 60000 });
+  await plainPreviews(page, expected.original);
+  await toggle(page);
   assert.equal(await page.locator('#step-reuse-toggle').getAttribute('aria-checked'), 'true');
   assert.equal(await page.evaluate(() => localStorage.getItem('idea-foundry.step-reuse')), null);
+}
+
+// Kept shapes, in a fresh browser profile with the "worth keeping" threshold at 0: an engine with reuse on keeps the project; one
+// with `?stepReuse=off` finds nothing it may read (it replays every step) and keeps its own, which the next one with reuse off reads.
+async function keptApart(browser, base) {
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  try {
+    await page.addInitScript(() => { window.__geometryCacheOptions = { worthMs: 0 }; });
+    const notes = () => page.evaluate(() => globalThis.__geometryCacheLog ?? []);
+    const written = () => page.waitForFunction((count) => (globalThis.__geometryCacheLog ?? []).some((note) => note.written?.steps === count), features.length, { timeout: 180000 });
+    const visit = async (search) => {
+      await page.goto(`${base}/${search}`);
+      await page.waitForSelector('#status[data-state="ready"]', { timeout: 60000 });
+      await open(page);
+      return (await notes()).filter((note) => note.read).map((note) => note.read.steps);
+    };
+    assert.deepEqual(await visit('?timing'), [], 'nothing kept yet');
+    await written();
+    assert.deepEqual(await visit('?timing&stepReuse=off'), [], 'reuse off: the shapes kept with reuse on are not read');
+    const opened = (await page.evaluate(() => globalThis.__kernelTimings ?? [])).at(-1);
+    assert.ok(Object.keys(opened?.steps ?? {}).length === features.length && !opened.kept, `every step replayed: ${JSON.stringify({ ran: Object.keys(opened?.steps ?? {}).length, kept: opened?.kept })}`);
+    await written();
+    assert.deepEqual(await visit('?timing&stepReuse=off'), [features.length], 'reuse off: its own kept shapes are read');
+    assert.deepEqual(await visit('?timing'), [features.length], 'reuse on: so are those kept with reuse on');
+  } finally { await page.close(); }
 }
 
 // `?stepReuse=off`: an early preview replays everything. `?stepReuseCheck` (development): incremental results are checked in full.
@@ -161,10 +208,14 @@ try {
     try {
       await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?timing`);
       await page.waitForSelector('#status[data-state="ready"]', { timeout: 60000 });
+      const base = `http://127.0.0.1:${server.httpServer.address().port}`;
       await exercise(page);
-      await flags(page, mode, `http://127.0.0.1:${server.httpServer.address().port}`);
+      await flags(page, mode, base);
+      await tabs(page, base);
+      // The development server keeps no shapes (geometry-cache.js engineKey needs a built worker).
+      if (mode === 'production') await keptApart(browser, base);
       assert.deepEqual(errors, []);
-      console.log(`PASS step reuse ${mode}: ${features.length}-step assembly opened; an early hole re-edited (preview reused the other parts, exact), committed, Undo/Redo; an early hole suppressed and unsuppressed (other parts reused); Engine > Rebuild Only What Changed off and on from the command palette (off: every step replayed, exact); ?stepReuse=off replays every step; ?stepReuseCheck ${mode === 'development' ? 'checked every incremental result against a full replay' : 'is ignored in a production build'}; every model exactly a fresh rebuild`);
+      console.log(`PASS step reuse ${mode}: ${features.length}-step assembly opened; an early hole re-edited (preview reused the other parts, exact), committed, Undo/Redo; an early hole suppressed and unsuppressed (other parts reused); Engine > Rebuild Only What Changed off and on from the command palette with two tabs open (neither engine reuses a step, exact); ?stepReuse=off replays every step${mode === 'production' ? ' and never reads kept shapes built with reuse' : ''}; ?stepReuseCheck ${mode === 'development' ? 'checked every incremental result against a full replay' : 'is ignored in a production build'}; every model exactly a fresh rebuild`);
     } catch (error) {
       console.error('STATUS', await page.locator('#status').evaluate((element) => ({ text: element.textContent, data: { ...element.dataset } })).catch(() => null));
       await page.screenshot({ path: `.cache/step-reuse-${mode}-failure.png` }).catch(() => {});

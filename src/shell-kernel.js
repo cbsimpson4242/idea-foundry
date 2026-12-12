@@ -412,6 +412,14 @@ function surfaceDistance(surface, p) {
   if (surface.kind === 'cylinder') return Math.abs(offAxis(p, surface.at, surface.a) - surface.r);
   return Math.abs(Math.hypot(...sub(p, surface.c)) - surface.r);
 }
+// Are two analytic surfaces one surface (the same plane, cylinder or sphere, either orientation)?
+function sameSurface(a, b, tolerance) {
+  if (!a || !b || a.kind !== b.kind) return false;
+  if (a.kind === 'plane') { const along = dot(a.n, b.n); return Math.abs(Math.abs(along) - 1) <= 1e-9 && Math.abs(a.d - Math.sign(along) * b.d) <= tolerance; }
+  if (a.kind === 'cylinder') return Math.abs(Math.abs(dot(a.a, b.a)) - 1) <= 1e-9 && offAxis(a.at, b.at, b.a) <= tolerance && Math.abs(a.r - b.r) <= tolerance;
+  return Math.hypot(...sub(a.c, b.c)) <= tolerance && Math.abs(a.r - b.r) <= tolerance;
+}
+const boxesMeet = ([lowA, highA], [lowB, highB], tolerance) => lowA.every((value, axis) => value <= highB[axis] + tolerance && lowB[axis] <= highA[axis] + tolerance);
 // Is surface `wall` the offset of surface `from` by `t` (a parallel plane `t` away, a coaxial cylinder or concentric sphere whose
 // radius differs by `t`)? Only a filter: a wall it passes is checked with exact distances.
 function offsetOf(wall, from, t, tolerance) {
@@ -495,6 +503,25 @@ function shellNamesOf(featureId, input, sets, removedIndices, result, inside, ou
     const within = (p, reach) => { const found = []; for (let index = 0; index < boxes.length; index++) if (boxes[index] && boxDistance(boxes[index], p) <= reach) found.push(index); return found; };
     const rim = (index) => (roots[index] ? nameSet([shellName(featureId, 'rim', [roots[index]])].filter(Boolean)) : null);
     const wall = (role, from) => (from.every((index) => roots[index]) ? nameSet([shellName(featureId, role, from.map((index) => roots[index]))].filter(Boolean)) : null);
+    // The other kept input faces a result face lying on kept face(s) `keptOn` also covers: one result face may cover several input faces
+    // of one surface (a simplified fuse merged them, or the walls were built directly), and then carries the names of all of them, as
+    // a Boolean gives a merged face. Only kept faces on the same analytic surface whose box meets the result face's are asked (none,
+    // for an ordinary face: no distance), each by a point inside it, which must lie on the result face. -> input face indices.
+    const coveredAlso = (face, onFace, keptOn, tolerance) => {
+      const first = surfaces[keptOn[0]];
+      if (!first) return [];
+      let box;
+      const others = [];
+      for (let index = 0; index < source.length; index++) {
+        if (removed.has(index) || keptOn.includes(index) || !boxes[index] || !sameSurface(surfaces[index], first, tolerance)) continue;
+        box ??= exactBox(face);
+        if (box && boxesMeet(box, boxes[index], 10 * tolerance)) others.push(index);
+      }
+      return others.filter((index) => {
+        const [q] = innerPoints(source[index], (point) => distance(index, point), 1);
+        return Boolean(q) && onFace(q).value <= tolerance;
+      });
+    };
     const out = made.map((face) => {
       // A face OpenCascade kept as it was: the input face itself.
       const same = (byHash.get(face.hashCode) ?? []).find((index) => source[index].wrapped.IsSame(face.wrapped));
@@ -512,7 +539,7 @@ function shellNamesOf(featureId, input, sets, removedIndices, result, inside, ou
       // The input faces it lies on: those whose surface passes through `p` (or is not analytic) and whose box holds it.
       const on = within(p, 10 * onTolerance).filter((index) => (surfaceDistance(surfaces[index], p) ?? 0) <= 10 * onTolerance && lies(index, p, onTolerance));
       const keptOn = on.filter((index) => !removed.has(index));
-      if (keptOn.length) return newOnly(nameSet(keptOn.flatMap((index) => sets[index] ?? [])));
+      if (keptOn.length) return newOnly(nameSet([...keptOn, ...coveredAlso(face, onFace, keptOn, onTolerance)].flatMap((index) => sets[index] ?? [])));
       if (on.length) return rim(on[0]);
       // A wall offset from one face, settled at once when the face lies on the offset of the surface of exactly the input face
       // nearest to its point, at the thickness of the side the point lies on, and no other input face is as near.

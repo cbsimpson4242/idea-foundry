@@ -410,6 +410,30 @@ test('naming a Shell\'s faces makes a bounded number of exact distance computati
   assert.equal(names.filter((name) => name === 'f3:rim:f2:end').length, 15, 'a rim round each hole and one round the plate');
 });
 
+test('a result face covering two kept faces of one surface carries the names of both, at no cost for ordinary faces', () => {
+  // The input: two boxes fused without simplifying (each long face is two faces of one plane, named apart); the result: the same
+  // body simplified (a fuse that merged them, as a simplified fuse or the walls built directly give). One result face lies on both
+  // input faces of its plane: it takes both names, whichever of them the first point inside it lies on.
+  const input = makeBox([0, 0, 0], [13, 10, 5]).fuse(makeBox([13, 0, 0], [20, 10, 5]), { simplify: false });
+  const result = input.simplify();
+  const faceList = (shape) => { const faces = shape.faces; try { return faces.map((face) => { const point = face.center; try { return point.toTuple(); } finally { point.delete(); } }); } finally { faces.forEach((face) => face.delete()); } };
+  const inputCentres = faceList(input), resultCentres = faceList(result);
+  assert.equal(inputCentres.length, 10);
+  assert.equal(resultCentres.length, 6);
+  const sets = inputCentres.map((_, index) => [`u:face${index}`]);
+  const onTop = (list) => list.flatMap((c, index) => (Math.abs(c[2] - 5) < 1e-9 ? [index] : []));
+  try {
+    const names = shellNames('s', input, sets, [], result, 1, 0, () => undefined);
+    const cost = shellNamingCost();
+    assert.deepEqual(publicNames(names[onTop(resultCentres)[0]]), onTop(inputCentres).map((index) => `u:face${index}`).sort(), 'the top carries both tops\' names');
+    // Every merged face (top, bottom, front and back) carries both names; the two ends one each.
+    assert.deepEqual(names.map((set) => publicNames(set).length).sort(), [1, 1, 2, 2, 2, 2]);
+    // A point inside each face, one distance to the input face it lies on, and for a merged face one point inside the other face
+    // and one distance to the result face: at most five each.
+    assert.ok(cost.distances <= 5 * resultCentres.length, `${cost.distances} exact distances for ${resultCentres.length} faces`);
+  } finally { input.delete(); result.delete(); }
+});
+
 test('a face on a removed face\'s plane is its rim only within the removed face\'s extent grown by the thickness', () => {
   // The names of a constructed result read against a U-shaped block: two tops at z 15 (left, removed, x 0 to 12; right, kept, x 18
   // to 30) either side of a slot. Outside 1 mm. The result holds a strip on the plane beside the opening (x 12.2 to 12.8), a plate

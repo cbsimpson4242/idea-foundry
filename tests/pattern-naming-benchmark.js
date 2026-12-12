@@ -4,7 +4,7 @@
 // 50-instance Features pattern of a Ø4 cylinder cut through a plate, one Boolean per instance and Combined; a Bodies pattern of 50
 // copies of a plate holding a 10 x 10 pattern of 19-sided holes (about 1900 faces). Prints wall times, the evaluator's
 // meshRecords phase, and the longest name and the name count of the pattern's result.
-// Usage: node tests/pattern-naming-benchmark.js [runs] [case ...]   (cases: bodies, features, combined, big)
+// Usage: npm run bench:pattern-naming -- [runs] [case ...] (node tests/pattern-naming-benchmark.js)   (cases: bodies, features, combined, big)
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createDocumentEvaluator, evaluateDocument, initializeKernel } from '../src/kernel.js';

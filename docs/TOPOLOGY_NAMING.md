@@ -732,7 +732,7 @@ source's display record (`pattern:instances`, 106 to 139 ms either way): naming 
 
 Copies of copies keep every prefix (*Propagation*, Patterns and Mirror): `instanceNames` now adds one prefix to each name (no prefix
 is looked for or taken off, and a too long name drops its face's set at once), so it does no more work than before.
-`tests/pattern-naming-benchmark.js` (the preview in a session, then Apply, through `createDocumentEvaluator` as the worker runs it;
+`npm run bench:pattern-naming` (`tests/pattern-naming-benchmark.js`: the preview in a session, then Apply, through `createDocumentEvaluator` as the worker runs it;
 the branch before this change against it, alternated, three runs each unless said; Node, one machine without a GPU, shared with other
 work, so the times are indicative):
 

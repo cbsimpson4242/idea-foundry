@@ -647,9 +647,10 @@ SOLID. The right panel contains options and properties only.
 - **Constraints** (SKETCH ribbon, CONSTRAINTS group and menu): Coincident (two points, or a point
   on a line, circle, arc or ellipse), Collinear, Concentric, Midpoint (line or arc), Fix/Unfix,
   Horizontal, Vertical, Parallel, Perpendicular, Tangent (line–circle/arc, the circle or arc keeping the side of the
-  line it is on while dragged, however far one drag step goes: a free line is pushed ahead of it, against a fixed line a
-  circle of set size stops there; it crosses to the other side only where it cannot stay, its size being free and the
-  line unable to move; circle/arc–circle/arc,
+  line it is on while a point is dragged, however far one drag step goes: a free line is pushed ahead of it, against a
+  fixed line a circle of set size stops there, and a line end dragged to where the line could only be on the circle's
+  other side slides along the line instead; it crosses to the other side only where it cannot stay, its size being free
+  and the line unable to move; circle/arc–circle/arc,
   inside or outside; where an end of one is held on the other by a point-on-curve Coincident, tangent at that point,
   inside or outside as they touch, which follows the curves while they are dragged; deleting the Coincident leaves a
   Tangent of the kind they touch with at that moment, even in a sketch saved by an older version),

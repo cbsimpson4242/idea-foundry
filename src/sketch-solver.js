@@ -419,7 +419,13 @@ function buildModel(sketch, held = new Map(), before = null) {
           // the centre on the line still converges.
           const x0 = Float64Array.from(values);
           const side = c.side ?? ((before ? sideOfLine(before, c.entities[kinds.indexOf('line')], Rd.entity.c) : signedDistance(L, { x: x0, q: Rd.c(x0) })) >= 0 ? 1 : -1);
-          add(owner, [...L.vars, ...Rd.vars], (x) => side * signedDistance(L, { x, q: Rd.c(x) }) - Rd.r(x));
+          // The side is taken relative to the line's direction. Kept from `before`, it must not be met by the solve turning the
+          // line end for end (an end jumping past the other: a Horizontal line, say, put on the far side of a circle with its
+          // ends swapped): that is the circle on the other side, so the row is read against the direction the solve starts
+          // from. A drag that itself turns the line round (its end taken past the other) still turns the side with it.
+          const d0 = direction(L, x0);
+          const turned = (x) => (before && c.side === undefined ? (direction(L, x)[0] * d0[0] + direction(L, x)[1] * d0[1] < 0 ? -1 : 1) : 1);
+          add(owner, [...L.vars, ...Rd.vars], (x) => side * turned(x) * signedDistance(L, { x, q: Rd.c(x) }) - Rd.r(x));
         } else {
           const [R1, R2] = c.entities.map(round);
           add(owner, [...R1.vars, ...R2.vars], (x) => {
@@ -1066,26 +1072,38 @@ export function dragPoint(sketch, pointId, target) {
   if (!pointOf(sketch, pointId)) return fail('unsupported', GONE);
   if (!target.every(Number.isFinite)) return fail('unsupported', 'The point cannot move there.');
   if (fixedSet(sketch).points.has(pointId)) return fail('fixed', 'That point is fixed (by Fix or as projected geometry), so it cannot be dragged.');
-  // A circle or arc Tangent to a line first keeps the side of it that it was on before this step (see buildModel `before`).
-  // Where that cannot be solved (a circle of free size against a line that cannot move, its centre taken across the line),
-  // the side is read with the target written, as it was before drags read it from `before`: the circle comes out on the
-  // other side rather than the drag being refused. Without such a Tangent `before` changes nothing, so there is no retry.
-  const sides = sketch.constraints.some((c) => c.type === 'tangent' && c.entities?.some((e) => lookup(sketch, e)?.kind === 'line'));
-  const solve = (s, options) => {
-    const kept = solveSketch(s, { ...options, before: sketch });
-    if (kept.ok || !sides) return kept;
-    const crossed = solveSketch(s, options);
-    // When neither solves, the side-keeping answer decides, unless only the other would go on to the fallback.
-    return crossed.ok || (kept.code !== 'conflict' && crossed.code === 'conflict') ? crossed : kept;
-  };
-  const hard = solve(sketch, { fixed: { [pointId]: target } });
-  if (hard.ok || hard.code !== 'conflict') return hard;
-  const moved = clone(sketch);
-  const linked = patternRelations(moved).points.get(pointId);
+  const linked = patternRelations(sketch).points.get(pointId);
   const id = linked ? linked.source : pointId;
   const [u, v] = linked ? inversePatternPoint(linked, target) : target;
-  Object.assign(pointOf(moved, id), { u, v });
-  return solve(moved, { mobility: { [id]: 1e-3 } });
+  const moved = () => { const next = clone(sketch); Object.assign(pointOf(next, id), { u, v }); return next; };
+  const gap = (s) => hypot(pointOf(s, pointId).u - target[0], pointOf(s, pointId).v - target[1]);
+  // The hard path holds the point at the target. Where that cannot be solved, the fallback writes the target and lets the
+  // point give way (it moves a thousand times less freely than the rest).
+  // With `before` (keeping the side, below) the fallback is preceded by the point moved alone, the rest of the sketch held
+  // where it is, taken if that brings the point nearer the target: from a target far from anywhere the point can be on its
+  // side, the fallback has the rest of the sketch give way instead and can collapse it (a Horizontal line Tangent to a fixed
+  // circle, its end dragged to the far side of the circle, has its other end slide into or past the dragged end).
+  const drag = (before) => {
+    const hard = solveSketch(sketch, { fixed: { [pointId]: target }, before });
+    if (hard.ok || hard.code !== 'conflict') return hard;
+    if (before) {
+      const hold = {}, fixedIds = fixedSet(sketch).points, copies = patternRelations(sketch).points;
+      for (const p of sketch.points) if (p.id !== id && !fixedIds.has(p.id) && !copies.has(p.id)) hold[p.id] = [p.u, p.v];
+      const alone = Object.keys(hold).length ? solveSketch(moved(), { fixed: hold, mobility: { [id]: 1e-3 }, before }) : null;
+      if (alone?.ok && gap(alone.sketch) < gap(sketch) - SOLVED) return alone;
+    }
+    return solveSketch(moved(), { mobility: { [id]: 1e-3 }, before });
+  };
+  // A circle or arc Tangent to a line keeps the side of it that it was on before this step (see buildModel `before`): the
+  // drag is tried that way first. Without such a Tangent `before` changes nothing, so the drag is what it always was.
+  const sides = sketch.constraints.some((c) => c.type === 'tangent' && c.entities?.some((e) => lookup(sketch, e)?.kind === 'line'));
+  if (!sides) return drag(null);
+  const kept = drag(sketch);
+  if (kept.ok) return kept;
+  // Where the side cannot be kept (a circle of free size against a line that cannot move, its centre taken across the line),
+  // the drag is what it was before drags kept the side: the side is read with the target written, and the circle comes out
+  // on the other side rather than the drag being refused.
+  return drag(null);
 }
 
 export function constraintResidual(sketch) {

@@ -129,8 +129,11 @@ test('the self-check compares the Features pattern verdicts a preview has with t
   assert.equal(replayDifference(null, full), '(value)');
 });
 
+// The preview must pass through the pattern (step 9) to carry its verdict: it reuses the pattern's recording from a checkpoint before
+// it. Rungs are taken by elapsed step time (200 ms, or 8 steps and 30 ms), so on a loaded machine one fell after the pattern and the
+// preview of c1a (step 11) resumed past it, with no verdict to compare. Without rungs it resumes from the start on any machine.
 test('the self-check of a preview with a combined Features pattern finds no difference (the full replay logs its verdicts too)', () => {
-  const evaluator = kernel.createDocumentEvaluator();
+  const evaluator = kernel.createDocumentEvaluator({ rungMs: Infinity, rungMinMs: Infinity });
   const features = assemblyModel({ parts: 2, count: 4, late: 1, patternAfter: [0] }).map((feature) => (feature.type === 'pattern' ? { ...feature, booleans: 'combined' } : feature));
   const edited = (diameter) => features.map((feature) => (feature.id === 'c1a' ? { ...feature, diameter } : feature));
   try {
@@ -141,5 +144,20 @@ test('the self-check of a preview with a combined Features pattern finds no diff
     const resolved = resolveFeatures(edited(7));
     assert.ok(firstDifference(preview, kernel.evaluateDocument(resolved)), 'a plain comparison would report the verdicts');
     assert.equal(checkAgainstReplay(resolved, preview, kernel), null);
+  } finally { evaluator.dispose(); }
+});
+
+test('a preview that resumes past the combined Features pattern carries no verdict, and the self-check still finds no difference', () => {
+  // A rung after every step: the preview of c1a resumes from the checkpoint just before it, after the pattern (as on a slow machine).
+  const evaluator = kernel.createDocumentEvaluator({ rungMs: 0 });
+  const features = assemblyModel({ parts: 2, count: 4, late: 1, patternAfter: [0] }).map((feature) => (feature.type === 'pattern' ? { ...feature, booleans: 'combined' } : feature));
+  const edited = features.map((feature) => (feature.id === 'c1a' ? { ...feature, diameter: 7 } : feature));
+  try {
+    evaluator.evaluate(resolveFeatures(features), { accepted: true });
+    const preview = evaluator.evaluate(resolveFeatures(edited), { preview: true, timing: true });
+    assert.equal(preview.timing.cached, features.findIndex((feature) => feature.id === 'c1a'), 'resumed just before the edited step');
+    assert.equal(preview.patternBooleans, undefined);
+    delete preview.timing;
+    assert.equal(checkAgainstReplay(resolveFeatures(edited), preview, kernel), null);
   } finally { evaluator.dispose(); }
 });

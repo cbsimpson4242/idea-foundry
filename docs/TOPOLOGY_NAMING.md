@@ -418,7 +418,7 @@ What remains: an edge name a pick stores without an order can still be one that 
 top edge stores `[['f2:end'], ['f2:side:e5']]`, which that version gives F's and G's top edges), and is then told apart by the stored
 coordinates, then the clearly nearest, as that version tells a name of several edges apart; if G alone moves far, the nearest can be
 F's. Storing the order there (the name that version gives G's edge) would make it robust, but changes the name a pick on G's edge
-stores, which an existing test fixes, so it is left. For faces the check above already does it: a pick on G stores the name that
+stores, which an existing test fixes, so it is left. For faces the check above already does that: a pick on G stores the name that
 version gives G (`f2:side:e5`, second of two), found by its order.
 
 The kernel hands the page each edge and face record's `name` (what a pick stores), `fullName` only where that is not all its names
@@ -570,6 +570,22 @@ distances per replaced face and piece, whatever the number of points a face is s
 found by its first point there in every case measured (twelve replaced faces apart, or one face's twelve strips under one piece:
 twelve distances each), and one not found by then gives the piece none of its names (fewer names, never another face's). If that
 naming fails, the pieces are left unnamed and the failure counted, as for the other naming of the face edits.
+
+A Features pattern that repeats a face edit runs the step once on copies of the bodies before it, to take its exact material change;
+only that material and the step's marks are read from the copies, so they are handed to the step unnamed (`kernel.js
+deltaReplayInput`; a Fillet's copies keep their names, which it finds its edges by), and the face-edit naming runs once, for the step
+itself. On the 500-face plate, an Offset Face of one hole's wall patterned three times along X ran the face-edit naming twice before
+(about 100 to 110 ms in the naming functions each time) and once now, with the same volume; the pattern step's own time (1.3 to
+1.5 s on that machine under load) moves within its spread.
+
+Meshing gives each face and edge record its names (`meshBodies`; the `meshRecords` phase of an evaluation's timing). The edge names
+and the names the version before the face edits gave the edges are made in one pass (`topology-names.js edgeNamesWithPrior`: the
+earlier view's names are the same in both, so only the public view of the prior sets is added), and records are compared without
+JSON. Measured on the 500-face plate with its side offset (every name marked, so the prior view is empty): all of the naming, 3.7 ms
+before and 3.8 ms after (the least of 40 runs); with an unedited box joined on (both views on one body), 4.7 ms before and 4.1 ms
+after; the mesh phase of that plate is about 11.5 s either way. The pick-time check (under *File format* above) looks only at the
+records whose name is another item's in the prior view, through an index of the prior names made once per body: none on a body
+whose names are all a face edit's.
 
 ## Stage 2: the other references
 

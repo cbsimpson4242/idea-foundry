@@ -668,12 +668,13 @@ SOLID. The right panel contains options and properties only.
   a move then slides the circle only where that follows the pointer, and is refused, as before, where the circle would stay
   where the drag began (held there by its other constraints, say). Every other move is solved exactly as before, refusals
   included: a centre-handle move of a shape with no Tangent line (an ellipse, a circle Tangent to another circle or
-  Concentric with one, a circle held by a dimension) is refused as it was, and a circle of free size moved by its centre
+  Concentric with one, a circle with no Tangent line held by a dimension) is refused as it was, and a circle of free size moved by its centre
   handle part way into a fixed line, without crossing it, is refused (the move keeps its size, and the line cannot move).
   Keeping the side, a free line is pushed ahead of the circle (or pulled after it, moved away by its centre handle);
   against a fixed line a circle of set size whose centre point is dragged stays against the line, under the pointer along
   it, and one moved by its centre handle slides along it under the pointer from the start of the drag, whether or not the
-  pointer has crossed the line; a line end dragged to where the line could only be on the circle's other side stays on the
+  pointer has crossed the line (moved straight towards the line before anything has moved, it has nowhere to slide and
+  the move is refused); a line end dragged to where the line could only be on the circle's other side stays on the
   line, at the point of it nearest the pointer. Where the side cannot be kept (a circle or arc of free size whose centre
   point is dragged across a line that cannot move, wherever the pointer is beyond it and whatever else the sketch holds;
   moved by its centre handle, which keeps its size, one of free size only exactly one radius beyond such a line), the move

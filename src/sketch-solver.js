@@ -264,21 +264,24 @@ function sideOfLine(sketch, lineId, pointId) {
 // began has no side to keep (null: the side is read at the target); one of no length at the target is named as it was, and
 // so is one the target points square to how it was (an end of a Horizontal line dragged off it, straight above or below its
 // other end), turned neither by less than a right angle nor by more: the solve decides which way round such a line ends up.
-// Neither has a side to read at the target (`read` false). `ref` is `d0`, the direction the solve starts from, where the
-// line is turned from where the drag began (`framed` false: `before` is where it began, and `dw` is `d0`) and not square to
-// it; otherwise the direction half way between `d0` and the line as named, so that the row (buildModel) changes sign neither
-// where the solve starts nor where it ends.
-const SQUARE = 1e-9;
+// Neither has a side to read at the target (`read` false; `square` true for the second). `ref` is `d0`, the direction the
+// solve starts from, where the line is turned from where the drag began (`framed` false: `before` is where it began, and `dw`
+// is `d0`) and not square to it; otherwise the direction half way between `d0` and the line as named, so that the row
+// (buildModel) changes sign neither where the solve starts nor where it ends.
+// Square is read to a cosine of SQUARE: coordinates are stored to 1e-9, so an end the step before left a hair off where it
+// was (-19.999999999 for -20) turns a line meant square, its other end put 0.3 off it, by a cosine of some 3e-9, which must
+// still read as square.
+const SQUARE = 1e-6;
 function keptSide(db, sb, dw, d0 = dw, framed = false) {
   const nb = hypot(...db), nw = hypot(...dw), n0 = hypot(...d0);
   if (!(nb > MIN_SIZE)) return null;
   const side = sb >= 0 ? 1 : -1;
-  if (!(nw > MIN_SIZE)) return { side, ref: db, read: false };
+  if (!(nw > MIN_SIZE)) return { side, ref: db, read: false, square: false };
   const dot = db[0] * dw[0] + db[1] * dw[1], square = Math.abs(dot) <= SQUARE * nb * nw, back = !square && dot < 0;
-  if (!framed && !square) return { side: back ? -side : side, ref: d0, read: true };
+  if (!framed && !square) return { side: back ? -side : side, ref: d0, read: true, square };
   const named = back ? [-db[0] / nb, -db[1] / nb] : [db[0] / nb, db[1] / nb];
   const half = n0 > MIN_SIZE ? [named[0] + d0[0] / n0, named[1] + d0[1] / n0] : named;
-  return { side: back ? -side : side, ref: hypot(...half) > 1e-6 ? half : named, read: !square };
+  return { side: back ? -side : side, ref: hypot(...half) > 1e-6 ? half : named, read: !square, square };
 }
 // The direction of line `lineId` as a drag's target turns it, for keptSide: its direction in `written` (the sketch with the
 // target written, or a solved step), unless `before` is a later step of the drag than where it began (dragReference): then each
@@ -745,9 +748,13 @@ export const solveCount = () => solves;
 // handle moves) changes which side of its line, in space, a Tangent circle or arc is on (keptSide): only then can `before`
 // make any difference to the drag. A Tangent held at a point (an end shared, or held On the other curve) never reads a side,
 // nor one that stores its side; a line of no length where the drag began has none to keep, and one the target makes of no
-// length, or turns square to how it was, has none to read, which counts as a change.
+// length has none to read, which counts as a change. One the target turns square to how it was (an end dragged straight
+// above or below the other end of a line that was level) has no side to read either, but does not count as a change: which
+// way round such a line ends up is up to the solve, so the drag is solved as before first and that result read (`solved`);
+// the side is kept only if it is on the other side there, or if that is refused (`square`: a target square to how the line
+// was counts as a change). A step solved square to how the line was is read as no change: the drag is what it was before.
 // `solved`: `written` is a step as solved, not the target written (every point of it is where the step put it).
-export function changesSide(before, written, { solved = false } = {}) {
+export function changesSide(before, written, { solved = false, square = false } = {}) {
   let at = written;
   if (written.patterns?.length) { at = clone(written); try { synchronizeSketchPatterns(at); } catch { return false; } }
   return sidedTangents(before).some(({ lineId, round }) => {
@@ -755,7 +762,7 @@ export function changesSide(before, written, { solved = false } = {}) {
     const d0 = dir(at), framed = dragStarts.has(before);
     const kept = keptSide(dir(before), sideOfLine(before, lineId, round.c), framed ? turnedLine(before, at, lineId, solved) : d0, d0, framed);
     if (!kept) return false;
-    if (!kept.read) return true;
+    if (!kept.read) return square || !kept.square;
     // The side at the target, named against `ref` as the solve reads it there.
     const named = d0[0] * kept.ref[0] + d0[1] * kept.ref[1] < 0 ? -1 : 1;
     return (sideOfLine(at, lineId, round.c) >= 0 ? 1 : -1) * named !== kept.side;
@@ -1246,9 +1253,9 @@ export function dragPoint(sketch, pointId, target, { drag = false, previous = nu
   }
   // Elsewhere the drag is what it always was, solve for solve, unless that drag itself puts one on its other side (a line
   // turned end for end by the solve: a Horizontal line under a fixed circle, its end dragged past the other end and up, put
-  // above the circle): then the side is kept if it can be.
+  // above the circle), or is refused where the target turns a line square to how it was: then the side is kept if it can be.
   const plain = attempt(null);
-  if (!plain.ok || !changesSide(ref, plain.sketch, { solved: true })) return plain;
+  if (plain.ok ? !changesSide(ref, plain.sketch, { solved: true }) : !changesSide(ref, moved(), { square: true })) return plain;
   const kept = attempt(ref);
   return kept.ok ? kept : plain;
 }

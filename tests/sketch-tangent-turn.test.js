@@ -152,3 +152,25 @@ test('an end of a Horizontal line dragged straight above or below its other end 
     }
   }
 });
+
+test('a line end put square to the move before reads as square even where that move left the other end a hair off', () => {
+  // Coordinates are stored to 1e-9: the move before may leave a at -19.999999999 for -20. b then put straight above or below
+  // a, 0.3 off the line, turns it by a cosine of some 3e-9 against that move: still square, so the Horizontal line stays
+  // under the fixed circle, exactly as where a was at -20.
+  let s0 = sketchOf({ points: { a: [-20, 0], b: [20, 0], c: [0, 5] }, lines: { L: ['a', 'b'] }, circles: { K: ['c', 5] } });
+  for (const spec of [{ type: 'fix', entity: 'K' }, { type: 'horizontal', line: 'L' }, { type: 'tangent', entities: ['L', 'K'] }]) s0 = ok(addConstraint(s0, spec));
+  const [first] = frames(s0, 'b', [[-18, 0]]);
+  assert.equal(first.ok, true);
+  assert.deepEqual(P(first.sketch, 'a'), [-20, 0]);
+  for (const v of [0.3, -0.3, 3]) {
+    const exact = ok(dragPoint(s0, 'b', [-20, v], { drag: true, previous: first.sketch }));
+    for (const off of [-19.999999999, -20.000000001]) {
+      const hair = structuredClone(first.sketch);
+      hair.points.find((p) => p.id === 'a').u = off;
+      const s = ok(dragPoint(s0, 'b', [-20, v], { drag: true, previous: hair })), what = `b to (-20, ${v}), a left at ${off}`;
+      assert.deepEqual(s, exact, `${what}: as with a at -20`);
+      for (const id of ['a', 'b']) close(P(s, id)[1], 0, STORED, `${what}: ${id} on v = 0`);
+      touches(s, what);
+    }
+  }
+});

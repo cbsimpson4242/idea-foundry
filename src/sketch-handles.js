@@ -146,7 +146,7 @@ export function editHandle(sketch,id,action,value,{editDimension=false,drag=fals
   const ref=drag?dragReference(sketch,previous):null;
   const keep=()=>settle(ref,true)||null;
   const sides=drag&&changesSide(ref,s),plain=sides?null:settle(null);
-  const done=sides?settle(ref)||settle(null):plain?(drag&&changesSide(ref,plain,{solved:true})?keep()||plain:plain):drag&&action==='move'&&keepsLineSide(ref,id)?keep():null;
+  const done=sides?settle(ref)||settle(null):plain?(drag&&changesSide(ref,plain,{solved:true})?keep()||plain:plain):drag&&(changesSide(ref,s,{square:true})||action==='move'&&keepsLineSide(ref,id))?keep():null;
   if(!done)throw new Error('locked');
   validateSketch(done);
   return {ok:true,sketch:done};

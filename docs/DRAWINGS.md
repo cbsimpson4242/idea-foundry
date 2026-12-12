@@ -330,8 +330,10 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
   its start): its dimensions and notes with a leader are lost for the reason *its view draws no bodies now*, drawn from their stored
   geometry (placed about the centre of that geometry, as the view has no bodies to centre on) in the lost style, counted in the notice
   and in the message after an export; a note without a leader is drawn as always, from its view's position. When the bodies come back
-  they are found again. Only while a view's result is still being computed (or its view failed and has none) are its dimensions
-  *waiting* and not drawn; a note without a leader is drawn meanwhile.
+  they are found again. **A view that failed and has no result** to show (after a document tab switch or a reload) treats its
+  dimensions and leaders the same, for the reason *its view could not be drawn*: drawn in the lost style from their stored geometry
+  and counted, until the view is drawn again. Only while a view's result is still being computed (or not asked for yet) are its
+  dimensions *waiting* and not drawn; a note without a leader is drawn meanwhile.
 - **Never stopped by one annotation.** Each annotation is measured on its own: one that cannot be measured or drawn (data no validation
   lets in) is lost with why, and the others, the sheet and every export are drawn as usual. Validation already refuses a stored
   geometry with a zero axis or radius, a straight edge of no length, or a coordinate that is not finite or beyond 1e9 mm.

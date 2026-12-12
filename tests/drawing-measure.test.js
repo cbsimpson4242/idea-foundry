@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EMPTY_DRAWINGS, addAnnotation, addSheet, addView, validateDrawings } from '../src/drawing-sheet.js';
-import { NO_BODIES, measureSheet, refreshedRef, resolveRef } from '../src/drawing-measure.js';
+import { NO_BODIES, VIEW_FAILED, measureSheet, refreshedRef, resolveRef } from '../src/drawing-measure.js';
 import { annotationGraphics } from '../src/drawing-dimensions.js';
 import { styleOf } from '../src/drawing-annotations.js';
 import { plotSheet } from '../src/drawing-plot.js';
@@ -114,6 +114,22 @@ for (const [situation, entry] of Object.entries(NOTHING)) {
     assert.deepEqual([...back.values()].map((item) => item.state), ['ok', 'ok', 'ok']);
   });
 }
+
+test('a view that failed and has no result: its dimensions and leaders are lost (its view could not be drawn), drawn and counted', () => {
+  const sheet = annotatedSheet();
+  const failed = { result: null, state: 'failed', error: 'A step failed.' };
+  const measured = measureSheet(sheet, new Map([['v1', failed]]));
+  assert.deepEqual([...measured.values()].map((item) => [item.annotation.id, item.state, item.reason ?? '', item.text]),
+    [['a1', 'lost', VIEW_FAILED, '30'], ['a2', 'lost', VIEW_FAILED, 'Ground face'], ['a3', 'ok', '', 'General note']]);
+  const plot = plotSheet(sheet, new Map([['v1', failed]]), { index: 0, count: 1 });
+  assert.deepEqual(plot.annotations.map((item) => item.state), ['lost', 'lost', 'ok']);
+  assert.ok(plot.strokes.some((stroke) => stroke.annotation === 'a1' && stroke.lost), 'the length is drawn, struck through');
+  const { svg, pdf, dxf } = writers(plot);
+  for (const [format, text] of [['SVG', svg], ['PDF', pdf], ['DXF', dxf]]) assert.ok(text.includes('30') && text.includes('Ground face'), format);
+  // A failed view that still shows its last result measures on it, as a result out of date does.
+  const shown = measureSheet(sheet, new Map([['v1', { result: boxResult(), state: 'failed', error: 'A step failed.' }]]));
+  assert.deepEqual([...shown.values()].map((item) => item.state), ['ok', 'ok', 'ok']);
+});
 
 test('only a view whose result is still to come keeps its dimensions waiting; a note without a leader is drawn meanwhile', () => {
   const sheet = annotatedSheet();

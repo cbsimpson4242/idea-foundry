@@ -323,12 +323,14 @@ function noteTarget(ref, g, frame) {
 // `memo`: a WeakMap kept by the caller (result -> refs -> resolutions), so a sheet redrawn while nothing but positions changed (a
 // dimension dragged, a view moved) does not resolve its references again; a new result (the model changed) resolves each once.
 //
-// States: 'waiting' only while the view's result is still to come (being computed, or its view failed and has none); a view that has
-// a result drawing no bodies (state 'empty': every body it draws deleted or hidden, the timeline at its start; or a result without
-// exact bodies: only meshes) makes its dimensions and leaders 'lost' (its view draws no bodies now), drawn from their stored geometry,
-// and a note without a leader is drawn as always (it needs only its view's position). One annotation that cannot be measured (data
+// States: 'waiting' only while the view's result is still to come (being computed, or not asked for yet); a view that has a result
+// drawing no bodies (state 'empty': every body it draws deleted or hidden, the timeline at its start; or a result without exact
+// bodies: only meshes) makes its dimensions and leaders 'lost' (its view draws no bodies now), and a view that failed and has no
+// result (state 'failed', after a tab switch or a reload) the same (its view could not be drawn): drawn from their stored geometry,
+// and counted; a note without a leader is drawn as always (it needs only its view's position). One annotation that cannot be measured (data
 // no validation lets in, a geometry that cannot be drawn) is 'lost' with why; it never stops the others.
 export const NO_BODIES = 'its view draws no bodies now';
+export const VIEW_FAILED = 'its view could not be drawn';
 export function measureSheet(sheet, results, { last = null, memo = null } = {}) {
   const out = new Map();
   // (Anything in the list that is not an annotation at all cannot be shown or selected: left out.)
@@ -348,7 +350,9 @@ export function measureSheet(sheet, results, { last = null, memo = null } = {}) 
     const frame = frames.get(viewId);
     const entry = results?.get?.(viewId);
     const result = entry?.result ?? null;
-    const drawsNothing = entry?.state === 'empty' || Boolean(result && !result.anchor);
+    // A view that failed and has no result to show (after a tab switch or a reload) draws nothing either, until it is computed again.
+    const failed = entry?.state === 'failed' && !result;
+    const drawsNothing = failed || entry?.state === 'empty' || Boolean(result && !result.anchor);
     const waiting = !drawsNothing && !result?.anchor;
     let k = 1, anchor = null, place = null;
     if (view && frame) {
@@ -365,7 +369,7 @@ export function measureSheet(sheet, results, { last = null, memo = null } = {}) 
         const free = annotation.kind === 'note' && !annotation.refs.length;
         if (waiting && !free) { out.set(id, { annotation, view: viewId, state: 'waiting', value: NaN, text: '', shape: null, anchor: null }); continue; }
         let found;
-        if (waiting || drawsNothing) found = annotation.refs.map(() => ({ lost: NO_BODIES }));
+        if (waiting || drawsNothing) found = annotation.refs.map(() => ({ lost: failed ? VIEW_FAILED : NO_BODIES }));
         else {
           let byResult = memo?.get(result);
           if (memo && !byResult) { byResult = new WeakMap(); memo.set(result, byResult); }

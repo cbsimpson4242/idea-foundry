@@ -1,6 +1,6 @@
 # Solid pattern backend contract
 
-A pattern is one timeline edit; `resolveFeatures` preserves its record and the kernel resolves all references against its exact input state. No display meshes are copied.
+A pattern is one timeline edit; `resolveFeatures` preserves its record and the kernel resolves all references against its exact input state. No display meshes are copied to make geometry: every copy is an exact transformed solid. A Bodies-pattern copy is drawn with its source's display record (tessellation, volume, face and edge records) carried through the copy's rigid transform (`sourceDisplay` / `instanceDisplay` in `src/kernel.js`, `transformedDisplay` in `src/moved-display.js`), for any exact solid source: a body with no `kind` or a `kind:'solid'` body (imported STEP / BRep solids, linked and library parts, fasteners, converted meshes). Surface and mesh bodies cannot be patterned. Mirror tessellates its copies.
 
 ```js
 { id:'p', type:'pattern', kind:'rectangular'|'circular'|'path',

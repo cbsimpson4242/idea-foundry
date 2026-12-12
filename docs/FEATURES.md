@@ -1169,7 +1169,10 @@ ambiguous faces ask for a timeline tile instead of substituting the owning body.
   redraws no other body. Copies are exact transformed solids. The coincidence test, which compares every copy with
   every body, measures each body's exact bounding box and volume once per step rather than once per comparison. Each
   copy is drawn with its source's tessellation, face and edge records carried through the copy's rigid transform,
-  rather than tessellating every copy and reading its faces and edges from OCCT again. Preview, OK, reopening and the
+  rather than tessellating every copy and reading its faces and edges from OCCT again. This holds for any exact solid,
+  whatever made it: a modelled body, an imported STEP / BRep solid, a linked or library part, a fastener or a converted
+  mesh; the drawn copy is the same as tessellating it (same faces, edges, names, picks and measures; the mesh to its
+  single-precision rounding). Mirror still tessellates its copies. Preview, OK, reopening and the
   geometry cache all draw copies this way, so they give the same model. A copy that a later step consumes is never
   drawn. One exception: a source shown only provisionally (a Move preview's carried record) gives its copies
   provisional records, which OK rebuilds by tessellation. Quantities typed while a preview builds are coalesced: the
@@ -1178,6 +1181,9 @@ ambiguous faces ask for a timeline tile instead of substituting the owning body.
   Measured with `npm run bench:pattern-preview` (production build, a slat patterned about Z beside two filleted, drilled
   bodies, on a loaded development machine): Quantity 35 went from about 2.5 s to 0.24 s from keystroke to exact preview
   on screen, and Quantity 100 from 6.6 s to 0.47 s. `npm run bench:pattern-speed` gives the kernel's own phases in Node.
+  `npm run bench:pattern-import` (Node, kernel time; a drilled, filleted cylinder through STEP export and import, Rectangular
+  Quantity 11 and 51): 10 copies went from about 3.3 s to 0.6 s to preview and from 3.5 s to 0.9 s to reopen; 50 copies
+  from about 16 s to 2.4 s to preview and from 16 s to 2.6 s to reopen (a loaded development machine).
   Features patterns repeat a Boolean per instance and re-mesh the bodies they change, so they are not faster (Combined
   Booleans is the faster mode there).
 - Booleans (Features only): **Combined** applies every instance that changes a body in one Boolean, the same solid built much

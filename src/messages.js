@@ -32,14 +32,26 @@ export function messageText(raw, { command = '' } = {}) {
 const FIELD_RULES = {
   round: [[/^\s*(?:OCCT round failed:\s*)?Radius B\b|\bRadius B \(/, 'size2'], [/\bEnd Radius\b/, 'end'], [/\bangle\b/i, 'angle'],
     [/\b(?:radius|distance|sizes?|Radius A)\b[^.]*too large/i, 'size']],
-  shell: [[/\bOutside Thickness\b/, 'outside'], [/\bInside Thickness\b|\bthickness\b|leaves no room/i, 'inside']],
+  // The kernel's own words for an offset that crossed itself or split the body are about the thickness (kernel-failure.js says so).
+  shell: [[/^\s*(?:OCCT shell failed:\s*)?(?:invalid or split solid|offset failed)\b/, 'inside'], [/\bOutside Thickness\b|\boutward\b/, 'outside'],
+    [/\bInside Thickness\b|\bthickness\b|leaves no room/i, 'inside']],
   extrude: [[/\btaper\b/i, 'taper'], [/\bdistance\b/i, 'distance']],
 };
 const FIELD_COMMAND = { fillet: 'round', chamfer: 'round', round: 'round', shell: 'shell', extrude: 'extrude', face: 'extrude' };
+// Shell's kernel adds advice after most failures ("Try a smaller thickness, a different selection, …"), whatever failed, so its field
+// is told by the failure's first sentence alone: a removed face that no longer exists is not about a thickness.
+const FIRST_SENTENCE = new Set(['shell']);
+const firstSentence = (text) => {
+  const body = text.replace(/^\s*OCCT \w+ failed:\s*/, '');
+  const end = body.search(/[.!?](?=\s|$)/);
+  return end < 0 ? body : body.slice(0, end + 1);
+};
 export function fieldOf(command, raw) {
-  const rules = FIELD_RULES[FIELD_COMMAND[command] ?? command];
-  const text = String(raw ?? '');
+  const kind = FIELD_COMMAND[command] ?? command;
+  const rules = FIELD_RULES[kind];
+  let text = String(raw ?? '');
   if (!rules || !text) return '';
+  if (FIRST_SENTENCE.has(kind)) text = firstSentence(text);
   for (const [pattern, field] of rules) if (pattern.test(text)) return field;
   return '';
 }

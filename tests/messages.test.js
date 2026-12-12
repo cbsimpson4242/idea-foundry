@@ -25,6 +25,16 @@ test('the field a failure concerns, where the text tells it', () => {
   assert.equal(fieldOf('fillet', 'OCCT round failed: Radius B (40 mm) is too large for this edge: the fillet would run past the face beside it.'), 'size2');
   assert.equal(fieldOf('shell', SHELL), 'inside');
   assert.equal(fieldOf('shell', 'OCCT shell failed: Outside Thickness 3 mm is too large.'), 'outside');
+  // Shell's field is told by what failed, not by the advice its kernel adds after it.
+  const advice = ' Try a smaller thickness, a different selection, or another offset type.';
+  assert.equal(fieldOf('shell', `OCCT shell failed: A selected face no longer exists. Re-select the faces to remove.${advice}`), '', 'a removed face that is gone has no field');
+  assert.equal(fieldOf('shell', `OCCT shell failed: Selected faces have merged. Re-select the faces to remove.${advice}`), '');
+  assert.equal(fieldOf('shell', `OCCT shell failed: The thickness collapses the interior cavity.${advice}`), 'inside');
+  assert.equal(fieldOf('shell', `OCCT shell failed: A wall would be thinner than the thickness.${advice}`), 'inside');
+  assert.equal(fieldOf('shell', `OCCT shell failed: invalid or split solid${advice}`), 'inside', 'the kernel\'s words for crossing walls are about the thickness');
+  assert.equal(fieldOf('shell', 'OCCT shell failed: Inside Thickness 1.5 mm leaves no room for the cavity: the body is too thin for it somewhere. Use a smaller thickness.'), 'inside', 'a decimal point is not a sentence end');
+  assert.equal(fieldOf('shell', 'OCCT shell failed: OpenCascade cannot offset this body outward by 2 mm, and no exact fallback applies. Try a smaller thickness, Rounded, or Inside.'), 'outside');
+  assert.equal(fieldOf('shell', messageText(`OCCT shell failed: A selected face no longer exists. Re-select the faces to remove.${advice}`, { command: 'shell' })), '', 'the panel line\'s plain words too');
   assert.equal(fieldOf('extrude', 'OCCT extrude failed: OCCT cannot taper this profile at this angle.'), 'taper');
   assert.equal(fieldOf('extrude', 'The distance must not be 0.'), 'distance');
   assert.equal(fieldOf('round', 'OCCT round failed: chain'), '', 'Tangent Chain is not a typed size');

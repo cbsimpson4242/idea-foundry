@@ -134,7 +134,9 @@ bar for prompts.
   the notice, so an error is never shown nowhere), and `blockedLine` says whether the open panel has a line for a
   blocked reason (`FLOW_LINES`). `#status[data-open-command]` names the open command for tests. Modules report through
   `notify(text, failed)`; `failed` makes it a refusal for the canvas notice. `messageField` maps Fillet, Shell and
-  Extrude failures to their inputs.
+  Extrude failures to their inputs (`fieldOf`). Shell's field is told by the failure's first sentence only, since its kernel
+  adds the same advice ("Try a smaller thickness, …") after most failures: a removed face that no longer exists is placed
+  under no field, not under Inside Thickness.
 - Every panel that shows the editor's error in its own line says so through `panelMessage(state)`: the command modules
   above and the asset panel (Convert Mesh, STEP import, fasteners), Appearance and Physical Material; only while that
   panel is shown (a hidden panel's `panelMessage` is empty, so the notice says it). The asset status line never shows

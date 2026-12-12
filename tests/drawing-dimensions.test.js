@@ -275,3 +275,43 @@ test('a reference brought up to date keeps the end it was picked on, also when t
   const frames = sheetFrames(sheetOf('top').drawings.sheets[0]);
   assert.ok(frames.get('v1'));
 });
+
+test('the Dimension tool: what is under the pointer, and the dimension one or two picks and the label make', async () => {
+  const { dimensionFor, pickAt } = await import('../src/drawing-dimension-tool.js');
+  const features = [boxStep(), hole];
+  const top = view(features, 'top');
+  const { drawings } = sheetOf('top', 2);
+  const sheet = drawings.sheets[0], v1 = sheet.views[0], frame = sheetFrames(sheet).get('v1');
+  // Sheet point of a model point (x, y) of the top view at 2:1 about the bodies' centre.
+  const S = (x, y) => [v1.at[0] + 2 * (x - top.anchor[0]), v1.at[1] + 2 * (y - top.anchor[1])];
+  const pickOf = (x, y) => pickAt(sheet, v1, top, frame, S(x, y), { pointReach: 1.5, curveReach: 1.2 });
+  const corner = pickOf(0, 0), centre = pickOf(15, 10), front = pickOf(10, 0), back = pickOf(10, 20), left = pickOf(0, 6), rim = pickOf(19, 10);
+  assert.equal(corner.kind, 'point');
+  assert.deepEqual([centre.kind, centre.p], ['point', 'c']);
+  assert.deepEqual([front.kind, rim.kind], ['curve', 'curve']);
+  assert.equal(pickOf(8, 8), null, 'nothing inside the face');
+  const kind = (picks, label) => { const made = dimensionFor(sheet, v1, top, frame, picks, S(...label)); return made.annotation ? [made.annotation.kind, made.annotation.orient ?? ''] : made.need ? ['need'] : ['error', made.error]; };
+  assert.deepEqual(kind([front], [10, -6]), ['length', '']);
+  assert.deepEqual(kind([front], [-6, -3]), ['length', ''], 'a horizontal line beside itself is still its length');
+  assert.deepEqual(kind([left], [-6, 6]), ['length', '']);
+  assert.deepEqual(kind([corner], [5, 5]), ['need']);
+  assert.deepEqual(kind([corner, centre], [7, 26]), ['distance', 'horizontal']);
+  assert.deepEqual(kind([corner, centre], [-9, 5]), ['distance', 'vertical']);
+  assert.deepEqual(kind([corner, centre], [30, 30]), ['distance', 'aligned']);
+  assert.deepEqual(kind([corner, rim], [7, 26]), ['distance', 'horizontal'], 'a circle stands for its centre');
+  assert.deepEqual(kind([front, back], [40, 10]), ['parallel', '']);
+  assert.deepEqual(kind([front, left], [5, 5]), ['angle', '']);
+  assert.deepEqual(kind([rim], [30, 30]), ['diameter', '']);
+  assert.equal(kind([front, corner], [5, 5])[0], 'error', 'a point to an edge is not measured');
+  // The label is where the click was: the anchor plus `at` is the click.
+  const made = dimensionFor(sheet, v1, top, frame, [front], S(10, -6)).annotation;
+  const [measured] = measureSheet({ ...sheet, annotations: [{ ...made, id: 'a1' }] }, new Map([['v1', { result: top, state: 'current' }]])).values();
+  const label = measured.place(measured.anchor).map((value, i) => value + made.at[i]);
+  near(label[0], S(10, -6)[0]); near(label[1], S(10, -6)[1]);
+  // Resolving is done once per result for references that did not change (a dimension dragged keeps its refs).
+  const memo = new WeakMap();
+  const sheetWith = { ...sheet, annotations: [{ ...made, id: 'a1' }] };
+  const first = measureSheet(sheetWith, new Map([['v1', { result: top, state: 'current' }]]), { memo }).get('a1').found;
+  const moved = { ...sheetWith, annotations: [{ ...sheetWith.annotations[0], at: [3, -20] }] };
+  assert.equal(measureSheet(moved, new Map([['v1', { result: top, state: 'current' }]]), { memo }).get('a1').found, first, 'not resolved again');
+});

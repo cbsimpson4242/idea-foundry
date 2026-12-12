@@ -1,8 +1,9 @@
-# 2D drawings (stage 1)
+# 2D drawings (stage 2: sheets, views, dimensions and notes)
 
-Drawing sheets with projected views of the model, exported as PDF, SVG and DXF. Autodesk Fusion's Drawing workspace is the UX
-reference; OpenCascade's exact hidden-line removal draws every line. Dimensions and annotations are stage 2: the data a sheet stores
-and the links every drawn line keeps to the model are already shaped for them (see *Stage 2* below).
+Drawing sheets with projected views of the model, dimensions and notes, exported as PDF, SVG and DXF. Autodesk Fusion's Drawing
+workspace is the UX reference; OpenCascade's exact hidden-line removal draws every line. Stage 1 made the sheets, the views and their
+line work; stage 2 adds dimensions measured on the exact model and notes (*Dimensions and notes* below), which follow the model
+through its edits by the persistent topology names of the edges and faces they measure.
 
 ## Design choices
 
@@ -14,7 +15,8 @@ and the links every drawn line keeps to the model are already shaped for them (s
   20; one without sheets is written exactly as before (no `drawings` key, the lowest version that describes it: 19 when it has
   sketch text). A project with sheets is 20 whatever else up to version 20 it uses, sketch text included, and reopens with its
   text and its sheets (`tests/drawing-text.test.js`); an Extrude of sketch profiles and faces together
-  makes any project 21, and a stored face or edge name marked `full` makes it 22 (`docs/TOPOLOGY_NAMING.md`). An older app opening a version 20
+  makes any project 21, and a stored face or edge name marked `full` makes it 22 (`docs/TOPOLOGY_NAMING.md`). A sheet with dimensions
+  or notes makes it 24 (*File format* under *Dimensions and notes*). An older app opening a version 20
   file refuses it as newer, as for every version bump. Views of bodies made from sketch text (engraved or embossed letters) are
   drawn like any other exact body: the letters' edges are projected from the kernel's BREP.
 - **The timeline stays the model's.** Sheets are not timeline steps and do not change the model's geometry token. Every sheet edit
@@ -174,7 +176,8 @@ panel cancelled because its sheet went away) is the canvas notice, shown above t
 keeps clear of an open panel (beside it, or above it when the panel spans the bottom of a narrow window), so the panel's line and OK
 stay visible; the project store's and the linked parts' bars also show above the sheet, with their actions, and keep clear of an open panel in the same way. OK with nothing to change
 (edits that cancel each other out) closes the panel with no message. Views of the
-open sheet that failed are one canvas notice (the first by name, how many more), with Dismiss. An export or print that writes nothing
+open sheet that failed are one canvas notice (the first by name, how many more), with Dismiss; with none failed, the dimensions and
+notes of the open sheet whose geometry is gone are one canvas notice in the same way (*Dimensions and notes*, Lost geometry). An export or print that writes nothing
 (a view failed or out of date, the file could not be written) is a file failure of the document it was started in: the canvas notice
 (*Could not export the drawing as PDF: … Nothing was exported.*), kept for that document until one of its exports works, Dismiss or
 its tab closing.
@@ -190,7 +193,8 @@ All three writers draw the same plot (`drawing-plot.js`: strokes and texts in sh
 - **SVG** (`drawing-svg.js`): the open sheet, `width`/`height` in mm and a millimetre `viewBox`, one group per layer, lines as `L`,
   conic arcs as exact elliptical arcs (`A`), Beziers as `C`.
 - **DXF** (`drawing-dxf.js`): the open sheet as ASCII AutoCAD 2000 (AC1015) in millimetres (`$INSUNITS` 4) at 1:1, layers VISIBLE,
-  HIDDEN, CENTER, TANGENT, BORDER, TITLE and NOTES with line types CONTINUOUS, DASHED and CENTER and ISO line weights; LINE, CIRCLE, ARC,
+  HIDDEN, CENTER, TANGENT, BORDER, TITLE and NOTES (and DIMENSIONS on a sheet with dimensions or notes) with line types CONTINUOUS,
+  DASHED and CENTER and ISO line weights; LINE, CIRCLE, ARC,
   ELLIPSE, one-span cubic SPLINE and TEXT entities, with handles, tables, blocks and objects. The app's own Insert DXF reads it back
   (tests).
 
@@ -204,12 +208,166 @@ stops the export, and the canvas notice says so (see Messages). PDF (and Print)
 writes every sheet; an SVG or DXF file holds one sheet, so Export SVG and Export DXF write the open sheet, and say so in their names
 (*Export SVG (Open Sheet)*), in the save dialog's file type and in the message after the export.
 
-## Stage 2: dimensions and annotations
+## Dimensions and notes
 
-Planned on what stage 1 stores: a dimension or note will be another list on the sheet (`sheet.annotations`), each referring to
-views by id and to model geometry through the `source` links of the drawn curves (topology names where they exist, so a dimension
-follows its edge through rebuilds); values will be measured on the exact model, not the drawing. The plot already carries `view` and
-`source` on every stroke, and the writers already draw text, so dimensions will reach all three formats through the same plot.
+Stage 2, carried out on what stage 1 stored: a sheet's dimensions and notes are another list on the sheet, each referring to a view by
+id and to the model's edges and faces through the `source` links of the drawn curves it was picked on; values are measured on the
+exact model, not on the drawing; the plot carries them, so every writer draws them with no case of its own beyond what the plot
+needs (filled arrowheads and turned text).
+
+### Data
+
+`sheet.annotations` (`drawing-annotations.js`), left out of a sheet that has none, and `sheet.dimStyle`, left out while it is the
+default, so a sheet without them is written byte for byte as stage 1 wrote it (`tests/fixtures/drawing-sheets-v20.foundry.json` was
+written by the stage 1 code and is written again identically).
+
+```
+annotation: { id: 'a<n>', kind, view: view id, refs: [ref], at: [x, y], orient? (distance), text? (note) }
+ref:        { b: body id, e: edge index | f: face index, n?: persistent name, p?: 'a' | 'b' | 'c', u?: 0..1, g: geometry }
+dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; only changed settings are stored)
+```
+
+- **References.** A pick takes the drawn curve's source link (`drawing-kernel.js`: body and edge or face) and the view result's
+  *model table*: every edge and face of each drawn body as exact kernel geometry (an edge's ends, middle, kind, a circle's centre,
+  axis, radius and sweep; a face's centre, a cylinder's axis and radius) with its persistent topology name (`edgeNames`; a face's
+  public names with its order among faces of the same names, `faceNameRecords`). The reference stores the name (`n`), the index and
+  that geometry (`g`): the name finds it again after the model changes, the index and the geometry are the fallback, and the
+  geometry also gives the value a dimension had when its geometry is gone. `p` is a point of an edge (its start, its end, a circle's
+  centre); `u` a note leader's place along a straight edge. ids are unique on their sheet and never reused while a document is open.
+- **Positions** are sheet millimetres, so they keep their size on paper: a dimension's label (`at`) from the point it is placed
+  about (the middle of what it measures, a circle's centre, an angle's vertex), a note's text from its view's position. Moving or
+  rescaling the view, or the model changing, carries them with what they measure.
+- **Edits** (`drawing-sheet.js` addAnnotation, updateAnnotation, deleteAnnotations, updateDimStyle) are validated with the sheet:
+  a dimension on a view not on its sheet, the wrong number or kind of references, an unknown key, a name that is not a valid stored
+  name, an empty note are refused. Deleting a view deletes the dimensions and notes on it (the message says how many); Duplicate
+  Sheet copies them.
+
+### Kinds
+
+| Kind | Picks | Value |
+| --- | --- | --- |
+| Length | a straight edge (label along it) | the edge's true length (TL where it is drawn foreshortened) |
+| Horizontal / Vertical / Aligned distance | two points: edge ends, the centres of circles and arcs (a picked circle or arc stands for its centre); or one straight edge with the label dragged beside it | the distance in the view's plane, along the sheet's x, y or the line between them, chosen by where the label is as the sketch's Dimension tool chooses (`sketch-dimension.js orientFor`) |
+| Distance between parallel edges | two straight edges parallel in the view | their distance in the view's plane |
+| Diameter (Ø) | a circle seen along its axis, or a silhouette of a cylinder seen from the side (the pair's distance) | 2 r of the exact circle or cylinder |
+| Radius (R) | an arc seen along its axis | r |
+| Angle | two straight edges not parallel in the view | the angle between the drawn lines, in the quadrant the label is in |
+| Note | an optional leader target (a line or a point), then where the text goes | one line of text, at most 500 characters |
+
+### Measuring rules
+
+- **On the exact model.** Every value comes from the model table, which the kernel fills from the exact BREP (the same OpenCascade
+  geometry the Measure tool reads), never from the drawn lines or the display mesh. A dimension shows the model's size in the
+  document's millimetres (or the sheet's units) at any view scale (`tests/drawing-dimensions.test.js` places one at 1:2 to 5:1).
+  Dimensions are driven only: nothing on a sheet changes the model.
+- **In the view's plane.** Horizontal, Vertical and Aligned distances, distances between parallel edges and angles are measured
+  between the model points and lines projected into the view's plane: what the paper shows, at full size. In a pictorial view such a
+  distance is therefore shorter than the 3D distance; dimension true sizes in a view where they lie in its plane.
+- **A length is the edge's true length.** A length dimension states the size of the edge it names, so on an edge that is not parallel
+  to the view's plane (drawn foreshortened, as in an isometric view) it shows the edge's true length and marks it *TL*, so the number
+  never silently disagrees with the line it is drawn along; the projected length is the Aligned distance between its two ends. (This
+  follows drafting practice: a size is stated true and a foreshortened feature is normally dimensioned in a view that shows it true;
+  where a value cannot be read off the paper the drawing says so.)
+- **Circles and cylinders.** A diameter or radius needs the circle seen along its axis (drawn as a circle) or the cylinder seen from
+  the side (two parallel silhouettes); a circle seen at a slant (an ellipse on paper) is refused when picked, and a dimension whose
+  circle turns to a slant after an edit is marked as lost with why.
+- **Formatting.** The value is rounded to the sheet's precision (two decimals by default), trailing zeros dropped (ISO 129-1), with Ø,
+  R or ° as its kind needs; *Dimensions in millimetres* (or the sheet's units) is written once just above the title block. Units are
+  a display conversion of the millimetre values, as the Measure tool's are.
+
+### Following the model
+
+- After a model edit the views are computed again (as in stage 1), and each view's dimensions and notes are resolved against its new
+  result in one pass: the result's model table is indexed once (names of each body's edges and faces), and the resolutions are kept
+  per result and per reference list (`drawing-measure.js measureSheet`, `memo`), so dragging a dimension or moving a view resolves
+  nothing again.
+- **By name first.** An edge by `topology-names.js resolveEdge` (the stored names among the edges' names, the stored order among
+  edges of the same names, the clearly nearest), a face by `face-names.js faceCandidates` and `pickCandidate` (with its stored
+  centre as the guard): the same resolvers every step uses; there is no second one. The names compared are the drawing's own (the
+  kernel's `edgeNames` and public face names, all of an item's names: what the mark `full: true` means elsewhere); no released
+  version stored a dimension, so no release's names have to be honoured and the mark is not stored.
+- **Then the fallback**: the stored index and geometry, an exact match of the edge's ends and middle (`round.js edgeMatches`) or of
+  the face's centre. Never the nearest edge: a reference neither finds is **lost**.
+- A point keeps the end it was picked on when the edge comes back the other way round (the stored chord's direction decides).
+- When the user drags a dimension, its references are brought up to date with where they are found now (index, name, geometry), in
+  the same Undo step, as a round's edge references are when the round is edited.
+- **Lost geometry** (its edge or face gone, its body not drawn in the view any more, or the dimension no longer measurable in that view:
+  edges no longer parallel, a circle now at a slant): the dimension is kept, drawn where it was from its stored geometry, in the
+  warning colour with its last value struck through (the value it showed last in this session, else the value of its stored
+  geometry), and listed in one canvas notice: *Dims: 1 dimension lost its geometry (radius R5 on the top view: its edge is gone from
+  the model). Select it to re-attach or delete it.* (with several, how many and the first). Its tooltip says the same. **Re-attach
+  Dimension** (the selected dimension) opens the Dimension tool: the new picks replace its references (and maybe its kind and view),
+  as one Undo step; Delete removes it. It is never attached to other geometry by itself, and never dropped. A lost dimension goes into
+  exports struck through, and the message after an export counts it.
+- Tested on real solids (`tests/drawing-dimensions.test.js`): a box with a hole, a filleted plate, a cylinder, an angled cut (a
+  chamfer of two distances), every kind's value; a resize; a step inserted upstream that renumbers the edges (found by name); a
+  pattern's count lowered (the copy's dimension is lost, kept with its value, and found again when the count is raised); an edge
+  rounded away (lost, struck through) and re-attached.
+
+### Sheet editor
+
+- **ANNOTATE** group: **Dimension**, **Note** (ribbon buttons and menu), **Edit Note**, **Re-attach Dimension**, **Delete Dimension or
+  Note**; the palette finds them all.
+- **Dimension tool**: hover highlights what a click picks (an end or a centre point within a few pixels, else the nearest drawn
+  line: visible lines, silhouettes, and hidden or tangent lines where the view draws them); one or two picks, then a click places the
+  dimension where the label goes, its preview following the pointer. With one pick, a click on another line or point of the same view
+  is the second pick when the two can be measured together, else it places. The tool stays open and every dimension placed is one
+  Undo step (Undo and Redo work while it holds no picks); Esc drops the picks, then closes the tool, as Close or Enter does.
+- **Note tool**: click a line or a point for the leader arrow (or the paper for a note without one), then where the text goes; type
+  the text in the field on the sheet; Enter (or a click elsewhere) keeps it as one Undo step, Esc drops it. Double-click a note, or
+  Enter with one note selected, to edit its text.
+- **Select, move, delete**: a click selects a dimension or note (Ctrl/Shift adds), a drag moves its dimension line and text, Delete
+  removes the selected ones; each is one Undo step. Esc clears the selection.
+- **Sheet Settings** has the sheet's dimension style: text height (1.5 to 20 mm), arrow size (1 to 20 mm), precision (0 to 6
+  decimals) and units (millimetres, centimetres, metres, inches).
+- **On screen** a dimension is drawn from the same layout the plot uses: black on the paper, blue when hovered or selected, orange and
+  dashed with its value struck through when lost, faded with its view while that view is not current.
+- **Performance.** Nothing here asks for a view to be computed: dimensions are measured from the view's existing result, and each is
+  one SVG group made again only when what it shows changed (`root.dataset.drawCount`, a read-only test hook, counts the views
+  computed). *Measured* (`npm run test:browser:drawing` prints a TIMING line): a sheet with 200 dimensions redrawn while one of them is
+  dragged takes a median of about 7 to 9 ms per redraw (at most about 20 ms) on a machine with software rendering, in the development
+  server; no view is computed during the drag.
+
+### On paper and in the exports
+
+- **Layout** (`drawing-dimensions.js`): dimension, extension and leader lines are thin (0.25 mm, ISO 128-20 line group 0.5);
+  extension lines start 1 mm from the feature and run 2 mm past the dimension line; arrowheads are filled, as long as the sheet's
+  arrow size and a third of it wide, inside the extension lines when there is room for both (twice the arrow size and 1 mm), else
+  turned outside with the dimension line carried past them; the text sits 1 mm above the dimension line along it, turned so it reads
+  from the bottom or from the right (never upside down), and the dimension line runs on under text dragged outside the extension
+  lines. A diameter or radius whose label is outside the circle is a leader through the centre with a short horizontal shoulder under
+  the text; inside, a line across the circle (or from its centre). An angle is an arc about the vertex at the label's distance, with
+  extension lines where the arc is past the drawn edges. A note's leader runs from the nearer end of its text to the target (on a
+  circle, along the radius towards the text) with an arrow.
+- **The plot** gains `fills` (closed filled polygons: the arrowheads), texts with an `angle`, and the layer `dimension`; a sheet
+  without dimensions plots exactly as before (no fills, no DIMENSIONS layer).
+- **PDF**: arrowheads as filled paths (`f`), turned text with a text matrix (`Tm`). **SVG**: a group `dimension` with the lines and a
+  filled path of the arrowheads, and a text group `dimensions` (turned text by `rotate`). **DXF**: a layer DIMENSIONS (colour 3) with
+  LINE and ARC entities, SOLID arrowheads and TEXT (rotation in group 50); the app's own Insert DXF reads the lines and reports the
+  arrowheads and text as skipped. True DXF DIMENSION entities (associative dimensions with a DIMSTYLE) are not written (see *Left out*).
+
+### File format
+
+Project version **24** (`src/project.js`): a project whose sheets have `annotations` or a `dimStyle` is written as 24; any other
+project keeps the version it has today (20, 21 or 22). Version 23 is reserved for another change written at the same time; this
+version never writes it. Why a new version: the released validation refuses a sheet with a key it does not know
+(`src/drawing-sheet.js` `validateSheet`: `only(sheet, ['id', 'name', 'size', 'orientation', 'projection', 'title', 'views'], what)`,
+which throws *Sheet 1 has an unknown setting annotations.*), and `src/project.js` `validateProjectDocument` turns that into *The
+drawings are invalid: …*, refusing the whole file with a message that does not say a newer app wrote it. With 24 an older build
+refuses the file by its version check first (*This project was saved by a newer Idea Foundry (file version 24; this one reads up to
+22). Update the app to open it.*), and this build refuses 25 the same way. (Inside the app, `drawingsOf` of the release would read
+such metadata as no sheets at all; the version check keeps such a file from ever reaching it.)
+
+### Left out (for a later stage)
+
+- True DXF DIMENSION entities and DIMSTYLE records: a DXF carries a dimension as lines, SOLID arrowheads and TEXT on DIMENSIONS.
+- Point-to-line distances, baseline, chain and ordinate dimensions, arc lengths, chamfer and hole callouts, tolerances and limits,
+  GD&T frames, datums, surface finish symbols, balloons and parts lists; dimensions on ellipses and splines.
+- Notes are one line; no rich text, no multi-line notes, no leader with several segments or to several targets.
+- Text is placed above the dimension line and aligned with it (ISO); there is no unidirectional (ASME horizontal text) option, and
+  dimensions are not arranged or kept clear of each other automatically.
+- The last value a lost dimension shows survives a reopen only as the value of its stored geometry (the geometry it had when it was
+  placed, last dragged or re-attached).
 
 ## Modules
 
@@ -217,9 +375,13 @@ follows its edge through rebuilds); values will be measured on the exact model, 
 | --- | --- |
 | `drawing-sheet.js` | sheet and view recipes, validation, the edit operations (pure) |
 | `drawing-views.js` | view frames, projected frames in first and third angle, alignment, scales, kernel requests (pure) |
-| `drawing-kernel.js` | exact HLR projection of one view, curve conversion, model links, centre marks (worker) |
+| `drawing-kernel.js` | exact HLR projection of one view, curve conversion, model links, centre marks, the model table (worker) |
 | `drawing-compute.js` | the queue of view computations, result cache, states and progress text (pure) |
-| `drawing-plot.js` | border, title block, projection symbol and placed line work as strokes and texts (pure) |
+| `drawing-plot.js` | border, title block, projection symbol and placed line work as strokes and texts, and the dimensions and notes (pure) |
+| `drawing-annotations.js` | dimensions and notes: data, validation, edits, the dimension style and value text (pure) |
+| `drawing-measure.js` | references resolved in a view result's model table (by name, then the fallback) and measured on it (pure) |
+| `drawing-dimensions.js` | the layout of a dimension or note on paper: lines, arrowheads, upright text, leaders (pure) |
+| `drawing-dimension-tool.js` | the Dimension and Note tools: what is under the pointer, and the dimension the picks make (pure) |
 | `drawing-paths.js` | conic arcs as Beziers and principal axes, number formatting (pure) |
 | `drawing-pdf.js`, `drawing-svg.js`, `drawing-dxf.js` | the writers (pure) |
 | `drawing-context.js` | bodies, visibility, components and materials of the model for the workspace (pure) |
@@ -228,10 +390,15 @@ follows its edge through rebuilds); values will be measured on the exact model, 
 Tests: `tests/drawing-sheet.test.js`, `tests/drawing-kernel.test.js` (real OCCT: a box, a cylinder, a body with a hole, visible
 against hidden, bodies hiding each other), `tests/drawing-writers.test.js` (PDF, SVG and DXF structure and coordinates; DXF and SVG
 read back through the app's importers; notes in all three), `tests/drawing-compute.test.js` (queue, cache bounds, holds, release of a
-document), `tests/drawing-text.test.js` (file versions 19 and 20 together, a view of engraved sketch text), and the browser
+document), `tests/drawing-text.test.js` (file versions 19 and 20 together, a view of engraved sketch text),
+`tests/drawing-annotations.test.js` (dimension data, validation, edits, Undo and Redo through the editor, file version 24 and a stage 1
+file written byte for byte, the dimension's lines, arrowheads and text in the PDF, SVG and DXF), `tests/drawing-dimensions.test.js`
+(real OCCT: each kind's value on known solids, scale, following the model, lost and re-attached, the tools' picks), and the browser
 runners `npm run test:browser:drawing` (placing views with the pointer, Undo and panels, ids never reused, first angle, exports,
 save and open through a file, two document tabs, recovery after a reload, ten views of a 40-body assembly timed with pan and zoom
 while they compute, Stop, notes of a gone body, a failed step and a rolled-back timeline on screen and in the PDF, SVG and DXF, an
 export of eight views with room for two results, and where the messages show: a blocked command with and without a panel open, a
-refused panel change, a failed export) and `npm run test:browser:drawing-store` (save to and open from the project store, a linked part updated
+refused panel change, a failed export; dimensions of every kind placed with the pointer, a note typed and edited, a dimension dragged,
+deleted and undone, the box made longer and the values following, the exports, a dimension whose edge is gone marked and re-attached,
+and 200 dimensions redrawn while one is dragged) and `npm run test:browser:drawing-store` (save to and open from the project store, a linked part updated
 by Get Latest).

@@ -19,6 +19,7 @@ of a sketch on a face, face Extrude, Hole on a face, Extrude From / To Object an
 | Cylinder | `top` (the cap it grows toward), `bottom`, `side` |
 | Extrude (profile) | `start`, `end` (the caps, by whether they face back or along the extrusion), `side:<sketch entity id>` for each side face |
 | Extrude (face) | `start`, `end`, `beside:<root>` for each side face, after the face across the source face's edge it was swept from: `<root>` is the first of that face's names once copy prefixes and earlier `beside:` names are taken off them (`f5:beside:f2:side:e2`; a push of the top of `f5` again gives `f6:beside:f2:side:e2`), so names keep one length however often a face is pushed. Versions before stage 2 left these sides unnamed. |
+| Extrude (profiles and faces) | each face's tool as a face Extrude's, each profile's tool as a profile Extrude's; its face references are stored and followed as a face Extrude's |
 | Fillet / Chamfer | `blend:<set>.<edge>`: each blend face, after the stored edge reference (set index, edge index) it rounds |
 
 A role is worked out from the exact face (its outward normal, its surface type, a point in it taken back onto the sketch plane), never

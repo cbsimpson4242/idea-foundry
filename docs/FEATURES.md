@@ -612,7 +612,8 @@ SOLID. The right panel contains options and properties only.
   waiting for a pick (OK unavailable), closed profiles of the shown sketches and flat faces highlighting under the
   pointer; a click on a profile continues as this profile Extrude, a click on a flat face as the face Extrude, and Esc,
   Cancel or starting another command closes it with nothing changed. While a profile Extrude is open a click on another
-  closed profile of the same sketch adds it and a click on a chosen one removes it (the last one stays); × beside the
+  closed profile of the same sketch adds it and a click on a chosen one removes it (the last one stays; a flat face
+  clicked joins the profiles, see *Sketch profiles and faces together* under **Extrude options**); × beside the
   Profile chip clears the pick and waits for a new one (a new extrude only; a timeline re-edit keeps its sketch).
   Drag the arrow at the extruded end in either direction, or
   type a signed distance in the canvas field or panel; geometry and fields update live.
@@ -673,8 +674,8 @@ the sign); it has the same options as profile Extrude.
 
 Profile Extrude and face Extrude (select a flat face, then Extrude, or pick it in the open Extrude) are one command with
 one panel (`#extrude-panel`): a **Profile** chip that says what is picked (*Select* while nothing is, *2 sketch profiles*,
-*1 sketch curve (thin)*, *3 faces*; `data-pick` on the panel is `none`, `profiles`, `curves` or `faces`) with × to clear
-it, then the option rows, in Fusion's order; with nothing picked only the chip and its prompt show. Every option previews live as exact OCCT geometry; OK/Enter commits one
+*1 sketch curve (thin)*, *3 faces*, *2 sketch profiles, 1 face*; `data-pick` on the panel is `none`, `profiles`, `curves`,
+`faces` or `mixed`) with × to clear it, then the option rows, in Fusion's order; with nothing picked only the chip and its prompt show. Every option previews live as exact OCCT geometry; OK/Enter commits one
 timeline feature and one Undo step, Cancel/Esc restores the accepted model, releasing a drag
 commits nothing, and a timeline tile reopens with every option restored. In a narrow window every
 on-canvas handle stays reachable: an arrow or grip whose point a panel, the ViewCube or the
@@ -737,6 +738,44 @@ checks each handle at 598 and 420 px).
   the first touched body's id. Projects with `targets` are file version 18. The read-only hooks are `data-extrude-targets`
   (the list as JSON, `null` for *All*) and `data-extrude-objects` (`picking` while the chip takes clicks) on `#viewport`,
   which also carries `data-shown-bodies` (the ids of the bodies drawn).
+
+**Sketch profiles and faces together** (Fusion's mixed Extrude). With the Extrude panel open, a click on a flat face adds
+it to a sketch-profile Extrude, and a click on a closed profile of a shown sketch adds it to a face Extrude (text profiles
+too: a whole text, a letter with Alt, a region); a click on a picked item takes it off, and × clears everything (a new
+step). The profiles come from one sketch, as in a profile Extrude: once one is picked, only that sketch's profiles take
+clicks. Taking the last face off leaves a sketch-profile Extrude of the profiles, taking the last profile off a face
+Extrude, each stored exactly as such a step always was; the same holds when a timeline tile is reopened, so a pure step can
+gain items of the other kind. (A selection made before Extrude starts it as before: profiles or faces; the other kind is
+then picked in the open command.) One feature, one timeline tile, one Undo step. The rules:
+- Every item extrudes along its own normal by the same Distance and options: a face along its outward normal, a profile
+  along its sketch plane's normal. Start (Profile Plane, Offset, From Object), Direction (One Side, Two Sides, Symmetric),
+  Extent (Distance, To Object, All), Taper, Thin (closed profiles and faces) and the operation mean for each item what they
+  mean for that item alone; an option an item cannot take (a From Object plane that runs along a face's normal, All with
+  nothing beyond a face) refuses the step as it would refuse that item's own step.
+- The operation never follows the sign of the distance in a mix, and the distance never follows the operation: a sketch
+  plane has no inside or outside, so the face Extrude's plain rule (Join pushes out, Cut pushes in) is a pure face step's
+  only. The operation shown when the mix starts stays until one is chosen (a profile Extrude's inferred one included).
+- The tools are all built on the model before the step and act as one step, as several faces do: New Body (and New
+  Component) keeps each tool as its own body (the faces' first), Join fuses each in turn with the bodies it reaches, Cut
+  and Intersect act once with the union of all the tools. Where the order of the items does not matter this is exactly
+  what two steps (the profiles, then the faces) with the same options give; where it would (the tools meet, say a tab on a
+  side face level with a top face that is pushed up), the tools are united first, so the result never depends on the
+  order they were picked in.
+- Objects of a new mix are the faces' own bodies, then the shown bodies its tools reach (Join: touch or overlap; Cut,
+  Intersect: overlap), worked out with every preview until the list is edited; a Join keeps the first face's body. A tool
+  that reaches no listed body is refused, as a profile that reaches none is.
+- The arrow stands on the item picked first (the profiles' centre or the first face) and drags every item; the typed
+  Distance is the same value. The instant preview draws a mix whose items all lie in one plane facing one way with the
+  model under them (a sketch on the face, say); anything else previews exactly, as several faces on several planes do.
+- A Thin Extrude of open sketch curves is not mixed: a face clicked in it is refused with a note in the panel.
+- The faces are stored as a face Extrude's are, with their persistent names (`docs/TOPOLOGY_NAMING.md`), so they follow
+  upstream edits; a face that is really gone turns the step into the face Extrude's repairable error (the step is never
+  built from the remaining items), a profile that is gone or a deleted sketch into the profile Extrude's.
+- Stored as a face Extrude with the profiles beside its faces: `{ type: 'extrude', body, plane, pivot, faceRef?,
+  extraFaces?, sketch, profiles, distance, operation, targets?, …options }` (`src/extrude.js` `isMixedExtrude`). Projects
+  with one are file version 21 (version 20 is reserved for drawing sheets); others keep their version, and an older app
+  refuses version 21 as newer. Tests: `tests/extrude-mixed.test.js` (each rule against two steps, exact volumes, face counts
+  and boxes), `tests/extrude-mixed-ui.test.js` (chip, instant preview) and `npm run test:browser:extrude-mixed`.
 
 Objects are picked on the model as it was before the extrude, and are stored as references
 (origin/construction planes by id, faces as guarded exact references like Split's), so they

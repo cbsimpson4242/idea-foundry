@@ -6846,10 +6846,7 @@ function startExtrude() {
   // Nothing suitable selected: the command opens empty and waits for a closed profile or a flat face (Fusion's way); a selection
   // it cannot use (a curved face) says why in the panel.
   if (!picked.face) { beginEmptyExtrude(picked.problem ?? ''); return; }
-  // Closed sketch profiles selected with the faces come along (a mixed Extrude).
-  const profiles = sketchUI?.selectedProfile?.keys?.length ? sketchUI.selectedProfile : null;
-  sketchUI?.clearProfileSelection();
-  beginExtrude(null, withExtrudeProfiles({ type: 'extrude', ...picked.face, ...(picked.extraFaces.length ? { extraFaces: picked.extraFaces } : {}), distance: DEFAULT_EXTRUDE, operation: 'join' }, profiles?.sketch, profiles?.keys));
+  beginExtrude(null, { type: 'extrude', ...picked.face, ...(picked.extraFaces.length ? { extraFaces: picked.extraFaces } : {}), distance: DEFAULT_EXTRUDE, operation: 'join' });
 }
 // ---- Extrude with nothing picked yet ------------------------------------------------------------------------------------
 // The panel shows its Profile chip waiting for the pick (OK unavailable, the other rows hidden). Hovering pre-selects the flat face

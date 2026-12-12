@@ -867,9 +867,13 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  // A profile an open face Extrude takes (`data-mix`) hovers only where a click on it would take it, not the face under it
  // (extrudeMix.faceFirst): that is looked up again as the pointer moves over it and when Shift is pressed or let go.
  // `data-hover-profile` on the layer is the hovered profile ("sketch key", read-only).
- let hoverProfile=null,shiftHeld=false;
+ // When the open face Extrude's picks or its model before the step change (extrudeMix.state), what a click on a profile takes may
+ // change with the pointer at rest: the hover is looked up again then (draw, `mixShown`).
+ let hoverProfile=null,shiftHeld=false,mixShown='null';
  const profileOf=node=>node instanceof Element&&node.matches('g[data-gpu] > .sk-profile')?{sketch:node.parentNode.dataset.sketch,key:node.dataset.profile}:null;
  const hoverAt=(node,x,y)=>{const next=profileOf(node);return next&&node.hasAttribute('data-mix')&&extrudeMix?.faceFirst?.({clientX:x,clientY:y,shiftKey:shiftHeld})?null:next;};
+ // (After the draw that changed the targets; a moving view settles its hover itself, settleHits.)
+ const rehover=()=>{if(!pointerAt||layer.hasAttribute('data-view-moving'))return;const under=document.elementFromPoint(pointerAt.x,pointerAt.y);setHover(under?hoverAt(under,pointerAt.x,pointerAt.y):null);};
  const showHover=next=>{hoverProfile=next;const mark=next?`${next.sketch} ${next.key}`:'';if((layer.dataset.hoverProfile??'')!==mark)layer.dataset.hoverProfile=mark;};
  function setHover(next){if((next?.sketch??null)===(hoverProfile?.sketch??null)&&(next?.key??null)===(hoverProfile?.key??null))return;showHover(next);draw();}
  layer.addEventListener('pointerover',event=>{shiftHeld=event.shiftKey;setHover(hoverAt(event.target,event.clientX,event.clientY));});
@@ -1115,6 +1119,8 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   while(layer.children.length>placed)layer.lastElementChild.remove();
   for(const id of [...sketchGroups.keys()])if(!kept.has(id))sketchGroups.delete(id);
   if(gpuSketches&&(chunksChanged||entries.length!==drawnEntries.length||entries.some((entry,i)=>entry!==drawnEntries[i]))){drawnEntries=entries;viewport.setSketchLines(mergeChunks(entries.map(entry=>entry.chunk)));}
+  const mixKey=JSON.stringify(mix);
+  if(mixKey!==mixShown){mixShown=mixKey;if(pointerAt)queueMicrotask(rehover);}
   const noticeKey=JSON.stringify(notices);
   if(noticeKey!==noticeSignature){
    noticeSignature=noticeKey;profileNotices.replaceChildren();profileNotices.hidden=!notices.length;

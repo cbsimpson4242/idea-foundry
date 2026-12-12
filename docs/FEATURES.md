@@ -827,7 +827,8 @@ then picked in the open command.) One feature, one timeline tile, one Undo step.
 - A profile lying over a flat face of the model before the step (drawn on it, or over it as seen): while the Extrude has faces
   and no profiles, a plain click takes the face under the profile and **Shift**+click the profile (as Shift puts the origin
   planes before a face elsewhere); once it has a profile, as in a sketch-profile Extrude and the empty Extrude, a click takes
-  the profile. A profile over no flat face is taken either way. The hover shows what a click would take and follows Shift
+  the profile. A profile over no flat face is taken either way. The hover shows what a click would take and follows Shift,
+  a pick that changes the rule (the last profile taken off) and the model before the step arriving, with the pointer at rest
   (`data-extrude-hover` on `#viewport`, the face; `data-hover-profile` on `#sketch-layer`, the profile).
 - Every item extrudes along its own normal by the same Distance and options: a face along its outward normal, a profile
   along its sketch plane's normal. Start (Profile Plane, Offset, From Object), Direction (One Side, Two Sides, Symmetric),

@@ -851,11 +851,31 @@ export async function exerciseExtrudeMixedOrder(page, mode) {
   await pickIs(page, 'faces');
   await waitChip(page, '1 face');
   assert.equal((await draft(page)).sketch, undefined, 'with a profile picked a plain click took the profile off');
+  // (The click was where the pointer rested: no pointer move since.)
+  await hoverIs({ face: true, profile: false }, 'the last profile off with no pointer move: the face is hovered, as the next click takes it');
   await shot('11-face-under-profile');
   await page.keyboard.press('Escape');
   await panel(page).waitFor({ state: 'hidden' });
   assert.deepEqual(await features(page), stored);
   console.log(`PASS ${mode}: a face under a profile: a plain click takes the face in a face Extrude, Shift the profile; with profiles picked, the profile`);
+
+  // ---- 5b. The same face Extrude reopened while the model before it has not come, the pointer resting over the profile: nothing is
+  // hovered (nothing can be picked yet); when the model arrives, with no pointer move, the face is ----------------------------------
+  await page.evaluate(() => { window.__holdMeshes = true; });
+  await page.locator('.timeline-feature').nth(3).dblclick();
+  await pickIs(page, 'faces');
+  await page.waitForFunction(() => window.__heldMeshes.length > 0, null, { timeout: 30000 });
+  await page.mouse.move(q.x - 3, q.y - 3);
+  await page.mouse.move(q.x, q.y, { steps: 2 });
+  await frames(page);
+  await hoverIs({ face: false, profile: false }, 'the model before the step not come: nothing hovered');
+  assert.ok(await releaseMeshes(page) > 0, 'the model was held');
+  await hoverIs({ face: true, profile: false }, 'the model come, the pointer resting: the face is hovered');
+  await ready(page);
+  await page.keyboard.press('Escape');
+  await panel(page).waitFor({ state: 'hidden' });
+  assert.deepEqual(await features(page), stored);
+  console.log(`PASS ${mode}: the hover over a face under a profile follows a toggle and the model's arrival without a pointer move`);
 
   // ---- 6. A face clicked in the block's profile Extrude before the model before it has come: the panel says to click again, and
   // the note goes when the model arrives -------------------------------------------------------------------------------------------

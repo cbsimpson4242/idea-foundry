@@ -65,3 +65,16 @@ test('a failure about no document (an open that failed) is said once, never as a
   store.dismiss(store.current('d1').key);
   assert.equal(store.current('d1'), null);
 });
+
+test('another document\'s failure is named over a tab only while it is news: a new or switched-to tab starts without it', () => {
+  const store = createFileFailures();
+  store.report('parts', 'd1', failed('Could not insert "Frame": it would make a loop', { shownId: 'd1' }));
+  assert.equal(store.current('d2'), null, 'raised over its own tab: another tab does not inherit it');
+  assert.equal(store.current('d1').text, 'Could not insert "Frame": it would make a loop', 'its own tab still says it');
+  store.report('project', 'd1', failed('Could not save "A": full', { save: true, shownId: 'd2' }));
+  assert.equal(store.current('d2').docId, 'd1', 'raised while d2 is shown: named over d2');
+  store.seen();
+  assert.equal(store.current('d2'), null, 'after a tab switch d2 starts without it');
+  assert.equal(store.current('d3'), null, 'and so does a new tab');
+  assert.equal(store.current('d1').text, 'Could not save "A": full', 'it stays with its own document');
+});

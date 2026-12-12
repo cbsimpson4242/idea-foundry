@@ -1008,8 +1008,8 @@ export async function exerciseStoreRobustness({ app, mode, open, evidence }) {
   await onlyIn(c, '#status', reachedText);
   await nowhere(c, doubtText, { timeout: 10000 });
   await waitState(c, SAVED, 'linked to the save the store kept');
-  // Again, but the store's answer arrives while another tab is shown: the confirmed save clears the doubt there too, and it shows
-  // nowhere, in no tab.
+  // Again, but the store's answer arrives while another tab is shown: the confirmed save clears Motor mount's doubt all the same,
+  // so it is not there when its tab is shown again.
   await edit(c, 'Sent, then cancelled again');
   committed = false;
   const savesPath = /\/api\/store\/projects\/[a-z0-9]{16,32}\/saves$/;
@@ -1024,9 +1024,10 @@ export async function exerciseStoreRobustness({ app, mode, open, evidence }) {
   await waitFor(() => savesAsked, 'the store is asked about it');
   await c.locator('#doc-tabs .doc-tab').nth(0).click();
   await c.waitForFunction(() => document.querySelector('#doc-tabs .doc-tab')?.getAttribute('aria-selected') === 'true', null, { timeout: 30000 });
-  await onlyIn(c, '#canvas-notice', /In another tab: The save of "Motor mount" was stopped after it was sent/, { timeout: 10000 });
+  await nowhere(c, doubtText, { timeout: 10000 }); // said over its own tab, where it happened; the tab switched to starts without it
   answer();
-  await nowhere(c, doubtText, { timeout: 30000 });
+  // The store's answer arrives while tab 0 is shown: Motor mount's tab loses its unsaved mark there.
+  await c.waitForFunction(() => document.querySelectorAll('#doc-tabs .doc-tab-name')[1]?.textContent === 'Motor mount', null, { timeout: 30000 });
   await c.unroute(savesPath);
   await c.locator('#doc-tabs .doc-tab').nth(1).click(); // Motor mount
   await idle(c);

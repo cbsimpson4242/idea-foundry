@@ -1060,8 +1060,8 @@ let refusal = null;
 // A transient note of the open command's own panel (a refused pick inside Fillet): { kind, text }, cleared by the next click or typing.
 let commandNote = null;
 // Failed file operations (Save, Open, Export, recovery, the store, linked parts), one entry per document (file-failures.js): the
-// canvas notice shows the shown document's own, or names another's; a tab switch or an edit does not clear them, the tab closing
-// does. `shownFileFailure`: the key of the one the notice shows now (Dismiss removes that one).
+// canvas notice shows the shown document's own; another document's is named over the shown tab only when it happened there, until
+// the next tab switch. A tab switch or an edit does not clear them, the tab closing does. `shownFileFailure`: the key of the one the notice shows now (Dismiss removes that one).
 const fileFailures = createFileFailures();
 let shownFileFailure = null;
 // A project note the status line shows even while a command owns it (a Save that leaves an open sketch out, recovery copies off),
@@ -5874,7 +5874,7 @@ function applyView(view) {
 // another source's failure or a failure about another document (docs/MESSAGES.md).
 function fileNotify(owner) {
   return (text, kind = false, doc = activeDoc, { save = false, saved = false } = {}) => {
-    fileFailures.report(owner, doc ? doc.id : null, { text, failed: kind === true, save, saved });
+    fileFailures.report(owner, doc ? doc.id : null, { text, failed: kind === true, save, saved, shownId: activeDoc?.id ?? null });
     if (kind === 'note' && text) { projectNote = text; projectNoteOwner = owner; } else if (projectNoteOwner === owner) projectNote = '';
     if (!kind && text) { notice = text; noticeFrom = { owner, text, doc }; } else if (noticeFrom?.owner === owner && noticeFrom.doc === doc && notice === noticeFrom.text) notice = '';
     render(editor.state);
@@ -5901,6 +5901,8 @@ function clearSessionState() {
 // the viewport as it is: nothing is rebuilt.
 function showDocument(doc) {
   const previous = activeDoc;
+  // Another document's failure was named here only as news: the tab shown next starts without it (file-failures.js).
+  if (previous !== doc) fileFailures.seen();
   if (previous && previous !== doc && !previous.closed) {
     previous.view = captureView();
     // Analysis work for the document that is no longer shown is not wanted any more, nor its analysis worker (it is started again,

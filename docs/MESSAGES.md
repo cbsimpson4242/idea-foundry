@@ -68,8 +68,9 @@ kernel's raw words), and a failed save or open lived only in the status line, wh
    command closing, so a refusal raised inside it outlives it.
    A file failure (save, open, export, recovery, the store, linked parts) belongs to the document it is about: each
    document keeps its own (one entry per document, by its id), so a failure in one tab never replaces another tab's.
-   Over another tab the notice names its document ("In "Gamma": Could not save the project: …"); over its own tab it
-   says it plainly; switching tabs, an edit or an Undo does not clear it. A failed save lasts until a save of that
+   It shows over its own tab, plainly. When it happens while another tab is shown, the notice says it there too, named
+   ("In "Gamma": Could not save the project: …"), until the next tab switch; a tab switched to, or a new tab, never
+   inherits another document's failure. Switching tabs, an edit or an Undo does not clear it from its own document. A failed save lasts until a save of that
    document works (also one the store confirms later, whichever tab is shown then), Dismiss, or its tab closing. Any
    other failure about a document goes with the next message of the same source about it, Dismiss, or its tab
    closing. A closed tab's failures go with it and never become the failure of the tab shown next. An open that
@@ -164,7 +165,7 @@ bar for prompts.
 | Fillet input notes ("Chamfer angle · set a distance first", "… pick edges of the same body") | The Fillet panel's line | The next pick or value, the command ends |
 | Insert Part of a save whose steps could not all be rebuilt, after the user confirmed the "is incomplete" dialog | The status line, as the result of that decision | The next message |
 | Engine, 3D view, updated page, unexpected error | The canvas notice (Restart stays in the status bar) | Engine ready, Restart, switching documents, Dismiss |
-| File and store failures (other than a store that cannot be reached, above) | The canvas notice, kept per document: plain over its own tab, named with it over another; an open that failed (its tab closed again) once, naming the file | A failed save: a save of that document that works (whichever tab is shown), Dismiss, its tab closing. Another failure: the next message of the same source about that document, Dismiss, its tab closing. Not a tab switch, an edit, an Undo, another document's failure or another source's message |
+| File and store failures (other than a store that cannot be reached, above) | The canvas notice, kept per document: over its own tab; named over the tab shown when it happened, until the next tab switch (no other tab inherits it); an open that failed (its tab closed again) once, naming the file | A failed save: a save of that document that works (whichever tab is shown), Dismiss, its tab closing. Another failure: the next message of the same source about that document, Dismiss, its tab closing. Not a tab switch, an edit, an Undo, another document's failure or another source's message |
 | A save the user stopped ("Save of … stopped · nothing was saved") | The status line, as information (Save as Part already said it so) | The next message |
 | Failed steps (open, recovery, upstream edit, Undo/Redo, Get Latest) | The timeline step (marker, tooltip in the shared wording; its live detail line says only "Error") and one canvas notice with Edit and Dismiss | A rebuild without the failure; Dismiss until it changes or goes away |
 | Information and progress | The status line | As before |

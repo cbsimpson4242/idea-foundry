@@ -17,8 +17,14 @@ const LINEWEIGHTS = [0, 5, 9, 13, 15, 18, 20, 25, 30, 35, 40, 50, 53, 60, 70, 80
 export const dxfWeight = (mm) => LINEWEIGHTS.reduce((best, value) => (Math.abs(value - mm * 100) < Math.abs(best - mm * 100) ? value : best), 0);
 const degrees = (radians) => radians * 180 / Math.PI;
 // DXF text is plain: no line breaks, and characters outside printable ASCII written as \U+XXXX (read by AutoCAD 2000 and later).
-const dxfText = (text) => [...String(text)].map((char) => {
+// The characters a TEXT entity reads as codes are escaped so a note is written as typed: `%` as `%%%` (a `%%` would start a control
+// code: %%c is Ø, %%d is °, %%u underlines), `^` as `^ ` (a caret starts a control character), `\` as \U+005C (so a typed `\U+0041`
+// stays those characters).
+export const dxfText = (text) => [...String(text)].map((char) => {
   const code = char.codePointAt(0);
+  if (char === '%') return '%%%';
+  if (char === '^') return '^ ';
+  if (char === '\\') return '\\U+005C';
   return code >= 32 && code <= 126 ? char : code < 32 ? ' ' : `\\U+${code.toString(16).toUpperCase().padStart(4, '0')}`;
 }).join('');
 

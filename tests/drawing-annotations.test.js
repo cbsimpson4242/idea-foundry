@@ -173,7 +173,7 @@ function boxResult() {
   const corners = [[0, 0], [30, 0], [30, 20], [0, 20]];
   const curves = corners.map((p, i) => ({ c: 'visible', g: { kind: 'line', a: p, b: corners[(i + 1) % 4] }, s: { b: 'f1', e: i } }));
   const edges = corners.map((p, i) => { const q = corners[(i + 1) % 4]; return { a: [...p, 10], m: [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, 10], b: [...q, 10], k: 'line' }; });
-  edges[0].n = front.n;
+  edges[0].name = front.n;
   return { curves, centres: [], model: { f1: { edges, faces: [] } }, anchor: [15, 10], extent: { min: [0, 0], max: [30, 20] }, skipped: [], missing: [], stats: {} };
 }
 
@@ -259,4 +259,18 @@ test('a 30 mm length at precision 0 is written 30 on the sheet and in the PDF, S
   assert.match(writeSvg(plot), />30<\/text>/);
   assert.match(new TextDecoder('latin1').decode(writePdf([plot], { now })), /\(30\) Tj/);
   assert.match(writeDxf(plot).text, /\n1\n30\n/);
+});
+
+test('a note is written into the DXF as typed: % ^ \\ and characters beyond ASCII are escaped, never read as codes', () => {
+  let { drawings, id } = sheet();
+  const text = '100% of %%c10 a^Jb C:\\U+0041 Ø10 ±0.1° € é';
+  ({ drawings } = addAnnotation(drawings, id, { kind: 'note', view: 'v1', refs: [], at: [40, 30], text }));
+  const plot = plotSheet(drawings.sheets[0], new Map([['v1', { result: boxResult(), state: 'current' }]]), {});
+  const dxf = writeDxf(plot).text;
+  const written = [...dxf.matchAll(/\n0\nTEXT\n[\s\S]*?\n1\n([^\n]*)\n/g)].map((match) => match[1]).find((value) => value.startsWith('100'));
+  assert.equal(written, '100%%% of %%%%%%c10 a^ Jb C:\\U+005CU+0041 \\U+00D810 \\U+00B10.1\\U+00B0 \\U+20AC \\U+00E9');
+  // Read back as AutoCAD reads TEXT: %%% is %, "^ " is ^, \U+XXXX the character.
+  const decoded = written.replace(/%%%/g, '%').replace(/\^ /g, '^').replace(/\\U\+([0-9A-F]{4})/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)));
+  assert.equal(decoded, text);
+  assert.doesNotMatch(written.replace(/%%%/g, ''), /%%/, 'no control code is left');
 });

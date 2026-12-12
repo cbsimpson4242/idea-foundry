@@ -855,3 +855,85 @@ export async function exerciseExtrudeMixedOrder(page, mode) {
   assert.deepEqual(await features(page), stored);
   console.log(`PASS ${mode}: a face clicked before the model has come says to click again, and the note clears when it comes`);
 }
+
+// What a sketch-profile Extrude costs on the page (opened with ?timing, frame-counters.js): the model before the step is made
+// pickable for faces (the body pick mesh) only once a face of the model is hovered or clicked, so a profile Extrude that never goes
+// near a face builds none, as before faces could join it. Then a face hovered builds it once, and a face clicked without a hover
+// first (the pointer already resting there when the Extrude opens) still joins. Runs on a fresh page.
+export async function exerciseExtrudeMixedCost(page, mode) {
+  const builds = () => page.evaluate(() => globalThis.__frameCounters.bodyPickBuilds);
+  const zero = () => page.evaluate(() => { globalThis.__frameCounters.bodyPickBuilds = 0; });
+  // ---- 1. A base (30 x 20 x 10) and a rectangle beside it (x 40..50, y 0..10) ----------------------------------------------------
+  await sketchRectangle(page, [0, 0], [30, 20]);
+  await page.keyboard.press('e');
+  await pickIs(page, 'profiles');
+  await ready(page);
+  await page.locator('#extrude-distance').fill('10');
+  await ready(page);
+  await page.locator('#extrude-distance').press('Enter');
+  await panel(page).waitFor({ state: 'hidden' });
+  await waitVolume(page, 6000, 'the base');
+  await sketchRectangle(page, [40, 0], [50, 10]);
+  await page.getByRole('button', { name: 'Finish Sketch', exact: true }).click();
+  await page.locator('#sketch-panel').waitFor({ state: 'hidden' });
+  await ready(page);
+  await page.getByRole('button', { name: 'Fit view' }).click().catch(() => {});
+  await page.mouse.move(8, 8);
+
+  // ---- 2. Its profile Extrude from start to OK, the pointer on the profile and the panel: no body pick mesh is built ------------
+  await zero();
+  await clickProfile(page, [45, 5, 0]);
+  await page.keyboard.press('e');
+  await pickIs(page, 'profiles');
+  await ready(page);
+  const q = await at(page, [44, 4, 0]);
+  await page.mouse.move(q.x, q.y, { steps: 4 });
+  await page.locator('#extrude-distance').fill('10');
+  await ready(page);
+  await page.locator('#extrude-operation').selectOption('new');
+  await ready(page);
+  await page.locator('#extrude-ok').click();
+  await panel(page).waitFor({ state: 'hidden' });
+  await waitVolume(page, 7000, 'the block');
+  assert.equal(await builds(), 0, 'a profile Extrude that goes near no face builds no body pick mesh');
+  await page.locator('#undo').click();
+  await waitVolume(page, 6000, 'undone');
+  console.log(`PASS ${mode}: a sketch-profile Extrude that goes near no face builds no body pick mesh`);
+
+  // ---- 3. A face hovered builds it once; the click joins the face ----------------------------------------------------------------
+  await page.mouse.move(8, 8);
+  await clickProfile(page, [45, 5, 0]);
+  await page.keyboard.press('e');
+  await pickIs(page, 'profiles');
+  await ready(page);
+  await zero();
+  const top = await at(page, [15, 10, 10]);
+  await page.mouse.move(top.x - 6, top.y - 3);
+  await page.mouse.move(top.x, top.y, { steps: 3 });
+  await page.waitForFunction(() => globalThis.__frameCounters.bodyPickBuilds > 0, null, { timeout: 10000 });
+  assert.equal(await builds(), 1, 'a face hovered builds it once');
+  // (The click hands the Extrude over to the face Extrude, which picks on the same model.)
+  await page.mouse.click(top.x, top.y);
+  await pickIs(page, 'mixed');
+  await waitChip(page, '1 sketch profile, 1 face');
+  await page.keyboard.press('Escape');
+  await panel(page).waitFor({ state: 'hidden' });
+
+  // ---- 4. The pointer already resting on the face when the Extrude opens: a click without a move first still joins it -----------
+  await page.mouse.move(8, 8);
+  await clickProfile(page, [45, 5, 0]);
+  const face = await at(page, [15, 10, 10]);
+  await page.mouse.move(face.x, face.y, { steps: 2 });
+  await page.keyboard.press('e');
+  await pickIs(page, 'profiles');
+  await ready(page);
+  await zero();
+  await page.mouse.down();
+  await page.mouse.up();
+  await pickIs(page, 'mixed');
+  await waitChip(page, '1 sketch profile, 1 face');
+  await page.keyboard.press('Escape');
+  await panel(page).waitFor({ state: 'hidden' });
+  await waitVolume(page, 6000, 'the model as it was');
+  console.log(`PASS ${mode}: a face hovered or clicked in a sketch-profile Extrude builds the body pick mesh then, and joins`);
+}

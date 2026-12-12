@@ -26,6 +26,7 @@ const NOT_IN_GATE = new Map([
   ['tests/pattern-speedup-benchmark.js', 'kernel-only benchmark (bench:pattern-speedup), run by hand with node'],
   ['tests/primitive-preview-benchmark.js', 'kernel-only benchmark run by hand with node; it has no script'],
   ['tests/naming-rebuild-benchmark.js', 'kernel-only benchmark run by hand with node; it has no script'],
+  ['tests/face-names-benchmark.js', 'kernel-only benchmark run by hand with node; it has no script'],
   ['tests/round-check-benchmark.js', 'kernel-only benchmark of the Fillet / Chamfer checks, run by hand with node; it has no script'],
   ['tests/interaction-cost-benchmark.js', 'kernel-only benchmark (bench:interaction-cost), run by hand with node on models given by hand'],
   ['tests/interaction-cost-browser.js', 'benchmark (bench:interaction-browser) on models given by hand'],

@@ -29,6 +29,7 @@ import { axisPointEqual, describeAxisPoint, isAxis, isAxisOrPoint, isConstructio
 import { applyMotionLink, assemblyFeatureEqual, assemblyFeatureName, describeAssemblyFeature, isAssemblyFeature, isMotionLink, validateAssemblyFeature } from './joint-math.js';
 import { isDisplayFeature, displayFeatureEqual, describeDisplayFeature, resolveDisplayFeature, validateDisplayFeature, displayFeatureName } from './display-features.js';
 import { setFeatureNamer, validateFeatureExpressions } from './parameters.js';
+import { checkFaceName } from './face-names.js';
 
 // The document is an ordered list of features. Each feature is one primitive:
 //   { id, type, operation, placement, u, v, ...parameters }
@@ -36,6 +37,8 @@ import { setFeatureNamer, validateFeatureExpressions } from './parameters.js';
 //   { origin: 'XY' }                          an origin plane
 //   { face: { feature: id, normal: '+z' } }   a flat face of an earlier feature
 //   { frame: { axis, sign, offset } }         any other flat face, as a fixed plane
+// A face placement may also carry `name` ({ body, faces, ... }, face-names.js): the picked face's persistent name. The kernel finds
+// the face by it and, when an earlier step has moved the face, brings the placement up to date (a `frame` of the face's plane now).
 // `resolveFeatures` turns that into the concrete `plane` the kernel builds on, so editing
 // an earlier feature carries later features that sit on its faces along with it.
 // An optional `lift` (absent = 0) raises the feature along its support plane's normal; the
@@ -173,6 +176,8 @@ export function resolveFeatureStep(feature, resolved, ids) {
 // (parameters.js): the expressions behind its numeric inputs, whose evaluated numbers the inputs themselves hold.
 export function validateFeature(feature) {
   validateFeatureExpressions(feature);
+  // A placement picked on a named face keeps the face's persistent name (face-names.js).
+  if (feature?.placement && typeof feature.placement === 'object') checkFaceName(feature.placement.name, 'placement face', { body: true });
   validateFeatureShape(feature);
 }
 function validateFeatureShape(feature) {

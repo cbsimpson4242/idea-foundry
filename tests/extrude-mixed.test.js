@@ -306,15 +306,17 @@ test('a document with a mixed step is file version 21; one without keeps its ver
 });
 
 test('pure sketch-profile and pure face Extrudes are stored and rebuilt exactly as before', async () => {
-  // Saved by the app before mixed Extrudes existed: a profile Extrude with a taper and Objects, a face Extrude of two faces with
-  // named references and Objects, and a plain face Cut. The values were measured with that app.
+  // A file as the app saved it before mixed Extrudes existed (version 18): a profile Extrude with a taper and Objects, a face Extrude
+  // of two faces with named references and Objects, and a plain face Cut. The expected values are measured on main without mixed
+  // Extrudes (f34c6e5, after Booleans moved onto independent copies of their bodies, which moved the volumes in their last digit),
+  // where saving the document again also gives this file byte for byte.
   const text = await readFile(new URL('./fixtures/pure-extrudes-v18.foundry.json', import.meta.url), 'utf8');
   const project = parseProject(text);
   const features = (project.document ?? project).features;
   assert.equal(features.some(isMixedExtrude), false);
   const mesh = run(features);
-  assert.equal(mesh.volume, 3302.6369155522425);
-  assert.deepEqual(mesh.bodies.map((body) => [body.id, body.volume]), [['f2', 2040], ['f3', 1262.6369155522423]]);
+  assert.equal(mesh.volume, 3302.636915552242);
+  assert.deepEqual(mesh.bodies.map((body) => [body.id, body.volume]), [['f2', 2040], ['f3', 1262.636915552242]]);
   assert.equal(mesh.faces.length, 14);
   // Saved again it is the same file, version 18.
   assert.equal(serializeProject({ name: 'Pure extrudes', features, timelinePosition: features.length }, { now: new Date(Date.UTC(2026, 0, 1)), app: 'test' }) + '\n', text);

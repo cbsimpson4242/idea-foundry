@@ -674,7 +674,11 @@ SOLID. The right panel contains options and properties only.
   against a fixed line a circle of set size whose centre point is dragged stays against the line, under the pointer along
   it, and one moved by its centre handle slides along it under the pointer from the start of the drag, whether or not the
   pointer has crossed the line (moved straight towards the line before anything has moved, it has nowhere to slide and
-  the move is refused); a line end dragged to where the line could only be on the circle's other side stays on the
+  the move is refused, with the *Locked by sketch constraints* message). The message is the same all through one drag: it
+  is shown only while the drag has moved nothing and the move cannot either; once a move of the drag has moved the
+  geometry, a move that would leave the circle where it is shown (straight towards the line again in the column the drag
+  began in, the circle back where it began) is taken silently, the circle staying where it is, and every move shows and
+  accepts exactly what it did before; a line end dragged to where the line could only be on the circle's other side stays on the
   line, at the point of it nearest the pointer. Where the side cannot be kept (a circle or arc of free size whose centre
   point is dragged across a line that cannot move, wherever the pointer is beyond it and whatever else the sketch holds;
   moved by its centre handle, which keeps its size, one of free size only exactly one radius beyond such a line), the move

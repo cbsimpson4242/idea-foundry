@@ -30,9 +30,14 @@ const HELD_RADIUS='held-radius';
 // (editDimension) do not pass it.
 // `previous`: with `drag`, the last step of the same drag that was accepted (the sketch UI shows it); the sides are read from
 // it (sketch-solver.js dragReference), every step still being solved from `sketch`.
-export function editHandle(sketch,id,action,value,{editDimension=false,drag=false,previous=null}={}) {
+// `shifted`: with `drag`, an earlier step of the same drag moved the geometry (dragMoved). A step refused only because it
+// would leave the shape where the drag began while that is what is shown (settle `follow`, below) is then marked `still`:
+// it changes nothing on screen, so the sketch UI takes it silently instead of showing the refusal. Every result is as without
+// `shifted`, but for that mark.
+export function editHandle(sketch,id,action,value,{editDimension=false,drag=false,previous=null,shifted=false}={}) {
  const s=structuredClone(sketch),e=entityOf(s,id),rect=rectangleOf(s,id);
  const fail=error=>({ok:false,error});
+ let still=false;
  if(!e)return fail('This sketch entity no longer exists.');
  const pos=id=>coordinates(s,id);
  const set=(id,p)=>{const q=s.points.find(q=>q.id===id);[q.u,q.v]=p;};
@@ -132,7 +137,7 @@ export function editHandle(sketch,id,action,value,{editDimension=false,drag=fals
    // a circle whose other constraints hold it, say), or come to rest further from the pointer than it was where the drag began.
    if(!done2||!follow)return done2;
    const start=coordinates(sketch,held[0]),moved=t=>distance(coordinates(t,held[0]),start)>1e-7;
-   if(!moved(done2)&&!(previous&&held.some(id=>distance(coordinates(previous,id)??pos(id),coordinates(sketch,id))>1e-7)))return false;
+   if(!moved(done2)&&!(previous&&held.some(id=>distance(coordinates(previous,id)??pos(id),coordinates(sketch,id))>1e-7))){still=true;return false;}
    return distance(coordinates(done2,held[0]),pos(held[0]))<=distance(start,pos(held[0]))+1e-7?done2:false;
   };
   // Only where the handle's geometry would put a Tangent circle or arc on the other side of its line in space, or the edit
@@ -151,7 +156,17 @@ export function editHandle(sketch,id,action,value,{editDimension=false,drag=fals
   if(!done)throw new Error('locked');
   validateSketch(done);
   return {ok:true,sketch:done};
- }catch {return fail('Locked by sketch constraints or dimensions. Edit the driving dimension, or remove the conflicting constraint. Nothing was changed.');}
+ }catch {
+  const locked=fail('Locked by sketch constraints or dimensions. Edit the driving dimension, or remove the conflicting constraint. Nothing was changed.');
+  return still&&shifted&&previous?{...locked,still:true}:locked;
+ }
+}
+// Whether `after` has any point or size other than in `before` (a step of a drag that moved something: editHandle `shifted`).
+export function dragMoved(before,after){
+ const at=new Map(before.points.map(p=>[p.id,p]));
+ if(after.points.some(p=>{const q=at.get(p.id);return !q||q.u!==p.u||q.v!==p.v;}))return true;
+ const r=new Map(before.entities.map(e=>[e.id,e.r]));
+ return after.entities.some(e=>r.get(e.id)!==e.r);
 }
 
 // Screen-space UI projects these local-plane controls; sizes/hit areas never scale with zoom.

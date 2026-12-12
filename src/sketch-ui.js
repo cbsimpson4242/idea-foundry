@@ -5,7 +5,7 @@ import { distanceForDirection, extrusionArrows, heightOnPlane, withOptions } fro
 import { TARGET_OPERATIONS, toggleTarget, withTargets } from './extrude-targets.js';
 import { expressionRecorder, fieldNumber, fieldText, readField, refreshField } from './expression-field.js';
 import { pruneExpressions } from './parameters.js';
-import { sketchControls, rectangleOf, placeSketchHandle } from './sketch-handles.js';
+import { sketchControls, rectangleOf, placeSketchHandle, dragMoved } from './sketch-handles.js';
 import { placeLabel, leaderEnd } from './overlay-layout.js';
 import { createSketchDraft } from './sketch-draft.js';
 import { emptySketch, curveOf, coordinates, entityOf, entityPointIds, isDimension, ORIGIN, X_AXIS, Y_AXIS } from './sketch-model.js';
@@ -1313,7 +1313,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   if(preview)anchor=sketchControls(sketch(),id).handles.find(h=>h.action===action)?.point||anchor;
   positions=[];selected=[id];tool='select';dragHistory=draft;
   const initial=sketch(),entity=entityOf(initial,id),rect=rectangleOf(initial,id);
-  drag={id,action,anchor,press,initial,preview,drawingTool,x:event.clientX,y:event.clientY,pointer:event.pointerId,moved:false,
+  drag={id,action,anchor,press,initial,preview,drawingTool,x:event.clientX,y:event.clientY,pointer:event.pointerId,moved:false,shifted:false,
    exclude:new Set(rect?rect.ids:entityPointIds(entity))};
   viewport.setNavigationEnabled(false);container.setPointerCapture?.(event.pointerId);refresh();
  }
@@ -1723,8 +1723,10 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   // A pointer drag (editHandle `drag`): every move starts again from where the drag began, and a circle or arc Tangent to a
   // line keeps the side of it that it was on in the move last accepted (shown: `previous`), so a line turned slowly round
   // carries its circle with it.
-  const temporary=createSketchDraft(drag.initial),r=temporary.handle(drag.id,drag.action,target,{drag:true,previous:sketch()});
-  if(r.ok){draft=temporary;error='';}else error=r.error;
+  // Once a move of the drag has moved the geometry (`shifted`), a move that would leave the shape where it is shown is taken
+  // silently (editHandle `still`): the refusal message is only for a drag that has moved nothing and cannot.
+  const temporary=createSketchDraft(drag.initial),r=temporary.handle(drag.id,drag.action,target,{drag:true,previous:sketch(),shifted:drag.shifted});
+  if(r.ok){draft=temporary;error='';if(!drag.shifted)drag.shifted=dragMoved(drag.initial,temporary.head);}else error=r.still?'':r.error;
   $('#sketch-error').textContent=error;$('#sketch-error').hidden=!error;
   container.dataset.sketchDraft=JSON.stringify(sketch());draw();
  });

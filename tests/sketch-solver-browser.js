@@ -385,6 +385,34 @@ export async function exerciseSketchSolver(page, mode) {
   near(pt(s, tc.c)[0], snapped([-6, 2])[0], 1e-6, 'towards the fixed line: the circle slid along it under the pointer');
   near(pt(s, tc.c)[1], 5, 1e-6, 'towards the fixed line: one radius above it');
   tangencyHolds(s);
+  // One drag, the message the same all through it: straight towards the fixed line from rest is refused with the message
+  // (nothing can move); sideways the circle slides; back in the column the drag began in and towards the line again, the
+  // circle stays where it is shown and no message comes back.
+  {
+    const c0 = pt(s, tc.c);
+    // Zoomed in on the circle (the wheel) until the visible grid is fine enough for the pointer to be put a few mm apart.
+    const gridNow = () => page.evaluate(() => {
+      const [position, target] = JSON.parse(document.querySelector('#viewport canvas').dataset.camera);
+      return 10 ** Math.floor(Math.log10(Math.hypot(...position.map((v, i) => v - target[i])) / 6)) / 2;
+    });
+    for (let i = 0; i < 20 && (await gridNow()) > 1; i++) { const q = await at(page, c0); await page.mouse.move(q.x, q.y); await page.mouse.wheel(0, -240); await page.waitForTimeout(50); }
+    assert.ok((await gridNow()) <= 1, `grid ${await gridNow()}`);
+    const box = await boxOf(page.locator('[data-sketch-handle="move"] .sk-handle-hit'));
+    const from = await at(page, c0), x = box.x + box.width / 2, y = box.y + box.height / 2;
+    const pointer = async (p, steps = 6) => { const q = await at(page, p); await page.mouse.move(x + q.x - from.x, y + q.y - from.y, { steps }); };
+    const message = () => page.locator('#sketch-error').evaluate((node) => (node.hidden ? '' : node.textContent));
+    await page.mouse.move(x, y); await page.mouse.down();
+    await pointer([c0[0], 3]);
+    assert.match(await message(), /^Locked by sketch constraints/, 'straight towards the line from rest: refused, with the message');
+    await pointer([c0[0] + 4, 3]);
+    assert.equal(await message(), '', 'sideways: the circle slides, no message');
+    near(pt(await draft(page), tc.c)[0], c0[0] + 4, 1e-6, 'sideways: slid along the line under the pointer');
+    await pointer([c0[0], 3]); await pointer([c0[0], 2]);
+    assert.equal(await message(), '', 'back in the column the drag began in, towards the line: no message comes back');
+    assert.deepEqual(pt(await draft(page), tc.c), c0, 'shown where the drag began');
+    await page.mouse.up();
+    s = await draft(page); assert.deepEqual(pt(s, tc.c), c0);
+  }
   await page.keyboard.press('Escape'); await finish(page);
   console.log(`PASS ${mode}: a circle Tangent to a line, dragged by its centre across it, keeps its side (free line pushed, fixed line slid along), also moved towards the line`);
 

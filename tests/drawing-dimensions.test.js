@@ -560,6 +560,8 @@ test('a drawing reference stored with version 22\'s names resolves on patterned 
 test('on patterned and mirrored bodies, drawing references store the names the mesh\'s records carry, version 22\'s included', async () => {
   const { featuresJoined, mirrorOfPatterned, patternOfMirrored, rectangularBodies, run } = await import('./naming-models.js');
   const { storedFaceName } = await import('../src/face-names.js');
+  const { EARLIER_ONLY, INSTANCE_ONLY, JOINED_ONLY, NEW_ONLY } = await import('../src/topology-names.js');
+  const marks = [EARLIER_ONLY, INSTANCE_ONLY, JOINED_ONLY, NEW_ONLY];
   const close = (p, q) => p.every((value, axis) => Math.abs(value - q[axis]) < 1e-7);
   const seen = { 23: 0, main: 0 };
   for (const [what, steps] of [['a features pattern', featuresJoined().steps], ['a mirror of a patterned body', mirrorOfPatterned().steps], ['a pattern of a mirrored feature', patternOfMirrored().steps], ['a pattern of bodies', rectangularBodies().steps]]) {
@@ -577,7 +579,7 @@ test('on patterned and mirrored bodies, drawing references store the names the m
       for (const face of mesh.faces.filter((item) => item.body === body.id)) {
         assert.deepEqual(refFromSource(drawn, { b: body.id, f: face.index }).n, storedFaceName(face.name), `${what}: face ${face.index} of ${body.id}`);
         // No kernel mark reaches the table.
-        assert.ok(!/[\u001b-\u001f]/.test(JSON.stringify(drawn.model[body.id])), `${what}: ${body.id}: no mark`);
+        assert.ok(!marks.some((mark) => JSON.stringify(drawn.model[body.id]).includes(mark)), `${what}: ${body.id}: no mark`);
       }
     }
   }

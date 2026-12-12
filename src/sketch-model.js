@@ -1,6 +1,7 @@
 import { validateSketchPatterns } from './sketch-patterns.js';
 import { arcSpan, distance, EPS } from './sketch-geometry.js';
 import { ellipseArcParams, splineSamplePoints } from './sketch-curves.js';
+import { isText, validateTextFields } from './sketch-text-model.js';
 
 // A sketch is a planar feature:
 //   { id, type: 'sketch', placement, points: [{ id, u, v }], entities: [...], constraints: [...], next }
@@ -16,6 +17,9 @@ import { ellipseArcParams, splineSamplePoints } from './sketch-curves.js';
 //                                                     a fit-point spline through its points (C2 cubic,
 //                                                     chord-length parameter; see sketch-curves.js)
 //   { id, kind: 'ellipseArc', c, m, r, s, e, ccw, construction }  part of an ellipse from s to e
+//   { id, kind: 'text', line, text, font, height, bold?, italic?, halign, valign, mirror?, construction }
+//                                                     text kept as text (sketch-text.js): `line` is its baseline, a
+//                                                     construction line it owns (anchor at its start); file version 19
 // Any entity may carry `projected: projectionId`: linked reference geometry (Project), whose points
 // the solver holds fixed; `sketch.projections` lists the links (see sketch-project.js).
 // Points and ellipses are file version 3; splines, ellipse arcs, projections and every constraint or
@@ -65,7 +69,7 @@ export const entityOf = (sketch, id) => sketch.entities.find((entity) => entity.
 export const coordinates = (sketch, id) => { const point = pointOf(sketch, id); return point ? [point.u, point.v] : null; };
 
 // Point ids an entity is defined by.
-export const entityPointIds = (entity) => (entity.kind === 'line' ? [entity.a, entity.b] : entity.kind === 'circle' ? [entity.c]
+export const entityPointIds = (entity) => (entity.kind === 'line' ? [entity.a, entity.b] : entity.kind === 'text' ? [] : entity.kind === 'circle' ? [entity.c]
   : entity.kind === 'point' ? [entity.p] : entity.kind === 'ellipse' ? [entity.c, entity.m] : entity.kind === 'spline' ? [...entity.points]
   : entity.kind === 'ellipseArc' ? [entity.c, entity.m, entity.s, entity.e] : [entity.c, entity.s, entity.e]);
 // Entity fields that hold point ids (for copying and re-mapping entities). A spline's fit points are
@@ -76,7 +80,9 @@ export function mapEntityPoints(entity, map) {
   if (Array.isArray(entity.points)) entity.points = entity.points.map(map);
   return entity;
 }
-export const ENTITY_KINDS = ['line', 'circle', 'arc', 'point', 'ellipse', 'spline', 'ellipseArc'];
+export const ENTITY_KINDS = ['line', 'circle', 'arc', 'point', 'ellipse', 'spline', 'ellipseArc', 'text'];
+// Version 19: sketch text, which an older app would refuse as an unknown entity kind.
+export const usesTextVersion = (sketch) => sketch?.type === 'sketch' && Boolean(sketch.entities?.some(isText));
 export const usesVersion3 = (sketch) => sketch?.type === 'sketch' && sketch.entities?.some((entity) => entity.kind === 'point' || entity.kind === 'ellipse');
 // Version 5: anything only the full solver and the later sketch tools can describe. An older app
 // would refuse these (or worse, solve them differently), so such a file says so in its version.
@@ -91,7 +97,8 @@ export const usesVersion5 = (sketch) => sketch?.type === 'sketch' && (
 
 // Plain geometry for an entity (see sketch-geometry.js), or null when a point is missing.
 export function curveOf(sketch, entity) {
-  if (entity.kind === 'point') return null;
+  // A text is many curves (sketch-text.js textGeometry), not one.
+  if (entity.kind === 'point' || entity.kind === 'text') return null;
   if (entity.kind === 'spline') {
     const points = entity.points.map((id) => coordinates(sketch, id));
     if (points.some((p) => !p)) return null;
@@ -200,6 +207,8 @@ export function validateSketchStructure(feature) {
       if (!params || params.off > 1e-5 * Math.max(1, params.a)) fail(`Sketch ellipse arc ${entity.id} has an end that is not on its ellipse.`);
     } else if (entity.kind === 'point') {
       needPoints(entity, [entity.p]);
+    } else if (entity.kind === 'text') {
+      validateTextFields(entity);
     } else if (entity.kind === 'ellipse') {
       needPoints(entity, [entity.c, entity.m]);
       if (entity.c === entity.m || distance(coordinates(feature, entity.c), coordinates(feature, entity.m)) <= MIN_SIZE) fail(`Sketch ellipse ${entity.id} needs a non-zero axis.`);
@@ -207,6 +216,15 @@ export function validateSketchStructure(feature) {
     } else {
       fail(`Sketch entity ${entity.id} has an unsupported kind.`);
     }
+  }
+  // A text's baseline is a construction line of the sketch that no other text uses.
+  const baselines = new Set();
+  for (const entity of entities.filter(isText)) {
+    const line = entities.find((e) => e.id === entity.line);
+    if (!line || line.kind !== 'line') fail(`Sketch text ${entity.id} has no baseline line.`);
+    if (!line.construction) fail(`The baseline of sketch text ${entity.id} must be construction geometry.`);
+    if (baselines.has(line.id)) fail(`Sketch line ${line.id} is the baseline of two texts.`);
+    baselines.add(line.id);
   }
   for (const entity of entities) if (entity.projected !== undefined && (typeof entity.projected !== 'string' || !(feature.projections ?? []).some((p) => p.id === entity.projected))) fail(`Sketch entity ${entity.id} is linked to a projection that does not exist.`);
   if (feature.projections !== undefined) {

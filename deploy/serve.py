@@ -33,7 +33,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 GZIP_LEVEL = 6  # On the 23 MB WebAssembly: 0.9 s; level 9 takes 1.5 s for a 0.4% smaller file.
-COMPRESSIBLE = {".js", ".mjs", ".css", ".html", ".wasm", ".svg", ".json", ".txt", ".map", ".xml"}
+# TrueType fonts (sketch text, loaded on demand) compress to about half.
+COMPRESSIBLE = {".js", ".mjs", ".css", ".html", ".wasm", ".svg", ".json", ".txt", ".map", ".xml", ".ttf"}
 # Vite and vite.config.js name emitted files `<name>-<hash>.<ext>`: an 8-character
 # base64url hash (which may itself contain "-" or "_"), or 12 hex characters under cad/.
 HASHED = re.compile(r"^(assets|cad)/(?:[^/]+/)*[^/]+-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+$")
@@ -63,7 +64,8 @@ class Asset:
     def __init__(self, name, data, digest, brotli=None):
         self.data = data
         self.etag = f'"{digest}"'
-        self.mime = {".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm"}.get(
+        # Fixed types for what the app loads by script (a system's MIME table may lack or differ on them; nosniff is sent).
+        self.mime = {".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".ttf": "font/ttf"}.get(
             Path(name).suffix, mimetypes.guess_type(name)[0] or "application/octet-stream"
         )
         self.cache = IMMUTABLE if HASHED.match(name) else "no-cache"

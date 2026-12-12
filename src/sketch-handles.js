@@ -104,7 +104,8 @@ export function editHandle(sketch,id,action,value,{editDimension=false}={}) {
 
 // Screen-space UI projects these local-plane controls; sizes/hit areas never scale with zoom.
 export function sketchControls(s,id){
- const e=entityOf(s,id);if(!e)return null;
+ // A text has no shape handles: its baseline's points move and turn it (sketch-text.js).
+ const e=entityOf(s,id);if(!e||e.kind==='text')return null;
  const rect=rectangleOf(s,id),p=id=>coordinates(s,id),curve=curveOf(s,e);
  const handle=(action,point,label)=>({action,point,label});
  const field=(action,point,label,value,factor=1)=>({action,point,label,value,factor});

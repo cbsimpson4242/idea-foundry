@@ -1,6 +1,9 @@
-import { distance, pointInPolygon, polygonCentroid } from './sketch-geometry.js';
+import { distance, pointInPolygon, polygonCentroid, widestStretch } from './sketch-geometry.js';
 import { coordinates, curveOf, validateSketchStructure } from './sketch-model.js';
 import { arrange, ArrangementError } from './sketch-arrangement.js';
+import { textComponents } from './sketch-text.js';
+
+export { pickProfiles, profilePicked } from './sketch-text.js';
 
 // Closed profiles of a sketch: the regions a Profile Extrude can turn into a solid.
 //
@@ -11,11 +14,22 @@ import { arrange, ArrangementError } from './sketch-arrangement.js';
 // inside a region is a hole in it, and each region inside that group is again its own profile. Shared
 // stretches of boundary (duplicate or overlapping curves) are refused explicitly; a filled contour is
 // never guessed. Projected geometry takes part like any other curve.
+//
+// Text (sketch-text.js) adds its glyph contours whole: each is a closed loop of exact lines and Beziers that crosses nothing (a text
+// that crosses other geometry is refused), so it joins the nesting below as a component of its own, without the pairwise
+// arrangement (a few hundred characters are thousands of pieces). Its regions carry { text, ink }, and those of touching letters
+// `unite` (with the hole loops of a region around them), which the kernel unites exactly. While a text's font is still loading the
+// analysis says so (`loading`) and is not cached.
 const endIds = (entity) => (entity.kind === 'line' ? [entity.a, entity.b] : entity.kind === 'arc' || entity.kind === 'ellipseArc' ? [entity.s, entity.e]
   : entity.kind === 'spline' ? (entity.closed ? [entity.points[0]] : [entity.points[0], entity.points.at(-1)]) : []);
 const BOUNDARY_KINDS = ['line', 'arc', 'circle', 'ellipse', 'ellipseArc', 'spline'];
 
 const probe = (loop) => loop.polygon[0];
+function boxOf(polygon) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of polygon) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  return [x0, y0, x1, y1];
+}
 
 export function analyzeSketch(sketch) {
   const fail = (error, openCount = 0) => ({ profiles: [], error, openCount });
@@ -23,20 +37,30 @@ export function analyzeSketch(sketch) {
   const items = sketch.entities.filter((entity) => !entity.construction && BOUNDARY_KINDS.includes(entity.kind))
     .map((entity) => ({ entity, curve: curveOf(sketch, entity), ends: endIds(entity).map((id) => ({ id, pos: coordinates(sketch, id) })) }))
     .filter((item) => item.curve);
-  if (!items.length) return { profiles: [], error: null, openCount: 0 };
-  let arrangement;
-  try { arrangement = arrange(items); } catch (error) {
-    if (error instanceof ArrangementError) return fail(error.message);
+  const hasText = sketch.entities.some((entity) => entity.kind === 'text' && !entity.construction);
+  if (!items.length && !hasText) return { profiles: [], error: null, openCount: 0 };
+  let arrangement, texts;
+  try {
+    arrangement = items.length ? arrange(items) : { openCount: 0, components: [] };
+    texts = hasText ? textComponents(sketch, items) : [];
+  } catch (error) {
+    if (error instanceof ArrangementError) return error.fontLoading ? { ...fail(error.message), loading: true } : fail(error.message);
     throw error;
   }
-  const { openCount, components } = arrangement;
+  const { openCount } = arrangement;
+  const components = [...arrangement.components, ...texts];
   // Each component sits inside the smallest region of another component that contains it.
-  const faces = components.flatMap((component) => component.faces.map((face) => ({ face, component })));
+  const faces = components.flatMap((component) => component.faces.map((face) => ({ face, component, box: boxOf(face.outer.polygon) })));
   const holesOf = new Map(faces.map(({ face }) => [face, []]));
   for (const component of components) {
     const point = probe(component.envelope[0]);
-    const host = faces.filter((item) => item.component !== component && pointInPolygon(point, item.face.outer.polygon) && !item.face.touching.some((loop) => pointInPolygon(point, loop.polygon)))
-      .sort((a, b) => a.face.outer.area - b.face.outer.area)[0];
+    let host = null;
+    for (const item of faces) {
+      const b = item.box;
+      if (item.component === component || point[0] < b[0] || point[0] > b[2] || point[1] < b[1] || point[1] > b[3]) continue;
+      if (host && host.face.outer.area <= item.face.outer.area) continue;
+      if (pointInPolygon(point, item.face.outer.polygon) && !item.face.touching.some((loop) => pointInPolygon(point, loop.polygon))) host = item;
+    }
     if (host) holesOf.get(host.face).push(...component.envelope);
   }
   const profiles = faces.map(({ face }) => {
@@ -46,20 +70,26 @@ export function analyzeSketch(sketch) {
     const inside = (point) => pointInPolygon(point, polygon) && !holePolygons.some((hole) => pointInPolygon(point, hole));
     const strip = ({ halves, ...loop }) => { void halves; return loop; };
     return {
-      key: face.key, outer: strip(face.outer), holes: holes.map(strip),
+      key: face.key, outer: strip(face.outer), holes: holes.map(strip), ...(face.text !== undefined ? { text: face.text, ink: face.ink } : {}),
+      ...(face.unite ? { unite: face.unite, uniteLabel: face.uniteLabel } : {}),
       area: face.outer.area - holes.reduce((sum, hole) => sum + hole.area, 0),
       entityIds: [...new Set([...face.outer.ids, ...holes.flatMap((hole) => hole.ids)])],
-      contains: inside, centroid: interiorPoint(polygon, inside),
+      contains: inside, centroid: interiorPoint(polygon, inside, holePolygons, face.hint),
     };
   });
   profiles.sort((a, b) => (a.key < b.key ? -1 : 1));
   return { profiles, error: null, openCount };
 }
 
-// A point inside a profile near its centre (the centroid, unless that falls in a hole or outside).
-function interiorPoint(polygon, inside) {
+// A point inside a profile near its centre (the centroid, unless that falls in a hole or outside; then the middle of the widest
+// inside stretch of a few horizontal lines across it, and only then a grid search). A text region brings a `hint`, worked out
+// once in the text's own frame.
+function interiorPoint(polygon, inside, holes = [], hint = null) {
+  if (hint && inside(hint)) return hint;
   const centroid = polygonCentroid(polygon);
   if (inside(centroid)) return centroid;
+  const stretch = widestStretch([polygon, ...holes]);
+  if (stretch && inside(stretch)) return stretch;
   const us = polygon.map((p) => p[0]);
   const vs = polygon.map((p) => p[1]);
   const [u0, u1, v0, v1] = [Math.min(...us), Math.max(...us), Math.min(...vs), Math.max(...vs)];
@@ -111,6 +141,7 @@ export function analyzeSketchCached(sketch) {
     analysisByValue.delete(key);
   } else {
     result = analyzeSketch(sketch);
+    if (result.loading) return result;
     for (const profile of result.profiles) Object.freeze(profile);
     Object.freeze(result.profiles);
     Object.freeze(result);

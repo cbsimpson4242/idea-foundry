@@ -407,7 +407,8 @@ version never writes it and does not read it: a version 23 file is refused as ne
 which throws *Sheet 1 has an unknown setting annotations.*), and `src/project.js` `validateProjectDocument` turns that into *The
 drawings are invalid: …*, refusing the whole file with a message that does not say a newer app wrote it. With 24 an older build
 refuses the file by its version check first (*This project was saved by a newer Idea Foundry (file version 24; this one reads up to
-22). Update the app to open it.*), and this build refuses 25 the same way. (Inside the app, `drawingsOf` of the release would read
+22). Update the app to open it.*), and this build refuses 25 the same way, saying the versions it reads (*…; this one reads versions 1
+to 22 and 24).*), as for 23. (Inside the app, `drawingsOf` of the release would read
 such metadata as no sheets at all; the version check keeps such a file from ever reaching it.)
 
 ### Left out (for a later stage)

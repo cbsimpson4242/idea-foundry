@@ -195,7 +195,8 @@ const zoomFrames = (page, untilCurrent, limit) => page.evaluate(async ({ untilCu
   return times;
 }, { untilCurrent, limit });
 
-export async function exerciseDrawingTiming(page, directory) {
+// `report(timing)` hears the numbers before they are checked.
+export async function exerciseDrawingTiming(page, directory, { report = () => {} } = {}) {
   const file = join(directory, 'assembly.foundry.json');
   await writeFile(file, assemblyProject());
   await page.locator('#viewport').focus();
@@ -205,6 +206,12 @@ export async function exerciseDrawingTiming(page, directory) {
   // Open the sheet, then zoom (wheel, every other frame) and pan (middle button) while the ten views compute.
   const began = Date.now();
   await openSheet(page, 'Assembly');
+  // Main-thread tasks over 50 ms from here until the views are done (the page's own work while the worker computes).
+  await page.evaluate(() => {
+    window.__drawingLong = [];
+    window.__drawingLongObserver = new PerformanceObserver((list) => { for (const entry of list.getEntries()) window.__drawingLong.push(entry.duration); });
+    window.__drawingLongObserver.observe({ type: 'longtask' });
+  });
   const canvasBox = await page.locator('#drawing-canvas').boundingBox();
   const pan = (async () => {
     const x = canvasBox.x + canvasBox.width * 0.7, y = canvasBox.y + canvasBox.height * 0.8;
@@ -218,12 +225,20 @@ export async function exerciseDrawingTiming(page, directory) {
   const [during, panMs] = await Promise.all([zoomFrames(page, true, 6000), pan]);
   await allCurrent(page, 10, 600000);
   const computeMs = Date.now() - began;
+  const long = await page.evaluate(() => { window.__drawingLongObserver.disconnect(); return window.__drawingLong; });
   const segments = await page.evaluate(() => [...document.querySelectorAll('#drawing-canvas .dw-view path')].reduce((n, path) => n + (path.getAttribute('d').match(/[LCA]/g) ?? []).length, 0));
+  // The same zoom with nothing computing: this machine's own frame time for the sheet (software rendering in CI is much slower).
   const after = await zoomFrames(page, false, 60);
-  const timing = { views: 10, bodies: 40, computeMs, segments, framesWhileComputing: stats(during), framesAfter: stats(after), panMovesMs: panMs };
+  const timing = {
+    views: 10, bodies: 40, computeMs, segments, framesWhileComputing: stats(during), framesIdle: stats(after), panMovesMs: panMs,
+    longTasks: { count: long.length, totalMs: Math.round(long.reduce((sum, value) => sum + value, 0)), maxMs: Math.round(Math.max(0, ...long)) },
+  };
+  report(timing);
   assert.ok(segments > 500, `the views have their line work (${segments} segments)`);
-  // Pan and zoom stay smooth while the views compute: the work is in the worker, the page only draws results as they come.
-  assert.ok(timing.framesWhileComputing.median < 100, `frames while computing: ${JSON.stringify(timing.framesWhileComputing)}`);
+  // Pan and zoom stay smooth while the views compute: the work is in the worker and the page only draws results as they come, so
+  // frames are about as quick as the same zoom with nothing computing, and the page's own work comes in short pieces.
+  assert.ok(timing.framesWhileComputing.median <= Math.max(50, 3 * timing.framesIdle.median), `frames while computing against idle: ${JSON.stringify(timing)}`);
+  assert.ok(timing.longTasks.maxMs < 500, `no long stall of the page while computing: ${JSON.stringify(timing.longTasks)}`);
 
   // ---- Stop during the calculation: the same project in another tab computes its own views; Esc stops them ----------------------------
   await finish(page);

@@ -35,9 +35,8 @@ try {
       await exerciseDrawingDocuments(page, directory);
       if (errors.length) throw new Error(errors.join('\n'));
       console.log(`PASS ${mode}: sheets saved to a file and opened again; a second tab keeps its own sheets and results; recovery after a reload with a sheet open`);
-      const timing = await exerciseDrawingTiming(page, directory);
+      await exerciseDrawingTiming(page, directory, { report: (timing) => console.log(`TIMING ${mode}: ${JSON.stringify(timing)}`) });
       if (errors.length) throw new Error(errors.join('\n'));
-      console.log(`TIMING ${mode}: ${JSON.stringify(timing)}`);
       console.log(`PASS ${mode}: ten views of a 40-body assembly computed while the sheet is zoomed and panned; Stop in the middle, then Update Views`);
     } catch (error) {
       await page.screenshot({ path: `.cache/drawing-${mode}-failure.png` }).catch(() => {});

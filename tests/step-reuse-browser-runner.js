@@ -59,12 +59,19 @@ const mark = (page) => page.evaluate(() => (globalThis.__kernelTimings ?? []).le
 async function open(page) {
   await page.evaluate(() => { delete window.showOpenFilePicker; delete window.showSaveFilePicker; });
   await armFileChooser(page);
+  // Opened a second time, the project comes up in a tab of its own: until that tab is there, the one already open (with the same
+  // steps) would pass for it.
+  const before = await page.evaluate(() => ({ tabs: document.querySelectorAll('#doc-tabs .doc-tab').length, steps: JSON.parse(document.querySelector('#status').dataset.features || '[]').length }));
   const chooser = page.waitForEvent('filechooser');
   await page.locator('#file-menu-button').click();
   await page.locator('#file-menu').waitFor({ state: 'visible' });
   await page.locator('#file-open').click();
   await (await chooser).setFiles(path);
-  await page.waitForFunction((count) => { const s = document.querySelector('#status'); return s.dataset.state === 'ready' && JSON.parse(s.dataset.features || '[]').length === count; }, features.length, { timeout: 180000 });
+  await page.waitForFunction(({ count, before }) => {
+    const s = document.querySelector('#status');
+    const opened = before.steps !== count || document.querySelectorAll('#doc-tabs .doc-tab').length > before.tabs;
+    return opened && s.dataset.state === 'ready' && JSON.parse(s.dataset.features || '[]').length === count;
+  }, { count: features.length, before }, { timeout: 180000 });
   await shows(page, expected.original);
 }
 

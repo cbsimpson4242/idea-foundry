@@ -71,13 +71,20 @@ kernel's raw words), and a failed save or open lived only in the status line, wh
    A file failure (save, open, export, recovery, the store, linked parts) belongs to the document it is about: each
    document keeps its own (one entry per document, by its id), so a failure in one tab never replaces another tab's.
    It shows over its own tab, plainly. When it happens while another tab is shown, the notice says it there too, named
-   ("In "Gamma": Could not save the project: …"), until the next tab switch; a tab switched to, or a new tab, never
-   inherits another document's failure. Switching tabs, an edit or an Undo does not clear it from its own document. A failed save lasts until a save of that
+   ("In "Gamma": Could not save the project: …"), until the next tab switch; if that tab is showing a failure of its
+   own, that comes first and the other document's is said once after it (after its Dismiss), named; one not yet said
+   by the switch is said over the next tab shown. A tab switched to, or a new tab, never inherits another document's
+   failure. **Dismiss on another document's named failure** ends only that announcement: the document keeps its own
+   entry, which still shows plainly over its own tab (where Dismiss removes it) and lasts as below. Switching tabs, an edit or an Undo does not clear it from its own document. A failed save lasts until a save of that
    document works (also one the store confirms later, whichever tab is shown then), Dismiss, or its tab closing. Any
    other failure about a document goes with the next message of the same source about it, Dismiss, or its tab
-   closing. A closed tab's failures go with it and never become the failure of the tab shown next. An open that
+   closing. A closed tab's failures go with it and never become the failure of the tab shown next; a save that fails
+   after its tab was closed keeps no entry: it is a failure about no document, said once, naming the file ("Could not
+   save "Beta.foundry.json": … · its tab is closed"). A file opened into a reused, untouched tab clears that tab's
+   project-file and store failures (a failed save included); a failure of recovery, linked parts or a drawing export stays. An open that
    failed is about the file, not a tab: the tab made for it is closed again and the failure, naming the file or
-   project, is said once (until Dismiss or that source's next message). A message from one source never clears
+   project, is said once (until Dismiss, or that source's next message about no document or about the tab shown; a tab
+   that finishes loading behind the shown one leaves it). A message from one source never clears
    another's: a source that moves what it says to its own bar (`notify('')` in `parts-ui.js` and `store-ui.js`)
    clears only its own earlier message about that document.
    **Dismiss** is kept, per document tab, for as long as that failure lasts unchanged: through commands opened and
@@ -111,7 +118,8 @@ bar for prompts.
   failures and the failed steps, it returns the panel line, the notice and the status text, never the same text
   twice), `showPanelMessage` (every command panel's message line; `failure-view.js` re-exports it under its old
   name) and `createCanvasNotice` (`#canvas-notice`, with Edit and Dismiss; it sits above the store's and the linked parts' bars
-  and Speed Up Pattern's note while one of them shows, so it never covers their buttons).
+  and Speed Up Pattern's note while one of them shows, so it never covers their buttons, and clear of an open drawing panel: beside a
+  side panel, or above one that spans the bottom of a narrow window, so it never covers the panel's message line or OK).
 - The store's and the linked parts' bars (`#store-notice`, `#parts-notice`) and Speed Up Pattern's note (`#pattern-speedup-note`,
   its hint, progress and summary with its own actions) stay: they report an operation's result with its
   action (Get Latest's Undo, Open Part, a newer save to open, a deleted project). What such a bar says is said there only:
@@ -127,7 +135,11 @@ bar for prompts.
   the notice, so an error is never shown nowhere), and `blockedLine` says whether the open panel has a line for a
   blocked reason (`FLOW_LINES`). `#status[data-open-command]` names the open command for tests. Modules report through
   `notify(text, failed)`; `failed` makes it a refusal for the canvas notice. `messageField` maps Fillet, Shell and
-  Extrude failures to their inputs.
+  Extrude failures to their inputs (`fieldOf`). Shell's field is told by the failure's first sentence only, since its kernel
+  adds the same advice ("Try a smaller thickness, …") after most failures: a removed face that no longer exists is placed
+  under no field, not under Inside Thickness. A failure about the thickness that names no side (the offset walls cross or split
+  the body, OpenCascade and the exact construction both refuse the offset, the result is not a valid solid) goes under the
+  thickness field the panel shows, Inside Thickness when both are.
 - Every panel that shows the editor's error in its own line says so through `panelMessage(state)`: the command modules
   above and the asset panel (Convert Mesh, STEP import, fasteners), Appearance and Physical Material; only while that
   panel is shown (a hidden panel's `panelMessage` is empty, so the notice says it). The asset status line never shows
@@ -153,7 +165,12 @@ bar for prompts.
   the open panel's line, else `main.js` `sayBlocked` (the status line until the next action); a press on a disabled drawing
   command says it, as on the modeling ribbon. Views of the open sheet that failed are `failureText()`, a canvas notice of kind
   `drawing` in the app's failures after the refusal. An export that writes nothing is `fileNotify` (owner `drawing`) with the
-  document it was started in; one that works clears it. The canvas notice is drawn above the sheet (`drawing.css`). The sheet's
+  document it was started in; one that works clears it. The canvas notice, the store's bar and the linked parts' bar are drawn
+  above the sheet (`drawing.css`), so their results and actions stay visible in the Drawing workspace. None of them covers an open
+  drawing panel: the notice keeps clear of it (`avoid`) and so do the bars (`src/bar-layout.js`: beside a panel at the side, above
+  one along the bottom of a narrow window), so its fields, OK and Cancel can always be pressed. A panel's OK with nothing to change (edits that cancel each other out) closes it with
+  no message; a refusal by the editor is the panel's only when that edit raised it (an error already there is not reported as
+  the panel's). The sheet's
   notes are drawn on it and exported with it; the status line counts the views with a note, and the export's message counts them.
 - `src/timeline-view.js` gives each failed step its `message` (`stepErrorText`), used by the tooltip and the
   screen-reader label (`timeline-ui.js`); `parameters-ui.js` shows the same text.
@@ -176,15 +193,15 @@ bar for prompts.
 | Fillet input notes ("Chamfer angle · set a distance first", "… pick edges of the same body") | The Fillet panel's line | The next pick or value, the command ends |
 | Insert Part of a save whose steps could not all be rebuilt, after the user confirmed the "is incomplete" dialog | The status line, as the result of that decision | The next message |
 | Engine, 3D view, updated page, unexpected error | The canvas notice (Restart stays in the status bar) | Engine ready, Restart, switching documents, Dismiss |
-| File and store failures (other than a store that cannot be reached, above) | The canvas notice, kept per document: over its own tab; named over the tab shown when it happened, until the next tab switch (no other tab inherits it); an open that failed (its tab closed again) once, naming the file | A failed save: a save of that document that works (whichever tab is shown), Dismiss, its tab closing. Another failure: the next message of the same source about that document, Dismiss, its tab closing. Not a tab switch, an edit, an Undo, another document's failure or another source's message |
+| File and store failures (other than a store that cannot be reached, above) | The canvas notice, kept per document: over its own tab; named over the tab shown when it happened, until the next tab switch, after that tab's own failure if it has one (no other tab inherits it); an open that failed (its tab closed again), or a save that failed after its tab closed, once, naming the file | A failed save: a save of that document that works (whichever tab is shown), a file opened into its untouched tab, Dismiss over its own tab, its tab closing. Another failure: the next message of the same source about that document, Dismiss, its tab closing. Dismiss where it is named ends only that announcement. Not a tab switch, an edit, an Undo, another document's failure or another source's message |
 | A save the user stopped ("Save of … stopped · nothing was saved") | The status line, as information (Save as Part already said it so) | The next message |
 | Shapes the project store had for a document that its opening did not use (`geometry-share.js`: too large, too slow to fetch, damaged on the way, skipped as suspect by this browser; `evaluation-progress.js` `unusedWords`: "· the project store's shapes were not used (…); Engine ▸ Rebuild From Scratch replaces them with this computer's build") | The status line, appended to the "Opened …" or "Reloaded …" outcome, once per opening: the document opened correctly (rebuilt here), so it is information, not a failure | The next message |
 | Failed steps (open, recovery, upstream edit, Undo/Redo, Get Latest) | The timeline step (marker, tooltip in the shared wording; its live detail line says only "Error") and one canvas notice with Edit and Dismiss | A rebuild without the failure; Dismiss until it changes or goes away |
 | Information and progress | The status line | As before |
-| A drawing panel's problem (a refused change in Base View, Edit View, Projected View, New Drawing or Sheet Settings; the editor's error of a sheet edit it refused) | That panel's line (`#drawing-error`) only | The next change in the panel, OK, Cancel |
+| A drawing panel's problem (a refused change in Base View, Edit View, Projected View, New Drawing or Sheet Settings; the editor's error of a sheet edit it refused) | That panel's line (`#drawing-error`) only; the canvas notice meanwhile keeps clear of the panel. OK with nothing to change closes the panel and says nothing | The next change in the panel, OK, Cancel |
 | A drawing command that cannot run now ("Select one view first.", "The model is updating; wait for it to finish.", "Finish the open command first.") | When pressed: the open drawing panel's line, else the status line; the button keeps its reason (`data-reason`, the palette's hint) | The next press or typing |
 | A drawing action refused with no panel open (a view drag the sheets no longer take, a panel cancelled because its sheet went away) | The canvas notice, above the sheet | The next press or key, Dismiss |
 | Views of the open drawing sheet that failed | One canvas notice naming the first and how many more, "Update Views tries again"; the view marked *Failed* on the sheet with the failure in its tooltip | Update Views that draws them, a model change, leaving the sheet; Dismiss until it changes |
 | A drawing export or print that wrote nothing (a view failed or out of date, the file could not be written) | The canvas notice, as a file failure of the document it was started in ("Could not export the drawing as PDF: … Nothing was exported.") | The next export of that document that works, Dismiss, its tab closing |
 | What a drawing sheet or view leaves out (a failed step, the timeline rolled back, a body gone, mesh bodies) | Printed on the sheet and in every export: content, not a message. The status line counts the views with a note; the export's message how many notes it carries; a failed step is the canvas notice's | As the model changes |
-| Store and part notices, recovery bar, dialogs | As before (they carry decisions and actions, not plain errors); what a bar says is no longer repeated in the status line or the notice | As before |
+| Store and part notices, recovery bar, dialogs | As before (they carry decisions and actions, not plain errors); what a bar says is no longer repeated in the status line or the notice. In the Drawing workspace the store's and the parts' bars show above the sheet | As before |

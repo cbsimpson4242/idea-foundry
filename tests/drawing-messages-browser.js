@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { writeFile } from 'node:fs/promises';
 import { armFileChooser } from './file-chooser.js';
-import { allCurrent, download, palette } from './drawing-browser.js';
+import { allCurrent, download, palette, views } from './drawing-browser.js';
 import { exactlyOne, nowhere, onlyIn } from './message-places.js';
 
 // The Drawing workspace's messages follow docs/MESSAGES.md: a drawing command that cannot run now says why in the status line with no
@@ -27,6 +27,76 @@ async function pressDisabled(page, menu, id) {
   assert.equal(await button.isDisabled(), true, `${id} is not available now`);
   const where = await button.boundingBox();
   await page.mouse.click(where.x + where.width / 2, where.y + where.height / 2);
+}
+// Opens Edit View of v1 by double-clicking it.
+async function editView(page) {
+  const view = await page.locator('#drawing-canvas .dw-view[data-view="v1"] .dw-hit').boundingBox();
+  await page.mouse.dblclick(view.x + view.width / 2, view.y + view.height / 2);
+  await page.locator('#drawing-panel[aria-label="Edit View"]').waitFor({ state: 'visible' });
+}
+// The canvas notice and the open drawing panel do not overlap (the panel's message line and OK stay visible).
+async function clearOfPanel(page) {
+  await page.waitForFunction(() => {
+    const a = document.querySelector('#canvas-notice').getBoundingClientRect(), b = document.querySelector('#drawing-panel').getBoundingClientRect();
+    return a.height > 0 && b.height > 0 && (a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
+  }, null, { timeout: 10000 });
+}
+// The project store's and the linked parts' bars shown with a result and an action (the parts bar's long, wrapping kind), or hidden
+// again. Their modules draw them only on their own events, so what is set here stays while the test looks.
+async function showBars(page, shown) {
+  await page.evaluate((on) => {
+    const texts = { 'store-notice': 'A newer save of "Messages" was made on another computer.', 'parts-notice': '2 steps of this project now fail after Get Latest of "Bracket": Undo restores the previous version of the part and of every step that uses it.' };
+    for (const [id, text] of Object.entries(texts)) {
+      const bar = document.getElementById(id);
+      if (!on) { bar.hidden = true; bar.replaceChildren(); delete bar.dataset.kind; continue; }
+      bar.dataset.kind = 'failed';
+      const words = document.createElement('span'); words.textContent = text;
+      const action = document.createElement('button'); action.type = 'button'; action.textContent = 'Undo';
+      bar.replaceChildren(words, action);
+      bar.hidden = false;
+    }
+  }, shown);
+}
+// With both bars shown: OK and Cancel of the open drawing panel are what a press at their middle reaches, and each bar is on screen,
+// over the sheet and not over the panel.
+async function panelButtonsFree(page, what) {
+  const problem = () => page.evaluate(() => {
+    const hits = (node) => { const box = node.getBoundingClientRect(); const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2); return box.width > 0 && Boolean(hit && node.contains(hit)); };
+    const panel = document.querySelector('#drawing-panel').getBoundingClientRect();
+    for (const id of ['drawing-ok', 'drawing-cancel']) if (!hits(document.getElementById(id))) return `${id} is covered`;
+    for (const id of ['store-notice', 'parts-notice']) {
+      const bar = document.getElementById(id);
+      const box = bar.getBoundingClientRect();
+      if (bar.hidden || !box.height) return `${id} is not shown`;
+      if (!hits(bar.querySelector('button'))) return `${id}'s action is covered`;
+      if (box.left < panel.right && panel.left < box.right && box.top < panel.bottom && panel.top < box.bottom) return `${id} overlaps the panel`;
+    }
+    return '';
+  });
+  const deadline = Date.now() + 10000;
+  let last = '';
+  while (Date.now() < deadline) { last = await problem(); if (!last) return; await page.waitForTimeout(100); }
+  assert.fail(`${what}: ${last}`);
+}
+
+// Drawing views answered by the test instead of the drawing engine: `fail` with `error`, or `hold` (never answered). '' lets them through.
+async function drawingHook(page, mode, error = '') {
+  await page.evaluate(([nextMode, nextError]) => {
+    if (!window.__drawingHook) {
+      window.__drawingHook = { mode: '', error: '' };
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...rest) {
+        const hook = window.__drawingHook;
+        if (hook.mode && message?.kind === 'analysis' && message.request?.op === 'drawingView') {
+          if (hook.mode === 'fail') { const id = message.id; setTimeout(() => this.onmessage?.({ data: { id, error: hook.error } }), 0); }
+          return undefined;
+        }
+        return post.call(this, message, ...rest);
+      };
+    }
+    window.__drawingHook.mode = nextMode;
+    window.__drawingHook.error = nextError;
+  }, [mode, error]);
 }
 // An empty part of the paper, away from the view and the notice.
 async function pressPaper(page) {
@@ -56,9 +126,7 @@ export async function exerciseDrawingMessages(page, directory) {
   await nowhere(page, /Select one view first/, { timeout: 10000 });
 
   // ---- 2. With a panel open: the panel's own line, not the status line -----------------------------------------------------------
-  const view = await page.locator('#drawing-canvas .dw-view[data-view="v1"] .dw-hit').boundingBox();
-  await page.mouse.dblclick(view.x + view.width / 2, view.y + view.height / 2);
-  await page.locator('#drawing-panel[aria-label="Edit View"]').waitFor({ state: 'visible' });
+  await editView(page);
   // A change the panel refuses (the last body of a view unticked): its line, and the box stays ticked.
   const tick = page.locator('#drawing-panel .drawing-bodies input[type="checkbox"]').first();
   await tick.waitFor({ state: 'visible' });
@@ -74,6 +142,15 @@ export async function exerciseDrawingMessages(page, directory) {
   await page.locator('#drawing-cancel').click();
   await page.locator('#drawing-panel').waitFor({ state: 'hidden' });
   await nowhere(page, /No view is being computed/, { timeout: 10000 });
+  // Changes that cancel each other out, then OK: nothing to change, so the panel closes with no message.
+  await editView(page);
+  const orientation = page.locator('#drawing-panel select[name="orientation"]');
+  await orientation.selectOption('top');
+  await orientation.selectOption('front');
+  await page.locator('#drawing-ok').click();
+  await page.locator('#drawing-panel').waitFor({ state: 'hidden' });
+  await nowhere(page, /could not be changed/, { timeout: 5000 });
+  assert.equal(await page.locator('#canvas-notice').isHidden(), true);
 
   // ---- 3. An export that fails: the document's file failure on the canvas notice over the sheet, never the status line -------------
   await page.evaluate(() => {
@@ -91,12 +168,94 @@ export async function exerciseDrawingMessages(page, directory) {
   // Acting on the sheet does not make it untrue: it stays until an export works.
   await pressPaper(page);
   await onlyIn(page, '#canvas-notice', failure, { timeout: 10000 });
+  // A panel opened while it shows: the notice keeps clear of it, beside it in a wide window and above it in a narrow one (where the
+  // panel runs along the bottom), so its message line and OK are never covered.
+  await editView(page);
+  await clearOfPanel(page);
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 640, height: 800 });
+  await clearOfPanel(page);
+  await page.setViewportSize(size);
+  await clearOfPanel(page);
+  await page.locator('#drawing-cancel').click();
+  await page.locator('#drawing-panel').waitFor({ state: 'hidden' });
   // The next export works (a download): the failure goes and the status line says what was written.
   await page.evaluate(() => { delete window.showSaveFilePicker; delete window.showOpenFilePicker; });
   const pdf = await download(page, 'Export PDF (All Sheets)');
   assert.ok(pdf.bytes.length > 0);
   await nowhere(page, /Could not export the drawing/, { timeout: 30000 });
   await onlyIn(page, '#status', /Exported 1 sheet as PDF/, { timeout: 30000 });
+
+  // ---- 4. A view that fails: one canvas notice naming it; the view marked Failed (the failure in its tooltip), not the status line --
+  await drawingHook(page, 'fail', 'the hidden-line removal failed (test)');
+  await editView(page);
+  await page.locator('#drawing-panel select[name="orientation"]').selectOption('bottom'); // never drawn before (top was, in 2)
+  await page.locator('#drawing-ok').click();
+  await page.locator('#drawing-panel').waitFor({ state: 'hidden' });
+  const viewFailure = /Messages, Bottom view could not be drawn: the hidden-line removal failed \(test\)\. Update Views tries again\./;
+  await onlyIn(page, '#canvas-notice', viewFailure, { timeout: 60000 });
+  assert.equal(await page.locator('#canvas-notice').getAttribute('data-kind'), 'drawing');
+  assert.equal((await views(page)).v1.state, 'failed');
+  assert.equal(await page.locator('#drawing-canvas .dw-view[data-view="v1"] .dw-state').evaluate((node) => [node.firstChild.textContent, node.querySelector('title')?.textContent]).then(([label, tip]) => `${label}|${tip}`), 'Failed|the hidden-line removal failed (test)');
+  assert.doesNotMatch(await status(page).textContent(), /failed/i, 'the status line does not count or repeat it');
+  // Update Views tries again; once it draws, the notice goes.
+  await drawingHook(page, '');
+  await palette(page, 'Update Views');
+  await allCurrent(page, 1);
+  await nowhere(page, /could not be drawn/, { timeout: 30000 });
+
+  // ---- 5. An export started while a view is out of date and cannot be computed (the engine restarting): refused, nothing written --
+  // In one go, while the restarted engine loads: the view turned to Right (never drawn), OK, Export PDF.
+  await editView(page);
+  await page.evaluate(() => {
+    document.querySelector('#restart-kernel').click();
+    const orientation = document.querySelector('#drawing-panel select[name="orientation"]');
+    orientation.value = 'right';
+    orientation.dispatchEvent(new Event('change', { bubbles: true }));
+    document.querySelector('#drawing-ok').click();
+    document.querySelector('#drawing-export-pdf').click();
+  });
+  const stale = /Could not export the drawing as PDF: Messages: a view is not up to date\. Nothing was exported\./;
+  await onlyIn(page, '#canvas-notice', stale, { timeout: 30000 });
+  assert.equal(await page.locator('#canvas-notice').getAttribute('data-kind'), 'project');
+  // The engine back and the view drawn, the next export works and the refusal goes.
+  await palette(page, 'Update Views');
+  await allCurrent(page, 1, 180000);
+  await download(page, 'Export PDF (All Sheets)');
+  await nowhere(page, /Could not export the drawing/, { timeout: 30000 });
+
+  // ---- 6. The project store's and the linked parts' bars report results with actions: shown above the sheet, not under it ---------
+  const onTop = await page.evaluate(() => ['store-notice', 'parts-notice'].map((id) => {
+    const bar = document.getElementById(id);
+    if (!bar) return `${id}: missing`;
+    const was = { hidden: bar.hidden, html: bar.innerHTML };
+    bar.hidden = false;
+    bar.textContent = 'A bar over the sheet';
+    const box = bar.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    bar.innerHTML = was.html; bar.hidden = was.hidden;
+    return box.width > 0 && hit && bar.contains(hit) ? '' : `${id}: covered by ${hit?.id || hit?.className || hit?.tagName}`;
+  }).filter(Boolean));
+  assert.deepEqual(onTop, [], 'the store\'s and the parts\' bars show above the sheet');
+  // ...and never cover an open drawing panel: in a narrow window, where the panel runs along the bottom beside the bars, and in a low
+  // wide one, where the panel at the side reaches down to them, OK and Cancel can be pressed while both bars show.
+  const wide = page.viewportSize();
+  for (const [width, height, what] of [[640, 800, 'a narrow window'], [1200, 460, 'a low wide window']]) {
+    await page.setViewportSize({ width, height });
+    await editView(page);
+    await showBars(page, true);
+    await panelButtonsFree(page, what);
+    await page.locator('#drawing-cancel').click({ timeout: 10000 });
+    await page.locator('#drawing-panel').waitFor({ state: 'hidden' });
+    await showBars(page, false);
+    await editView(page);
+    await showBars(page, true);
+    await panelButtonsFree(page, what);
+    await page.locator('#drawing-ok').click({ timeout: 10000 });
+    await page.locator('#drawing-panel').waitFor({ state: 'hidden' });
+    await showBars(page, false);
+  }
+  await page.setViewportSize(wide);
   await palette(page, 'Finish Drawing');
   await page.waitForFunction(() => !document.body.classList.contains('drawing-mode'));
 }

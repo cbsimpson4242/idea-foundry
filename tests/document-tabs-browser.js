@@ -25,7 +25,13 @@ export const tabsInitScript = () => {
     async getFile() { return new File([window.__files.get(name) ?? ''], name, { type: 'application/json' }); },
     async createWritable() {
       // A write held by the test (window.__writeGate) fails once it is let through: a Save that fails while another tab is shown.
-      if (window.__writeGate) { const gate = window.__writeGate; window.__writeGate = null; window.__writing = true; await gate; window.__writing = false; throw new Error('the disk is full'); }
+      // Its error counts the reads of its words (window.__failureRead): the save reads them only where it reports the failure.
+      if (window.__writeGate) {
+        const gate = window.__writeGate; window.__writeGate = null; window.__writing = true; await gate; window.__writing = false;
+        const failure = new Error('the disk is full');
+        Object.defineProperty(failure, 'message', { get() { window.__failureRead = (window.__failureRead ?? 0) + 1; return 'the disk is full'; } });
+        throw failure;
+      }
       // A write that fails at once with the given words (window.__writeFail), once.
       if (window.__writeFail) { const words = window.__writeFail; window.__writeFail = null; throw new Error(words); }
       let buffer = [];
@@ -398,16 +404,74 @@ export async function exerciseDocumentTabs(page, { mode, dialogs }) {
   await nowhere(page, /scratch disk/, { timeout: 5000 });
   assert.equal((await shown(page)).id, gamma.id);
   await onlyIn(page, '#canvas-notice', /^Could not save the project: the G disk is full/, { timeout: 10000 });
-  // A save that works clears that document's failed save; Dismiss clears the other.
-  await page.locator('#canvas-notice button[data-action="dismiss"]').click();
+  // A failure of Beta raised while Gamma shows its own: said once over Gamma, named, after Gamma's own.
   await tab(page, beta.id).click();
   await showing(page, beta.id);
   await onlyIn(page, '#canvas-notice', /^Could not save the project: the B disk is full/, { timeout: 10000 });
+  await page.evaluate(() => { window.__writeGate = new Promise((resolve) => { window.__letWrite = resolve; }); });
+  await page.keyboard.press('Control+s');
+  await page.waitForFunction(() => window.__writing === true, null, { timeout: 10000 });
+  await tab(page, gamma.id).click();
+  await showing(page, gamma.id);
+  await page.evaluate(() => { window.__failureRead = 0; window.__letWrite(); });
+  // Beta's failed save has been reported (its words read where the save reports it) before it is looked for.
+  await page.waitForFunction(() => window.__failureRead > 0, null, { timeout: 10000 });
+  await onlyIn(page, '#canvas-notice', /^Could not save the project: the G disk is full/, { timeout: 10000 });
+  await nowhere(page, /In "Beta"/, { timeout: 2000 });
+  await page.locator('#canvas-notice button[data-action="dismiss"]').click();
+  await onlyIn(page, '#canvas-notice', /^In "Beta": Could not save the project: the disk is full/, { timeout: 10000 });
+  // Dismiss where it is named ends only that announcement: Beta keeps its failed save, shown plainly over its own tab.
+  await page.locator('#canvas-notice button[data-action="dismiss"]').click();
+  await nowhere(page, /disk is full/, { timeout: 10000 });
+  await tab(page, beta.id).click();
+  await showing(page, beta.id);
+  await onlyIn(page, '#canvas-notice', /^Could not save the project: the disk is full/, { timeout: 10000 });
+  // A save that works clears that document's failed save.
   await page.keyboard.press('Control+s');
   await nowhere(page, /disk is full/, { timeout: 10000 });
   await tab(page, gamma.id).click();
   await showing(page, gamma.id);
   await nowhere(page, /disk is full/, { timeout: 5000 });
+
+  // A save that fails after its tab was closed keeps no entry: said once, about no document, naming the file.
+  await page.locator('#file-menu-button').click();
+  await page.locator('#file-new').click();
+  await page.waitForFunction(() => document.querySelectorAll('#doc-tabs .doc-tab').length === 3);
+  const closing = await shown(page);
+  await idle(page, 0);
+  await page.evaluate(() => { window.__next = 'Closing.foundry.json'; window.__writeGate = new Promise((resolve) => { window.__letWrite = resolve; }); });
+  await page.keyboard.press('Control+s');
+  await page.waitForFunction(() => window.__writing === true, null, { timeout: 10000 });
+  await page.locator(`#doc-tabs .doc-tab[data-doc="${closing.id}"] .doc-tab-close`).click();
+  await waitTabs(page, ['Beta', 'Gamma'], 'the saving clean tab closes');
+  await page.evaluate(() => window.__letWrite());
+  await onlyIn(page, '#canvas-notice', /^Could not save "Closing\.foundry\.json": the disk is full · its tab is closed/, { timeout: 10000 });
+  await page.locator('#canvas-notice button[data-action="dismiss"]').click();
+  await nowhere(page, /Closing\.foundry\.json/, { timeout: 10000 });
+  await tab(page, beta.id).click();
+  await showing(page, beta.id);
+  await nowhere(page, /Closing\.foundry\.json|In another tab/, { timeout: 5000 });
+  await tab(page, gamma.id).click();
+  await showing(page, gamma.id);
+
+  // A file opened into a reused, untouched tab that has a failed save: the tab now holds the file, and the failure goes.
+  await page.locator('#file-menu-button').click();
+  await page.locator('#file-new').click();
+  await page.waitForFunction(() => document.querySelectorAll('#doc-tabs .doc-tab').length === 3);
+  const reused = await shown(page);
+  await idle(page, 0);
+  await page.evaluate(() => { window.__next = 'Reused.foundry.json'; });
+  await failSave('the reused disk is full');
+  await onlyIn(page, '#canvas-notice', /^Could not save the project: the reused disk is full/, { timeout: 10000 });
+  await page.evaluate((text) => { window.__files.set('Opened.foundry.json', new Blob([text])); window.__next = 'Opened.foundry.json'; }, project('Opened', [box('f1', 0, 10)]));
+  await page.keyboard.press('Control+o');
+  await waitTabs(page, ['Beta', 'Gamma', 'Opened'], 'opened into the reused tab');
+  assert.equal((await shown(page)).id, reused.id, 'the untouched tab was reused');
+  await nowhere(page, /reused disk is full/, { timeout: 10000 });
+  await page.locator(`#doc-tabs .doc-tab[data-doc="${reused.id}"] .doc-tab-close`).click();
+  await waitTabs(page, ['Beta', 'Gamma'], 'the opened tab closes');
+  await tab(page, gamma.id).click();
+  await showing(page, gamma.id);
 
   // ---- 10. A crash of a background tab's engine restarts that engine by itself -------------------------------------------------
   await addBox(page, [-12, 0], [-4, 6], 2);

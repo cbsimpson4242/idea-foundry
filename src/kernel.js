@@ -181,7 +181,13 @@ function namedSolid(solid, from, names) {
 // `scope` (an Extrude with participating bodies, targetScope) limits it to the bodies that take part and names whose identity
 // the result keeps: the first id of `keep` that names (or is in the lineage of) a fused body, else the first fused body as before.
 // The face names travel through the fuse whichever body keeps its identity.
+// A Boolean step's tool may change the bodies it reaches in place: it works on independent copies of them (onCopies), the bodies whose
+// box meets the tool's (and that take part), which are the ones it would test with a Boolean.
+const reachedBy = (tool, participates) => { const toolBox = reachBox(tool); return (body) => (!participates || participates(body)) && !apart(toolBox, reachBox(body.shape)); };
 function join(feature, tool, bodies, toolNames = null, scope = {}) {
+  return onCopies(bodies, reachedBy(tool, scope.participates), (working) => joinOn(feature, tool, working, toolNames, scope));
+}
+function joinOn(feature, tool, bodies, toolNames = null, scope = {}) {
   const { participates = null, keep = [] } = scope;
   const toolBox = reachBox(tool);
   const touched = bodies.filter((body) => {
@@ -295,6 +301,60 @@ function cloneShape(shape) {
   if (soundness.has(shape)) soundness.set(copy, soundness.get(shape));
   return copy;
 }
+// A copy of the shape that shares nothing with it (its own sub-shapes and geometry, the same topology in the same order and the same
+// tolerances), knowing what the shape was known to be, for a step that would otherwise change the shapes it was given (extrudeFace).
+// The copy has the shape's own reach box (the same corners array, which is what step reuse's watcher goes by).
+function independentShape(shape) {
+  const copy = meshFreeCopy(shape);
+  reachBoxes.set(copy, measuredReach(shape));
+  if (soundness.has(shape)) soundness.set(copy, soundness.get(shape));
+  copyWatch?.(copy);
+  return copy;
+}
+// Tests: `watch(copy)` is told of every independent copy onCopies makes; null stops it.
+let copyWatch = null;
+export function watchCopies(watch = null) { copyWatch = watch; }
+// The copies the running onCopies call made (null outside one): a Boolean it runs that again works on copies (a face Extrude's Join)
+// uses them as they are. The set lives only as long as that call, so no later call or step can take a shape a checkpoint or a
+// recording holds for a copy. Shapes a step makes from copies are copied again by its next Boolean (each instance of a Features
+// pattern, each tool of a multi-profile Join): that costs nothing measurable, and makes a run of overlapping Joins faster
+// (docs/STEP_REUSE.md).
+let copying = null;
+// OpenCascade's Booleans (replicad's and namedBoolean, in its default destructive mode) may raise the tolerance of their arguments'
+// edges and vertices in place. The bodies a step is given can be held by checkpoints and step recordings, and an evaluation that
+// resumes there must find them exactly as they were built, whatever a later step did to them (it may since be edited or deleted:
+// then the shape a fresh rebuild gives and the held one differ, and so can the next Boolean on it). So `run(working)` gets
+// `bodies` with every body `pick` chooses replaced by an independent copy (independentShape, its face names carried over; a copy
+// the running call made is used as it is, `copying`), and the step's Booleans run on the copies, in the same order as they would
+// on the bodies, so the result is the one the bodies give. A copy the result hands back as it was stands for its body,
+// which is handed back instead, and the copy is freed; so are copies no result body holds, and a body whose copy the step consumed
+// is consumed (freed), as when the step works on it directly. If `run` throws, the copies it did not free are freed and the bodies
+// are left as they were. A step's tool is not copied: a tool that shares edges with a held body is not covered (docs/STEP_REUSE.md).
+function onCopies(bodies, pick, run) {
+  const outer = !copying;
+  if (outer) copying = new Set();
+  try {
+    const standIns = new Map();
+    const working = bodies.map((body) => {
+      if (!body.shape || copying.has(body.shape) || !pick(body)) return body;
+      const shape = independentShape(body.shape);
+      copying.add(shape);
+      // The copy's faces are the body's faces in the same order, so they carry the body's face names.
+      const copy = { ...body, shape, names: namedRecord(shape, namesOf(body)), display: undefined };
+      standIns.set(copy, body);
+      return copy;
+    });
+    if (!standIns.size) return run(bodies);
+    let next;
+    try { next = run(working); } catch (error) { for (const copy of standIns.keys()) if (alive(copy)) copy.shape.delete(); throw error; }
+    const used = new Set(next.filter((body) => !standIns.has(body)).map((body) => body.shape));
+    for (const [copy, body] of standIns) {
+      if (!used.has(copy.shape) && alive(copy)) copy.shape.delete();
+      if (!next.includes(copy)) body.shape.delete();
+    }
+    return next.map((body) => standIns.get(body) ?? body);
+  } finally { if (outer) copying = null; }
+}
 // The least and the greatest value of `direction` · point over a shape, from its exact bounding box (turned so the direction is +Z
 // when it is not a world axis). `boxes` keeps the world-axis boxes of the shapes already measured.
 function extentAlong(shape, direction, boxes) {
@@ -339,6 +399,9 @@ function cannotShareMaterial(tool, shape) {
 // OpenCascade returns pieces that cannot be the rest of a body (no or negative volume, more than the body had). `participates`
 // (Extrude Objects): only the bodies it accepts are cut.
 function cut(feature, tool, bodies, allIds = bodies.map(body => body.id), toolNames = null, participates = null) {
+  return onCopies(bodies, reachedBy(tool, participates), (working) => cutOn(feature, tool, working, allIds, toolNames, participates));
+}
+function cutOn(feature, tool, bodies, allIds, toolNames, participates) {
   const next = [];
   const used = new Set(allIds);
   const splitId = base => {
@@ -401,6 +464,9 @@ function cut(feature, tool, bodies, allIds = bodies.map(body => body.id), toolNa
 // several bodies, and bodies the tool does not reach are left alone. No overlap with any body is refused, never accepted as empty.
 // The tool is not consumed.
 function intersectBodies(feature, tool, bodies, allIds = bodies.map(body => body.id), toolNames = null, participates = null) {
+  return onCopies(bodies, reachedBy(tool, participates), (working) => intersectOn(feature, tool, working, allIds, toolNames, participates));
+}
+function intersectOn(feature, tool, bodies, allIds, toolNames, participates) {
   const used = new Set(allIds);
   const splitId = base => {
     for (let index = 2; ; index++) {
@@ -806,7 +872,13 @@ function faceExtrusionTools(feature, bodies, history, named = null) {
 }
 // Which way an Extrude runs along its profile's normal (+1 or -1), for the names of its caps (topology-names-kernel.js).
 const extrudeSign = (feature) => (feature.extent?.type === 'all' ? (feature.extent.flip ? -1 : 1) : Math.sign(feature.distance || 1));
+// The tool is built on the body's own face and shares that face's edges, which its Boolean with the body may change in place: the
+// extrude works on independent copies of the bodies whose faces it extrudes (onCopies), and builds its tools on the copies' faces.
 function extrudeFace(feature, bodies, history = []) {
+  const sources = new Set(extrudeBodies(feature));
+  return onCopies(bodies, (body) => sources.has(body.id), (working) => extrudeFaceOf(feature, working, history));
+}
+function extrudeFaceOf(feature, bodies, history) {
   // Each tool's face names: its caps, and its side faces after the faces beside its source face (face-names-kernel.js).
   const named = [];
   // Several faces act like several sketch profiles: one tool per face, then the profile Extrude operations.
@@ -2271,7 +2343,9 @@ function applyFeatureGeometry(feature, bodies, history = []) {
   return [...applySolidFeatureGeometry(feature,exact,history),...other];
 }
 function applySolidFeatureGeometry(feature, bodies, history = []) {
-  if (feature.type === 'thread') return threadBodies(feature, bodies);
+  // A modeled Thread cuts the body's own shape, and a Shell cuts its walls out of it (with names carried through both): they work on
+  // independent copies of the bodies they change (onCopies). A cosmetic thread makes no Boolean and keeps the body's shape.
+  if (feature.type === 'thread') return feature.modeled ? onCopies(bodies, (body) => feature.faces.some((face) => face.body === body.id), (working) => threadBodies(feature, working)) : threadBodies(feature, bodies);
   if (isPattern(feature)) return patternBodies(feature, bodies, history);
   if (isConstruction(feature)) return bodies; // reference geometry: resolved by the document, never a body
   if (isDisplayFeature(feature)) { checkDisplayFeature(feature, bodies); return bodies; } // a canvas or decal: display only
@@ -2286,7 +2360,7 @@ function applySolidFeatureGeometry(feature, bodies, history = []) {
   if (isExtrude(feature)) return extrudeFace(feature, bodies, history);
   if (feature.type === 'face') return editFaceOfBody(feature, bodies, history);
   if (feature.type === 'round') return roundBodies(feature, bodies);
-  if (feature.type === 'shell') return shellBodies(feature, bodies, history);
+  if (feature.type === 'shell') return onCopies(bodies, (body) => body.id === feature.body, (working) => shellBodies(feature, working, history));
   if (feature.type === 'offset-face') return offsetFaceBodies(feature, bodies, history);
   if (feature.type === 'delete-face') return deleteFaceBodies(feature, bodies, history);
   if (feature.type === 'replace-face') return replaceFaceBodies(feature, bodies, history);
@@ -2776,8 +2850,8 @@ function recordProvenance(feature, step, before, input, next, tools, entries, ow
 }
 // The replay itself, from the first step (no checkpoint holds what each step made). Owns and returns the final bodies and every
 // recorded shape (`owned`); the caller frees both (releaseProvenance).
-function provenanceReplay(input) {
-  const features = [...input];
+function provenanceReplay(list) {
+  const features = [...list];
   let bodies = [];
   const owned = [];
   const own = (shape) => { owned.push(shape); return shape; };
@@ -2932,7 +3006,7 @@ const stepReuseAccess = {
 };
 
 // `limits` (tests, benchmarks): { retainedCount, rungCount, retainedBytes, rungMs, rungSteps, rungMinMs } replace the defaults above;
-// `stepReuse: false` turns step reuse off, `stepCount` bounds how many step results it keeps.
+// `stepReuse: false` turns step reuse off, `stepCount` bounds how many step results it keeps (`internedKeys`: its interned keys).
 export function createDocumentEvaluator(limits = {}) {
   const retainedCount = limits.retainedCount ?? RETAINED_COUNT;
   const rungCount = limits.rungCount ?? RUNG_COUNT;
@@ -2946,7 +3020,7 @@ export function createDocumentEvaluator(limits = {}) {
   // Step results reused when a step's own inputs are unchanged, however much earlier in the document changed (step-reuse.js).
   // Its recordings are counted in the estimate below and evicted with the checkpoints (evict), and kept within the bound during an
   // evaluation too (bound, in evaluate).
-  const reuse = limits.stepReuse === false ? null : createStepReuse(stepReuseAccess, { stepCount: limits.stepCount, bytesOf: (body) => bodyBytes(body) });
+  const reuse = limits.stepReuse === false ? null : createStepReuse(stepReuseAccess, { stepCount: limits.stepCount, internedKeys: limits.internedKeys, bytesOf: (body) => bodyBytes(body) });
   let entries = []; // every retained checkpoint except the session's
   let last = { prefix: null, complete: null };
   let recent = null;
@@ -3168,12 +3242,12 @@ export function createDocumentEvaluator(limits = {}) {
             // Steps from `staleFrom` on were resolved again: each is keyed once, as the replay reaches it.
             if (index >= staleFrom) keys[index] = keysOf([features[index]], true)[0];
             const history = historyBefore(features, index);
-            if (index === inferIndex) bodies = replayStep(features, index, bodies, history, (step, input) => (isForm(step) ? formBodies : isPipe(step) ? pipeBodies : extrudeProfiles)(step, input, inference, history), false);
+            if (index === inferIndex) bodies = replayStep(features, index, bodies, history, (step, given) => (isForm(step) ? formBodies : isPipe(step) ? pipeBodies : extrudeProfiles)(step, given, inference, history), false);
             else if (reusing) {
               // The step's recorded result when its own inputs are unchanged; otherwise it runs (and is recorded).
-              const input = bodies;
+              const stepInput = bodies;
               // A round being edited (`edited`) always runs: its stricter checks may refuse what a recording kept.
-              const step = reusing.step({ features, index, bodies: input, history, historyIds, key: keys[index], run: () => replayStep(features, index, input, history), force: editedFeatures.has(feature.id) });
+              const step = reusing.step({ features, index, bodies: stepInput, history, historyIds, key: keys[index], run: () => replayStep(features, index, stepInput, history), force: editedFeatures.has(feature.id) });
               bodies = step.bodies;
               if (step.reused) { reusedMs = step.ms ?? 0; lastReused++; }
               reusing.bound(recordingRoom.limit, recordingRoom.held);

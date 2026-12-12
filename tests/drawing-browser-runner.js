@@ -46,7 +46,7 @@ try {
       console.log(`PASS ${mode}: notes on the sheet and in the PDF, SVG and DXF: a body gone from the model, a failed step, the timeline rolled back`);
       await exerciseDrawingMessages(page, directory);
       if (errors.length) throw new Error(errors.join('\n'));
-      console.log(`PASS ${mode}: messages: a blocked drawing command in the status line, then in the open panel's line; a refused panel change; a failed export on the canvas notice until the next export works`);
+      console.log(`PASS ${mode}: messages: a blocked drawing command in the status line, then in the open panel's line; a refused panel change; OK with nothing to change says nothing; the notice clear of an open panel; a failed export on the canvas notice until the next export works; a failed view; an out-of-date view refuses the export`);
       // A page that keeps only two view results: an export of eight views still finds every one.
       await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?drawing-results=2`);
       await page.waitForSelector('#status[data-state="ready"]', { timeout: 60000 });

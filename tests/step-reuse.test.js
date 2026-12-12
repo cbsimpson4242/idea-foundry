@@ -13,7 +13,8 @@ import { createEditor } from '../src/editor.js';
 import { faceCenterRef, faceRefOf } from '../src/move-pick.js';
 import { carryToken, stepReach, tokenOf } from '../src/step-reuse.js';
 import { assemblyModel } from './assembly-model.js';
-import { extrudeOf } from './sketch-fixtures.js';
+import { circleSketch, extrudeOf, rectangle } from './sketch-fixtures.js';
+import { applyFaceRefresh, storedFaceName } from '../src/face-names.js';
 import { makeBox } from 'replicad';
 import { analyzeSketch } from '../src/sketch-profiles.js';
 import { emptySketch } from '../src/sketch-model.js';
@@ -286,6 +287,29 @@ test('a body the Cut reached but left whole is read: changing it replays the Cut
     const result = check(evaluator, changed(document, 'a', { height: 8 }), 'A taller');
     assert.ok(result.ran.has('c'), 'A was reached by the Cut (box test), so the Cut runs again');
     assert.ok(!result.ran.has('z'), 'a step that reads nothing of A is reused');
+  } finally { evaluator.dispose(); }
+});
+
+// Named face references (face-names.js): the replay brings a step's reference up to date before the step, reused or not, so a step
+// whose face moved is keyed (and run) as its brought-up-to-date self; what it reports (mesh.faceRefresh) is a full replay's.
+test('a sketch on a named face that an earlier edit moved is brought up to date and runs; unrelated steps are reused', () => {
+  const profiles = (sketch) => analyzeSketch(sketch).profiles.map((profile) => profile.key);
+  const base = (distance) => { const sketch = rectangle(20, 10, { id: 'f1' }); return [sketch, { id: 'f2', type: 'profile-extrude', sketch: 'f1', profiles: profiles(sketch), operation: 'new', distance }]; };
+  const top = fresh(base(10)).mesh.faces.find((face) => JSON.stringify(face.name?.faces) === '["f2:end"]');
+  const boss = { ...circleSketch(3, [10, 5], { id: 'f3' }), placement: { frame: top.plane, name: storedFaceName(top.name, top.body) } };
+  const rest = (height) => [boss, { id: 'f4', type: 'profile-extrude', sketch: 'f3', profiles: profiles(boss), operation: 'join', distance: 5 }, box('z', 100, 0, 10, 10, height), cylinder('zc', 'cut', 105, 5, 3, 30)];
+  const evaluator = kernel.createDocumentEvaluator();
+  try {
+    check(evaluator, [...base(10), ...rest(10)], 'first');
+    const moved = [...base(14), ...rest(10)];
+    const result = check(evaluator, moved, 'the face under the sketch moved');
+    assert.ok(result.mesh.faceRefresh?.f3, 'the sketch was brought up to date');
+    assert.ok(result.ran.has('f3') && result.ran.has('f4') && !result.ran.has('zc') && result.reused >= 2, `ran ${[...result.ran]}, reused ${result.reused}`);
+    const stored = applyFaceRefresh(moved, result.mesh.faceRefresh);
+    const again = check(evaluator, stored, 'the brought-up-to-date recipe');
+    assert.equal(again.mesh.faceRefresh, undefined);
+    check(evaluator, [...stored.slice(0, 4), ...rest(12).slice(2)], 'a later step edited');
+    check(evaluator, [...base(8), ...stored.slice(2, 4), ...rest(12).slice(2)], 'the face moved again');
   } finally { evaluator.dispose(); }
 });
 

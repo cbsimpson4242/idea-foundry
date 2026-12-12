@@ -660,8 +660,9 @@ SOLID. The right panel contains options and properties only.
   before. Typed edits (a typed Sketch Move, a text's typed angle, a typed size or dimension) read the side where they put
   the geometry; circle/arc–circle/arc,
   inside or outside; where an end of one is held on the other by a point-on-curve Coincident, tangent at that point,
-  inside or outside as they touch, which follows the curves while they are dragged; deleting the Coincident leaves a
-  Tangent of the kind they touch with at that moment, even in a sketch saved by an older version),
+  inside or outside as they touch, which follows the curves while they are dragged; deleting the Coincident, or a
+  Modify tool such as Extend dropping it, leaves a Tangent of the kind they touch with at that moment, even in a sketch
+  saved by an older version),
   Equal (lines, circles/arcs, ellipses) and Symmetry (two points or two curves
   about a line). Click the button, then the geometry (Fusion's way), or select first and click the
   button. The sketch origin and its axes can be picked like any point or line. Each constraint has

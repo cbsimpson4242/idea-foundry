@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { addConstraint, constraintResidual, constraintStatus, degreesOfFreedom, dragPoint, solveSketch } from '../src/sketch-solver.js';
 import { createSketchDraft } from '../src/sketch-draft.js';
-import { filletSketch } from '../src/sketch-modify.js';
+import { extendSketch, filletSketch } from '../src/sketch-modify.js';
 import { inferDirection, inferredSpecs, tangentSources } from '../src/sketch-infer.js';
 import { coordinates, emptySketch, entityOf } from '../src/sketch-model.js';
 import { sketchOf } from './sketch-fixtures.js';
@@ -398,6 +398,29 @@ test('held Tangent: a stale stored kind (a sketch saved before the kind was kept
       assert.deepEqual(saved, copy);
     }
   }
+});
+
+test('held Tangent: a stale stored kind is healed before a Modify tool drops the On curve (Extend)', () => {
+  // A circle N of radius 10 about the origin; an arc A of radius 5 about (15, 0) from (15, 5) round to its end e = (10, 0),
+  // held On N there and Tangent to N (they touch outside), with the kind stored as inside, as an older build left it; a line
+  // M at u = 15 below A's centre. Extend from e carries A on round its circle to M and drops the On curve on the moved end,
+  // so the Tangent then holds the stored kind on its own.
+  const s0 = sketchOf({
+    points: { o: [0, 0], ac: [15, 0], as: [15, 5], ae: [10, 0], m1: [15, -10], m2: [15, 2] },
+    lines: { M: ['m1', 'm2'] }, circles: { N: ['o', 10] }, arcs: { A: ['ac', 'as', 'ae', true] },
+    constraints: [{ type: 'coincident', points: ['ae'], entity: 'N' }, { type: 'tangent', entities: ['A', 'N'], internal: true }],
+  });
+  assert.ok(constraintResidual(s0) <= STORED, 'the held rows do not read the kind, so the stale sketch is solved');
+  const copy = JSON.parse(JSON.stringify(s0));
+  const r = extendSketch(s0, 'A', [10.5, -1]);
+  assert.deepEqual(s0, copy, 'the sketch handed in is not changed');
+  const s = ok(r);
+  assert.deepEqual(P(s, 'ae'), [15, -5], 'extended round to M');
+  assert.ok(!s.constraints.some((c) => c.type === 'coincident'), 'the On curve on the moved end is dropped');
+  const t = s.constraints.find((c) => c.type === 'tangent');
+  assert.equal(t.internal, undefined, 'the Tangent holds the kind the two touch with: outside');
+  close(dist(P(s, 'ac'), P(s, 'o')), 15, STORED, 'still touching outside');
+  assert.ok(constraintResidual(s) <= STORED);
 });
 
 test('held Tangent: Undo and Redo around a drag that flips the kind restore the kind with the geometry', () => {

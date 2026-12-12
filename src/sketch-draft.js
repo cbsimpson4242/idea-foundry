@@ -42,8 +42,10 @@ export function createSketchDraft(initial) {
   removePattern(id){return result(removeSketchPattern(current(),id));},
   handle(id,action,value,options){
    if(!current().patterns?.length)return result(editHandle(current(),id,action,value,options));
-   const input=structuredClone(current()),linked=patternRelations(input);delete input.patterns;
+   const input=settleTangentKinds(structuredClone(current())),linked=patternRelations(input);delete input.patterns;
    const dependent=new Set([...linked.points.keys(),...linked.entities.keys()]);
+   // Constraints on pattern copies are left out of the edit: a Tangent kept whose On curve is left out holds its stored kind
+   // on its own, which is why the kinds are settled first (as before a delete).
    const refs=c=>constraintRefs(c);
    input.constraints=input.constraints.filter(c=>!refs(c).some(id=>dependent.has(id)));
    const edited=editHandle(input,id,action,value,options);

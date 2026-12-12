@@ -653,14 +653,22 @@ SOLID. The right panel contains options and properties only.
   when the drag began. Each pointer move is solved again from where the drag began, and reads the side from the move
   shown before it. The side is a half-plane of the infinite line, whichever way round the line's ends are, and the line
   counts as turned from the move before by less than a right angle: a line turned slowly round, by any angle, carries the
-  circle round with it, and a line end dragged past the other end, along the line or not, does not by that change the
-  side. A line turned by more than a right angle in one move (the first move of a drag, say) counts as the same line
-  turned the other way by less, and one turned exactly square to how it was (an end of a Horizontal line dragged straight
-  above or below its other end) as the line it was. The side is kept only where the move would otherwise change it: where
-  the dragged point or handle, put at the pointer, would have the centre on the other side, or where the move solved as
-  before would end with it there (a Horizontal line under a fixed circle, its end dragged past the other end and up, was
-  turned end for end over the circle), and, for a circle or arc moved by its centre handle, where the move as before is
-  refused. Every other move is solved exactly as before, refusals included: a circle of free size moved by its centre
+  circle round with it. A line turned by more than a right angle in one move (the first move of a drag, say, or the move
+  in which one end passes the other) counts as the same line turned the other way by less. So where a drag ends can
+  depend on the way the pointer went there: an end slid past the other end, along the line or off it (a free line under
+  a fixed circle, its end taken in small steps to the far side of the other end and a little below), leaves the circle on
+  the side it was on, as one move there does, but an end taken slowly round the other end in a wide arc to the same place
+  carries the circle round to the other side. A move whose target turns the line exactly square to how it was (an end
+  dragged straight above or below the other end of a level line) has no side to read: it is solved as before, and the side
+  is kept only where that puts the circle on the other side (an end of a Horizontal line, dragged so, is not turned over
+  its circle) or is refused. The side is kept only where the move would otherwise change it: where the dragged point or
+  handle, put at the pointer, would have the centre on the other side, or where the move solved as before would end with it
+  there (a Horizontal line under a fixed circle, its end dragged past the other end and up, was turned end for end over the
+  circle), and, for a circle or arc Tangent to a line moved by its centre handle, where the move as before is refused; such
+  a move then slides the circle only where that follows the pointer, and is refused, as before, where the circle would stay
+  where the drag began (held there by its other constraints, say). Every other move is solved exactly as before, refusals
+  included: a centre-handle move of a shape with no Tangent line (an ellipse, a circle Tangent to another circle or
+  Concentric with one, a circle held by a dimension) is refused as it was, and a circle of free size moved by its centre
   handle part way into a fixed line, without crossing it, is refused (the move keeps its size, and the line cannot move).
   Keeping the side, a free line is pushed ahead of the circle (or pulled after it, moved away by its centre handle);
   against a fixed line a circle of set size whose centre point is dragged stays against the line, under the pointer along

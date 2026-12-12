@@ -198,3 +198,46 @@ test('a fast move back to exactly where the dragged end began reads as the moves
     }
   }
 });
+
+test('an end dragged past the other end off the line, slowly or in one move, leaves the line under the circle', () => {
+  // A free line under a fixed circle of radius 5 about (0, 5); b dragged from (20, 0) in steps of 1 along v = -3 to (-30, -3),
+  // past a, or there in one move. Each step turns the line by less than a right angle against the move before, but the line
+  // is never carried round over the circle: it touches it from below at every step, and the last step is the one move.
+  let s0 = sketchOf({ points: { a: [-20, 0], b: [20, 0], c: [0, 5] }, lines: { L: ['a', 'b'] }, circles: { K: ['c', 5] } });
+  for (const spec of [{ type: 'fix', entity: 'K' }, { type: 'tangent', entities: ['L', 'K'] }]) s0 = ok(addConstraint(s0, spec));
+  // Which side of line L, in space, K's centre is on (the line named to point right): 1, above it.
+  const inSpace = (s) => { const e = entityOf(s, 'L'); let d = sub(P(s, e.b), P(s, e.a)); if (d[0] < 0) d = [-d[0], -d[1]]; return Math.sign(cross(d, sub(P(s, 'c'), P(s, e.a)))); };
+  // Where L touches K: the foot of K's centre on it.
+  const foot = (s) => { const e = entityOf(s, 'L'), a = P(s, e.a), d = sub(P(s, e.b), a), t = (sub(P(s, 'c'), a)[0] * d[0] + sub(P(s, 'c'), a)[1] * d[1]) / (d[0] * d[0] + d[1] * d[1]); return [a[0] + d[0] * t, a[1] + d[1] * t]; };
+  const targets = Array.from({ length: 50 }, (_, k) => [19 - k, -3]), moves = frames(s0, 'b', targets);
+  let last = s0;
+  const jumps = [];
+  for (const { target, ok: accepted, sketch: s } of moves) {
+    const what = `b to (${target})`;
+    assert.equal(accepted, true, what);
+    assert.equal(inSpace(s), 1, `${what}: the line under the circle`);
+    touches(s, what);
+    // The line in space moves little from one step to the next, but for one step (below).
+    if (len(sub(foot(s), foot(last))) > 1) jumps.push({ target, s });
+    last = s;
+  }
+  // That step is where b passes under the circle: solved again from where the drag began, the line goes to the circle's other
+  // tangent through b. It changes no side and is exactly what the move gave before drags kept the side (every step is solved
+  // from where the drag began, not from the step before).
+  assert.deepEqual(jumps.map((j) => j.target), [[-2, -3]]);
+  assert.deepEqual(jumps[0].s, ok(asBefore(s0, 'b', [-2, -3])), 'that step as before');
+  const one = ok(dragPoint(s0, 'b', [-30, -3], { drag: true }));
+  assert.deepEqual(last, one, 'the last step is the one move');
+  assert.deepEqual([P(one, 'a'), P(one, 'b')], [[-19.420899704, -1.950741069], [-30, -3]]);
+  // Read from where the drag began (as before `previous`), the same steps put the circle under the line on the way.
+  assert.ok(frames(s0, 'b', targets, { previous: false }).some((m) => inSpace(m.sketch) === -1), 'from where the drag began, over the circle on the way');
+  // Taken to the same place the long way, slowly round a in a wide arc (40 from it, 60 steps), then straight in, b carries the
+  // circle round with it: the line ends over the circle. Where a drag ends depends on the way the pointer went.
+  const end = Math.atan2(-3, -10) + 2 * Math.PI, far = Math.hypot(10, 3);
+  const round = [...Array.from({ length: 60 }, (_, k) => end * (k + 1) / 60).map((t) => [-20 + 40 * Math.cos(t), 40 * Math.sin(t)]), ...Array.from({ length: 10 }, (_, k) => 40 + (far - 40) * (k + 1) / 10).map((r) => [-20 + r * Math.cos(end), r * Math.sin(end)])];
+  const arc = frames(s0, 'b', round);
+  assert.ok(arc.every((m) => m.ok), 'round the arc, every move accepted');
+  arc.forEach((m) => touches(m.sketch, `round the arc, b to (${m.target})`));
+  P(arc.at(-1).sketch, 'b').forEach((v, i) => close(v, [-30, -3][i], 1e-9, 'round the arc, b at (-30, -3)'));
+  assert.equal(inSpace(arc.at(-1).sketch), -1, 'round the arc, the line over the circle');
+});

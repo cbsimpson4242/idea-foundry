@@ -4,10 +4,14 @@
 // stand-in workers) a request is answered with an error, so nothing waits for ever. No dependencies, so the clients stay light.
 let source = null;
 
-// `answer(target, files)` posts { kind: 'font', file, bytes } (or { kind: 'font', file, error }) to `target` for each file.
+// `answer(target, files)` posts { kind: 'font', file, bytes } (or { kind: 'font', file, error }) to `target` for each file, and
+// returns a promise that settles once every file has been answered.
 export const setFontSource = (answer) => { source = answer; };
 
+// -> a promise that settles when every file has been answered (kernel-client.js: until then the worker is waiting for a font, not
+// hung).
 export function answerFontRequest(target, files) {
-  if (source) { source(target, files); return; }
+  if (source) return Promise.resolve(source(target, files)).then(() => {}, () => {});
   for (const file of files ?? []) target.postMessage({ kind: 'font', file, error: `The font file ${file} is not available here.` });
+  return Promise.resolve();
 }

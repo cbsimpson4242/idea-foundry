@@ -41,7 +41,7 @@ export function editHandle(sketch,id,action,value,{editDimension=false,drag=fals
   // way: it goes where the pointer is and whatever is constrained to it follows.
   if(action.startsWith('point:')&&!rect&&!(e.kind==='arc'&&action.slice(6)!==e.c)){
    const p=action.slice(6);if(!entityPointIds(e).includes(p))return fail('Unknown endpoint.');
-   const r=dragPoint(s,p,value);if(!r.ok)return fail(r.error);
+   const r=dragPoint(s,p,value,{drag});if(!r.ok)return fail(r.error);
    validateSketch(r.sketch);return {ok:true,sketch:r.sketch};
   }
   if(action.startsWith('tangent:')&&e.kind==='spline'){

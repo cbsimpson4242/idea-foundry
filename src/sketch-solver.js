@@ -1112,7 +1112,10 @@ export function setDriven(sketch, id, driven) {
 // Moves a point to `target` and lets everything constrained to it follow. When constraints do not
 // let it reach the target, it goes as near as they allow (the rest of the sketch still keeps every
 // constraint); fixed and projected points do not move.
-export function dragPoint(sketch, pointId, target) {
+// `drag`: the drag is a pointer drag (the sketch UI, through editHandle), `sketch` being where it began: a circle or arc
+// Tangent to a line then keeps its side of the line (below). Without it (a typed or programmatic move) the side is read with
+// the target written, as it always was.
+export function dragPoint(sketch, pointId, target, { drag = false } = {}) {
   if (!pointOf(sketch, pointId)) return fail('unsupported', GONE);
   if (!target.every(Number.isFinite)) return fail('unsupported', 'The point cannot move there.');
   if (fixedSet(sketch).points.has(pointId)) return fail('fixed', 'That point is fixed (by Fix or as projected geometry), so it cannot be dragged.');
@@ -1128,7 +1131,7 @@ export function dragPoint(sketch, pointId, target) {
   // from anywhere the point can be on its side, the fallback has the rest of the sketch give way instead and can collapse it
   // (a Horizontal line Tangent to a fixed circle, its end dragged to the far side of the circle, has its other end slide
   // into or past the dragged end).
-  const drag = (before) => {
+  const attempt = (before) => {
     const hard = solveSketch(sketch, { fixed: { [pointId]: target }, before });
     if (hard.ok || hard.code !== 'conflict') return hard;
     if (before) {
@@ -1161,16 +1164,17 @@ export function dragPoint(sketch, pointId, target) {
   // cannot be kept (a circle of free size against a line that cannot move, its centre taken across the line), the drag is
   // what it was before drags kept the side: the side is read with the target written, and the circle comes out on the other
   // side rather than the drag being refused.
+  if (!drag) return attempt(null);
   if (changesSide(sketch, moved())) {
-    const kept = drag(sketch);
-    return kept.ok ? kept : drag(null);
+    const kept = attempt(sketch);
+    return kept.ok ? kept : attempt(null);
   }
   // Elsewhere the drag is what it always was, solve for solve, unless that drag itself puts one on its other side (a line
   // turned end for end by the solve: a Horizontal line under a fixed circle, its end dragged past the other end and up, put
   // above the circle): then the side is kept if it can be.
-  const plain = drag(null);
+  const plain = attempt(null);
   if (!plain.ok || !changesSide(sketch, plain.sketch)) return plain;
-  const kept = drag(sketch);
+  const kept = attempt(sketch);
   return kept.ok ? kept : plain;
 }
 

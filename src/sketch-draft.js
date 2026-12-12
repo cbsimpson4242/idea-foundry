@@ -36,7 +36,8 @@ export function createSketchDraft(initial) {
   adopt(data){const s={...structuredClone(current()),...structuredClone(data)};validateSketch(s);history[cursor]=s;return {ok:true};},
   breakLink(id){return result(breakProjection(current(),id));},
   unfix(ids){const s=structuredClone(current()),gone=new Set(ids);const before=s.constraints.length;s.constraints=s.constraints.filter(c=>!(c.type==='fix'&&[c.entity,...(c.points??[])].some(id=>gone.has(id))));if(s.constraints.length===before)return {ok:false,error:'Nothing selected is fixed.'};accept(s);return {ok:true};},
-  drag(id,p){return result(dragPoint(current(),id,p));},
+  // `options.drag`: a pointer drag (dragPoint `drag`).
+  drag(id,p,options){return result(dragPoint(current(),id,p,options));},
   pattern(spec){return result(createSketchPattern(current(),spec));},
   updatePattern(id,changes){return result(updateSketchPattern(current(),id,changes));},
   removePattern(id){return result(removeSketchPattern(current(),id));},

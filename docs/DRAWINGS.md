@@ -278,7 +278,9 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
   circle turns to a slant after an edit is marked as lost with why.
 - **Formatting.** The value is rounded to the sheet's precision (two decimals by default), trailing zeros dropped (ISO 129-1), with Ø,
   R or ° as its kind needs; *Dimensions in millimetres* (or the sheet's units) is written once just above the title block. Units are
-  a display conversion of the millimetre values, as the Measure tool's are.
+  a display conversion of the millimetre values, as the Measure tool's are. A tie is rounded half away from zero as the value is
+  written, after the converted value is taken to 12 significant figures: 0.35 mm in centimetres is 0.04 (its binary product is
+  0.034999999999999996), a kernel's 1.0049999999999997 mm is 1.01, 0.2667 mm at three places of an inch 0.011.
 
 ### Following the model
 

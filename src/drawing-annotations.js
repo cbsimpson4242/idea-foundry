@@ -219,11 +219,14 @@ export function withStyle(sheet, patch) {
 // ---- Text ---------------------------------------------------------------------------------------------------------------------------------
 // A number at `decimals` places at most, trailing zeros after the decimal point dropped (ISO 129-1; a whole number keeps its own
 // zeros: 10, 250), never '-0'. Rounded half away from zero on the number as it is written (1.005 at two places is 1.01, as typed),
-// not on its binary value (which toFixed rounds, giving 1.00).
+// not on its binary value (which toFixed rounds, giving 1.00). First to 12 significant figures, so that the last bits of a unit
+// conversion or of the kernel's arithmetic do not move a tie: 0.35 mm in cm is 0.034999999999999996 (0.04 at two places, not 0.03),
+// a kernel's 1.0049999999999997 mm is 1.005 (1.01). (Twelve figures are far finer than any dimension's precision, and far coarser
+// than a double's last bits.)
 export function formatNumber(value, decimals) {
   const number = Number(value);
   if (!Number.isFinite(number)) return String(number);
-  const magnitude = Math.abs(number);
+  const magnitude = Math.abs(Number(number.toPrecision(12)));
   // (Written with an exponent, a number is too small or too large for a tie at these places to matter.)
   const written = String(magnitude);
   const rounded = written.includes('e') || magnitude >= 1e15 ? magnitude : Number(`${Math.round(Number(`${written}e${decimals}`))}e-${decimals}`);

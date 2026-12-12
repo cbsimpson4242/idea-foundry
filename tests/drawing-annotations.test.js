@@ -99,6 +99,17 @@ test('the dimension style: defaults follow the document\'s millimetres; only cha
   assert.equal(formatNumber(12.5, 2), '12.5');
   assert.equal(formatNumber(1 / 3, 3), '0.333');
   assert.equal(formatNumber(-0.0001, 2), '0');
+  // Ties found after a unit conversion or the kernel's arithmetic: rounded as the value they stand for is written.
+  assert.equal(valueText('length', 0.35, { ...DIM_STYLE, units: 'cm' }), '0.04', '0.35 mm is 0.035 cm, not 0.034999999999999996');
+  assert.equal(formatNumber(1.0049999999999997, 2), '1.01', 'a kernel value of 1.005 mm');
+  assert.equal(formatNumber(-1.0049999999999997, 2), '-1.01');
+  assert.equal(valueText('length', 0.2667, { ...DIM_STYLE, units: 'in', decimals: 3 }), '0.011', '0.2667 mm is 0.0105 in');
+  assert.equal(valueText('length', 0.8763, { ...DIM_STYLE, units: 'in', decimals: 3 }), '0.035', '0.8763 mm is 0.0345 in');
+  assert.equal(valueText('length', 1.27, { ...DIM_STYLE, units: 'in', decimals: 1 }), '0.1', '1.27 mm is 0.05 in');
+  // Every tie at three places of a thousandth of an inch, typed in mm.
+  for (let k = 1; k < 400; k += 2) assert.equal(valueText('length', Number((k * 0.0127).toFixed(6)), { ...DIM_STYLE, units: 'in', decimals: 3 }), formatNumber((k + 1) / 2000, 3), `${k} half thousandths`);
+  // Not rounded at twelve figures where there is no tie: a value just under one stays under at six places.
+  assert.equal(formatNumber(0.9999994, 6), '0.999999');
   assert.equal(valueText('diameter', 8, DIM_STYLE), 'Ø8');
   assert.equal(valueText('radius', 4.25, DIM_STYLE), 'R4.25');
   assert.equal(valueText('angle', 63.43494882, DIM_STYLE), '63.43°');

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { call, delay, faults, markMirror, noPython, project, removeTempDirs, sha256, startStore, tempDir, tempMirror, tree, unmarkMirror } from './store-helpers.js';
+import { call, delay, faults, markMirror, noPython, project, removeTempDirs, sha256, startStore, tempDir, tempFiles, tempMirror, tree, unmarkMirror } from './store-helpers.js';
 
 const skip = noPython;
 const running = [];
@@ -78,7 +78,7 @@ test('every committed change appears on the mirror with matching hashes, in the 
   assert.deepEqual(readFileSync(join(mirror, '.store', 'drafts', made.id, 'session-mirror.foundry.json')), project('draft'));
   assert.match(readFileSync(join(mirror, 'READ ME - Idea Foundry store.txt'), 'utf8'), /File > Open/);
   assert.equal((await listed(store))[0].mirrored, true);
-  assert.ok(!Object.keys(tree(mirror)).some((name) => name.includes('.~if-')));
+  assert.deepEqual(tempFiles(mirror), [], 'no temp file is left on the mirror');
 });
 
 test('rename, delete and restore move the project on the mirror too; an existing README is kept', { skip }, async () => {

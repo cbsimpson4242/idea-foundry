@@ -868,10 +868,12 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
     const allowed = guard ?? (() => !doc.closed && doc.editor.state.documentId === startId);
     const activity = startActivity('open', `${title}…`, () => controller.abort());
     entry.opening = true;
+    // While it loads, the tab's engine may fetch the shapes another computer built for this project (geometryShare).
+    entry.sharing = id ?? null;
     p.incoming = shown;
     host.paint();
     let settled = false;
-    const release = () => { if (settled) return false; settled = true; entry.opening = false; p.incoming = null; activity.done(); return true; };
+    const release = () => { if (settled) return false; settled = true; entry.opening = false; entry.sharing = null; p.incoming = null; activity.done(); return true; };
     const settle = () => { if (release()) { host.paint(); applyDeferred(doc); } };
     let got;
     try {
@@ -926,7 +928,8 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
         const otherId = other.editor.state.documentId;
         record(other).incoming = shown;
         stateOf(other).opening = true;
-        try { result = await host.loadInto(other, project, fill(other), { guard: () => !other.closed && other.editor.state.documentId === otherId }); } finally { stateOf(other).opening = false; record(other).incoming = null; }
+        stateOf(other).sharing = id ?? null;
+        try { result = await host.loadInto(other, project, fill(other), { guard: () => !other.closed && other.editor.state.documentId === otherId }); } finally { stateOf(other).opening = false; stateOf(other).sharing = null; record(other).incoming = null; }
         if (!result.ok) { if (!result.closed) failOpen(`Could not open ${label}: ${result.error}`); await host.dropTarget(next); return false; }
         if (other === documents.active) host.notify(`The tab changed while ${label} was on its way: it opened in a new tab instead`);
         return finishOpen(other, { project, size, got, draft, asCopy, id, name, save, storeName, result, quiet: true, onOpened });
@@ -1172,6 +1175,7 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
 
   // Called on every change of a document (cheap): tells its scheduler what it is now.
   function observe(doc, state = doc.editor.state) {
+    if (!doc.closed) host.shareChanged?.(doc);
     if (!available || doc.closed || doc.restoring) return;
     const p = record(doc);
     const entry = stateOf(doc);
@@ -1476,6 +1480,21 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
     showProjects,
     // 'detecting', 'none', 'store' or 'expected'.
     get mode() { return mode; },
+    // The store project whose shared geometry `doc`'s engine reads and adds to (kernel-client.js `share`, geometry-share.js): the
+    // project the tab is bound to or is being opened from, while a store answers here; else null (nothing is shared). `save`: the
+    // store save the tab is unchanged from (only that document's shapes are uploaded), null while it has unsaved changes or is
+    // opening; `command`: the user is in a command (nothing is uploaded meanwhile).
+    geometryShare(doc) {
+      if (mode !== 'store' || !doc || doc.closed) return null;
+      const binding = bound(doc);
+      const project = binding?.id ?? per.get(doc)?.sharing ?? null;
+      if (!project) return null;
+      const state = doc.editor?.state;
+      const save = binding && !doc.restoring && !record(doc).incoming && !host.isDirty(doc) && Number.isSafeInteger(binding.save) ? binding.save : null;
+      // `opening`: the project is being opened into this tab (the engine asks the store for its shapes again, geometry-share.js).
+      const opening = Boolean(per.get(doc)?.opening || record(doc).incoming || doc.restoring);
+      return { project, machine, save, command: Boolean(state?.draft), opening };
+    },
     // A project chosen in the Projects panel without opening it (for a later linked-parts command), or null.
     pickProject: (options) => panel?.pick(options) ?? Promise.resolve(null),
     get available() { return available; },

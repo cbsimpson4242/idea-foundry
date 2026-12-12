@@ -294,6 +294,16 @@ test('an angle whose label is on its vertex keeps the sector stored when it was 
   const edge = reversed.model.f1.edges[1];
   [edge.a, edge.b] = [edge.b, edge.a];
   assert.deepEqual([value(placed, reversed).state, value(placed, reversed).text], ['ok', '60°']);
+  // A drag that leaves the label on the vertex and brings the references up to date with the reversed edge (its stored direction
+  // turned): the sector stored with them is turned too, so it is still the 60° one, measured on the new references and on the model.
+  const refreshed = [placed.sheets[0].annotations[0].refs[0], { ...placed.sheets[0].annotations[0].refs[1], g: { ...structuredClone(edge), a: edge.a, b: edge.b } }];
+  const turnedSector = angleSector(placed.sheets[0], { ...placed.sheets[0].annotations[0], at: [0, 0], refs: refreshed }, placed.sheets[0].annotations[0].refs);
+  assert.deepEqual(turnedSector, [1, 1], 'the second sign turned with its edge');
+  const moved = updateAnnotation(placed, id, 'a1', { at: [0, 0], refs: refreshed, sector: turnedSector });
+  assert.deepEqual([value(moved, reversed).text, value(moved, result).text], ['60°', '60°'], 'the same sector on either model');
+  // (Kept unturned along the new references, it would have meant the other sector: 120°.)
+  assert.equal(value(updateAnnotation(placed, id, 'a1', { at: [0, 0], refs: refreshed, sector: [1, -1] }), reversed).text, '120°');
+  assert.deepEqual(angleSector(placed.sheets[0], { ...placed.sheets[0].annotations[0], at: [0, 0], refs: refreshed }), [1, -1], 'without the references it was stored along, the sign is read as stored');
   // Without a stored sector the same label gives the sector d1 + d2 points into: 120° before the edge turned, 60° after.
   const bare = structuredClone(placed);
   delete bare.sheets[0].annotations[0].sector;

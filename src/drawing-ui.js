@@ -717,11 +717,12 @@ export function createDrawingUI({
     order.forEach((node, index) => { if (annotationsGroup.children[index] !== node) annotationsGroup.insertBefore(node, annotationsGroup.children[index] ?? null); });
     canvas.dataset.annotations = JSON.stringify([...measured.values()].map((item) => ({ id: item.annotation.id, kind: item.annotation.kind, view: item.view, state: item.state, text: item.text, ...(item.reason ? { reason: item.reason } : {}) })));
   }
-  // A dragged angle stores the sector its label is in now (drawing-measure.js angleSector): { sector } or nothing.
+  // A dragged angle stores the sector its label is in now (drawing-measure.js angleSector): { sector } or nothing. Where the drag
+  // also brings its references up to date, a sector kept for a label on the vertex is turned with any edge stored the other way round.
   function sectorPatch(id, patch) {
     const sheet = sheetOf(committed());
     const annotation = annotationById(id, sheet);
-    const sector = annotation ? angleSector(sheet, { ...annotation, ...patch }) : null;
+    const sector = annotation ? angleSector(sheet, { ...annotation, ...patch }, patch.refs ? annotation.refs : null) : null;
     return sector ? { sector } : {};
   }
   // An annotation's references brought up to date with what they resolve to now (null when nothing changed or one is lost).

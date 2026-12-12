@@ -311,14 +311,18 @@ const turned = (ref, g) => {
 };
 // The sector an angle annotation stores (drawing-annotations.js `sector`): the one its label is in, measured on its stored geometry in
 // its view of `sheet`, or the one it stores already when its label is on the vertex. null for any other annotation, or where it cannot
-// be measured.
-export function angleSector(sheet, annotation) {
+// be measured. `before` (optional): the references the stored sector was stored along, where `annotation` has new ones (a drag that
+// brings them up to date): each sign is turned where its edge's stored direction is reversed between the two, so a label on the vertex
+// keeps the same sector of the same lines.
+export function angleSector(sheet, annotation, before = null) {
   if (annotation?.kind !== 'angle') return null;
   let frame;
   try { frame = sheetFrames(sheet).get(annotation.view); } catch { return null; }
   if (!frame) return null;
   try {
-    const measured = measureAnnotation(annotation, annotation.refs.map((ref) => ref.g), frame, annotation.at);
+    const sector = validSector(annotation.sector) && before?.length === 2 && annotation.refs?.length === 2
+      ? annotation.sector.map((sign, at) => sign * turned(before[at], annotation.refs[at].g)) : annotation.sector;
+    const measured = measureAnnotation({ ...annotation, ...(sector ? { sector } : {}) }, annotation.refs.map((ref) => ref.g), frame, annotation.at);
     return measured.problem ? null : measured.sector;
   } catch { return null; }
 }

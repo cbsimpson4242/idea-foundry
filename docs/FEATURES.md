@@ -818,7 +818,9 @@ checks each handle at 598 and 420 px).
 it to a sketch-profile Extrude, and a click on a closed profile of a shown sketch adds it to a face Extrude (text profiles
 too: a whole text, a letter with Alt, a region); a click on a picked item takes it off, and × clears everything (a new
 step). The profiles come from one sketch, as in a profile Extrude: once one is picked, only that sketch's profiles take
-clicks. Taking the last face off leaves a sketch-profile Extrude of the profiles, taking the last profile off a face
+clicks. Only sketches before the step in the timeline are offered: a reopened step reads the model before it, so a sketch
+made later (shown while the marker is past it, say one drawn on the face this step pushed) takes neither hover nor clicks, and a
+click where its profile lies over a face reaches the face; a new step sits at the marker, after every shown sketch. Taking the last face off leaves a sketch-profile Extrude of the profiles, taking the last profile off a face
 Extrude, each stored exactly as such a step always was; the same holds when a timeline tile is reopened, so a pure step can
 gain items of the other kind. (A selection made before Extrude starts it as before: profiles or faces; the other kind is
 then picked in the open command.) One feature, one timeline tile, one Undo step. The rules:
@@ -864,11 +866,11 @@ then picked in the open command.) One feature, one timeline tile, one Undo step.
   extraFaces?, sketch, profiles, distance, operation, targets?, …options }` (`src/extrude.js` `isMixedExtrude`). Projects
   with one are file version 21, with drawing sheets (version 20) or without; others keep their version, and an older app
   refuses version 21 as newer. Tests: `tests/extrude-mixed.test.js` (each rule against two steps, exact volumes, face counts
-  and boxes), `tests/extrude-mixed-ui.test.js` (chip, instant preview), `tests/step-reuse-mixed.test.js` (step reuse, faces
+  and boxes), `tests/extrude-mixed-ui.test.js` (chip, instant preview, the sketches offered), `tests/step-reuse-mixed.test.js` (step reuse, faces
   on shelled and threaded bodies, the names it gives), `tests/drawing-mixed.test.js` (file versions beside drawing sheets, a
   drawing view) and `npm run test:browser:extrude-mixed` (also the inferred Objects of a new mix, × clearing it, where
   its messages show, stored steps of either kind gaining the other, Enter right after a pick, the field at the arrow, and a
-  negative Join taken down to one kind).
+  negative Join taken down to one kind, and a reopened step offering only the sketches before it).
 
 Objects are picked on the model as it was before the extrude, and are stored as references
 (origin/construction planes by id, faces as guarded exact references like Split's), so they

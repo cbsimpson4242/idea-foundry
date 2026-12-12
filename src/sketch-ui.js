@@ -39,7 +39,9 @@ const el=(name,attrs={})=>{const e=document.createElementNS(NS,name);for(const [
 const clone=structuredClone;
 export function createSketchUI({instant:instantHooks=null,editor,viewport,container,canStart,commitMetadata=()=>({}),supportFromPick,selectedSupport,changed,closeMenu,patternPicking=()=>false,patternPick=()=>{},visibilityChanged=()=>{},selectSketch=()=>{},extrudePickingChanged=()=>{},statusNote=()=>'',extrudeKey=()=>false,extrudeFromSketch=()=>{},extrudeOptions,extrudeWaiting=()=>false,extrudePick=()=>{},hiddenBodies=()=>[],extrudeMix=null}){
  // `extrudeMix` (main.js): a face Extrude open with sketch profiles picked beside its faces, or ready to take some (Fusion's mixed
- // Extrude): state() -> { sketch (null: any shown sketch), profiles } or null, and toggle(sketchId, key) when a profile is clicked.
+ // Extrude): state() -> { sketch (null: any of `sketches`), profiles, sketches (the ids of the sketches before the step: no other
+ // takes hover or clicks, so a later sketch's profile lets them through to the face under it) } or null, and toggle(sketchId, key)
+ // when a profile is clicked.
  // A click on a flat face inside this profile Extrude hands it over to the face Extrude (handOffExtrusion).
  const $=s=>document.querySelector(s);
  const panel=$('#sketch-panel'), layer=$('#sketch-layer'), tree=$('#browser-sketches');
@@ -1011,7 +1013,8 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   const flags={active:active(),canStart:canStart(),idleEnabled,waiting:!active()&&extrudeWaiting(),patternPicking:Boolean(patternPicking()),phase};
   flags.idle=!flags.active&&flags.canStart&&idleEnabled;
   const picksBySketch=new Map();for(const key of idleSel){const id=key.slice(0,key.indexOf('|'));if(!picksBySketch.has(id))picksBySketch.set(id,new Set());picksBySketch.get(id).add(key);}
-  // A face Extrude open (main.js): the closed profiles of its sketch (of any shown sketch while it has none) are picked like faces.
+  // A face Extrude open (main.js): the closed profiles of its sketch (of any shown sketch before the step while it has none) are
+  // picked like faces.
   const mix=phase===null?extrudeMix?.state()??null:null;
   const flagKey=JSON.stringify(flags);
   // The layer keeps the finished sketches' groups; everything else in it is drawn afresh. Groups go in the order of `items`.
@@ -1024,7 +1027,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
    const analysis=analyzeSketchCached(s);
    if(!flags.active&&(flags.canStart||extrudeWaiting())&&analysis.error)notices.push([s.id,`Sketch ${shown.number.get(s.id)??0}: ${analysis.error}`]);
    if(!s.draft){
-    const mixing=Boolean(mix)&&(mix.sketch===null||mix.sketch===s.id)&&!extrudeOptions.picking&&!state.pending;
+    const mixing=Boolean(mix)&&(mix.sketch===null||mix.sketch===s.id)&&mix.sketches.includes(s.id)&&!extrudeOptions.picking&&!state.pending;
     const extruding=(phase==='extrude'&&extrusion?.sketch===s.id&&!extrusion.curves?.length&&!extrudeOptions.picking&&!state.pending)||mixing;
     const profiles=phase==='extrude'?(extrusion&&extrusion.sketch===s.id?extrusion.profiles:[]):mix?(mix.sketch===s.id?mix.profiles:[]):(profileSelection&&profileSelection.sketch===s.id?profileSelection.keys:[]);
     const picked=picksBySketch.get(s.id)??new Set(),pre=idlePre!==null&&idlePre.startsWith(s.id+'|')?idlePre:null;

@@ -34,7 +34,7 @@ import { TARGET_OPERATIONS, targetsText, toggleTarget, withTargets } from './ext
 import { distanceForDirection, extrusionArrows, heightOnPlane, withOptions } from './extrude-options.js';
 import { createExtrudeOptions } from './extrude-panel.js';
 import { createProfileExtrudeGizmo, taperFromDrag } from './profile-extrude-gizmo.js';
-import { extrudePickOf } from './extrude-pick.js';
+import { extrudePickOf, profileSketchesBefore } from './extrude-pick.js';
 import { dragPivot, gizmoCenter, identityMove, isIdentityMove, isMoveValid, moveEqual, rotateAbout, translateBy } from './move-math.js';
 import { draggedMesh } from './move-drag-view.js';
 import { PRIMITIVES, PRIMITIVE_TYPES, normalizePrimitive, primitiveHasHeight } from './primitives.js';
@@ -3857,13 +3857,15 @@ function extrudePickFace(event) {
   render(editor.state);
 }
 // ---- Sketch profiles and faces in one Extrude (extrude.js isMixedExtrude) ----------------------------------------------------
-// Inside a face Extrude a click on a closed profile of a shown sketch adds it, a click on a picked one removes it (sketch-ui.js draws
-// them and routes the click here). The profiles come from one sketch, as in a sketch-profile Extrude: once one is picked, only that
+// Inside a face Extrude a click on a closed profile of a shown sketch before the step adds it, a click on a picked one removes it
+// (sketch-ui.js draws them and routes the click here; a sketch made after the step takes no clicks, so they reach the model). The profiles come from one sketch, as in a sketch-profile Extrude: once one is picked, only that
 // sketch's profiles take clicks. The last profile taken away leaves the face Extrude it was.
 function extrudeToggleProfile(sketchId, key) {
   const session = extrudeSession;
   if (!session || !editor.state.draft || editor.state.pending || session.drag || extrudeOptions.picking) return;
   if (session.sketch && session.sketch !== sketchId) return;
+  // Only a sketch before the step (sketch-ui.js offers no other; a later one is built on this step's result).
+  if (!profileSketchesBefore(editor.state).includes(sketchId)) return;
   const profiles = session.profiles.includes(key) ? session.profiles.filter((other) => other !== key) : [...session.profiles, key];
   session.profiles = profiles;
   session.sketch = profiles.length ? sketchId : null;
@@ -6010,9 +6012,10 @@ if (viewport) sketchUI = createSketchUI({
   extrudeOptions,
   extrudeWaiting: () => Boolean(extrudeEmpty) && kernelState === 'ready' && !editor.state.pending,
   extrudePick: (sketch, key) => extrudeEmptyProfile(sketch, key),
-  // A face Extrude takes closed sketch profiles too (a mixed Extrude): what it has picked, and the click on one.
+  // A face Extrude takes closed sketch profiles too (a mixed Extrude): what it has picked, the sketches it may take them from (those
+  // before the step: extrude-pick.js profileSketchesBefore), and the click on one.
   extrudeMix: {
-    state: () => (extrudeSession && editor.state.draft?.type === 'extrude' && !extrudeObjectsPicking && !historicalEdit ? { sketch: extrudeSession.sketch, profiles: [...extrudeSession.profiles] } : null),
+    state: () => (extrudeSession && editor.state.draft?.type === 'extrude' && !extrudeObjectsPicking && !historicalEdit ? { sketch: extrudeSession.sketch, profiles: [...extrudeSession.profiles], sketches: profileSketchesBefore(editor.state) } : null),
     toggle: (sketch, key) => extrudeToggleProfile(sketch, key),
   },
   // Hidden bodies never take part in a new Extrude's default Objects (extrude-targets.js).

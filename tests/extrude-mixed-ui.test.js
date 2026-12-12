@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { evaluateDocument, initializeKernel } from '../src/kernel.js';
 import { resolveFeatures } from '../src/document.js';
 import { buildMixedExtrudeProxy, circleLoop } from '../src/extrude-proxy.js';
-import { extrudePickOf } from '../src/extrude-pick.js';
+import { extrudePickOf, profileSketchesBefore } from '../src/extrude-pick.js';
 import { insideRegion } from '../src/instant-preview.js';
 
 // The Extrude panel's Profile chip and the instant preview of an Extrude of sketch profiles and faces together (a mixed Extrude).
@@ -18,6 +18,27 @@ test('the Profile chip says what a mixed Extrude has picked; the pure picks read
   assert.deepEqual(extrudePickOf({ faces: 2 }), { pick: 'faces', text: '2 faces' });
   assert.deepEqual(extrudePickOf({ profile: { profiles: 2, curves: 0 } }), { pick: 'profiles', text: '2 sketch profiles' });
   assert.deepEqual(extrudePickOf({ empty: true }), { pick: 'none', text: 'Select' });
+});
+
+test('an open Extrude offers the profiles of the sketches before its step only', () => {
+  // A box, a sketch on XY that depends on nothing after it, a face Extrude of the box's top, a sketch on that new top, a profile
+  // Extrude of the first sketch.
+  const features = [
+    { id: 'b', type: 'box' }, { id: 's0', type: 'sketch' }, { id: 'e1', type: 'extrude' }, { id: 's2', type: 'sketch' },
+    { id: 'p4', type: 'profile-extrude', sketch: 's0' },
+  ];
+  const ids = (state) => profileSketchesBefore({ features, draftIndex: null, ...state });
+  assert.deepEqual(ids({}), ['s0', 's2'], 'a new step at the end: every sketch');
+  assert.deepEqual(ids({ draftIndex: 2 }), ['s0'], 'the face Extrude re-edited: not the sketch made on its result');
+  assert.deepEqual(ids({ draftIndex: 4 }), ['s0', 's2'], 'the profile Extrude re-edited: its own sketch and the one before it');
+  assert.deepEqual(ids({ draftIndex: 0 }), [], 'the first step');
+  // The marker rolled back to just after e1: the steps after it are not built, and a new step sits at the marker.
+  const rolled = { timelinePosition: 3, activeFeatures: features.slice(0, 3) };
+  assert.deepEqual(ids(rolled), ['s0'], 'a new step at the rolled-back marker');
+  assert.deepEqual(ids({ ...rolled, draftIndex: 2 }), ['s0'], 'a step before the marker re-edited');
+  assert.deepEqual(ids({ ...rolled, draftIndex: 1 }), [], 'the sketch itself re-edited is not before itself');
+  // A suppressed sketch is not built, so not offered.
+  assert.deepEqual(ids({ activeFeatures: features.filter((feature) => feature.id !== 's0'), draftIndex: 4 }), ['s2']);
 });
 
 test('the mixed instant preview: the faces and the profiles swept together when they lie in one plane on the model', () => {

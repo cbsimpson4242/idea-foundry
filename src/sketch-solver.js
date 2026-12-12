@@ -236,6 +236,19 @@ function fixedSet(sketch) {
 }
 export const fixedPoints = (sketch) => fixedSet(sketch).points;
 
+// Where a Tangent's two curves touch at a known point, the id of that point (else undefined): an end the two share (fillets,
+// tangent arcs, slots), or an end of one curve held on the other by a point-on-curve Coincident. An end held that way is
+// where they touch too, and is treated the same way: written as a distance, tangency there would have rows that vanish to
+// first order exactly where the point already lies on the curve, and the pair (a line drawn to a circle, then made
+// tangent) would be refused as redundant.
+function tangentPoint(sketch, c) {
+  const ents = c.entities.map((id) => entityOf(sketch, id));
+  if (!ents.every(Boolean)) return undefined;
+  const endsOf = (e) => (e.kind === 'line' ? [e.a, e.b] : e.kind === 'arc' ? [e.s, e.e] : []);
+  const held = (e, other) => endsOf(e).find((id) => sketch.constraints.some((k) => k.type === 'coincident' && !k.driven && k.entity === other.id && k.points?.[0] === id));
+  return endsOf(ents[0]).find((id) => endsOf(ents[1]).includes(id)) ?? held(ents[0], ents[1]) ?? held(ents[1], ents[0]);
+}
+
 function buildModel(sketch, held = new Map()) {
   const linked = patternRelations(sketch);
   const fixed = fixedSet(sketch);
@@ -385,13 +398,7 @@ function buildModel(sketch, held = new Map()) {
         // When the two curves share an end point (fillets, tangent arcs, slots) tangency there is the
         // radius at that point being perpendicular to the line (or the point lying on the line of
         // centres): first order in any slide of the point, so it is held as precisely as everything else.
-        const ents = c.entities.map((id) => entityOf(sketch, id));
-        const endsOf = (e) => (!e ? [] : e.kind === 'line' ? [e.a, e.b] : e.kind === 'arc' ? [e.s, e.e] : []);
-        // An end of one curve held on the other by a point-on-curve Coincident is where they touch too, and is treated the
-        // same way: written as a distance, tangency there would have rows that vanish to first order exactly where the point
-        // already lies on the curve, and the pair (a line drawn to a circle, then made tangent) would be refused as redundant.
-        const held = (e, other) => endsOf(e).find((id) => sketch.constraints.some((k) => k.type === 'coincident' && !k.driven && k.entity === other.id && k.points?.[0] === id));
-        const shared = ents.every(Boolean) ? endsOf(ents[0]).find((id) => endsOf(ents[1]).includes(id)) ?? held(ents[0], ents[1]) ?? held(ents[1], ents[0]) : undefined;
+        const shared = tangentPoint(sketch, c);
         if (shared && kinds.includes('line')) {
           const L = line(c.entities[kinds.indexOf('line')]), Rd = round(c.entities[1 - kinds.indexOf('line')]), S = point(shared);
           add(owner, [...L.vars, ...Rd.vars, ...S.vars], (x) => { const d = direction(L, x), q = S.get(x), ctr = Rd.c(x); return ((q[0] - ctr[0]) * d[0] + (q[1] - ctr[1]) * d[1]) / Math.max(hypot(...d), 1e-300); });
@@ -735,6 +742,7 @@ export function solveSketch(sketch, { fixed = {}, mobility = {}, focus = null } 
   }
   try { synchronizeSketchPatterns(next); validateSketchPatterns(next); } catch (e) { return fail('pattern', e.message); }
   refreshDriven(next);
+  settleTangentKinds(next);
   return { ok: true, sketch: next };
 }
 function write(next, m, x) {
@@ -899,6 +907,22 @@ function touchesInside(sketch, ids) {
   return Math.abs(d - Math.abs(radius(a) - radius(b))) < Math.abs(d - (radius(a) + radius(b)));
 }
 
+// Two circles / arcs Tangent where they touch at a known point (tangentPoint): the rows are written at that point and never
+// read the stored kind, so the geometry decides whether they touch inside or outside, and a drag can change that with every
+// row still holding. Sets each such Tangent's kind (`internal`) to the one the geometry has, so that it is the kind the
+// Tangent holds on its own if that point is let go (the On curve deleted). Changes the given sketch in place, only those
+// flags and never its geometry; a Tangent written as a distance is left alone, as there the stored kind is the constraint.
+// An older build reads a sketch either way the same: the rows at the point ignore the flag.
+export function settleTangentKinds(sketch) {
+  for (const c of sketch.constraints) {
+    if (c.type !== 'tangent' || tangentPoint(sketch, c) === undefined) continue;
+    const inside = touchesInside(sketch, c.entities);
+    if (inside === true) c.internal = true;
+    else if (inside === false) delete c.internal;
+  }
+  return sketch;
+}
+
 // Fills in what a new constraint needs from the current geometry (tangent side, angle sense, pairs).
 function prepare(sketch, constraint) {
   const c = clone(constraint);
@@ -982,12 +1006,8 @@ export function addConstraint(sketch, constraint) {
     return fail('redundant', message, { conflicts: deps, ...(canDrive ? { canDrive } : {}) });
   }
   // Two circles / arcs touching at an end held On curve (or a shared end): tangency is written at that point, so the solve,
-  // not the geometry before it, decides whether they touch inside or outside. Store the kind it reached, which the Tangent
-  // holds on its own if that point is let go (the On curve deleted). Elsewhere the rows hold the stored kind already.
-  const made = result.sketch.constraints.find((item) => item.id === added.id);
-  const inside = made.type === 'tangent' ? touchesInside(result.sketch, made.entities) : null;
-  if (inside === true) made.internal = true;
-  else if (inside === false) delete made.internal;
+  // not the geometry before it, decides whether they touch inside or outside; solveSketch stored the kind it reached
+  // (settleTangentKinds). Elsewhere the rows hold the stored kind already.
   return { ...result, constraint: added.id };
 }
 

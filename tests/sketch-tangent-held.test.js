@@ -319,3 +319,126 @@ test('an arc held On curve and then made Tangent stores the kind of touch it was
     assert.ok(constraintResidual(without(inside, idOf(inside, 'coincident'))) <= STORED);
   }
 });
+
+// ---- The stored kind follows the geometry while the pair is held ---------------------------------------------------------
+// While an end is held On curve the Tangent's rows are written at that point and never read the stored kind, so a drag can
+// carry the pair from touching outside to touching inside (or back) with every row still satisfied. The stored kind must
+// follow, or deleting the On curve leaves the distance rule with the wrong kind and the draft refuses it. A Tangent that uses
+// the distance rule keeps its stored kind: there the kind is the constraint.
+// Arc A about the origin, radius 10; B starts at q = (6, 8) on A with its centre at (9, 12): touching A from outside.
+// With B's centre at (3, 4) every row holds with q where it is, and B touches A from inside.
+const ON_A = { type: 'coincident', points: ['q'], entity: 'A' }, TANGENT_AB = { type: 'tangent', entities: ['A', 'B'] };
+const kindOf = (s) => s.constraints.find((c) => c.type === 'tangent').internal === true;
+const heldPair = (target, order) => order.reduce((s, spec) => ok(addConstraint(s, spec)), heldArc(target, [6, 8], [9, 12]));
+// Deleting the On curve in the draft must succeed and leave the Tangent satisfied, on the side the geometry has.
+const letGo = (s, what) => {
+  const draft = createSketchDraft(s);
+  assert.doesNotThrow(() => draft.remove([idOf(s, 'coincident')]), `${what}: the On curve can be deleted`);
+  const alone = draft.sketch;
+  assert.equal(alone.constraints.some((c) => c.type === 'coincident'), false);
+  assert.ok(constraintResidual(alone) <= STORED, `${what}: Tangent alone holds`);
+  assert.equal(kindOf(alone), !outside(alone), `${what}: Tangent alone has the kind the geometry has`);
+  return alone;
+};
+
+for (const target of ['arc', 'circle']) {
+  for (const order of [[ON_A, TANGENT_AB], [TANGENT_AB, ON_A]]) {
+    const name = `${target === 'arc' ? 'an arc' : 'a circle'}, ${order[0].type} first`;
+    test(`held Tangent, ${name}: one drag from outside to inside stores inside; the On curve can then be deleted`, () => {
+      const s0 = heldPair(target, order);
+      assert.equal(kindOf(s0), false, 'starts touching outside');
+      const s = ok(dragPoint(s0, 'c2', [3, 4]));
+      checkHeld(s, false, 'dragged inside');
+      assert.equal(kindOf(s), true, 'the Tangent now stores inside');
+      assert.equal(kindOf(s0), false, 'the input sketch is not changed');
+      const alone = letGo(s, 'inside');
+      const moved = ok(dragPoint(alone, 'c2', [2.5, 3.5]));
+      close(dist(P(moved, 'c1'), P(moved, 'c2')), Math.abs(radiusOf(moved, 'A') - radiusOf(moved, 'B')), STORED, 'still touching inside after a drag');
+      // And back out again.
+      const back = ok(dragPoint(s, 'c2', [9, 12]));
+      checkHeld(back, true, 'dragged back outside');
+      assert.equal(kindOf(back), false, 'the Tangent stores outside again');
+      letGo(back, 'back outside');
+    });
+
+    test(`held Tangent, ${name}: small drag steps from outside to inside keep the stored kind with the geometry`, () => {
+      // A fixed, so that B cannot back away from it (left free, A follows B's centre and the pair stays outside): q slides
+      // round A with B's centre, and the touch turns from outside to inside where B's centre crosses A.
+      let s = ok(addConstraint(heldPair(target, order), { type: 'fix', entity: 'A' }));
+      // Thirteen steps from (9, 12) to (3, 4), none landing on A itself (where B would shrink to nothing).
+      for (let k = 1; k <= 13; k++) {
+        const t = k / 13;
+        s = ok(dragPoint(s, 'c2', [9 - 6 * t, 12 - 8 * t]));
+        assert.equal(kindOf(s), !outside(s), `step ${k}: stored kind follows the geometry`);
+        letGo(s, `step ${k}`);
+      }
+      assert.equal(kindOf(s), true);
+      assert.equal(outside(s), false);
+    });
+  }
+}
+
+test('held Tangent: a stale stored kind (a sketch saved before the kind was kept) is healed when the On curve is deleted', () => {
+  for (const target of ['arc', 'circle']) {
+    for (const inside of [true, false]) {
+      // Solve the pair to the wanted kind, then write the opposite kind into a saved copy by hand, as an older build left it.
+      let s = heldPair(target, [ON_A, TANGENT_AB]);
+      if (inside) s = ok(dragPoint(s, 'c2', [3, 4]));
+      const saved = JSON.parse(JSON.stringify(s));
+      const t = saved.constraints.find((c) => c.type === 'tangent');
+      if (inside) delete t.internal; else t.internal = true;
+      assert.ok(constraintResidual(saved) <= STORED, `${target}: the held rows do not read the kind, so the stale file still opens solved`);
+      const copy = JSON.parse(JSON.stringify(saved));
+      const alone = letGo(saved, `${target}, stale ${inside ? 'outside' : 'inside'}`);
+      assert.equal(kindOf(alone), inside);
+      sameCoords(alone, saved, 0, `${target}: deleting the On curve moves nothing`);
+      assert.deepEqual(saved, copy, `${target}: the sketch handed to the draft is not changed`);
+      // A solve of the stale file stores the kind it has too.
+      assert.equal(kindOf(ok(solveSketch(copy))), inside, `${target}: solveSketch heals the kind`);
+      assert.deepEqual(saved, copy);
+    }
+  }
+});
+
+test('held Tangent: Undo and Redo around a drag that flips the kind restore the kind with the geometry', () => {
+  const draft = createSketchDraft(heldArc('arc', [6, 8], [9, 12]));
+  assert.equal(draft.constrain(ON_A).ok, true);
+  assert.equal(draft.constrain(TANGENT_AB).ok, true);
+  assert.equal(kindOf(draft.sketch), false);
+  assert.equal(draft.drag('c2', [3, 4]).ok, true);
+  assert.equal(kindOf(draft.sketch), true);
+  draft.undo();
+  assert.equal(kindOf(draft.sketch), false, 'Undo: outside again');
+  assert.equal(outside(draft.sketch), true);
+  letGo(draft.sketch, 'after Undo');
+  draft.redo();
+  assert.equal(kindOf(draft.sketch), true, 'Redo: inside again');
+  assert.equal(outside(draft.sketch), false);
+  // Deleting the On curve in the draft itself, then Undo and Redo of the delete.
+  draft.remove([idOf(draft.sketch, 'coincident')]);
+  assert.equal(kindOf(draft.sketch), true);
+  assert.ok(constraintResidual(draft.sketch) <= STORED);
+  draft.undo();
+  assert.equal(draft.sketch.constraints.some((c) => c.type === 'coincident'), true);
+  draft.redo();
+  assert.equal(draft.sketch.constraints.some((c) => c.type === 'coincident'), false);
+  assert.ok(constraintResidual(draft.sketch) <= STORED);
+});
+
+test('a plain Tangent of two circles (the distance rule) keeps its stored kind through drags that bring them close', () => {
+  // Outside: K1 about the origin, radius 10; K2 about (15, 0), radius 5. Inside: K2 about (5, 0), radius 5.
+  for (const [name, c2, internal] of [['outside', [15, 0], false], ['inside', [5, 0], true]]) {
+    let s = ok(addConstraint(sketchOf({ points: { c1: [0, 0], c2 }, circles: { K1: ['c1', 10], K2: ['c2', 5] } }), { type: 'tangent', entities: ['K1', 'K2'] }));
+    assert.equal(s.constraints[0].internal === true, internal, `${name}: stored kind`);
+    let dragged = 0;
+    for (const target of [[8, 1], [4, 0.5], [1, 0.2], [-3, 2], [0.5, 0]]) {
+      const r = dragPoint(s, 'c2', target);
+      if (!r.ok) continue;
+      s = r.sketch; dragged++;
+      assert.equal(s.constraints[0].internal === true, internal, `${name}: kind kept with K2's centre dragged to ${target}`);
+      const d = dist(P(s, 'c1'), P(s, 'c2')), r1 = entityOf(s, 'K1').r, r2 = entityOf(s, 'K2').r;
+      close(d, internal ? Math.abs(r1 - r2) : r1 + r2, STORED, `${name}: the distance rule holds at ${target}`);
+    }
+    assert.ok(dragged >= 3, `${name}: the drags were made (${dragged})`);
+  }
+});

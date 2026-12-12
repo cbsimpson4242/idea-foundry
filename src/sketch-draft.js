@@ -2,7 +2,7 @@ import { createSketchPattern, updateSketchPattern, removeSketchPattern, patternO
 import { allocate, constraintRefs, entityPointIds } from './sketch-model.js';
 import { editHandle } from './sketch-handles.js';
 import { buildShape } from './sketch-create.js';
-import { addConstraint, dragPoint, setDimension, setDriven, validateSketch } from './sketch-solver.js';
+import { addConstraint, dragPoint, setDimension, setDriven, settleTangentKinds, validateSketch } from './sketch-solver.js';
 import { breakProjection } from './sketch-project.js';
 import { pruneExpressions, withExpression } from './parameters.js';
 import { createText, updateText } from './sketch-text-edit.js';
@@ -78,6 +78,9 @@ export function createSketchDraft(initial) {
    const owned=patternOwnedIds(current());
    if(ids.some(id=>owned.has(id)))return {ok:false,code:'pattern',error:'Remove the sketch pattern before deleting its source or generated geometry.'};
    const s=structuredClone(current()); const gone=new Set(ids);
+   // A Tangent whose point is let go (its On curve deleted) holds the kind of touch on its own: take it from the geometry while
+   // the point still holds it (a sketch saved before the kind was kept may store a stale one).
+   settleTangentKinds(s);
    // A text goes with its baseline (which it owns), and the baseline with its text.
    for(const e of s.entities)if(e.kind==='text'&&gone.has(e.id))gone.add(e.line);
    s.entities=s.entities.filter(e=>!gone.has(e.id)&&!entityPointIds(e).some(p=>gone.has(p)));

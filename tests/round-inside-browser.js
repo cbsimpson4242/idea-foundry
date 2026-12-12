@@ -54,7 +54,7 @@ export async function exerciseRoundInside(page, project) {
   await page.getByLabel('Radius A', { exact: true }).fill('2');
   await page.getByLabel('Radius B', { exact: true }).fill('3');
   await near(page, 'previewVolume', project.base + spandrel(2, 3) * 40);
-  assert.equal(await page.locator('#dimension-error').isHidden(), true, 'two sizes on an inside edge are not refused');
+  assert.equal(await page.locator('#round-error').isHidden(), true, 'two sizes on an inside edge are not refused');
   await page.keyboard.press('Enter');
   await accepted(page, project.count);
   await near(page, 'volume', project.base + spandrel(2, 3) * 40);

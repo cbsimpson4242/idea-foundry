@@ -177,10 +177,10 @@ export async function exerciseRound(page) {
 
   // 6. A size that cannot work shows its reason, keeps the last good one and stays retryable.
   await page.getByLabel('Radius B', { exact: true }).fill('99');
-  await page.waitForFunction(() => /(too large|reaches past)/.test(document.querySelector('#dimension-error').textContent), null, { timeout: 10000 });
+  await page.waitForFunction(() => /(too large|reaches past)/.test(document.querySelector('#round-error').textContent), null, { timeout: 10000 });
   await page.getByLabel('Radius B', { exact: true }).fill('5');
   await volumeNear(page, 'previewVolume', box - (1 - Math.PI / 4) * 3 * 5 * length);
-  assert.equal(await page.locator('#dimension-error').isHidden(), true);
+  assert.equal(await page.locator('#round-error').isHidden(), true);
 
   // 7. Enter makes exactly one round feature with both sizes; the selection and the handles are done.
   await page.keyboard.press('Enter');
@@ -358,7 +358,7 @@ export async function exerciseRound(page) {
   assert.equal(await fieldValue(page, 'Radius A'), '0.6', 'a 1.5 mm wall starts the fillet at 0.6 mm');
   await settled(page);
   assert.equal((await draft(page)).size, 0.6);
-  assert.equal(await page.locator('#dimension-error').isHidden(), true, 'the kernel takes it');
+  assert.equal(await page.locator('#round-error').isHidden(), true, 'the kernel takes it');
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !document.querySelector('#status').dataset.rounding, null, { timeout: 5000 });
   assert.equal((await features(page)).length, 2, 'nothing was committed');

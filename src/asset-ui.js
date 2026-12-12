@@ -156,11 +156,11 @@ export function createAssetUI({ editor, container, kernel, viewport, resolveDocu
     if (files.length === 1) {
       const file = files[0];
       const classified = classifyStlFiles(files);
-      if (!classified.accepted.length) { notify(describeStlImport({ failed: classified.rejected })); return; }
+      if (!classified.accepted.length) { notify(describeStlImport({ failed: classified.rejected }), true); return; }
       let buffer;
       try { buffer = await file.arrayBuffer(); }
-      catch (error) { notify(`Could not read ${file.name}: ${error.message}`); return; }
-      if (session || !canStart()) { notify('Finish the current command before importing STL files.'); return; }
+      catch (error) { notify(`Could not read ${file.name}: ${error.message}`, true); return; }
+      if (session || !canStart()) { notify('Finish the current command before importing STL files.', true); return; }
       open('stl', { invoker, file: { name: file.name, buffer, size: file.size }, units: 'mm', angle: '30', name: file.name.replace(/\.[^.]+$/, ''), parsed: null });
       parseAndPreviewStl();
       return;
@@ -269,7 +269,7 @@ export function createAssetUI({ editor, container, kernel, viewport, resolveDocu
       const restoreFocus = session ? session.kind !== 'stl-drop' : false;
       if (session) close({ restoreFocus });
       if (newIds.length) selectBodies(newIds);
-      notify(message);
+      notify(message, failed.length > 0); // a file that was not imported is a failure (canvas notice)
     }
     return true;
   }
@@ -377,12 +377,12 @@ export function createAssetUI({ editor, container, kernel, viewport, resolveDocu
   async function importDropped(fileList) {
     if (session || !canStart()) {
       hideOverlay();
-      notify('Finish the current command before importing STL files.');
+      notify('Finish the current command before importing STL files.', true);
       return;
     }
     let classified;
     try { classified = classifyStlFiles([...fileList]); }
-    catch (error) { hideOverlay(); notify(error.message); return; }
+    catch (error) { hideOverlay(); notify(error.message, true); return; }
     session = {
       kind: 'stl-drop', invoker: document.activeElement, error: '', began: false, phase: 'ready', busy: true, committing: true, cancelled: false,
       units: 'mm', progress: 'Importing STL files…', files: [], rejected: [],
@@ -393,7 +393,7 @@ export function createAssetUI({ editor, container, kernel, viewport, resolveDocu
     if (!classified.accepted.length) {
       const message = describeStlImport({ failed: classified.rejected, units: 'mm' });
       close({ restoreFocus: false });
-      notify(message);
+      notify(message, true);
       return;
     }
     await commitFiles(classified.accepted.map((item) => ({ file: item.source, name: item.name, fileName: item.name })), {
@@ -509,7 +509,7 @@ export function createAssetUI({ editor, container, kernel, viewport, resolveDocu
     else {
       const [id, ...others] = getSelection();
       const body = bodies.find((item) => item.id === id);
-      if (!body || others.length || body.kind !== 'mesh') { notify('Select one imported mesh body, then choose Generate Mesh Face Groups.'); return false; }
+      if (!body || others.length || body.kind !== 'mesh') { notify('Select one imported mesh body, then choose Generate Mesh Face Groups.', true); return false; }
       feature = { type: 'mesh-groups', body: id, angle: body.grouping?.angle ?? 30, connectivityTolerance: 0 };
     }
     open('faces', { invoker, angle: String(feature.angle), tolerance: String(feature.connectivityTolerance ?? 0), body: feature.body });
@@ -524,7 +524,7 @@ export function createAssetUI({ editor, container, kernel, viewport, resolveDocu
     const selected = getSelection();
     const body = state().mesh?.bodies.find(item => item.id === (feature?.body ?? selected[0]));
     if (index === null && (selected.length !== 1 || body?.kind !== 'mesh')) {
-      notify('Select one imported mesh body, then choose Convert Mesh to Solid.'); return false;
+      notify('Select one imported mesh body, then choose Convert Mesh to Solid.', true); return false;
     }
     if (index !== null && feature?.type !== 'mesh-convert') return false;
     const simplification = feature?.simplification ?? (index === null ? MESH_DETAIL_PRESETS.balanced : undefined);
@@ -577,7 +577,7 @@ export function createAssetUI({ editor, container, kernel, viewport, resolveDocu
   function startValidate(invoker = document.activeElement) {
     if (session || !canStart()) return false;
     const target = validateTarget(getSelection(), state().mesh?.bodies ?? []);
-    if (!target.ok) { notify(target.reason); return false; }
+    if (!target.ok) { notify(target.reason, true); return false; }
     open('validate', { invoker, body: target.body, level: 'basic', tolerance: '0.000001', check: null, repair: null, busy: false });
     return true;
   }
@@ -854,6 +854,11 @@ export function createAssetUI({ editor, container, kernel, viewport, resolveDocu
       renderStatus();
     },
     render: renderStatus,
+    // The text its status line shows for this state, the editor's error included (main.js routes messages by it: docs/MESSAGES.md).
+    panelMessage(st = state()) { return session && !panel.hidden ? session.error || (session.began ? st.error : '') : ''; },
+    // What the status line says: what the panel expects, never a problem. With the panel shown its line says the problem; the
+    // sessions without a panel (the file chooser, a canvas drop) report theirs through notify(text, true), the canvas notice
+    // (docs/MESSAGES.md).
     statusText() {
       if (!session) return '';
       const s = session;
@@ -861,9 +866,9 @@ export function createAssetUI({ editor, container, kernel, viewport, resolveDocu
       if (s.kind === 'stl-drop' || (s.kind === 'stl-batch' && (s.busy || s.committing))) return s.progress || 'Importing STL…';
       if (s.kind === 'stl-batch') {
         const readyCount = (s.files ?? []).filter((row) => row.parsed).length;
-        return s.error || `Import Mesh (STL) · ${readyCount} ${readyCount === 1 ? 'file' : 'files'} · Enter: Import · Esc: Cancel`;
+        return `Import Mesh (STL) · ${readyCount} ${readyCount === 1 ? 'file' : 'files'} · Enter: Import · Esc: Cancel`;
       }
-      return `${titleOf[s.kind]} · ${s.error || (s.phase === 'reading' ? 'reading…' : s.began ? 'preview · Enter: OK · Esc: Cancel' : 'choose options')}`;
+      return `${titleOf[s.kind]} · ${(s.phase === 'reading' ? 'reading…' : s.began ? 'preview · Enter: OK · Esc: Cancel' : 'choose options')}`;
     },
     isValidateCandidate: () => validateTarget(getSelection(), state().mesh?.bodies ?? []),
   };

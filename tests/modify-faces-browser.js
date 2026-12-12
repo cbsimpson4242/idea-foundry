@@ -7,6 +7,7 @@ import { createProjector } from './projection.js';
 
 import { armFileChooser } from './file-chooser.js';
 import { originPlane } from './origin-pick.js';
+import { onlyIn } from './message-places.js';
 const PI = Math.PI;
 const status = (page) => page.locator('#status');
 const read = async (page, key) => { const text = await status(page).getAttribute(`data-${key}`); if (text === null) return null; try { return JSON.parse(text); } catch { return text; } };
@@ -460,7 +461,8 @@ export async function exerciseFilletChamferOptions(page) {
   // 70 mm would leave nothing of the body: refused, and the session stays open.
   await page.locator('#round-size').fill('70');
   await page.waitForFunction(() => document.querySelector('#status').dataset.state === 'error', null, { timeout: 30000 });
-  assert.match(await page.locator('#status').textContent(), /nothing would be left of the body/);
+  // The Chamfer panel's line says it, and only it (docs/MESSAGES.md).
+  await onlyIn(page, '#round-error', /nothing would be left of the body/, { timeout: 30000 });
   await page.locator('#round-size').fill('3');
   await near(page, 'previewVolume', angled, 2);
   await page.locator('#round-ok').click();

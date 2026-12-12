@@ -66,17 +66,19 @@ and the links every drawn line keeps to the model are already shaped for them (s
   only of the screen: the plot (`drawing-plot.js`) writes it under the view as small text (2.5 mm, wrapped to the view's width,
   at least 70 mm; a name too long for a line is cut short with an ellipsis), so the PDF, the SVG (group `notes`) and the DXF
   (layer NOTES) carry it too. A view whose every body is gone draws no lines but still has its note, under its position. A note
-  stays inside the border and off the title block: when there is no room under the view it is written above it. The status line and the export
-  message repeat the notes. A view whose projection fails says why and offers Update Views to try again; no line is ever taken from the
-  display mesh.
+  stays inside the border and off the title block: when there is no room under the view it is written above it. The notes are the
+  sheet's content, not messages: the status line only counts the views that have one, and the message after an export says how many
+  notes the drawing carries. A view whose projection fails is marked *Failed* (the failure in its tooltip) and the canvas notice says
+  why, naming the view, and that Update Views tries again; no line is ever taken from the display mesh.
 
 - **Which model a sheet draws.** Views draw the model as the timeline shows it, as the canvas does: the views' bodies are picked
   from that model (visible bodies, chosen bodies, a component's bodies), and its body list is known only once it is built. This
   is not always the complete model that STEP and the mesh exports write, so the sheet says when it differs, in a note at its top
   left (3 mm text inside the border) that every export carries: *Drawn with the timeline rolled back to <step>: the n steps after
   it are not shown.* when the marker is not at the end, and *<step> failed and is not shown.* (or *<steps> failed and are not
-  shown.*) for steps that failed. The status line and the export message say the same. Suppressed steps are left out on purpose
-  and get no note.
+  shown.*) for steps that failed. The status line does not repeat them: a failed step is said by the canvas notice, as in the Design
+  workspace (its Edit returns to Design and opens the step), and a rolled-back timeline by the status line's usual "rolled back to
+  step n of m". Suppressed steps are left out on purpose and get no note.
 
 ## Sheets
 
@@ -149,7 +151,21 @@ The sheet is drawn in 2D (SVG) over the canvas: white paper on the dark workspac
 view one `<path>` per line class, positioned by a transform, so moving a view, panning and zooming change attributes only and a
 sheet of many views of a large assembly stays smooth. Drag the paper (or with the middle or right button) to pan, the wheel zooms
 about the pointer, F or Fit fits the sheet. Click selects a view (Ctrl/Shift adds), Esc clears; the frame of a view shows its state:
-blue selected, orange dashed for one being placed or out of date, red with the message for one that failed.
+blue selected, orange dashed for one being placed or out of date, red and marked *Failed* for one that failed.
+
+### Messages
+
+Where the workspace's messages show follows `docs/MESSAGES.md`. The status line is information only: what the open panel expects, the
+sheet's views and counts, progress, a finished export. A problem with the open panel's input (the last body of a view unticked, the
+current model orientation not known, a sheet edit the editor refused) is that panel's own line (`#drawing-error`, above OK / Cancel)
+and nowhere else; it clears with the next change in the panel and with the panel. A command that cannot run now (*Select one view
+first.*, *The model is updating; wait for it to finish.*) says why when its button is pressed, in the open panel's line or, with no
+panel open, in the status line, until the next action. A refused action with no panel open (a view drag the sheets no longer take, a
+panel cancelled because its sheet went away) is the canvas notice, shown above the sheet, until the next press or key. Views of the
+open sheet that failed are one canvas notice (the first by name, how many more), with Dismiss. An export or print that writes nothing
+(a view failed or out of date, the file could not be written) is a file failure of the document it was started in: the canvas notice
+(*Could not export the drawing as PDF: … Nothing was exported.*), kept for that document until one of its exports works, Dismiss or
+its tab closing.
 
 ## Export and print
 
@@ -172,7 +188,7 @@ NOTES.
 
 An export waits for every view it writes (their results held out of the cache's eviction until the export has collected them,
 just before it writes the files); a view that failed or is out of date
-stops the export with a message. PDF (and Print)
+stops the export, and the canvas notice says so (see Messages). PDF (and Print)
 writes every sheet; an SVG or DXF file holds one sheet, so Export SVG and Export DXF write the open sheet, and say so in their names
 (*Export SVG (Open Sheet)*), in the save dialog's file type and in the message after the export.
 
@@ -203,6 +219,7 @@ read back through the app's importers; notes in all three), `tests/drawing-compu
 document), `tests/drawing-text.test.js` (file versions 19 and 20 together, a view of engraved sketch text), and the browser
 runners `npm run test:browser:drawing` (placing views with the pointer, Undo and panels, ids never reused, first angle, exports,
 save and open through a file, two document tabs, recovery after a reload, ten views of a 40-body assembly timed with pan and zoom
-while they compute, Stop, notes of a gone body, a failed step and a rolled-back timeline on screen and in the PDF, SVG and DXF, and
-an export of eight views with room for two results) and `npm run test:browser:drawing-store` (save to and open from the project store, a linked part updated
+while they compute, Stop, notes of a gone body, a failed step and a rolled-back timeline on screen and in the PDF, SVG and DXF, an
+export of eight views with room for two results, and where the messages show: a blocked command with and without a panel open, a
+refused panel change, a failed export) and `npm run test:browser:drawing-store` (save to and open from the project store, a linked part updated
 by Get Latest).

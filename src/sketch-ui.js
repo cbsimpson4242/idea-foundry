@@ -1,5 +1,5 @@
 import { createProfileExtrudeGizmo } from './profile-extrude-gizmo.js';
-import { showFailure } from './failure-view.js';
+import { showPanelMessage } from './messages.js';
 import { handleSnapStep, snapLength } from './drag-snap.js';
 import { distanceForDirection, extrusionArrows, heightOnPlane, withOptions } from './extrude-options.js';
 import { TARGET_OPERATIONS, toggleTarget, withTargets } from './extrude-targets.js';
@@ -1372,6 +1372,12 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   container.dataset.sketchTyped=JSON.stringify({fields:step.fields.map(f=>f.key),locked:step.fields.filter(f=>typedText(f.key)).map(f=>f.key),values:live.map(v=>Number.isFinite(v)?Math.round(v*1e6)/1e6:null)});
  }
  for(const [i,input] of [inputs.size,inputs.second].entries())input.addEventListener('input',()=>{const f=currentStep()?.fields[i];if(!f)return;if(input.value.trim()){typedTexts[f.key]=input.value;typedFrom[f.key]='panel';}else delete typedTexts[f.key];retype();});
+ // What the open panel's message line shows for `state`: the sketch panel, the profile Extrude's panel or the sketch pattern's
+ // (main.js routes the editor's error by it, from the state, not the page, as this module draws after the messages are placed).
+ function panelMessage(state){
+  if(!phase)return '';
+  return error||(phase==='extrude'?extrudeOptions.notice:'')||state.error||'';
+ }
  function refresh(){
   // One snapshot of the editor state for the whole refresh (reading `editor.state` copies nothing; the snapshot keeps the refresh consistent).
   const shared=editor.state;
@@ -1385,9 +1391,9 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   for(const node of document.querySelectorAll('#sketch-panel [data-drawing],#sketch-ribbon [data-drawing]'))node.hidden=phase!=='draw';
   const drawing=tool!=='select'&&!MODIFY.includes(tool)&&!PICKING.includes(tool),step=currentStep();
   $('#sketch-prompt').textContent=phase==='plane'?'Select an origin plane or a planar face':`${tool==='polygon'?`${toolLabel()}: centre → ${polygonMode==='circumscribed'?'edge midpoint':'vertex'}`:PROMPTS[tool]} · ${MODIFY.includes(tool)?'Esc ends the tool':step?'Type a size at the pointer (Tab: next value; typed values become dimensions) or click':'Local X/Y for the next point'} · Alt bypasses snaps and inferred constraints`;
-  showFailure($('#sketch-error'),error||shared.error,{command:'sketch'});
+  showPanelMessage($('#sketch-error'),error||shared.error,{command:'sketch'});
   if(phase==='extrude'){
-   showFailure(extrudeError,error||extrudeOptions.notice||shared.error,{command:'extrude'});
+   showPanelMessage(extrudeError,panelMessage(shared),{command:'extrude'});
    extrudeOptions.render({disabled:shared.pending,thinLocked:Boolean(extrusion?.curves?.length)});
    extrudeOk.disabled=shared.pending;distanceInput.readOnly=false;operationInput.disabled=shared.pending;
   }
@@ -1486,7 +1492,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   container.dataset.skPatternPhase=phase==='spat'?'true':'';
   container.dataset.skPatternState=skPatState?JSON.stringify({kind:skPatState.kind,entities:skPatState.entities,editId:skPatState.editId??null}):'';
   $('#status').dataset.sketching=phase||'';
-  if(active()&&!shared.pending&&!shared.previewPending&&!shared.error&&!instantHooks?.shown()){$('#status').textContent=error||hint||statusNote()|| (phase==='plane'?'Sketch · select a plane or face':phase==='draw'?'Sketch · drawing · Finish Sketch commits one history step':phase==='spat'?'Sketch Pattern · select sources/references · Enter: OK · Esc: Cancel':extrudeOptions.picking?(extrudeOptions.picking==='startObject'?'Extrude · select a plane or flat face to start from':'Extrude · select a plane, face or body to extrude to'):'Extrude sketch profiles');$('#status').dataset.state=error?'error':'ready';}
+  if(active()&&!shared.pending&&!shared.previewPending&&!shared.error&&!instantHooks?.shown()){$('#status').textContent=hint||statusNote()|| (phase==='plane'?'Sketch · select a plane or face':phase==='draw'?'Sketch · drawing · Finish Sketch commits one history step':phase==='spat'?'Sketch Pattern · select sources/references · Enter: OK · Esc: Cancel':extrudeOptions.picking?(extrudeOptions.picking==='startObject'?'Extrude · select a plane or flat face to start from':'Extrude · select a plane, face or body to extrude to'):'Extrude sketch profiles');$('#status').dataset.state=error?'error':'ready';}
   draw();if(phase==='spat')renderSkPatPanel();else patternHandles.draw([]);
  }
  const glyphs={select:'M4 3v17l5-5 4 8 3-2-4-7h7Z',line:'M4 20L20 4 M3 19h3v3H3Z M18 3h3v3h-3Z',rectangle:'M3 5h18v14H3Z',circle:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M9 12h6 M12 9v6',arc:'M3 18Q12-8 21 18 M2 17h3v3H2Z M19 17h3v3h-3Z',
@@ -1754,7 +1760,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   $('#sketch-repeat-suppress-section').hidden=!insts.length;
   const list=$('#sketch-repeat-suppress-list'),sig=JSON.stringify(insts.map(i=>[i.key,i.suppressed]));
   if(list.dataset.sig!==sig){list.dataset.sig=sig;list.replaceChildren(...insts.map(i=>{const label=document.createElement('label');label.className='suppress-item';const cb=document.createElement('input');cb.type='checkbox';cb.checked=!i.suppressed;cb.setAttribute('aria-label',`Include sketch instance ${i.key}`);cb.addEventListener('change',()=>{if(!skPatState)return;skPatState.suppressed=cb.checked?skPatState.suppressed.filter(k=>k!==i.key):[...skPatState.suppressed,i.key];previewSketchPattern();});label.append(cb,document.createTextNode(i.key));return label;}));}
-  showFailure($('#sketch-repeat-note'),error||editor.state.error,{command:'sketch'});$('#sketch-repeat-ok').disabled=!isSkPatValid()||locked;
+  showPanelMessage($('#sketch-repeat-note'),panelMessage(editor.state),{command:'sketch'});$('#sketch-repeat-ok').disabled=!isSkPatValid()||locked;
   $('#sketch-repeat-title').textContent=sp.kind==='circular'?'SKETCH CIRCULAR PATTERN':'SKETCH RECTANGULAR PATTERN';$('#sketch-repeat-delete').hidden=!sp.editId;
   const items=[],gp=rec?.glyph?.point;
   if(gp&&sp.kind==='rectangular')for(const n of sp.useDir2?[1,2]:[1]){const vector=sp['dir'+n],dist=sp['dist'+n],factor=sp['mode'+n]==='extent'?1:sp['count'+n]-1,local=gp.map((v,i)=>v+vector[i]*dist*factor),point=planePoint(plane,...local),a=viewport.project(point),b=viewport.project(planePoint(plane,...local.map((v,i)=>v+vector[i]*factor)));items.push({key:'dist'+n,label:'Distance '+n,value:dist,point,vector:{x:b.x-a.x,y:b.y-a.y}});}
@@ -1830,7 +1836,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   idleSignature=signature;idleSel=new Set(selected);idlePre=pre;idleEnabled=enabled;
   draw();markTree();
  }
- return {get active(){return active();},get planePicking(){return phase==='plane';},get selectedProfile(){return profileSelection;},get extrudeOptions(){return phase==='extrude'?extrudeOptions:null;},
+ return {panelMessage,get active(){return active();},get planePicking(){return phase==='plane';},get selectedProfile(){return profileSelection;},get extrudeOptions(){return phase==='extrude'?extrudeOptions:null;},
   // What a profile Extrude extrudes, for the panel's Profile chip (main.js): counts of closed profiles and open curves; null outside one.
   get extrusionPick(){return phase==='extrude'&&extrusion?{profiles:extrusion.profiles.length,curves:extrusion.curves?.length??0,editing:extrusionIndex!==null}:null;},
   // The participating bodies of the open profile Extrude, for the panel's Objects row (main.js): the list (null: every body, a step

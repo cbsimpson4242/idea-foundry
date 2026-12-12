@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { serializeProject } from '../src/project.js';
 import { createStoreClient } from '../src/store-client.js';
 import { armFileChooser } from './file-chooser.js';
+import { onlyIn, nowhere } from './message-places.js';
 
 // Linked parts through the real page (parts-ui.js), against a real deploy/store.py: Insert Part (the first time the part's geometry
 // is built on demand in a hidden document and uploaded, the second time it is served by the store without a build), the Browser's
@@ -29,8 +30,10 @@ export const idle = (page, count = null) => page.waitForFunction((expected) => {
   return s.dataset.state !== 'working' && s.dataset.state !== 'loading' && s.dataset.tool === 'idle' && !document.querySelector('#store-activity:not([hidden])') && (expected === null || JSON.parse(s.dataset.features || '[]').length === expected);
 }, count, { timeout: 240000 });
 const statusText = async (page) => (await status(page).innerText()).trim();
-const waitStatus = (page, pattern, timeout = 240000) => page.waitForFunction((source) => new RegExp(source).test(document.querySelector('#status').textContent), pattern.source, { timeout })
-  .catch(async () => { throw new Error(`the status line never matched ${pattern}: ${await statusText(page)}`); });
+// A failure (a save or open that did not work) is in the canvas notice, never the status line (docs/MESSAGES.md).
+const noticeText = async (page) => ((await page.locator('#canvas-notice').isVisible()) ? (await page.locator('#canvas-notice .canvas-notice-text').innerText()).trim() : '');
+const waitCanvasNotice = (page, pattern, timeout = 240000) => page.waitForFunction((source) => { const n = document.querySelector('#canvas-notice'); return Boolean(n) && !n.hidden && new RegExp(source).test(n.textContent); }, pattern.source, { timeout })
+  .catch(async () => { throw new Error(`the canvas notice never matched ${pattern}: "${await noticeText(page)}" (status: ${await statusText(page)})`); });
 // Per body [minX, minY, minZ, maxX, maxY, maxZ] from the kernel's mesh, and per body its exact volume.
 const bounds = async (page) => Object.fromEntries(Object.entries(JSON.parse((await data(page, 'body-bounds')) || '{}')).map(([id, box]) => [id, [...box.min, ...box.max]]));
 const volumes = async (page) => JSON.parse((await data(page, 'body-volumes')) || '{}');
@@ -285,11 +288,18 @@ export async function exerciseLinkedPartsLater({ a, b, storeOrigin, shot, seeded
   await componentMenu(a, 'Bracket', 'part:latest');
   await waitNotice(a, 'failed');
   const failedText = await partNotice(a).innerText();
-  assert.match(failedText, /These steps of this project now fail because they used faces or edges of the part: Cap\. Undo restores the previous version\./);
+  // The failed step is named once, by the canvas notice (below); this message says how many and keeps the way back (Undo).
+  assert.match(failedText, /1 step of this project now fails: Undo restores the previous version\./);
+  assert.doesNotMatch(failedText, /Cap/);
   const states = await featureStates(a);
   const names = (await features(a)).map((f) => f.name);
   assert.equal(states[names.indexOf('Cap')].status, 'error', 'Cap failed');
   if (shot) await shot(a, 'get-latest-failed-step');
+  // The canvas notice names the failed step (one place, one wording); it sits above this notice, never over its buttons.
+  await waitCanvasNotice(a, /^Cap could not be rebuilt\. /);
+  assert.equal((await a.locator('#canvas-notice button[data-action="edit"]').innerText()).trim(), 'Edit Cap');
+  const [noticeBox, partsBox] = [await a.locator('#canvas-notice').boundingBox(), await partNotice(a).boundingBox()];
+  assert.ok(noticeBox.y + noticeBox.height <= partsBox.y + 0.5, `the canvas notice is above the parts notice: ${JSON.stringify([noticeBox, partsBox])}`);
   // Another edit: the notice's Undo would undo that edit, not the update, so it is not offered; an Undo of the edit brings it back.
   assert.equal(await partNotice(a).locator('button[data-action="undo"]').count(), 1);
   await a.locator('.timeline-feature').first().focus();
@@ -343,7 +353,7 @@ export async function exerciseLinkedPartsLater({ a, b, storeOrigin, shot, seeded
   assert.equal(await projectRow(a, 'Bracket').count(), 0, 'not offered for itself');
   await selectRow(a, 'Frame');
   await a.locator('#projects-detail button[data-action="open"]').click();
-  await waitStatus(a, /would make a loop: Bracket → Frame → Bracket/);
+  await waitCanvasNotice(a, /would make a loop: Bracket → Frame → Bracket/);
   assert.equal((await features(a)).length, 2, 'nothing was inserted');
   log('a loop through uses is refused, naming the chain; the open project is not offered');
 
@@ -479,7 +489,7 @@ export async function exerciseNoStoreLinks(page, { log }) {
   await (await chooser).setFiles({ name: 'Frame.foundry.json', mimeType: 'application/json', buffer: Buffer.from(lastHostText) });
   // Opened (its links published), or refused: a failed open says why on the status line and is reported at once.
   await page.waitForFunction(() => Boolean(document.documentElement.dataset.linkedParts) || document.querySelector('#status').dataset.state === 'error', null, { timeout: 240000 });
-  assert.ok(await page.evaluate(() => Boolean(document.documentElement.dataset.linkedParts)), `the file did not open: ${await statusText(page)}`);
+  assert.ok(await page.evaluate(() => Boolean(document.documentElement.dataset.linkedParts)), `the file did not open: ${await noticeText(page)} (status: ${await statusText(page)})`);
   await idle(page);
   const parts = await linked(page);
   assert.equal(parts[0].status, 'nostore');
@@ -570,9 +580,21 @@ export async function exerciseLinkedPartsChecks({ a, storeOrigin, shot, log }) {
   await a.locator('#timeline-back').click();
   await a.waitForFunction((n) => Number(document.querySelector('.timeline-marker')?.getAttribute('aria-valuenow')) === n - 1, steps, { timeout: 30000 });
   await idle(a);
+  // A file failure already on screen is not this source's message: the refusal, said in the part bar, leaves it where it is.
+  await a.evaluate(() => {
+    window.showOpenFilePicker = async () => { throw new DOMException('No file', 'AbortError'); };
+    window.showSaveFilePicker = async () => { throw new Error('the disk is full'); };
+  });
+  await a.locator('#file-menu-button').click();
+  await a.locator('#file-save-copy').click();
+  await onlyIn(a, '#canvas-notice', /Could not save a copy: the disk is full/, { timeout: 10000 });
+  await a.evaluate(() => { delete window.showOpenFilePicker; delete window.showSaveFilePicker; });
   await componentMenu(a, 'Duo', 'part:latest');
   await waitNotice(a, 'marker');
   assert.match(await partNotice(a).innerText(), /Move the timeline marker to the end before Get Latest/);
+  await onlyIn(a, '#canvas-notice', /Could not save a copy: the disk is full/, { timeout: 5000 });
+  await a.locator('#canvas-notice button[data-action="dismiss"]').click();
+  await nowhere(a, /Could not save a copy/, { timeout: 5000 });
   assert.equal((await linked(a))[0].versions.join(), '1', 'nothing was updated');
   await partNotice(a).locator('button[data-action="marker-end"]').click();
   await a.waitForFunction((n) => Number(document.querySelector('.timeline-marker')?.getAttribute('aria-valuenow')) === n, steps, { timeout: 30000 });

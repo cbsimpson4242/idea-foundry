@@ -204,7 +204,7 @@ export async function exerciseBoxFillet(page, part, shots) {
   await page.locator('#round-size').fill('40');
   await page.waitForFunction(() => document.querySelector('#status').dataset.state === 'error', null, { timeout: 30000 });
   assert.equal(await instant(page), '', 'no proxy implies the refused size worked');
-  assert.match(await status(page).innerText(), /no longer touch either face/);
+  assert.match(await page.locator('#round-error').innerText(), /no longer touch either face/, 'the refusal is in the Fillet panel');
   // Variable radius has no proxy: it previews exactly, as before ("Updating preview…").
   await page.locator('#round-size').fill('3');
   await exactShown(page);

@@ -6,6 +6,7 @@ import { bodies, box, ready, sampleScreen } from './component-inspect-helpers.js
 import { planePoint } from '../src/frames.js';
 import { resolveFeatures } from '../src/document.js';
 import { curveOf } from '../src/sketch-model.js';
+import { carriers, onlyIn } from './message-places.js';
 
 // Fusion-style selection with the real mouse and keyboard: filters, click, multi-select, window and crossing boxes,
 // selecting through overlapping geometry, Browser rows and viewport staying in step, clearing, visibility, and orbit vs drag.
@@ -653,8 +654,31 @@ export async function exerciseSelection(page, mode = 'development') {
   await waitCounts(page, only({ edge: 2 }));
   assert.ok((await state(page)).edge.some((key) => key.startsWith('f1|')) && (await state(page)).edge.some((key) => key.startsWith('f2|')), 'edges of both bodies are selected');
   await page.keyboard.press('f');
-  await page.waitForFunction(() => /one body at a time/.test(document.querySelector('#status').textContent), null, { timeout: 8000 });
+  // A refusal outside any panel: the canvas notice only (docs/MESSAGES.md), not the status line.
+  await onlyIn(page, '#canvas-notice', /one body at a time/, { timeout: 8000 });
   assert.equal(await page.locator('#status').getAttribute('data-rounding'), null);
+  // Looking is not acting: a middle-button press (orbit, pan) and the wheel leave the refusal; so does Tab, the keyboard's way to
+  // its Dismiss button, and Enter there dismisses it.
+  const refusedText = /one body at a time/;
+  // (The camera stays where it is: the press does not move, and the wheel turns over the status line, for the clicks that follow.)
+  const canvasBox = await page.locator('#viewport canvas').boundingBox();
+  await page.mouse.move(canvasBox.x + canvasBox.width * 0.3, canvasBox.y + canvasBox.height * 0.3);
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.up({ button: 'middle' });
+  const statusBox = await page.locator('#status').boundingBox();
+  await page.mouse.move(statusBox.x + 4, statusBox.y + statusBox.height / 2);
+  await page.mouse.wheel(0, 120);
+  await page.waitForTimeout(200);
+  await onlyIn(page, '#canvas-notice', refusedText, { timeout: 2000 });
+  let tabs = 0;
+  while (!await page.evaluate(() => Boolean(document.activeElement?.closest('#canvas-notice')))) {
+    assert.ok(++tabs < 400, 'Tab reaches the notice');
+    await page.keyboard.press('Tab');
+  }
+  await onlyIn(page, '#canvas-notice', refusedText, { timeout: 2000 });
+  while (await page.evaluate(() => document.activeElement?.dataset.action !== 'dismiss')) await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await carriers(page, refusedText), [], 'Enter on Dismiss dismisses it');
   await page.keyboard.press('Escape');
 
   // ---- Sketch curves ----------------------------------------------------------------------------------------------------------------

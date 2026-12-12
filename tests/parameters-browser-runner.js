@@ -17,6 +17,23 @@ try {
     if (mode === 'development') await server.listen();
     const url = `http://127.0.0.1:${server.httpServer.address().port}`;
     const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, acceptDownloads: true });
+    // Holds the next reply of a modeling worker that carries a mesh (window.__holdNext / __held), so a test can act while a change is
+    // still being built, as engine-recovery-browser.js does.
+    await page.addInitScript(() => {
+      const Native = window.Worker;
+      window.Worker = class extends Native {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener('message', (event) => {
+            if (window.__holdNext && event.data && typeof event.data === 'object' && 'mesh' in event.data) {
+              event.stopImmediatePropagation();
+              window.__holdNext = false;
+              window.__held = { worker: this, data: event.data };
+            }
+          });
+        }
+      };
+    });
     const errors = [];
     page.on('pageerror', (error) => { errors.push(error.message); console.error(error.stack); });
     try {

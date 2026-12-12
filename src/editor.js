@@ -66,6 +66,9 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
   let epoch = 0;
   let shownRevision = 0;
   let shownKey = null;
+  // The draft a refused quiet request goes back to when no preview is on screen: the draft before the newest request, carried
+  // over the requests asked while it was unsettled (each of those is a size never shown).
+  let quietBefore = null;
   let previewMesh = null;
   let previewFeature = null;
   let previewPending = false;
@@ -181,6 +184,14 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
     shownRevision = revision; shownKey = null;
     clearQueuedPreview();
   };
+  // A refused quiet request (the newest): the draft goes back to the preview on screen, or with none, to what it was before the
+  // requests that are still unsettled. Never to an earlier request that was not built or not shown (a size a drag asked for while
+  // the kernel was busy): the draft, the preview and the command's panel would then disagree.
+  const draftBackToScreen = (before) => {
+    if (!draft) return;
+    if (shownKey) { draft.feature = shownKey.request.feature; draft.resolved = shownKey.resolved; }
+    else if (before) { draft.feature = before.feature; draft.resolved = before.resolved; }
+  };
   // A change that no preview asked for before it may outlive: its results are dropped, even those newer than the screen.
   const supersede = () => { epoch++; return ++revision; };
 
@@ -257,7 +268,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
       // knowing); when it is the newest request, the draft goes back to what the screen still shows.
       if (live() && job.quiet) job.failure = message(cause) || 'The preview failed.';
       if (live() && latest()) {
-        if (job.quiet) { if (draft && job.before) { draft.feature = job.before.feature; draft.resolved = job.before.resolved; } }
+        if (job.quiet) draftBackToScreen(job.before);
         else error = message(cause);
       }
     } finally {
@@ -517,7 +528,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
       if (!draft || pending || (draft.index !== null && feature?.id !== draft.feature.id)) return refuse();
       const request = { quiet, options, feature };
       const asked = (job) => Boolean(job) && job.epoch === epoch && sameRequest(job.request, request);
-      if (asked(queuedPreview)) { draft.feature = deepFreeze(feature); return queuedPreview.wait(); }
+      if (asked(queuedPreview)) { draft.feature = deepFreeze(feature); quietBefore = queuedPreview.before; return queuedPreview.wait(); }
       if (asked(activePreview) || (shownKey && sameRequest(shownKey.request, request))) {
         revision++;
         clearQueuedPreview();
@@ -527,6 +538,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
           // The build in flight is the newest request again: its result settles the preview.
           activePreview.revision = revision;
           draft.resolved = activePreview.shown;
+          quietBefore = activePreview.before;
           previewPending = true;
           publish(); return activePreview.wait();
         }
@@ -536,9 +548,11 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         previewPending = false;
         publish(); return Promise.resolve(quiet ? { ok: true, stale: false, error: '' } : true);
       }
+      // While the newest request is unsettled (previewPending), the draft is that request, not a settled one: keep what came before.
+      const before = quiet ? (previewPending && quietBefore ? quietBefore : { feature: draft.feature, resolved: draft.resolved }) : null;
+      quietBefore = before;
       revision++;
       clearQueuedPreview();
-      const before = quiet ? { feature: draft.feature, resolved: draft.resolved } : null;
       draft.feature = deepFreeze(feature);
       error = '';
       let document, plan, failures;
@@ -550,7 +564,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         if (entry?.status !== 'active') throw new Error(entry?.error || 'The edited feature is not active.');
         draft.resolved = plan.resolved.find((item) => item.id === feature.id);
       } catch (cause) {
-        if (quiet) { draft.feature = before.feature; draft.resolved = before.resolved; previewPending = false; publish(); return refuse(false, message(cause)); }
+        if (quiet) { draftBackToScreen(before); previewPending = false; publish(); return refuse(false, message(cause)); }
         error = message(cause); previewPending = false; publish();
         return Promise.resolve(false);
       }

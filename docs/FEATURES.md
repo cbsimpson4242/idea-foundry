@@ -650,23 +650,29 @@ SOLID. The right panel contains options and properties only.
   Horizontal, Vertical, Parallel, Perpendicular, Tangent (line–circle/arc; while the pointer drags geometry (a point
   such as a centre or a line end, or a handle such as a circle's or arc's centre handle, a rectangle's corner or edge, an
   arc's radius or curvature), a circle or arc Tangent to a line is kept on the side of the line, in space, that it was on
-  when the drag began. Each pointer move is solved again from where the drag began. The side is a half-plane of the
-  infinite line, whichever way round the line's ends are: a line end dragged past the other end, along the line or not,
-  does not by that change the side, and a line turned by more than a right angle in one move counts as the same line
-  turned the other way by less. The side is kept only where the move would otherwise change it: where the dragged point
-  or handle, put at the pointer, would have the centre on the other side, or where the move solved as before would end
-  with it there (a Horizontal line under a fixed circle, its end dragged past the other end and up, was turned end for
-  end over the circle). Every other move is solved exactly as before, refusals included: a circle of set size moved by its
-  centre handle part way into a line, without crossing it, is refused where it would have to change size. Keeping the
-  side, a free line is pushed ahead of the circle; against a fixed line a circle of set size whose centre point is
-  dragged stops at the line, and one moved by its centre handle slides along it; a line end dragged to where the line
-  could only be on the circle's other side stays on the line, at the point of it nearest the pointer. Where the side
-  cannot be kept (a circle or arc of free size whose centre is dragged across a line that cannot move; moved by its centre
-  handle, which keeps its size, one of free size only exactly one radius beyond such a line), the move is solved as before
-  and the circle comes out on the other side; a move refused that way leaves the last accepted move shown. A handle that
-  holds its geometry at the pointer (a corner, an edge, a radius) keeps the side where that can be solved, and otherwise
-  is solved as before. Typed edits (a typed Sketch Move, a text's typed angle, a typed size or dimension) read the side
-  where they put the geometry; circle/arc–circle/arc,
+  when the drag began. Each pointer move is solved again from where the drag began, and reads the side from the move
+  shown before it. The side is a half-plane of the infinite line, whichever way round the line's ends are, and the line
+  counts as turned from the move before by less than a right angle: a line turned slowly round, by any angle, carries the
+  circle round with it, and a line end dragged past the other end, along the line or not, does not by that change the
+  side. A line turned by more than a right angle in one move (the first move of a drag, say) counts as the same line
+  turned the other way by less, and one turned exactly square to how it was (an end of a Horizontal line dragged straight
+  above or below its other end) as the line it was. The side is kept only where the move would otherwise change it: where
+  the dragged point or handle, put at the pointer, would have the centre on the other side, or where the move solved as
+  before would end with it there (a Horizontal line under a fixed circle, its end dragged past the other end and up, was
+  turned end for end over the circle), and, for a circle or arc moved by its centre handle, where the move as before is
+  refused. Every other move is solved exactly as before, refusals included: a circle of free size moved by its centre
+  handle part way into a fixed line, without crossing it, is refused (the move keeps its size, and the line cannot move).
+  Keeping the side, a free line is pushed ahead of the circle (or pulled after it, moved away by its centre handle);
+  against a fixed line a circle of set size whose centre point is dragged stays against the line, under the pointer along
+  it, and one moved by its centre handle slides along it under the pointer from the start of the drag, whether or not the
+  pointer has crossed the line; a line end dragged to where the line could only be on the circle's other side stays on the
+  line, at the point of it nearest the pointer. Where the side cannot be kept (a circle or arc of free size whose centre
+  point is dragged across a line that cannot move, wherever the pointer is beyond it and whatever else the sketch holds;
+  moved by its centre handle, which keeps its size, one of free size only exactly one radius beyond such a line), the move
+  is solved as before and the circle comes out on the other side, which the moves after it then keep where they can; a
+  move refused that way leaves the last accepted move shown. A handle that holds its geometry at the pointer (a corner, an
+  edge, a radius) keeps the side where that can be solved, and otherwise is solved as before. Typed edits (a typed Sketch
+  Move, a text's typed angle, a typed size or dimension) read the side where they put the geometry; circle/arc–circle/arc,
   inside or outside; where an end of one is held on the other by a point-on-curve Coincident, tangent at that point,
   inside or outside as they touch, which follows the curves while they are dragged; deleting the Coincident, or a
   Modify tool such as Extend dropping it, leaves a Tangent of the kind they touch with at that moment, even in a sketch

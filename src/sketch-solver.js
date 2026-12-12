@@ -737,9 +737,11 @@ function refreshDriven(sketch) {
 // fast move. The steps refused while a line turns are those that would put its ends together, or that a line which cannot
 // turn (Horizontal, say) cannot follow; across them an end passes the other end, which is meant to count as the same line.
 // `moving`: the ids of the points the drag moves (the dragged point, the points a handle places), for turnedLine.
+// A sketch with no circle or arc Tangent to a line (sidedTangents) has no side to read, so `previous` can make no difference
+// there and `sketch` itself is the reference, without copying it on every pointer move.
 const dragStarts = new WeakMap();
 export function dragReference(sketch, previous = null, moving = []) {
-  if (!previous) return sketch;
+  if (!previous || !sidedTangents(sketch).length) return sketch;
   const ref = clone(sketch);
   let moved = false;
   for (const p of ref.points) { const q = pointOf(previous, p.id); if (q && (q.u !== p.u || q.v !== p.v)) { p.u = q.u; p.v = q.v; moved = true; } }

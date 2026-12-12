@@ -546,8 +546,8 @@ export async function exerciseExtrudeMixedHandover(page, mode) {
 
 // Two checks on a mix whose profile was picked first, so that its arrow stands on the profile (sketch plane XY, normal Z) while its
 // first face is a side wall (normal -Y): the Distance typed in the field at the arrow is the arrow's (its axis letter is Z), and
-// Enter pressed at once after a click on another profile (before that pick's preview has come back) commits the Objects worked out
-// for the candidate with that profile, not the list from before it. Runs on a fresh page.
+// Enter pressed at once after a click on another profile (before that pick's preview has come back), twice, commits once, with the
+// Objects worked out for the candidate with that profile, not the list from before it. Runs on a fresh page.
 export async function exerciseExtrudeMixedConfirm(page, mode) {
   const shot = (name) => page.screenshot({ path: `.cache/extrude-mixed-${mode}-${name}.png` });
   const waitTargets = (value) => page.waitForFunction((want) => document.querySelector('[data-extrude-targets]')?.dataset.extrudeTargets === want, value, { timeout: 30000 })
@@ -621,6 +621,8 @@ export async function exerciseExtrudeMixedConfirm(page, mode) {
   await page.mouse.move(q.x, q.y, { steps: 3 });
   assert.ok(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.dataset?.profile ?? null, q), 'the profile across C is under the pointer');
   await page.mouse.click(q.x, q.y);
+  // (A second Enter while the first waits for those Objects waits for it: still one step.)
+  await page.keyboard.press('Enter');
   await page.keyboard.press('Enter');
   await panel(page).waitFor({ state: 'hidden', timeout: 30000 }).catch(async (error) => {
     throw new Error(`Enter did not commit (${await page.locator('#extrude-error').textContent()}): ${error.message}`);

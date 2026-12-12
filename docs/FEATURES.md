@@ -850,7 +850,8 @@ then picked in the open command.) One feature, one timeline tile, one Undo step.
   Intersect: overlap), worked out with every preview until the list is edited; a Join keeps the first face's body. A tool
   that reaches no listed body is refused, as a profile that reaches none is. OK or Enter (or another command that commits
   the open one) waits for the list worked out for the candidate it commits, so a pick just made is never committed with
-  the list from before it.
+  the list from before it (`src/extrude-infer.js`). If that preview comes back without a list (the engine restarted, the
+  preview failed) nothing is committed and the next OK asks for it again; a second OK during the wait waits with the first.
 - The arrow stands on the item picked first (the profiles' centre or the first face) and drags every item; the typed
   Distance is the same value, and the field at the arrow is the arrow's (its axis letter is the arrow's normal). Which item was picked first is not stored: a mix reopened from its timeline tile has the
   arrow on its first face. The instant preview draws a mix whose items all lie in one plane facing one way with the
@@ -871,7 +872,7 @@ then picked in the open command.) One feature, one timeline tile, one Undo step.
   extraFaces?, sketch, profiles, distance, operation, targets?, …options }` (`src/extrude.js` `isMixedExtrude`). Projects
   with one are file version 21, with drawing sheets (version 20) or without; others keep their version, and an older app
   refuses version 21 as newer. Tests: `tests/extrude-mixed.test.js` (each rule against two steps, exact volumes, face counts
-  and boxes), `tests/extrude-mixed-ui.test.js` (chip, instant preview, the sketches offered), `tests/step-reuse-mixed.test.js` (step reuse, faces
+  and boxes), `tests/extrude-mixed-ui.test.js` (chip, instant preview, the sketches offered), `tests/extrude-infer.test.js` (OK waiting for the Objects), `tests/step-reuse-mixed.test.js` (step reuse, faces
   on shelled and threaded bodies, the names it gives), `tests/drawing-mixed.test.js` (file versions beside drawing sheets, a
   drawing view) and `npm run test:browser:extrude-mixed` (also the inferred Objects of a new mix, × clearing it, where
   its messages show, stored steps of either kind gaining the other, Enter right after a pick, the field at the arrow, and a

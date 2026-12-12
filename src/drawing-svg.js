@@ -37,7 +37,7 @@ export function writeSvg(plot, { title = 'Drawing' } = {}) {
     `<g transform="matrix(1 0 0 -1 0 ${fixed(h)})" fill="none" stroke="#000" stroke-linecap="round" stroke-linejoin="round">`,
   ];
   for (const layer of strokesByLayer(plot)) {
-    if (!layer.strokes.length) continue;
+    if (!layer.strokes.length && !layer.fills.length) continue;
     out.push(`<g id="${layer.name}">`);
     const groups = new Map();
     for (const stroke of layer.strokes) {
@@ -50,15 +50,20 @@ export function writeSvg(plot, { title = 'Drawing' } = {}) {
       if (group.dash) for (const d of group.d) out.push(`<path stroke-width="${fixed(group.weight)}"${dash} d="${d}"/>`);
       else out.push(`<path stroke-width="${fixed(group.weight)}" d="${group.d.join('')}"/>`);
     }
+    // Arrowheads: closed filled triangles.
+    if (layer.fills.length) out.push(`<path fill="#000" stroke="none" d="${layer.fills.map((fill) => `M${fill.points.map((p) => `${fixed(p[0])} ${fixed(p[1])}`).join('L')}Z`).join('')}"/>`);
     out.push('</g>');
   }
   out.push('</g>');
-  // Title block text, then the notes (what the sheet leaves out) in a group of their own.
-  for (const [id, texts] of [['text', plot.texts.filter((text) => text.layer !== 'note')], ['notes', plot.texts.filter((text) => text.layer === 'note')]]) {
+  // Title block text, then the notes (what the sheet leaves out) and the dimensions' text in groups of their own.
+  const groups = [['text', plot.texts.filter((text) => text.layer !== 'note' && text.layer !== 'dimension')], ['notes', plot.texts.filter((text) => text.layer === 'note')], ['dimensions', plot.texts.filter((text) => text.layer === 'dimension')]];
+  for (const [id, texts] of groups) {
     if (!texts.length) continue;
     out.push(`<g id="${id}" font-family="Helvetica, Arial, sans-serif" fill="#000">`);
     for (const text of texts) {
-      out.push(`<text x="${fixed(text.at[0])}" y="${fixed(h - text.at[1])}" font-size="${fixed(text.size)}"${text.bold ? ' font-weight="bold"' : ''}>${escapeXml(text.text)}</text>`);
+      const x = fixed(text.at[0]), y = fixed(h - text.at[1]);
+      const turn = text.angle ? ` transform="rotate(${fixed(-text.angle)} ${x} ${y})"` : '';
+      out.push(`<text x="${x}" y="${y}" font-size="${fixed(text.size)}"${text.bold ? ' font-weight="bold"' : ''}${turn}>${escapeXml(text.text)}</text>`);
     }
     out.push('</g>');
   }

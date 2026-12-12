@@ -81,5 +81,5 @@ test('version 15 through the project store: a part built from a combined pattern
   assert.deepEqual(mesh.bodies.map((body) => body.id), ['f1', 'f2']);
 
   // A file newer than this build: refused, naming its version and the newest this build reads.
-  assert.throws(() => parseProject(hostText.replace('"version":15', `"version":${PROJECT_VERSION + 1}`)), new RegExp(`newer Idea Foundry \\(file version ${PROJECT_VERSION + 1}; this one reads up to ${PROJECT_VERSION}\\)\\. Update the app to open it\\.`));
+  assert.throws(() => parseProject(hostText.replace('"version":15', `"version":${PROJECT_VERSION + 1}`)), new RegExp(`newer Idea Foundry \\(file version ${PROJECT_VERSION + 1}; this one reads versions 1 to 22 and 24\\)\\. Update the app to open it\\.`));
 });

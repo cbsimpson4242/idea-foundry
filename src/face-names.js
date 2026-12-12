@@ -140,6 +140,37 @@ export function storedFaceNames(names, given) {
   if (!given || !names) return names;
   return names.map((name, at) => (name && !sameFaceName(given[at] ?? null, name) ? { ...name, full: true } : name));
 }
+// The names of a body's face records as kernel.js meshBodies puts them on the mesh's face records and drawing-kernel.js on a view's
+// model table: `name`, what a pick on the face stores (faceNameRecords of its public names, marked `full` where the release gives the
+// face another name or none: storedFaceNames), and `priorName`, the release's name for it (null: none), only where that differs.
+// `records`: [{ index (in the body's face list), center }], `sets`: the body's face name sets by face index with the kernel's marks
+// (null: no names). -> a list parallel to `records` of { name?, priorName? }.
+// (One of the four places a drawing view's model table and its references depend on the naming scheme: topology-names.js
+// edgeRecordNames, faceRecordNames, topology-names.js edgeResolver with resolveEdgeIn, faceRecordIndex. A change to how names are read or
+// stored extends these, and the drawing code follows.)
+export function faceRecordNames(records, sets) {
+  if (!sets) return records.map(() => ({}));
+  const names = faceNameRecords(records, sets.map(publicNames));
+  const given = priorSets(sets);
+  const prior = given ? faceNameRecords(records, given.map(publicNames)) : null;
+  const stored = storedFaceNames(names, prior);
+  return names.map((name, at) => ({
+    ...(stored[at] ? { name: stored[at] } : {}),
+    ...(prior && !sameFaceName(prior[at] ?? null, name ?? null) ? { priorName: prior[at] ?? null } : {}),
+  }));
+}
+// A body's face records ({ name?, priorName? }, by face index: the mesh's, or a view's model table) as a name index for
+// faceCandidates: the records' names and, where a record has a `priorName`, the release's names as `prior`, so a stored name is
+// matched against the names its mark says, as every face reference is. Built once per body. -> the index, or null (no names at all).
+// (One of the four places a drawing view's model table and its references depend on the naming scheme: topology-names.js
+// edgeRecordNames, faceRecordNames, topology-names.js edgeResolver with resolveEdgeIn, faceRecordIndex. A change to how names are read or
+// stored extends these, and the drawing code follows.)
+export function faceRecordIndex(records) {
+  const shown = records.map((record) => record.name?.faces ?? null);
+  const given = records.some((record) => record.priorName !== undefined) ? records.map((record, at) => (record.priorName !== undefined ? record.priorName?.faces ?? null : shown[at])) : null;
+  if (!shown.some(Boolean) && !given?.some(Boolean)) return null;
+  return { ...nameIndex(shown), ...(given ? { prior: nameIndex(given) } : {}) };
+}
 function candidatesIn(name, { sets, earlier, byName }, centreOf) {
   const touched = new Set();
   // (byName also holds the earlier view's names: without that view, only faces whose own names meet the stored ones.)

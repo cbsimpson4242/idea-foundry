@@ -1,5 +1,6 @@
 import { cast, getOC } from 'replicad';
 import { shapeFaces } from './edge-table-kernel.js';
+import { namesOf } from './topology-names-kernel.js';
 
 // Exact bodies handed from one OCCT engine to another (the modeling worker to the analysis worker, kernel.js exactBodies /
 // analyze): each body's shape as OCCT's binary B-rep (BinTools: every coordinate and parameter bit for bit, sub-shapes in their
@@ -18,6 +19,9 @@ export function writeExactBodies(bodies) {
   return bodies.map((body) => {
     const { shape, display, ...record } = body;
     const copy = structuredClone(record);
+    // Names made for another shape (a pattern's copy carries its source's record: namesOf gives it none) are not handed over: re-keyed
+    // to the shape read back, they would name a body the engine that made it leaves unnamed (the mesh, and so every picker).
+    if (copy.names && !namesOf(body)) delete copy.names;
     if (!shape) return { body: copy, brep: null };
     const file = scratch(oc), range = new oc.Message_ProgressRange();
     try {

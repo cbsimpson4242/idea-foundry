@@ -43,9 +43,18 @@ export function pageContent(plot) {
       // A dash pattern restarts at each subpath, so every curve is stroked on its own.
       for (const path of group.paths) lines.push(`${path} S`);
     }
+    // Arrowheads: closed filled polygons.
+    for (const fill of plot.fills ?? []) {
+      if (fill.layer !== layer.name) continue;
+      lines.push(`${fill.points.map((p, i) => `${fixed(p[0])} ${fixed(p[1])} ${i ? 'l' : 'm'}`).join(' ')} h f`);
+    }
   }
   for (const text of plot.texts) {
-    lines.push(`BT /${text.bold ? 'F2' : 'F1'} ${fixed(text.size)} Tf ${fixed(text.at[0])} ${fixed(text.at[1])} Td ${pdfString(text.text)} Tj ET`);
+    if (text.angle) {
+      // Turned text: the text matrix rotates about its start point.
+      const r = text.angle * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+      lines.push(`BT /${text.bold ? 'F2' : 'F1'} ${fixed(text.size)} Tf ${fixed(c, 6)} ${fixed(s, 6)} ${fixed(-s, 6)} ${fixed(c, 6)} ${fixed(text.at[0])} ${fixed(text.at[1])} Tm ${pdfString(text.text)} Tj ET`);
+    } else lines.push(`BT /${text.bold ? 'F2' : 'F1'} ${fixed(text.size)} Tf ${fixed(text.at[0])} ${fixed(text.at[1])} Td ${pdfString(text.text)} Tj ET`);
   }
   return `${lines.join('\n')}\n`;
 }

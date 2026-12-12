@@ -2258,7 +2258,7 @@ as before (version 10 is Thin Extrude, Rib, Web, Boundary Fill and the other Sol
 expressions on its next save.
 
 
-## Drawings (2D drawing sheets, stage 1)
+## Drawings (2D drawing sheets, stage 2: dimensions and notes)
 
 Design choices, line work rules and file formats are in [DRAWINGS.md](DRAWINGS.md).
 
@@ -2304,3 +2304,26 @@ Design choices, line work rules and file formats are in [DRAWINGS.md](DRAWINGS.m
   OK in a drawing panel with nothing to change closes it with no message. An export or print that writes nothing is a file failure of its document (*Could not export the
   drawing as PDF: … Nothing was exported.*), kept until one of its exports works, Dismiss or its tab closing. The notes on a sheet
   are its content: the status line only counts views with a note, and the message after an export how many notes it carries.
+- **Dimensions and notes** (ANNOTATE group; docs/DRAWINGS.md, *Dimensions and notes*): **Dimension** picks one or two things of a
+  view (hover highlights what a click picks) and a click places it: a straight edge gives its length (or, with the label dragged
+  beside it, the horizontal or vertical distance between its ends), a circle its diameter (Ø), an arc its radius (R), a cylinder's
+  silhouette its diameter (a part of a cylinder's, such as a fillet's face, its radius R; a hole made of two half faces, as some STEP
+  files give, is a full cylinder: Ø from either half or either semicircle), two points (edge ends, the centres of circles and arcs) a horizontal, vertical or aligned distance by
+  where the label is, two parallel edges their distance, two other edges the angle between them in the sector of the two lines the label is in
+  (stored with it, so a label dragged onto the vertex keeps it; edges so nearly parallel that they meet over 100 paper widths away are
+  refused). Values are
+  measured on the exact model, never the drawing: the true size at any view scale; distances and angles in the view's plane; an edge
+  seen at a slant gives its true length marked *TL*. Drawing dimensions never change the model. **Note** places free text, with an
+  optional leader arrow to a picked line or point (Enter or a click elsewhere keeps the text, and that click starts no other note;
+  text being typed when another tab is shown is kept in its own document); double-click or Enter edits its text. Dimensions and notes are selected by a
+  click, dragged to move (the dimension line and text), deleted with Delete; every step is one Undo step, and the tool stays open
+  (Esc drops its picks, then closes it). Sheet Settings sets the sheet's text height, arrow size, precision and units (millimetres by
+  default, as the model; trailing zeros are not written; a tie is rounded as the value is written: 0.35 mm is 0.04 cm). Moving or rescaling a view carries its dimensions; after a model edit each
+  dimension finds its edges again by their persistent names, stored and resolved as every other pick's (then by an exact match of
+  its stored geometry, on the same curve or surface), and shows the new value where the edge is now. An edge found only as the nearer
+  piece of an edge split since is not taken, nor another face at the same centre (a tube's bore for its outer wall made flat); on a
+  body without names any edit that moves the edge loses the dimension. One whose geometry is gone (or whose view draws no bodies now,
+  or failed and has nothing to show) is kept where it was, in orange with its last value struck through, and the canvas
+  notice says how many (the first by name, with why); **Re-attach Dimension** picks its geometry again, or Delete removes it.
+  They are in every export (DXF layer DIMENSIONS: lines, SOLID arrowheads and TEXT), with *Dimensions in millimetres* above the
+  title block. A project whose sheets have dimensions, notes or a dimension style is file version 24; others keep their version. Version 23 is reserved for another change and is not read: such a file is refused as newer.

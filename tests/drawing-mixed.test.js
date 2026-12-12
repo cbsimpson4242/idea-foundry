@@ -38,12 +38,12 @@ function mixedDocument(distance = 5) {
 }
 const pure = () => mixedDocument().slice(0, -1);
 
-test('this build reads every version up to 22: 18, 19, 20 (drawing sheets), 21 (a mixed Extrude) and 22 (a name marked full) open; 23 is refused', () => {
-  assert.equal(PROJECT_VERSION, 22);
+test('this build reads every version up to 24: 18, 19, 20 (drawing sheets), 21 (a mixed Extrude), 22 (a name marked full) and 24 (dimensions) open; 25 is refused', () => {
+  assert.equal(PROJECT_VERSION, 24);
   const text = save(pure(), {});
   const declared = JSON.parse(text).version;
-  for (const version of [declared, 18, 19, 20, 21, 22]) assert.equal(parseProject(text.replace(`"version":${declared},`, `"version":${version},`)).features.length, 4, `version ${version} opens`);
-  assert.throws(() => parseProject(text.replace(`"version":${declared},`, '"version":23,')), /newer Idea Foundry/);
+  for (const version of [declared, 18, 19, 20, 21, 22, 24]) assert.equal(parseProject(text.replace(`"version":${declared},`, `"version":${version},`)).features.length, 4, `version ${version} opens`);
+  assert.throws(() => parseProject(text.replace(`"version":${declared},`, '"version":25,')), /newer Idea Foundry/);
 });
 
 test('drawing sheets and a mixed Extrude are saved as version 21 and reopen with both; sheets alone 20, the mixed step alone 21', () => {

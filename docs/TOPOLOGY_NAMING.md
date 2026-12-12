@@ -315,7 +315,9 @@ it is now, as before.
   (`topology-names-kernel.js namesOf`). So any step that makes a new shape without naming its faces (every step not converted yet)
   leaves a record that no longer fits, and the body is unnamed from there on; references on it resolve by coordinates as before. A
   clone has the same hash (checkpoints, patterns); a Move re-keys the names to the moved shape; a body read back from binary B-rep
-  (the geometry cache, Inspect's hand-over) gets them re-keyed to the shape read (`brep-transfer.js`), since the face order is kept.
+  (the geometry cache, Inspect's hand-over) gets them re-keyed to the shape read (`brep-transfer.js`), since the face order is kept;
+  only names that fit the shape written are handed over, so a body unnamed where it was made (a pattern's copy, which carries its
+  source's record for another shape) stays unnamed where it is read (`tests/record-names.test.js`).
 - **Display.** The kernel adds `name` to each roundable edge record of the mesh (and the selection edge records), from the body's
   names; the display record itself (tessellation, cached per exact shape) holds no names. The interface copies the record's `name`
   into the reference it builds (`main.js edgeReferenceOf`).

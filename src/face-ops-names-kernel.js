@@ -20,15 +20,15 @@
 // before left the body unnamed, so edge names and face names it stored are read exactly as before.
 import { getOC } from 'replicad';
 import { shapeFaces } from './edge-table-kernel.js';
-import { faceIdentity, historyNames } from './topology-names-kernel.js';
+import { faceIdentity, historyNames, sameFaceNames } from './topology-names-kernel.js';
 import { faceEditName, nameSet, newOnly, stableRoot } from './topology-names.js';
 import { analyticSurface, boxDistance, exactBox, innerPoints, surfaceDistance } from './face-sample-kernel.js';
 
 const free = (items) => items.forEach((item) => { try { item?.delete(); } catch { /* already freed */ } });
 
 // What naming the last face edit cost (tests and tests/face-edit-naming-benchmark.js): exact distance computations, and the
-// milliseconds spent in the functions of this module (the history walks inside the Booleans, topology-names-kernel.js
-// namedBoolean, are not in it; the benchmark measures the whole difference against an unnamed body).
+// milliseconds spent naming: in the functions of this module, which the face edits also hand the history walks of their Booleans
+// (topology-names-kernel.js namedBoolean's `history`) and the names of a result's one solid to.
 let namingCost = { distances: 0, ms: 0 };
 export const faceEditNamingCost = () => ({ ...namingCost });
 // Starts counting the naming of one face edit.
@@ -110,6 +110,8 @@ export const draftNames = timed(function draftNames(drafter, shape, names, resul
     return named.some(Boolean) ? named : null;
   } catch { return null; } finally { free(made); free(own); }
 });
+// The names of `to`, a solid of `from` (topology-names-kernel.js sameFaceNames), counted as naming work.
+export const solidNames = timed(function solidNames(from, names, to) { return names ? sameFaceNames(from, names, to) : null; });
 // The names of the faces of `parts`, shapes made of faces of `whole` (its cells), from `names`, the names of `whole`'s faces. -> a Map
 // (part -> names by face of the part, or null).
 export const partNames = timed(function partNames(whole, names, parts) {

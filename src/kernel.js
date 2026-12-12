@@ -58,7 +58,7 @@ import { checkJointOrigin, finalAssembly, solveJointStep, solveRigidGroup } from
 import { runSolidAnalysis } from './solid-analysis.js';
 import { readExactBodies, writeExactBodies } from './brep-transfer.js';
 import { extrudeNames, historyNames, namedBoolean, namedRecord, namesOf, primitiveNames, sameFaceNames } from './topology-names-kernel.js';
-import { faceEditNaming, finishedNames, startFaceEditNaming, unifyNames } from './face-ops-names-kernel.js';
+import { builderNames, faceEditNaming, finishedNames, solidNames as namesOfSolid, startFaceEditNaming, unifyNames } from './face-ops-names-kernel.js';
 import { copyNames, edgeNames, publicNames, resolveEdge, timelineRank } from './topology-names.js';
 import { faceNameRecords, mergeFaceRefresh } from './face-names.js';
 import { nameFaceExtrudeSides, refreshStep, reresolveFrom } from './face-names-kernel.js';
@@ -723,7 +723,7 @@ function editFace(edit, shape, naming = null) {
     const column = (sign) => keep(basicFaceExtrusion(face, new Vector(normal.map((value) => value * sign * reach))));
     let next = keep(shape.clone()), names = naming?.sets ?? null;
     // The same Booleans as replicad's cut, fuse and intersect (namedBoolean), with the names of their results.
-    const boolean = (kind, left, leftNames, right, rightNames) => { const made = namedBoolean(kind, left, leftNames, right, rightNames); keep(made.shape); return made; };
+    const boolean = (kind, left, leftNames, right, rightNames) => { const made = namedBoolean(kind, left, leftNames, right, rightNames, { history: builderNames }); keep(made.shape); return made; };
     const added = boolean('cut', column(1), null, above, aboveNames);
     if (volumeOf(added.shape) > EMPTY_VOLUME) { const fused = boolean('fuse', next, names, added.shape, added.names); next.delete(); next = fused.shape; names = fused.names; }
     const removed = boolean('intersect', column(-1), null, above, aboveNames);
@@ -732,7 +732,7 @@ function editFace(edit, shape, naming = null) {
     const solids = next.solids;
     if (solids.length !== 1) { free(solids); throw failure(edit, solids.length ? 'The result would split the body.' : 'The result would remove the whole body.'); }
     let solidNames = null;
-    try { solidNames = names ? sameFaceNames(next, names, solids[0]) : null; } catch { solidNames = null; }
+    try { solidNames = names ? namesOfSolid(next, names, solids[0]) : null; } catch { solidNames = null; }
     const result = solids[0].simplify();
     let resultNames = null;
     try { resultNames = solidNames ? unifyNames(solids[0], solidNames, result) : null; } catch { resultNames = null; }

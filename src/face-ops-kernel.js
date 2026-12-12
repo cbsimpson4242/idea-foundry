@@ -22,9 +22,9 @@ import { cast, getOC, makeBox, makeCompound, measureVolume } from 'replicad';
 import { PRIMITIVES } from './primitives.js';
 import { frameOf, planeFromNormal, samePlane } from './frames.js';
 import { moveFaceGroups, offsetCollapseReason } from './face-ops.js';
-import { namedBoolean, namedRecord, namesOf, sameFaceNames } from './topology-names-kernel.js';
+import { namedBoolean, namedRecord, namesOf } from './topology-names-kernel.js';
 import { nameSet, timelineRank } from './topology-names.js';
-import { builderNames, draftNames, faceEditNaming, faceSide, finishedNames, partNames, planeSide, startFaceEditNaming, unifyNames, withNames } from './face-ops-names-kernel.js';
+import { builderNames, draftNames, faceEditNaming, faceSide, finishedNames, partNames, planeSide, solidNames as namesOfSolid, startFaceEditNaming, unifyNames, withNames } from './face-ops-names-kernel.js';
 
 const free = (items) => items.forEach((item) => { try { item?.delete(); } catch { /* already freed */ } });
 const tuple = (point) => { try { return point.toTuple(); } finally { point.delete(); } };
@@ -54,7 +54,7 @@ function oneNamedSolid(shape, names, { split = 'The result would split the body 
     if (!(measureVolume(solids[0]) > 1e-7)) throw new Error(empty);
     if (!isValidShape(solids[0])) throw new Error('OCCT produced an invalid solid.');
     let solidNames = null;
-    try { solidNames = names ? sameFaceNames(shape, names, solids[0]) : null; } catch { solidNames = null; }
+    try { solidNames = names ? namesOfSolid(shape, names, solids[0]) : null; } catch { solidNames = null; }
     return { solid: solids.pop(), names: solidNames };
   } finally { free(solids); if (shape) shape.delete(); }
 }
@@ -451,7 +451,7 @@ function fuseAllNamed(base, names, cells, operation, cellNames) {
   let current = base.clone(), currentNames = names;
   try {
     for (const cell of cells) {
-      const next = namedBoolean(operation === 'fuse' ? 'fuse' : 'cut', current, currentNames, cell, cellNames(cell), { simplify: false });
+      const next = namedBoolean(operation === 'fuse' ? 'fuse' : 'cut', current, currentNames, cell, cellNames(cell), { simplify: false, history: builderNames });
       current.delete();
       current = next.shape;
       currentNames = next.names;

@@ -197,9 +197,10 @@ test('a file saved before copies were prefixed, with rounds on a copy joined ont
 test('a file saved before face Extrude sides were named, with rounds on faces those sides merged into, rebuilds exactly as it did', async () => {
   // Saved by the version before stage 2: a block (f1) whose front and top are each cut in two by a notch and a slot (f2, f3), its
   // left end pushed out 5 mm by a face Extrude (f4: its sides merge into the left halves of the front and the top), a fillet on the
-  // left front/top edge (f5, stored by its two face names, the first of 2 along x) and a chamfer on the right one (f6). Its sides
-  // now carry names that version did not give (`f4:beside:...`): the left halves' names differ from the right halves', and only the
-  // right edge has exactly the stored names. Read as that version read them, the fillet stays on the left edge.
+  // left front/top edge (f5, stored by its two face names, the first of 2 along x) and a chamfer on the right one (f6). The left
+  // halves' faces now carry names that version did not give (`f4:beside:...`) beside their own, but an edge is named by a face's own
+  // names, side names left out: both edges are named [['f1:+n'], ['f1:-v']] as that version named them, first and second of 2 along
+  // x, and the fillet is found by its stored order on the left edge, as it was then.
   const project = parseProject(await readFile(new URL('./fixtures/pushed-sides-rounds-v9.foundry.json', import.meta.url), 'utf8'));
   assert.deepEqual(project.features[4].edges[0].name, { faces: [['f1:+n'], ['f1:-v']], index: 0, of: 2, axis: 0 });
   const mesh = run(project.features.slice(0, 4));

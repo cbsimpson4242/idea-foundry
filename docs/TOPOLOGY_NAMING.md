@@ -20,7 +20,7 @@ Mirror: the names of their copies and the axes, directions and plane they were p
 | Box | `+u` `-u` `+v` `-v` `+n` `-n`: the axis of the box's plane (right `u`, up `v`, normal `n`) its outward normal runs along, with its sign |
 | Cylinder | `top` (the cap it grows toward), `bottom`, `side` |
 | Extrude (profile) | `start`, `end` (the caps, by whether they face back or along the extrusion), `side:<sketch entity id>` for each side face |
-| Extrude (face) | `start`, `end`, `beside:<root>` for each side face, after the face across the source face's edge it was swept from: `<root>` is the root of that face's names (copy prefixes, earlier `beside:` names and Shell prefixes taken off them) of the step that made the face first in the timeline (`topology-names.js stableRoot`; among roots of one step, the first in sorted order), so a later step that merges a face of another name into it (a Join of a coplanar face) does not rename the side (`f5:beside:f2:side:e2`; a push of the top of `f5` again gives `f6:beside:f2:side:e2`), and names keep one length however often a face is pushed. Versions before stage 2 left these sides unnamed; the first group's version took the first root in sorted order, which an added earlier-sorting name changed: where that version chose otherwise, its choice is kept in the earlier view (*Two views* below). |
+| Extrude (face) | `start`, `end`, `beside:<root>` for each side face, after the face across the source face's edge it was swept from: `<root>` is the root of that face's names (copy prefixes, earlier `beside:` names and Shell prefixes taken off them; a name version 22 did not give, a copy's, keeps its copy and instance prefixes, so the sides beside two copies of one face differ) of the step that made the face first in the timeline (`topology-names.js stableRoot`; among roots of one step, the first in sorted order), so a later step that merges a face of another name into it (a Join of a coplanar face) does not rename the side (`f5:beside:f2:side:e2`; a push of the top of `f5` again gives `f6:beside:f2:side:e2`), and names keep one length however often a face is pushed. Versions before stage 2 left these sides unnamed; the first group's version took the first root in sorted order, which an added earlier-sorting name changed: where that version chose otherwise, its choice is kept in the earlier view (*Two views* below). |
 | Extrude (profiles and faces) | each face's tool as a face Extrude's, each profile's tool as a profile Extrude's; its face references are stored and followed as a face Extrude's, by the same code (`face-names.js` `namedReferences` takes every `extrude` step), so a face a Shell or a Thread named is followed too (`tests/step-reuse-mixed.test.js`) |
 | Shell | `inner:<root>` / `outer:<root>` for a wall offset inside / outside from a kept face, after that face's root (several roots joined by `&`, sorted, for a face offset from where faces meet: a Rounded corner, `f3:outer:f2:side:e2&f2:start`); `rim:<root>` for the face a removed face leaves round the opening, after the removed face. A face of the result lying on a face the Shell kept keeps that face's names. Versions before left the shelled body unnamed. |
 | Fillet / Chamfer | `blend:<set>.<edge>`: each blend face, after the stored edge reference (set index, edge index) it rounds |
@@ -55,15 +55,18 @@ stored before face Extrude sides were named (`[['b:+u'], ['x:end']]`) still find
 - Move (and joints): a rigid motion keeps every face and the face order, so the names are carried over unchanged.
 - Create Copy: the copy's faces take the source's names under the Move that made the copy, `<move id>:copy#<name>`
   (`f4:copy#f2:end`; `topology-names.js copyNames`), so a copy never carries the names of the faces it was copied from, and a copy
-  joined back onto its source does not carry the same names twice. A name has one copy prefix at most: a copy of a copy replaces
-  the inner prefix (`f4:copy#f2:end` copied by f6 is `f6:copy#f2:end`), so names stay the same length however deep copies of copies
-  go (a name may be 200 characters). The prefix is a feature id then `:copy#`, at the start of a name only. Each copied set is
-  stored as any face's names are (sorted, no repeats): a merged face of a body and its copy joined on, [`f1:bottom`,
-  `f3:copy#f1:bottom`], copied again by f5 carries `f5:copy#f1:bottom` once.
-  The copy names stop at one Move: one Move with Create Copy applied to a body and to its own copy, or a copy of a body that already
-  has its copy joined on, gives both halves the same names (`f5:copy#f1:bottom` on each). A reference picked on one of them is told
-  from the other as any faces or edges of the same names are: by its stored order among them, or for a face reference by its
-  stored point; one that cannot be told apart, or a face that is really gone, gives the repairable error, never the other half.
+  joined back onto its source does not carry the same names twice. A name version 22 gave has one copy prefix at most, as version
+  22 gives it: a copy of a copy replaces the inner prefix (`f4:copy#f2:end` copied by f6 is `f6:copy#f2:end`), so those names stay
+  the same length however deep copies of copies go (a name may be 200 characters). The prefix is a feature id then `:copy#`, at the
+  start of a name only. Each copied set is stored as any face's names are (sorted, no repeats): a merged face of a body and its copy
+  joined on, [`f1:bottom`, `f3:copy#f1:bottom`], copied again by f5 carries `f5:copy#f1:bottom` once.
+  Those copy names stop at one Move: one Move with Create Copy applied to a body and to its own copy, or a copy of a body that already
+  has its copy joined on, gives both halves the same names (`f5:copy#f1:bottom` on each), as version 22 gives them, and a name stored
+  among them is read as version 22 reads it. A reference picked on one of them is told from the other as any faces or edges of the
+  same names are: by its stored order among them, or for a face reference by its stored point; one that cannot be told apart, or a
+  face that is really gone, gives the repairable error, never the other half. A name version 22 did not give (a pattern's or a
+  Mirror's copy's, below) keeps every prefix it has under the Move's (`f6:copy#p1#1,0:f2:end`, `f6:copy#f4:copy#p1#1,0:f2:end`), so
+  those names of the two halves differ.
 - Shell: from where each face of the result lies against the body before it, with exact distances (`shell-kernel.js shellNames`;
   points inside the face, BRepExtrema), not through the offset builder's history. replicad's binding does expose
   `BRepOffsetAPI_MakeThickSolid`'s `Modified` / `Generated` / `IsDeleted`, but a Shell is built in several ways (the thick-solid
@@ -101,9 +104,15 @@ stored before face Extrude sides were named (`[['b:+u'], ['x:end']]`) still find
   (`topology-names.js instanceNames`): a Rectangular pattern's key `i,j` (`f5#2,0:f1:+n`), a Circular or path pattern's `i`, a
   Mirror's `1` (its one image, `f7#1:f1:+n`). The key is the instance's own (pattern.js `patternKeys`), so a change of the count,
   the spacing or the angle, an upstream edit, or a suppressed instance renames no instance that remains: instance 2 is `#2` whatever
-  happens to instance 1. A name has one copy or instance prefix at most, as for Create Copy: a copy of a copy replaces the inner one
-  (a pattern of a pattern's copy `f9#1:f1:+n`, never `f9#1:f5#2,0:f1:+n`), so names keep one length, and the copies of one copy
-  are told apart by their bodies (each its own id) or by their order. A Bodies pattern's and a Mirror's New Body copy is the source's
+  happens to instance 1. A copy's name keeps every copy and instance prefix its source's name has (a Mirror of a body holding a
+  pattern's instances: `m1#1:b2:+n` for the image of the source boss, `m1#1:p1#1,0:b2:+n` for the image of instance 1; a pattern of
+  that image `p2#1,0:m1#1:p1#1,0:b2:+n`), so different faces of a copy never carry the same names: none is told from another by its
+  order alone, which an edit that reorders the instances (a direction reversed, a mirror plane moved across its source) would move
+  onto another face. The prefixes nest only as deep as the timeline's copying steps; a face one of whose names would pass 200
+  characters takes none of its copy's names (it is unnamed in the copy: a reference on it is found by its stored coordinates or
+  today's guard, never among other faces by an order). The sides, walls and rims a later step names after a copy's face (a face
+  Extrude's `beside:`, a Shell's `inner:` / `outer:` / `rim:`, a face edit's `wall:` / `front:` / `back:`) are named after the copy's
+  name with its prefixes (`s1:inner:m1#1:p1#1,0:b2:+u`), so those of two copies differ too. A Bodies pattern's and a Mirror's New Body copy is the source's
   shape under a rigid motion, which keeps every face and their order, so the names are carried over without reading a face (one shape
   hash per copy, the record keyed to it). Where the copies go into a body (a Features pattern, one Boolean per instance or Combined,
   a Mirror that joins, a Mirror of a feature), each instance's tool carries the names the step gave its own tool (a primitive's,
@@ -243,8 +252,14 @@ sense kept), an edge as a round's edge is found (`resolveEdge` on the body's rou
 alone: `name` or `name-near`; a find by the stored coordinates is left to today's guard). Found at its stored index and on its stored
 line, nothing changes; found elsewhere, the reference's `index`, `n` (the body's count now), `axis` (the line now, as today's
 resolver gives it) and the face's `center` or the edge's `a`, `m`, `b` (what an older app reads) are brought up to date and the step
-resolved again, so today's resolver (`resolveRefGeometry`, index guard) finds it. Not found (a face or edge that is gone, a body
-without names), today's guard decides, which refuses a reference whose index and count no longer hold, never another face or edge.
+resolved again, so today's resolver (`resolveRefGeometry`, index guard) finds it. Found, but no longer giving a line of the kind
+picked (the face no longer cylindrical, conical or toroidal; the edge, picked straight or circular, no longer so: a straight edge's
+ends and midpoint stored in one line), the step is refused with the repairable error (*The ... on <body> that this step references
+no longer exists*), never handed to the index guard, which with the same face or edge count would take whatever face or edge is now
+at the stored index (`tests/pattern-names.test.js`: e2's side made flat while another arc's side took its index). Not found (a face
+or edge that is gone, a body without names), today's guard decides as before names: it refuses a reference whose index no longer
+gives a face or edge of the kind, or whose line moved while the body's face or edge count changed; with the count unchanged it takes
+the face or edge at the stored index wherever its line now is, which can be another face or edge than the one picked.
 A path's body edges (`{ body, edge: { a, m, b } }`, no index) store no name and are found by their coordinates, as before.
 
 A face edit's face (`faces[i]`, a face tool) is found on the body the step names only, as a Shell's: a face found on another body, or
@@ -434,7 +449,8 @@ pushed and joined into the other later, `tests/stored-view.test.js`). So the sto
   `of`, `axis` and `body`, so it travels with the name and nowhere else: a reference whose name is replaced (a re-edited round) takes
   the new name's mark with it. Where the names are exactly the release's (the same sets and the same order), a pick stores exactly
   what the release stores, unmarked: so a document whose bodies have no name the release does not give stores nothing new.
-- **A marked name** is matched against all of each item's names (each face's public names; the edges' `edgeNames`), by the rules
+- **A marked name** is matched against the names its mark says: `full: 23` against all of each item's names (each face's public
+  names; the edges' `edgeNames`), `full: true` against the names version 22 gives (`mainSets`, `mainEdgeNames`), by the rules
   above (exact matches, the count against `of`, the stored order, the stored coordinates, the clearly nearest, the refusals), exactly
   as the release treats a name of its own among its own names. In the three blocks the middle block's edge stores the second of three
   along x, and is found by that order before and after the box is made longer. In the later join the first block's edge stores no
@@ -451,9 +467,10 @@ pushed and joined into the other later, `tests/stored-view.test.js`). So the sto
   a body that a face edit inserted upstream since leaves unnamed in the release (it leaves a face-edited body unnamed) is found by its
   stored coordinates alone, as there, and after a further upstream edit that moves the edge, it gives the repairable error, as there.
 - **Brought up to date with the mark.** A re-edited round (`refreshEdgeRefs`) resolves each stored edge as the kernel does (the
-  records' `name`, all of the names, and `priorName`, the release's name where it differs), and a reference that is found and is not
-  still where it was stored under its own name takes the edge's place and the name a pick on it stores now: marked where that is not
-  the release's. So a name the release stored, found by its coordinates or by the release's names, is found by all of the names from
+  records' `name`, all of the names; `priorName`, the release's name where it differs; and `mainName`, version 22's name where it
+  differs), and a reference that is found and is not still where it was stored under its own name (or under version 22's name with
+  `full: true`) takes the edge's place and the name a pick on it stores now: marked where that is not the release's, `full: 23` where
+  it is not version 22's. So a name the release stored, found by its coordinates or by the release's names, is found by all of the names from
   then on. Only a reference that `resolveEdge` finds is changed (by its name with the release's rules, or by exactly one edge at its
   coordinates; never a refused one), and the change is part of the round's edit: one Undo step with it, which puts the old reference
   back. Face references are not given the mark by the kernel's refresh (`refreshStep` brings a face reference up to date only when
@@ -461,11 +478,13 @@ pushed and joined into the other later, `tests/stored-view.test.js`). So the sto
   names there, and will be again by them, so nothing is gained, and the files the release saved (*Files that version saved*, below)
   are compared with the release's brought-up-to-date values field for field, names included.
 - **A Thread face** (`thread.js threadSupportFaces`, among the faces of the Thread's gender at the stored centre): the one whose names,
-  in the names its stored name says (a record's `name` for a marked name, else its `priorName` where present), are exactly the stored
-  ones; else the first. It has no partial match and no order (neither has the release).
+  in the names its stored name says (a record's `name` for a name marked `full: 23`; its `mainName` where present, else its `name`,
+  for one marked `full: true`; its `priorName` where present, else its `name`, for an unmarked one), are exactly the stored ones; else
+  the first. It has no partial match and no order (neither has the release).
 
-The kernel hands the page each edge and face record's `name` (what a pick stores, marked where it is not the release's) and
-`priorName` only where the release's name differs (`null`: the release gives none).
+The kernel hands the page each edge and face record's `name` (what a pick stores, marked where it is not the release's), `priorName`
+only where the release's name differs and `mainName` only where version 22's name differs (`null`: that version gives none; neither on
+a copy whose every name is version 23's, *The view of version 22* above).
 
 **The property.** `tests/pick-names.test.js` takes every face and edge record the kernel hands the page, for the two blocks, the three
 blocks and the later join (each before and after its upstream edit), the Shell notch models and the face-edit models (each step) and
@@ -486,7 +505,35 @@ the spacing, the angle or the mirror plane moved, the source resized, a hole ins
 the same item (told by geometry; a copy turned by the edit is told by its turned normal) or none, the Fillet rounds the same edge of
 the same copy and the sketch lies on the same face (brought up to date where it moved). `tests/pattern-names.test.js` checks a
 pattern's axis and direction picked on a face or an edge: followed by name where the hub or the block moved and gained faces (where
-the index guard alone refuses), refused where the face is gone, and the file versions.
+the index guard alone refuses), refused where the face is gone or no longer gives its line, and the file versions.
+
+**Copies of copies.** Every way two different faces of one body could end with the same names after patterns and Mirror has a model
+(`tests/naming-models.js`, `tests/pick-names.test.js` *nested copies*), with a Fillet and a sketch picked on a copy (never the
+source) and edits that reorder or renumber the instances: the direction reversed, the count up and down, an instance suppressed, the
+spacing changed so that instances merge and come apart, a mirror plane or a copy moved across its source. No name of version 23's
+view in them carries an order; every record's name finds it; every reference picked before an edit finds the same item (told by the
+part of the model it lies in, moved as the edit moves that part) or none; the Fillet rounds the same edge or is refused.
+
+| Case | Why the names differ, or why the stored name cannot move |
+| --- | --- |
+| A Mirror of a patterned body (the image holds the source boss and the instances) | the image keeps the instance prefixes: `m1#1:b2:+n`, `m1#1:p1#1,0:b2:+n` |
+| A pattern of a Mirror's image fused into the body (a Features pattern of a boss and of its Mirror) | `p1#k,0:b2:*` and `p1#k,0:m1#1:b2:*` |
+| A pattern of a mirrored body (the image joined to the source, patterned as a body) | `p2#j,0:b2:*` and `p2#j,0:m1#1:b2:*` |
+| A pattern whose source holds a body and its copy (a Move copy joined back on) | `p2#j,0:b2:*` and `p2#j,0:f3:copy#b2:*` |
+| Move with Create Copy of a patterned or mirrored body | `f5:copy#b2:*` (version 22's name) and `f5:copy#p1#k,0:b2:*` |
+| A pattern of a patterned body | `p2#1,0:b2:*` and `p2#1,0:p1#k,0:b2:*` |
+| A Combined pattern, or one Boolean each, of a feature another pattern repeats too | each pattern's own id: `p1#k,0:b2:*`, `p2#0,j:b2:*` |
+| Instances merged with their neighbours | a merged face carries the union of its pieces' names, which no other face has; coming apart, a merged face's name meets several pieces and is told by the stored point or the clearly nearest, or refused (rules 2 and 3), never by an order. A merged edge keeps the name version 22 gives it (no instance names), so a Fillet stored on one instance's edge before the merge is refused after it, as version 22 refuses it |
+| Sides, walls and rims built on two copies' faces (a face Extrude of both, a Shell of a patterned body) | their roots keep the copies' prefixes: `s1:inner:m1#1:b2:+u`, `s1:inner:m1#1:p1#1,0:b2:+u` |
+| One Move copying a body and its own copy, or a body joined to its copy | version 22's names: the same names on both halves, as version 22 gives them, read as there (above, Create Copy); the names version 23 adds keep their prefixes and differ |
+
+**Version 22's names, recorded on it.** `tests/fixtures/pattern-main-values.json` was recorded on version 22 (commit 9987403) by
+`tests/pattern-main-record.js` for six models (a Features pattern fused into its body, a Combined pattern, a Bodies pattern, a Mirror
+of a feature, a Mirror of a body joined to it, a Mirror as a new body): every face and edge record's stored name (with its order and
+mark) and release name, the bodies it leaves unnamed, and a Fillet and a sketch picked on the source and on a copy, with what each
+build gives before and after three upstream edits. `tests/pattern-main.test.js` checks that this version's view of version 22 (a
+record's `name` where it is not marked `full: 23`, else its `mainName`) is every recorded name exactly, and that the recorded picks
+give the same blend faces, the same brought-up-to-date sketches and the same refusals; no difference was found.
 
 A Shell notch front (`tests/shell-notch-main.test.js`): a pick on F's top edge stores all of F's names,
 `[['f2:end'], ['f2:side:e1', 'f2:side:e5']]`, marked; F's edge alone has them, so it is found by them, also after an upstream edit that
@@ -514,7 +561,7 @@ have matched the marked name's names against its own: for a name holding a name 
 name and then the stored coordinates, as for any name it does not know; but for a name made of names the release gives other items,
 such as the middle block's edge above, the release's own order among those items, which is the confusion the mark removes.)
 
-A name stored in a pattern's axis or direction reference (*Pattern axes and directions* below) needs no version, marked or not: no
+A name stored in a pattern's axis or direction reference (*Pattern axes and directions* above) needs no version, marked or not: no
 released version reads or checks a field it does not know there (`pattern.js validatePatternReference`), so `fullNamesVersion` does
 not count those names; such an app reads the reference by its stored index, count and line, which the kernel keeps up to date.
 

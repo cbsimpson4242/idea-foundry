@@ -1300,7 +1300,10 @@ which is matched against all of the names version 22 gives; a project holding su
 refuse as newer. A face or edge picked where the names differ from those version 22 gives (a pattern's or a Mirror's copy, a face a
 copy merged into, a body a Combined pattern made) stores its name marked `full: 23`, matched against all of the names; such a
 project is file version 23. Every other stored name is written as before and resolved exactly as version 21 resolves it
-([TOPOLOGY_NAMING.md](TOPOLOGY_NAMING.md)).
+([TOPOLOGY_NAMING.md](TOPOLOGY_NAMING.md)). So a pick on a pattern's or a Mirror's copy, or on any face or edge of a body a Combined
+Features pattern made (a new Features pattern is Combined by default), makes the project file version 23. Re-editing a Fillet or
+Chamfer saved by an older version on such a body and pressing OK stores the newer form of the names of the edges it brings up to
+date (those that moved since it was saved), and so can raise the file's version.
 
 **Where axes and points are accepted** (`{ construction: id }` in a line or point slot):
 plane types (Plane at Angle about an axis, Plane Through Two Edges with axes, Plane Through Three Points with construction or

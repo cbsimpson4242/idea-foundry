@@ -268,6 +268,20 @@ function unsoundReason(shape, volume) {
   soundness.set(shape, reason);
   return reason;
 }
+// The same two marks as plain data, for the shapes the geometry cache keeps (cacheSource / seedCheckpoint): read back, a shape is a
+// new one, and a piece would otherwise be measured and checked again where a full replay trusts what the Cut said of it.
+function shapeMarks(shape) {
+  const marks = {};
+  if (reachBoxes.has(shape)) marks.reach = reachBoxes.get(shape);
+  if (soundness.has(shape)) marks.sound = soundness.get(shape);
+  return Object.keys(marks).length ? structuredClone(marks) : null;
+}
+const isCorners = (value) => value === null || (Array.isArray(value) && value.length === 2 && value.every((corner) => Array.isArray(corner) && corner.length === 3 && corner.every(Number.isFinite)));
+function markShape(shape, marks) {
+  if (!shape || !marks || typeof marks !== 'object') return;
+  if ('reach' in marks && isCorners(marks.reach)) reachBoxes.set(shape, marks.reach);
+  if (typeof marks.sound === 'string') soundness.set(shape, marks.sound);
+}
 // A new handle on the same shape (a checkpoint resumed, a step result reused) knows what the old one was known to be: the reach box it
 // inherited (a piece keeps its parent's) and whether it is sound, so the steps after it decide exactly as they do on the original.
 function cloneShape(shape) {
@@ -3192,7 +3206,8 @@ export function createDocumentEvaluator(limits = {}) {
       features.forEach(validateFeature);
       const hit = exact(keysOf(features));
       if (!hit) return null;
-      const bodies = cloneBodies(hit.bodies);
+      // Each body with its shape's marks (`shapeMarks`, plain data the cache keeps beside the record).
+      const bodies = cloneBodies(hit.bodies).map((body) => { const marks = body.shape ? shapeMarks(body.shape) : null; return marks ? { ...body, shapeMarks: marks } : body; });
       let facts;
       try { facts = copyFacts(hit.facts ?? new Map()); } catch (error) { free(bodies.map((body) => body.shape)); throw error; }
       return {
@@ -3205,6 +3220,7 @@ export function createDocumentEvaluator(limits = {}) {
     // retained like the result of an evaluation of those steps, so the next evaluation of that document, or of one that continues it,
     // resumes from it.
     seedCheckpoint({ keys, bodies, projected, boundary, joints, facts, stepMs = [] }) {
+      for (const body of bodies) if ('shapeMarks' in body) { markShape(body.shape, body.shapeMarks); delete body.shapeMarks; }
       const held = keys.map((key) => { const known = interned.get(key); if (known !== undefined) return known; interned.set(key, key); return key; });
       const checkpoint = { keys: held, bodies, projected, boundary, joints, facts, isResult: true };
       const twin = entries.find((other) => sameKeys(other.keys, checkpoint.keys));

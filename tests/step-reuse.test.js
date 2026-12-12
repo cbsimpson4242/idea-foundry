@@ -139,7 +139,7 @@ test('split pieces: a step inserted before a Bodies pattern makes a piece coinci
 // A Cut marks the pieces it leaves sound and gives them their parent's reach box (kernel.js cut). A reused step's bodies and a resumed
 // checkpoint's are new handles on those shapes: they must keep both marks, or a later Cut checks them again and, with a checker that
 // faults the piece, refuses what a full replay cuts. The test checker faults every solid under 1500 mm³ it is asked about.
-test('reused and resumed pieces keep their reach box and sound mark: a later Cut decides as a full replay does', () => {
+test('reused, resumed and kept pieces keep their reach box and sound mark: a later Cut decides as a full replay does', async () => {
   const A = box('a', 0, 0, 20, 10, 10);
   const hole = (diameter) => cylinder('k', 'cut', 15, 5, diameter, 30);
   const document = [A, slab('s', 9), hole(4), box('z', 100, 0, 5, 5, 5)];
@@ -158,6 +158,21 @@ test('reused and resumed pieces keep their reach box and sound mark: a later Cut
     assert.ok(got.cached >= 2 && got.ran.has('k') && !got.ran.has('s'), `resumed after the split: ${JSON.stringify({ cached: got.cached, ran: [...got.ran] })}`);
     assert.ifError(got.error);
     assert.deepEqual(got.mesh, fresh(changed(document, 'k', { diameter: 5 })).mesh);
+    // Kept shapes (geometry-cache.js): the split document kept, read back into a fresh engine, the hole cut on the read-back pieces.
+    const split = resolveFeatures([A, slab('s', 9)]);
+    resuming.evaluate(structuredClone(split), { accepted: true });
+    const source = resuming.cacheSource(split);
+    let entry;
+    try { entry = structuredClone(await entryOf(source, { engine: 'test-engine', brep: BREP, pause: async () => {} })); } finally { source.release(); }
+    assert.ok(entry.bodies.every((item) => item.body.shapeMarks?.sound === ''), 'the pieces are kept with their marks');
+    const opened = kernel.createDocumentEvaluator();
+    try {
+      opened.seedCheckpoint(checkpointOf(entry, BREP));
+      const after = run(opened, changed(document, 'k', { diameter: 5 }), { accepted: true });
+      assert.ok(after.cached === 2 && !after.ran.has('s'), 'resumed from the kept shapes');
+      assert.ifError(after.error);
+      assert.deepEqual(after.mesh, fresh(changed(document, 'k', { diameter: 5 })).mesh);
+    } finally { opened.dispose(); }
   } finally { kernel.setSoundnessCheck(null); reusing.dispose(); resuming.dispose(); }
 });
 

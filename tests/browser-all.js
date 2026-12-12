@@ -215,6 +215,8 @@ function runSuite(name, file, modes) {
         developmentPasses: passes('development'),
         productionPasses: passes('production'),
         log: logPath,
+        // TIMING lines a suite prints (measurements it reports), repeated in this run's own output so they are in the CI job log.
+        timings: output.split('\n').filter((line) => line.startsWith('TIMING ')),
       }));
     });
   });
@@ -228,6 +230,7 @@ for (const row of selected) {
   const result = await runSuite(name, file, modes);
   results.push(result);
   console.log(`[browser-all] ${name}: ${result.ok ? 'PASS' : 'FAIL'} (${result.exit}, ${result.seconds}s) → ${result.log}`);
+  for (const line of result.timings) console.log(`[browser-all] ${name} ${line}`);
 }
 
 const pad = (value, width) => String(value).padEnd(width);

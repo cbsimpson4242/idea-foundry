@@ -45,7 +45,7 @@ only when it is shown to read nothing that changed. Anything that cannot be show
 | Steps | Scope | Why |
 | --- | --- | --- |
 | Box, Cylinder, Sphere, Torus, Coil as New Body | `ids` | They read nothing but their own feature and named references. |
-| The same as Join, Cut, Intersect; Extrude, profile Extrude, Revolve, Sweep, Loft, Pipe; Hole (to a depth, not tapped) | `box` | Their Boolean tests every other body by its reach box first and passes a body whose box is apart from the tool's through unchanged. A face Extrude also reads the timeline order (above). |
+| The same as Join, Cut, Intersect; Extrude, profile Extrude, Revolve, Sweep, Loft, Pipe; Hole (to a depth, not tapped) | `box` | Their Boolean tests every other body by its reach box first and passes a body whose box is apart from the tool's through unchanged. A face Extrude also reads the timeline order (above). An Extrude of sketch profiles and faces together is a face Extrude here: its feature names its sketch, so the sketch (and what it is placed on) is part of the history it reads. |
 | Pattern of Features or Bodies | `box`, reads Moves and the records of what it repeats | As above; bodies it leaves alone come back as new records with its layout (`patternKept`). |
 | Fillet, Chamfer, Combine, Shell, Thread, Move | `ids` | They read only the bodies they name (a Shell also the timeline order, above). |
 | Anything with an extent of All, Hole Through All, tapped Hole, Mirror, joints, rigid groups, Split, imports and meshes, linked parts, Scale, Rib, Web, Boundary Fill, sketches, face edits other than those above, and any kind not listed | `all` | They read every body, or reports, or were not audited: reused only when every input is the same. |
@@ -108,13 +108,16 @@ the geometry cache and then editing early steps. `tests/step-reuse-naming.test.j
 (after earlier evaluations recorded the steps) and cold, with a Hole and a Fillet on faces the Shell made; a Thread on a moved
 cylinder, cosmetic and modelled; the same after opening from kept shapes and editing an early step; a removed face that is really
 gone (the same repairable error warm and cold); and a reorder of steps whose names a Shell reads. Each result is compared with a
-fresh full replay including the refresh patch the evaluation reports (`faceRefresh`).
+fresh full replay including the refresh patch the evaluation reports (`faceRefresh`). `tests/step-reuse-mixed.test.js` does the
+same for an Extrude of sketch profiles and faces together: reused after an edit of a body it does not read, rebuilt after an edit
+of its sketch, of a body in its Objects list or of the body its face is on; its face found by name on a shelled body (a rim the
+Shell named) and on a threaded cylinder after upstream edits, warm and cold.
 
 `tests/step-reuse-fuzz.test.js` (`tests/step-reuse-fuzz.js`) runs seeded random sequences on generated assemblies: edits of
 sizes, Move distances, pattern counts and Extrude distances; inserted Moves, Cuts and bodies; cuts that sever a block in two and
 Moves of the pieces (half of them onto another part, into the reach of the Cuts after them); Moves with Create Copy, Bodies
-patterns, Mirrors, Intersects, Extrudes limited to listed bodies and Fillets / Chamfers on a block's edges, all on the bodies
-the current document really has; resized rounds; deletions, suppressions, reorders, Undo and Redo. Each result is compared with a
+patterns, Mirrors, Intersects, Extrudes limited to listed bodies, Fillets / Chamfers on a block's edges and Extrudes of a block's
+top and a sketch profile together (with edits of that sketch), all on the bodies the current document really has; resized rounds; deletions, suppressions, reorders, Undo and Redo. Each result is compared with a
 fresh rebuild. A new or resized round is previewed or applied as being edited (`edited`), and compared with a fresh evaluator's
 cold replay given the same edited set; later evaluations rebuild it without. The unit suite runs two seeds of 70 operations (in
 its own file, about a minute and a half, with a time limit of five minutes a seed); `FUZZ_SEED` and `FUZZ_OPERATIONS` run one seed, and a failure prints the

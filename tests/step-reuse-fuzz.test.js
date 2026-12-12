@@ -1,5 +1,6 @@
 // Step reuse, randomized (tests/step-reuse-fuzz.js): seeded sequences of edits, inserted steps (severing cuts, Moves of the pieces,
-// Create Copy, Bodies patterns, Mirrors, Intersects, Extrudes limited to listed bodies, Fillets and Chamfers), deletions, suppressions,
+// Create Copy, Bodies patterns, Mirrors, Intersects, Extrudes limited to listed bodies, Fillets and Chamfers, mixed Extrudes of a
+// block's top and a sketch profile, edits of that sketch), deletions, suppressions,
 // reorders, Undo and Redo on a generated assembly, each result compared with a fresh full rebuild. A new or resized round is evaluated
 // as being edited (the stricter round checks) and compared with a fresh rebuild given the same edited set. A failure prints the command that replays exactly
 // that run: FUZZ_SEED=<seed> FUZZ_OPERATIONS=<operations> node --test tests/step-reuse-fuzz.test.js (the same model, the same
@@ -34,7 +35,7 @@ test('randomized: seeded edits, inserts, deletes, suppressions, reorders, Undo a
     edited += stats.edited;
   }
   if (!process.env.FUZZ_SEED) {
-    for (const kind of ['sever', 'move-piece', 'copy', 'bodies-pattern', 'mirror', 'intersect', 'extrude-objects', 'round', 'edit-round']) assert.ok(kinds[kind] > 0, `the run made a ${kind}: ${JSON.stringify(kinds)}`);
+    for (const kind of ['sever', 'move-piece', 'copy', 'bodies-pattern', 'mirror', 'intersect', 'extrude-objects', 'round', 'edit-round', 'mixed-extrude', 'edit-mixed-sketch']) assert.ok(kinds[kind] > 0, `the run made a ${kind}: ${JSON.stringify(kinds)}`);
     assert.ok(edited > 0, 'the run evaluated rounds being edited');
   }
 });

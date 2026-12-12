@@ -363,10 +363,11 @@ it is now, as before.
   leaves a record that no longer fits, and the body is unnamed from there on; references on it resolve by coordinates as before. A
   clone has the same hash (checkpoints, a pattern's working copies); a Move re-keys the names to the moved shape, and a pattern's or a
   Mirror's copy gets a record of its own for its shape (its instance's names); a body read back from binary B-rep (the geometry
-  cache, Inspect's hand-over) gets them re-keyed to the shape read (`brep-transfer.js`), since the face order is kept. A record that
-  no longer fits its body's shape is not handed on (`writeExactBodies`): before this stage a pattern's copy carried its source's
-  record, which the reader re-keyed, so a copy read from the geometry cache showed its source's names where a cold build showed
-  none.
+  cache, Inspect's hand-over) gets them re-keyed to the shape read (`brep-transfer.js`), since the face order is kept. Only names
+  that fit the shape written are handed over (`writeExactBodies`, `namesOf`), so a body unnamed where it was made stays unnamed where
+  it is read: before this stage a pattern's copy carried its source's record, which the reader re-keyed, so a copy read from the
+  geometry cache showed its source's names where a cold build showed none (`tests/record-names.test.js`,
+  `tests/naming-marks.test.js`).
 - **Display.** The kernel adds `name` to each roundable edge record of the mesh (and the selection edge records), from the body's
   names; the display record itself (tessellation, cached per exact shape) holds no names. The interface copies the record's `name`
   into the reference it builds (`main.js edgeReferenceOf`).

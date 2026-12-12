@@ -18,6 +18,8 @@ import { exactFaceReference } from '../src/face-reference.js';
 import { applyFaceRefresh, storedFaceName } from '../src/face-names.js';
 import { EARLIER_ONLY, INSTANCE_ONLY, JOINED_ONLY, NEW_ONLY } from '../src/topology-names.js';
 import { orientationFrame, viewRequest } from '../src/drawing-views.js';
+import { EMPTY_DRAWINGS, addAnnotation, addSheet, addView } from '../src/drawing-sheet.js';
+import { refFromSource } from '../src/drawing-measure.js';
 import { serializeProject } from '../src/project.js';
 import { checkpointOf, entryOf } from '../src/geometry-cache.js';
 import { readExactBodies, writeExactBodies } from '../src/brep-transfer.js';
@@ -40,6 +42,20 @@ function strings(value, path = '$', out = [], seen = new Set()) {
 }
 const marked = (value) => strings(value).filter(([, text]) => text.includes(NEW_ONLY) || text.includes(EARLIER_ONLY) || text.includes(JOINED_ONLY) || text.includes(INSTANCE_ONLY));
 const noMarks = (value, what) => assert.deepEqual(marked(value).slice(0, 5), [], `${what} holds no marked string`);
+// A drawing view's model table picked as the Dimension and Note tools pick (drawing-measure.js refFromSource: a reference to every edge
+// and face of every drawn body) and stored as notes with leaders on a sheet of a project file: neither the references nor the file
+// carries a mark. -> the references.
+function drawingPicks(view, orientation, what) {
+  const refs = Object.entries(view.model).flatMap(([body, table]) => [
+    ...table.edges.map((_, e) => refFromSource(view, { b: body, e })), ...table.faces.map((_, f) => refFromSource(view, { b: body, f }))]);
+  assert.ok(refs.length && refs.every(Boolean), `${what}: every edge and face can be picked`);
+  noMarks(refs, `${what}: the references picked on the drawing`);
+  let { drawings, id } = addSheet(EMPTY_DRAWINGS, { size: 'A3', projection: 'first', now: new Date(2026, 0, 2) });
+  ({ drawings } = addView(drawings, id, { kind: 'base', orientation, scale: 1, at: [200, 150], bodies: { mode: 'visible' } }));
+  for (const ref of refs.slice(0, 900)) ({ drawings } = addAnnotation(drawings, id, { kind: 'note', view: 'v1', refs: [ref], at: [0, 0], text: 'Note' }));
+  noMarks(serializeProject({ name: 'Marks', features: [], metadata: { drawings }, timelinePosition: 0 }), `${what}: a project with the drawing's dimensions and notes`);
+  return refs;
+}
 
 // A block (f1, f2) with a box (f10) Joined behind it, low, so the block's right wall carries `f10:+u` too, a New Body push of the
 // block's top (f11: its right side gets one name of each view), a Shell of the block's top (f3), a Hole on the inner floor (f4), a
@@ -100,6 +116,8 @@ test('no string the page receives or a pick stores carries a mark of the two vie
       const sources = view.curves.map((curve) => curve.s).filter(Boolean);
       assert.ok(sources.some((source) => source.n), `the ${orientation} view links named sources`);
       assert.ok(sources.filter((source) => Number.isInteger(source.f)).every((source) => !source.n || source.n.every((name) => typeof name === 'string')), 'a silhouette names its face with plain names');
+      const refs = drawingPicks(view, orientation, `the ${orientation} view`);
+      assert.ok(refs.some((ref) => ref.n && ref.e !== undefined) && refs.some((ref) => ref.n && ref.f !== undefined), 'named edges and faces are picked with their names');
     }
     // Inspect answers about faces of the shelled body.
     const face = mesh.faces.find((item) => item.name?.faces[0] === 'f3:inner:f2:start');
@@ -186,7 +204,11 @@ test('no string the page receives or a pick stores carries a mark after face edi
     assert.ok(mesh.faces.filter((item) => item.body === 'f5').every((item) => item.priorName === undefined), 'a body without such names has none');
     const shown = new Set(mesh.faces.flatMap((face) => face.name?.faces ?? []));
     assert.ok(shown.has('f3:front:f2:end') && shown.has('f4:wall:f2:end') && shown.has('f2:side:e2'), [...shown].join(', '));
-    for (const orientation of ['front', 'top', 'iso-top-right']) noMarks(drawer.analyze(resolved, viewRequest(orientationFrame(orientation), null), () => {}, handed.bodies), `the ${orientation} view`);
+    for (const orientation of ['front', 'top', 'iso-top-right']) {
+      const view = drawer.analyze(resolved, viewRequest(orientationFrame(orientation), null), () => {}, handed.bodies);
+      noMarks(view, `the ${orientation} view`);
+      drawingPicks(view, orientation, `the ${orientation} view`);
+    }
     const face = mesh.faces.find((item) => item.name?.faces.includes('f4:wall:f2:end'));
     noMarks(evaluator.inspect(resolved, { op: 'face-chain', face: { body: face.body, index: face.index, center: face.center } }), 'an Inspect face chain');
     noMarks(evaluator.inspect(resolved, { op: 'topology' }), 'Inspect\'s topology');
@@ -264,7 +286,11 @@ test('no string the page receives or a pick stores carries a mark after Delete F
     noMarks(mesh, 'the mesh');
     const shown = new Set(mesh.faces.flatMap((face) => face.name?.faces ?? []));
     for (const name of ['f24:front:f2:side:e3', 'f24:back:f2:side:e3', 'f2:end', 'f2:side:e2', 'f5:+u', 'f25:blend:0.0']) assert.ok(shown.has(name), `${name} is shown: ${[...shown].join(', ')}`);
-    for (const orientation of ['front', 'iso-top-right']) noMarks(drawer.analyze(resolved, viewRequest(orientationFrame(orientation), null), () => {}, handed.bodies), `the ${orientation} view`);
+    for (const orientation of ['front', 'iso-top-right']) {
+      const view = drawer.analyze(resolved, viewRequest(orientationFrame(orientation), null), () => {}, handed.bodies);
+      noMarks(view, `the ${orientation} view`);
+      drawingPicks(view, orientation, `the ${orientation} view`);
+    }
     const half = mesh.faces.find((item) => item.name?.faces.includes('f24:back:f2:side:e3'));
     noMarks(evaluator.inspect(resolved, { op: 'face-chain', face: { body: half.body, index: half.index, center: half.center } }), 'an Inspect face chain');
     noMarks(evaluator.inspect(resolved, { op: 'topology' }), 'Inspect\'s topology');

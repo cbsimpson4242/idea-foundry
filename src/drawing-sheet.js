@@ -9,8 +9,11 @@
 //          'current'), scale, at: [x, y] (sheet mm from the lower left corner of the paper: the view's anchor), bodies,
 //          hidden: 'dashed' | 'off', tangent: 'off' | 'thin' | 'full', centres: boolean }
 //      | { id, kind: 'projected', parent: view id, step: [sx, sy], at, hidden, tangent, centres }   (scale and bodies: the base view's)
+// A sheet may also carry `annotations` (its dimensions and notes) and `dimStyle`: drawing-annotations.js. Both keys are left out when
+// the sheet has none, so a sheet without them is written exactly as before.
 // bodies: { mode: 'visible' } | { mode: 'bodies', ids: [body ids] } | { mode: 'component', id: component id }
 import { ORIENTATIONS, MAX_SCALE, MIN_SCALE, checkedFrame, constrainedAt, dependentsOf, isAligned } from './drawing-views.js';
+import { addAnnotationTo, annotationsOf, deleteAnnotationsOn, updateAnnotationOn, validateSheetAnnotations, withAnnotations, withStyle } from './drawing-annotations.js';
 
 // Paper sizes, landscape [width, height] in millimetres: ISO 216 A series and ANSI Y14.1 (inch sizes, exactly 25.4 mm per inch).
 export const SHEET_SIZES = {
@@ -92,7 +95,7 @@ function validateView(view, sheet, index) {
 export function validateSheet(sheet, index = 0) {
   const what = `Sheet ${index + 1}`;
   if (!sheet || typeof sheet !== 'object' || Array.isArray(sheet)) throw new Error(`${what} is not a sheet.`);
-  only(sheet, ['id', 'name', 'size', 'orientation', 'projection', 'title', 'views'], what);
+  only(sheet, ['id', 'name', 'size', 'orientation', 'projection', 'title', 'views', 'annotations', 'dimStyle'], what);
   if (typeof sheet.id !== 'string' || !SHEET_ID.test(sheet.id)) throw new Error(`${what} has an invalid id.`);
   if (typeof sheet.name !== 'string' || !sheet.name || sheet.name !== cleanText(sheet.name, NAME_LIMIT)) throw new Error(`${what} has an invalid name.`);
   if (!SHEET_SIZES[sheet.size]) throw new Error(`${what} has an unknown size.`);
@@ -114,6 +117,7 @@ export function validateSheet(sheet, index = 0) {
     if (view.kind === 'projected' && !seen.has(view.parent)) throw new Error(`${what}: view ${view.id} is projected from a view that is not before it.`);
     seen.add(view.id);
   }
+  validateSheetAnnotations(sheet, what);
   return sheet;
 }
 
@@ -272,11 +276,26 @@ export function moveView(drawings, sheetId, viewId, at) {
   });
   return replaceSheet(drawings, { ...sheet, views });
 }
-// Delete views; the views projected from them go with them (as in Fusion). -> { drawings, removed: [ids] }
+// Delete views; the views projected from them go with them (as in Fusion), and so do the dimensions and notes on them.
+// -> { drawings, removed: [ids], annotations: [ids of the dimensions and notes removed with them] }
 export function deleteViews(drawings, sheetId, viewIds) {
   const sheet = findSheet(drawings, sheetId);
   const removed = new Set();
   for (const id of viewIds) { removed.add(id); dependentsOf(sheet, id).forEach((dependent) => removed.add(dependent)); }
-  return { drawings: replaceSheet(drawings, { ...sheet, views: sheet.views.filter((view) => !removed.has(view.id)) }), removed: [...removed] };
+  const gone = annotationsOf(sheet).filter((item) => removed.has(item.view)).map((item) => item.id);
+  const kept = withAnnotations(sheet, annotationsOf(sheet).filter((item) => !removed.has(item.view)));
+  return { drawings: replaceSheet(drawings, { ...kept, views: sheet.views.filter((view) => !removed.has(view.id)) }), removed: [...removed], annotations: gone };
 }
+
+// ---- Dimension and note edits (drawing-annotations.js) ------------------------------------------------------------------------------
+// A new dimension or note. `id`: its id (nextId(annotations, 'a', after)), else the next free one. -> { drawings, id }
+export function addAnnotation(drawings, sheetId, annotation, { id: wanted } = {}) {
+  const sheet = findSheet(drawings, sheetId);
+  if (!sheet.views.some((view) => view.id === annotation.view)) throw new Error('That view no longer exists.');
+  const id = wanted ?? nextId(annotationsOf(sheet), 'a');
+  return { drawings: replaceSheet(drawings, addAnnotationTo(sheet, annotation, id)), id };
+}
+export const updateAnnotation = (drawings, sheetId, id, patch) => replaceSheet(drawings, updateAnnotationOn(findSheet(drawings, sheetId), id, patch));
+export const deleteAnnotations = (drawings, sheetId, ids) => replaceSheet(drawings, deleteAnnotationsOn(findSheet(drawings, sheetId), ids));
+export const updateDimStyle = (drawings, sheetId, patch) => replaceSheet(drawings, withStyle(findSheet(drawings, sheetId), patch));
 export { isAligned };

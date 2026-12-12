@@ -1,10 +1,11 @@
 // DXF export of a drawing sheet (docs/DRAWINGS.md): an ASCII AutoCAD 2000 (AC1015) file in millimetres ($INSUNITS 4) with the sheet at
-// 1:1 in model space. Layers VISIBLE, HIDDEN, CENTER, TANGENT, BORDER and TITLE, each with its line type (CONTINUOUS, DASHED, CENTER)
+// 1:1 in model space. Layers VISIBLE, HIDDEN, CENTER, TANGENT, BORDER and TITLE (and DIMENSIONS on a sheet with dimensions or notes:
+// their lines, SOLID arrowheads and TEXT; no DIMENSION entities), each with its line type (CONTINUOUS, DASHED, CENTER)
 // and ISO line weight. Lines are LINE; circles and circular arcs CIRCLE and ARC; other conics ELLIPSE; Bezier curves one-span cubic
 // SPLINE; title block text and notes TEXT in the STANDARD style (notes on layer NOTES). Every object carries a handle, and the tables, blocks and objects an AutoCAD
 // 2000 reader expects are present. The app's own Insert DXF reads the file back (tests/drawing-writers.test.js).
 import { fixed, isRound, principalConic } from './drawing-paths.js';
-import { LAYERS } from './drawing-plot.js';
+import { LAYERS, plotLayers } from './drawing-plot.js';
 
 const LINETYPES = [
   { name: 'CONTINUOUS', text: 'Solid line', pattern: [] },
@@ -16,8 +17,14 @@ const LINEWEIGHTS = [0, 5, 9, 13, 15, 18, 20, 25, 30, 35, 40, 50, 53, 60, 70, 80
 export const dxfWeight = (mm) => LINEWEIGHTS.reduce((best, value) => (Math.abs(value - mm * 100) < Math.abs(best - mm * 100) ? value : best), 0);
 const degrees = (radians) => radians * 180 / Math.PI;
 // DXF text is plain: no line breaks, and characters outside printable ASCII written as \U+XXXX (read by AutoCAD 2000 and later).
-const dxfText = (text) => [...String(text)].map((char) => {
+// The characters a TEXT entity reads as codes are escaped so a note is written as typed: `%` as `%%%` (a `%%` would start a control
+// code: %%c is Ø, %%d is °, %%u underlines), `^` as `^ ` (a caret starts a control character), `\` as \U+005C (so a typed `\U+0041`
+// stays those characters).
+export const dxfText = (text) => [...String(text)].map((char) => {
   const code = char.codePointAt(0);
+  if (char === '%') return '%%%';
+  if (char === '^') return '^ ';
+  if (char === '\\') return '\\U+005C';
   return code >= 32 && code <= 126 ? char : code < 32 ? ' ' : `\\U+${code.toString(16).toUpperCase().padStart(4, '0')}`;
 }).join('');
 
@@ -79,9 +86,10 @@ export function writeDxf(plot) {
       for (const element of type.pattern) { pair(49, element); ints(74, 0); }
     }
   });
-  table('LAYER', H.layer, LAYERS.length + 1, () => {
+  const layers = plotLayers(plot);
+  table('LAYER', H.layer, layers.length + 1, () => {
     record('LAYER', H.layer, 'AcDbLayerTableRecord'); pair(2, '0'); ints(70, 0); ints(62, 7); pair(6, 'CONTINUOUS'); ints(370, -3); pair(390, 0);
-    for (const layer of LAYERS) {
+    for (const layer of layers) {
       const weight = plot.strokes.find((stroke) => stroke.layer === layer.name)?.weight ?? 0.25;
       record('LAYER', H.layer, 'AcDbLayerTableRecord');
       pair(2, layer.dxf); ints(70, 0); ints(62, layer.color); pair(6, layer.linetype); ints(370, dxfWeight(weight)); pair(390, 0);
@@ -119,7 +127,7 @@ export function writeDxf(plot) {
     pair(0, type); pair(5, next()); pair(330, H.modelRecord); pair(100, 'AcDbEntity'); pair(8, layer.dxf);
     if (weight !== undefined) ints(370, dxfWeight(weight));
   };
-  const counts = { LINE: 0, CIRCLE: 0, ARC: 0, ELLIPSE: 0, SPLINE: 0, TEXT: 0 };
+  const counts = { LINE: 0, CIRCLE: 0, ARC: 0, ELLIPSE: 0, SPLINE: 0, TEXT: 0, ...(plot.fills?.length ? { SOLID: 0 } : {}) };
   for (const layer of LAYERS) {
     for (const stroke of plot.strokes) {
       if (stroke.layer !== layer.name) continue;
@@ -156,11 +164,21 @@ export function writeDxf(plot) {
       }
     }
   }
+  // Arrowheads: SOLID entities (a triangle repeats its third corner as the fourth).
+  for (const fill of plot.fills ?? []) {
+    entity('SOLID', layerOf.get(fill.layer));
+    pair(100, 'AcDbTrace');
+    const corners = [...fill.points, ...fill.points.slice(-1)].slice(0, 4);
+    corners.forEach((p, i) => point(10 + i, p));
+    counts.SOLID++;
+  }
   for (const text of plot.texts) {
     entity('TEXT', layerOf.get(text.layer) ?? layerOf.get('title'));
     pair(100, 'AcDbText'); point(10, text.at);
     // The height of capitals: Helvetica's cap height is 0.718 of its size.
-    pair(40, text.size * 0.718); pair(1, dxfText(text.text)); pair(7, 'STANDARD');
+    pair(40, text.size * 0.718); pair(1, dxfText(text.text));
+    if (text.angle) pair(50, text.angle);
+    pair(7, 'STANDARD');
     pair(100, 'AcDbText');
     counts.TEXT++;
   }

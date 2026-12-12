@@ -60,7 +60,7 @@ kernel's raw words), and a failed save or open lived only in the status line, wh
    the 3D view stopping, an unexpected error, an operation outside any command that was refused (a timeline action;
    a parameter change whose result arrives after the Parameters panel was closed, which the panel can no longer
    show). One notice at a time, the most important first (view, engine, file, unexpected, refused, the open drawing
-   sheet's failed views, editor, failed steps); a dismissed one gives way to the next. It clears when its cause does (the next file operation that works,
+   sheet's failed views or, with none failed, its dimensions and notes whose geometry is gone, editor, failed steps); a dismissed one gives way to the next. It clears when its cause does (the next file operation that works,
    the engine back, the editor's error cleared) or with Dismiss. A refusal that no panel can show (Fillet on an edge
    that cannot be rounded, Move on a selection it cannot take, a joint drag on a grounded component) is a notice too.
    It stays until the user does something next: a pointer press or a key, or a command opening or closing. Looking

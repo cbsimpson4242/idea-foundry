@@ -238,9 +238,12 @@ export const faceEditName = shellName;
 // A pattern's or a Mirror's copy's names are among them (those versions left a copy unnamed).
 const isRoleName = (name) => BESIDE.test(name) || SHELL.test(name) || FACE_EDIT.test(name) || isInstanceName(name);
 const isNewName = (name) => isCopyName(name) || isRoleName(name);
-// A face's names as those versions gave them: copy prefixes taken off, side, Shell and face edit names left out (null: the face had
-// none).
-const earlier = (set) => nameSet(set.map(withoutCopyPrefix).filter((name) => !isRoleName(name) && !isCopyName(name)));
+// One face name as those versions gave it: its copy prefix taken off; null for a side, Shell or face edit name, a pattern's or a
+// Mirror's copy's, or a name still under a copy prefix (a copy of a copy of an instance: they gave none of these). The one clean-up of
+// a name compared with a plain stored name: byName compares through it (earlierPair), and lookupOf indexes the edges by it.
+const earlierName = (name) => { const plain = withoutCopyPrefix(name); return isRoleName(plain) || isCopyName(plain) ? null : plain; };
+// A face's names as those versions gave them (null: the face had none).
+const earlier = (set) => nameSet(set.map(earlierName).filter(Boolean));
 const earlierPair = (pair) => { const [a, b] = pair.map(earlier); return a && b ? edgePair(a, b) : null; };
 // A face's names as its edges are named by (edgeNames): its side names left out when it has a name of its own.
 // (A side's name under any number of copy and instance prefixes is a side's name: a copy's face is named as its source's is.)
@@ -381,11 +384,75 @@ export function validEdgeName(name) {
 // an edge's names where they differ from the release's) against `names`; any other (the release's, or stored here where the names
 // are the release's) against `prior`, which is the release's own resolution on the names it gives. Each by the same rules, and only
 // those; then the coordinates.
-// `main`: the names version 22 gives them (mainEdgeNames), or null where they are `names`: a name marked `full: true` is matched
-// against these, one marked `full: 23` against `names`.
-export function resolveEdge(ref, candidates, names, matches, prior = null, main = null) {
+// `options` (each optional):
+//   prior:    the names the release gives them (priorEdgeNames), or null where they are `names`;
+//   main:     the names version 22 gives them (mainEdgeNames), or null where they are `names`: a name marked `full: true` is matched
+//             against these, one marked `full: 23` against `names` (viewOf);
+//   resolver: edgeResolver of the same records, whose names are indexed by face name, so that only the edges sharing a name with the
+//             stored one are looked at (the same result as looking at every edge: the others can neither match nor meet it).
+export function resolveEdge(ref, candidates, names, matches, { prior = null, main = null, resolver = null } = {}) {
   if (!ref?.name || !names) return coordinatesOf(ref, candidates, matches);
-  return byName(ref, candidates, viewOf(ref.name, names, prior, main), matches) ?? coordinatesOf(ref, candidates, matches);
+  const list = viewOf(ref.name, names, prior, main);
+  return byName(ref, candidates, list, matches, resolver ? lookupOf(resolver, list) : null) ?? coordinatesOf(ref, candidates, matches);
+}
+// ---- A body's edge records, as every picker reads them ------------------------------------------------------------------------
+// The names of a body's edges as kernel.js meshBodies puts them on the mesh's edge records and drawing-kernel.js on a view's model
+// table: `name`, what a pick on the edge stores (edgeNames, marked `full` where the release names the edge otherwise and `full: 23`
+// where version 22 does: storedEdgeNames), `priorName`, the release's name for it (null: it gives none), and `mainName`, version 22's
+// name for it (null: none), each only where it differs. On a copy whose every name is version 23's (onlyInstances: a Bodies
+// pattern's or a Mirror's New Body copy), neither earlier view names any edge: every name is marked `full: 23` and the records carry
+// neither `priorName` nor `mainName` (a name stored against those views holds no copy's name, so it matches none of a copy's names
+// either way; a many-instance pattern's records stay light). `edges`: [{ m, faces }] (face indices of the body), `sets`: the body's
+// face name sets by face index with the kernel's marks (null: no names).
+// -> a list parallel to `edges` of { name?, priorName?, mainName? } (names may be shared between items: copy them per record).
+// (One of the four places a drawing view's model table and its references depend on the naming scheme: edgeRecordNames,
+// face-names.js faceRecordNames, edgeResolver with resolveEdgeIn, face-names.js faceRecordIndex. A change to how names are read or
+// stored extends these, and the drawing code follows.)
+export function edgeRecordNames(edges, sets) {
+  if (!sets) return edges.map(() => ({}));
+  const copied = onlyInstances(sets);
+  const { names, prior, main } = edgeNamesWithPrior(edges, sets);
+  const stored = copied ? names.map((name) => name && { ...name, full: INSTANCE_VIEW }) : storedEdgeNames(names, prior, main);
+  const differs = (list, index) => Boolean(list) && !copied && !sameEdgeName(list[index] ?? null, names[index] ?? null);
+  return names.map((name, index) => ({
+    ...(stored[index] ? { name: stored[index] } : {}),
+    ...(differs(prior, index) ? { priorName: prior[index] ?? null } : {}),
+    ...(differs(main, index) ? { mainName: main[index] ?? null } : {}),
+  }));
+}
+// A body's edge records ({ a, m, b, name?, priorName?, mainName? }: the mesh's, or a view's model table) made ready to resolve stored
+// names on (resolveEdgeIn): the three lists a stored name may be matched against, which its mark chooses (viewOf: all of the edges'
+// names, a record's `name`, for `full: 23`; version 22's, a record's `mainName` where it has one, for `full: true`; the release's, a
+// record's `priorName` where it has one, for a name without the mark), each indexed by face name when first asked. Build it once per
+// body's records and resolve every reference on it: a resolution then costs the edges that share a name with the stored one, not
+// every edge of the body.
+// (One of the four places a drawing view's model table and its references depend on the naming scheme: edgeRecordNames,
+// face-names.js faceRecordNames, edgeResolver with resolveEdgeIn, face-names.js faceRecordIndex. A change to how names are read or
+// stored extends these, and the drawing code follows.)
+export function edgeResolver(records) {
+  const names = records.map((record) => record.name ?? null);
+  const view = (key) => (records.some((record) => record[key] !== undefined) ? records.map((record, index) => (record[key] !== undefined ? record[key] : names[index])) : null);
+  return { records, names, prior: view('priorName'), main: view('mainName'), lookups: new Map() };
+}
+// Which edge of the resolver's records a stored edge reference `ref` ({ a, m, b, name? }) is: resolveEdge on them.
+export const resolveEdgeIn = (ref, resolver, matches) => resolveEdge(ref, resolver.records, resolver.names, matches, { prior: resolver.prior, main: resolver.main, resolver });
+// One list of edge names indexed by each face name in it, as it is and as a plain stored name is compared with it (earlierName, the
+// clean-up byName compares through), built once per list. The names are kept whole, with every copy and instance prefix they have
+// (a nested copy's `m1#1:p1#1,0:b2:+n` is a key of its own): a stored name that is not plain is compared with them as they are.
+function lookupOf(resolver, list) {
+  let lookup = resolver.lookups.get(list);
+  if (lookup) return lookup;
+  lookup = new Map();
+  list.forEach((name, index) => {
+    if (!name) return;
+    for (const set of name.faces) for (const value of set) for (const key of [value, earlierName(value)]) {
+      if (key === null) continue;
+      const indices = lookup.get(key) ?? lookup.set(key, []).get(key);
+      if (indices.at(-1) !== index) indices.push(index);
+    }
+  });
+  resolver.lookups.set(list, lookup);
+  return lookup;
 }
 // The value of the `full` mark of a name stored against all of the names where they differ from version 22's.
 export const INSTANCE_VIEW = 23;
@@ -404,20 +471,27 @@ export function storedEdgeNames(names, prior, main = null) {
   });
 }
 // The rules by name over one list of edge names: -> { index, by }, or null when the name decides nothing and the coordinates do.
-function byName(ref, candidates, names, matches) {
+function byName(ref, candidates, names, matches, lookup = null) {
   const wanted = edgePair(ref.name.faces[0], ref.name.faces[1]);
   // A plain stored name (no copy or side name in it: every name stored by versions before them) is compared with the candidates'
   // names as those versions gave them (copy prefixes off, face Extrude side names left out), so a round saved then is found among
   // the same edges, by the same stored order, as it was then; any other name with the names as they are.
   const plain = plainPair(wanted);
   const exact = [], meeting = [];
-  names.forEach((name, index) => {
+  const visit = (index) => {
+    const name = names[index];
     if (!name) return;
     const faces = plain ? earlierPair(name.faces) : name.faces;
     if (!faces) return;
     if (samePair(faces, wanted)) exact.push(index);
     else if (meetingPair(faces, wanted)) meeting.push(index);
-  });
+  };
+  if (lookup) {
+    // Only the edges that share a face name with the stored one (in index order, as the full walk visits them).
+    const shared = new Set();
+    for (const set of wanted) for (const value of set) for (const index of lookup.get(value) ?? []) shared.add(index);
+    [...shared].sort((x, y) => x - y).forEach(visit);
+  } else names.forEach((_, index) => visit(index));
   if (exact.length === 1) return { index: exact[0], by: 'name' };
   if (exact.length > 1 && ref.name.of === exact.length) {
     const ordered = along(exact.map((index) => ({ index, m: candidates[index].m })), ref.name.axis);
@@ -454,12 +528,11 @@ function nearest(pool, candidates, point) {
 export function refreshEdgeRefs(refs, records, matches) {
   if (!records?.length) return refs;
   // All of the edges' names (a record's `name`; its `full` mark is not compared), and the names the release gives them where a record
-  // says they differ (kernel.js meshBodies), so a stored name is matched as the kernel matches it.
-  const names = records.map((record) => record.name ?? null);
-  const prior = records.some((record) => record.priorName !== undefined) ? records.map((record, index) => (record.priorName !== undefined ? record.priorName : names[index])) : null;
-  const main = records.some((record) => record.mainName !== undefined) ? records.map((record, index) => (record.mainName !== undefined ? record.mainName : names[index])) : null;
+  // says they differ (kernel.js meshBodies), and version 22's names where they differ, so a stored name is matched as the kernel
+  // matches it (edgeResolver).
+  const resolver = edgeResolver(records);
   return refs.map((ref) => {
-    const found = ref.name ? resolveEdge(ref, records, names, matches, prior, main) : null;
+    const found = ref.name ? resolveEdgeIn(ref, resolver, matches) : null;
     if (!found) return ref;
     const record = records[found.index];
     // Where it was stored, under the name a pick on it stores or the release's name for it: the reference itself (nothing moved).

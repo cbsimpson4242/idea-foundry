@@ -27,6 +27,32 @@
 #drawing-canvas .dw-note { font-family: system-ui, sans-serif; font-size: calc(10px / var(--k)); fill: #8a5a12; pointer-events: auto; }
 #drawing-canvas .dw-state { font-family: system-ui, sans-serif; font-size: calc(11px / var(--k)); fill: #b3661b; pointer-events: none; }
 #drawing-canvas .dw-state-failed { fill: #c9302c; }
+/* Dimensions and notes (drawing-dimensions.js lays them out as the plot does): thin lines, filled arrowheads, upright text. A lost one
+   (its geometry gone from the model) is drawn in the warning colour, its value struck through; one of a view that is not current is
+   faded like that view's lines. */
+#drawing-canvas .dw-annotation .dw-dim { stroke: #1a1a1a; stroke-width: max(0.25px, calc(0.8px / var(--k))); }
+#drawing-canvas .dw-annotation .dw-dim-fill { fill: #1a1a1a; stroke: none; }
+#drawing-canvas .dw-annotation .dw-dim-text { fill: #1a1a1a; font-family: Helvetica, Arial, sans-serif; }
+#drawing-canvas .dw-annotation .dw-ann-hit { stroke: transparent; stroke-width: calc(8px / var(--k)); pointer-events: stroke; cursor: move; }
+#drawing-canvas .dw-annotation .dw-ann-hit-box { fill: transparent; stroke: none; pointer-events: fill; cursor: move; }
+#drawing-canvas .dw-annotation:hover .dw-dim, #drawing-canvas .dw-annotation:hover .dw-dim-text, #drawing-canvas .dw-annotation:hover .dw-dim-fill { stroke-opacity: 1; fill-opacity: 1; }
+#drawing-canvas .dw-annotation:hover .dw-dim { stroke: #2f6fb0; }
+#drawing-canvas .dw-annotation:hover .dw-dim-fill, #drawing-canvas .dw-annotation:hover .dw-dim-text { fill: #2f6fb0; }
+#drawing-canvas .dw-annotation.dw-marked .dw-dim { stroke: var(--accent, #4da3ff); stroke-width: max(0.35px, calc(1.4px / var(--k))); }
+#drawing-canvas .dw-annotation.dw-marked .dw-dim-fill, #drawing-canvas .dw-annotation.dw-marked .dw-dim-text { fill: var(--accent, #4da3ff); }
+#drawing-canvas .dw-annotation.dw-lost .dw-dim { stroke: #d08a2a; stroke-dasharray: calc(5px / var(--k)) calc(2px / var(--k)); }
+#drawing-canvas .dw-annotation.dw-lost .dw-dim-fill, #drawing-canvas .dw-annotation.dw-lost .dw-dim-text { fill: #d08a2a; }
+#drawing-canvas .dw-annotation.dw-lost.dw-marked .dw-dim { stroke: #e3ae61; stroke-width: max(0.35px, calc(1.4px / var(--k))); }
+#drawing-canvas .dw-annotation.dw-faded { opacity: 0.4; }
+/* The Dimension and Note tools: what the pointer would pick, what is picked, and the dimension the next click places. */
+#drawing-canvas .dw-tool { pointer-events: none; }
+#drawing-canvas .dw-tool .dw-hover { fill: none; stroke: #4da3ff; stroke-width: calc(3px / var(--k)); stroke-opacity: 0.85; }
+#drawing-canvas .dw-tool .dw-picked { fill: none; stroke: #e3ae61; stroke-width: calc(3px / var(--k)); }
+#drawing-canvas .dw-tool .dw-pick-point { fill: #ffffffcc; stroke-width: calc(2px / var(--k)); }
+#drawing-canvas .dw-tool .dw-preview { stroke: #2f6fb0; stroke-width: max(0.25px, calc(0.8px / var(--k))); stroke-dasharray: calc(4px / var(--k)) calc(2px / var(--k)); }
+#drawing-canvas .dw-tool .dw-preview-fill, #drawing-canvas .dw-tool .dw-preview-text { fill: #2f6fb0; stroke: none; font-family: Helvetica, Arial, sans-serif; }
+#drawing-workspace .drawing-note-editor { position: absolute; z-index: 2; min-width: 160px; padding: 1px 4px; border: 1px solid var(--accent, #4da3ff); border-radius: 2px; background: #fff; color: #111; font-family: Helvetica, Arial, sans-serif; box-shadow: 0 2px 8px #0006; }
+#drawing-panel .drawing-prompt { color: var(--text); }
 #drawing-canvas .dw-ghost { fill: #4da3ff14; stroke: #4da3ff; stroke-width: calc(1px / var(--k)); stroke-dasharray: calc(5px / var(--k)) calc(3px / var(--k)); pointer-events: none; }
 #drawing-workspace .drawing-empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; color: var(--muted); text-align: center; }
 #drawing-workspace .drawing-empty[hidden] { display: none; }

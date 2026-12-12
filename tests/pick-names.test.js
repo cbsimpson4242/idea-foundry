@@ -171,7 +171,7 @@ function checkPicks(features, what) {
         if (edge.name.full === 23) counts.instances++;
         const mark = main && !sameEdgeName(main[at] ?? null, named[at]) ? 23 : prior && !sameEdgeName(prior[at] ?? null, named[at]) ? true : undefined;
         assert.equal(edge.name.full, mark, `${what}: ${body.id} edge at ${edge.m} is marked where it differs from the release's, and from version 22's`);
-        const found = resolveEdge(edgeReferenceOf(edge), edges, named, edgeMatches, prior, main);
+        const found = resolveEdge(edgeReferenceOf(edge), edges, named, edgeMatches, { prior, main });
         assert.deepEqual(found, { index: at, by: 'name' }, `${what}: ${body.id} edge at ${edge.m} ${JSON.stringify(edge.name)}`);
       });
     }
@@ -222,7 +222,7 @@ function checkEdit(beforeFeatures, afterFeatures, map, what) {
       for (const edge of mine) {
         // Every edge here is straight (its midpoint on the line of its ends): the geometry below tells the same edge.
         assert.ok(onLine(edge.m, edge.a, edge.b) !== null, `${what}: a straight edge`);
-        const found = now && sets ? resolveEdge(edgeReferenceOf(edge), records, edgeNames(records, sets), edgeMatches, priorEdgeNames(records, sets), mainEdgeNames(records, sets)) : null;
+        const found = now && sets ? resolveEdge(edgeReferenceOf(edge), records, edgeNames(records, sets), edgeMatches, { prior: priorEdgeNames(records, sets), main: mainEdgeNames(records, sets) }) : null;
         if (!found) { counts.refused++; continue; }
         const same = sameEdgeAfter(edge, map, records);
         assert.ok(same.length === 1 && same[0] === found.index, `${what}: ${body} edge at ${edge.m} ${JSON.stringify(edge.name)} found ${found.by} at ${records[found.index].m}, the same edge is ${same.map((at) => records[at].m).join(' / ') || 'gone'}`);
@@ -353,7 +353,7 @@ function checkRigidEdit(beforeFeatures, afterFeatures, map, turn, what) {
       const sets = now?.names?.faces ?? null;
       for (const edge of before.edges.filter((item) => item.body === body && item.name)) {
         if (onLine(edge.m, edge.a, edge.b) === null) continue; // a curved edge: not told by this geometry
-        const found = now && sets ? resolveEdge(edgeReferenceOf(edge), records, edgeNames(records, sets), edgeMatches, priorEdgeNames(records, sets), mainEdgeNames(records, sets)) : null;
+        const found = now && sets ? resolveEdge(edgeReferenceOf(edge), records, edgeNames(records, sets), edgeMatches, { prior: priorEdgeNames(records, sets), main: mainEdgeNames(records, sets) }) : null;
         if (!found) { counts.refused++; continue; }
         const same = sameEdgeAfter(edge, map, records);
         assert.ok(same.length === 1 && same[0] === found.index, `${what}: ${body} edge at ${edge.m} ${JSON.stringify(edge.name)} found ${found.by} at ${records[found.index].m}, the same edge is ${same.map((at) => records[at].m).join(' / ') || 'gone'}`);

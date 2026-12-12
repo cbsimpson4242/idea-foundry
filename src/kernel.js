@@ -59,8 +59,8 @@ import { runSolidAnalysis } from './solid-analysis.js';
 import { readExactBodies, writeExactBodies } from './brep-transfer.js';
 import { extrudeNames, historyNames, namedBoolean, namedRecord, namesOf, primitiveNames, sameFaceNames } from './topology-names-kernel.js';
 import { builderNames, faceEditNaming, finishedNames, solidNames as namesOfSolid, startFaceEditNaming, unifyNames } from './face-ops-names-kernel.js';
-import { INSTANCE_VIEW, copyNames, edgeNamesWithPrior, instanceMarked, instanceNames, mainSets, onlyInstances, priorSets, publicNames, resolveEdge, sameEdgeName, storedEdgeNames, timelineRank } from './topology-names.js';
-import { faceNameRecords, mergeFaceRefresh, sameFaceName, storedFaceNames } from './face-names.js';
+import { copyNames, edgeNamesWithPrior, edgeRecordNames, instanceMarked, instanceNames, resolveEdge, timelineRank } from './topology-names.js';
+import { faceRecordNames, mergeFaceRefresh } from './face-names.js';
 import { findNamedFace, nameFaceExtrudeSides, refreshStep, reresolveFrom } from './face-names-kernel.js';
 import { checkPatternSpeedup } from './pattern-speedup-kernel.js';
 import { writeStepFile } from './step-export-kernel.js';
@@ -1022,7 +1022,7 @@ function namedLine(bodies, ref) {
   const { names, prior, main } = edgeNamesWithPrior(items.map((item) => ({ m: item.m, faces: item.faceIndices })), sets);
   const { a, m, b } = ref.stored;
   if (![a, m, b].every((point) => Array.isArray(point) && point.length === 3)) return null;
-  const match = resolveEdge({ a, m, b, name: ref.name }, items, names, edgeMatches, prior, main);
+  const match = resolveEdge({ a, m, b, name: ref.name }, items, names, edgeMatches, { prior, main });
   if (!match || match.by === 'coordinates') return null;
   const index = items[match.index].edge, n = table.edges.length, edge = table.edges[index];
   // Picked straight (its stored midpoint on the line of its ends) or circular: the edge found must still be so.
@@ -1587,7 +1587,7 @@ function pickRoundEdges(feature, found, sets, frames, offset = 0, faceNames = nu
   sets.forEach((set, setIndex) => {
     const picked = [], labels = [];
     set.edges.forEach((reference, edgeIndex) => {
-      const match = resolveEdge(reference, found, names, edgeMatches, prior, main);
+      const match = resolveEdge(reference, found, names, edgeMatches, { prior, main });
       if (!match) throw failure(feature, 'An edge this rounding sits on no longer exists. Edit the feature and select the edges again.');
       const item = found[match.index];
       if (!picked.includes(item) && !groups.some((group) => group.picked.includes(item))) {
@@ -2618,26 +2618,15 @@ function meshBodies(bodies, features) {
     // Each face's persistent name (face-names.js), for a reference picked on it to store.
     const bodyFaceNames = namesOf(body);
     const fits = bodyFaceNames && display.faces?.[0]?.faceCount === bodyFaceNames.length;
-    const faceNameList = fits ? faceNameRecords(display.faces, bodyFaceNames.map(publicNames)) : null;
     // Where a face's names differ from those the release (the version before the face edits) gives it (it has names this version
     // alone gives), those too, as `priorName` (null: the release gives it none), so the page finds a name the release stored as the
-    // release does (thread.js); and what a pick on it stores is its name marked `full` (face-names.js storedFaceNames).
-    // And where they differ from those version 22 gives (a pattern's or a Mirror's copy's names), those as `mainName`; a pick then
-    // stores its name marked `full: 23`. A copy's names alone (a pattern's or a Mirror's copy: every name INSTANCE_ONLY): neither of
-    // those views names any face, so every name is stored marked `full: 23`, and the records carry no `priorName` / `mainName` (a name
-    // stored against those views has no copy's name in it, so it matches none of a copy's names either way; a many-instance pattern's
-    // records stay as light as they were).
-    const copied = fits && onlyInstances(bodyFaceNames);
-    const givenSets = fits && !copied ? priorSets(bodyFaceNames) : null;
-    const priorFaceNames = givenSets ? faceNameRecords(display.faces, givenSets.map(publicNames)) : null;
-    const keptSets = givenSets ? mainSets(bodyFaceNames) : null;
-    const mainFaceNames = keptSets ? faceNameRecords(display.faces, keptSets.map(publicNames)) : null;
-    const differs = (list, at, name) => Boolean(list) && !sameFaceName(list[at] ?? null, name ?? null);
-    const faceStored = copied ? faceNameList.map((name) => name && { ...name, full: INSTANCE_VIEW }) : storedFaceNames(faceNameList, priorFaceNames, mainFaceNames);
+    // release does (thread.js); and what a pick on it stores is its name marked `full` (face-names.js faceRecordNames, as a drawing
+    // view's model table has them). And where they differ from those version 22 gives (a pattern's or a Mirror's copy's names), those
+    // as `mainName`; a pick then stores its name marked `full: 23`. A copy's names alone (a pattern's or a Mirror's copy: every name
+    // INSTANCE_ONLY): every name is stored marked `full: 23`, and the records carry no `priorName` / `mainName` (faceRecordNames).
+    const faceNamed = faceRecordNames(display.faces, fits ? bodyFaceNames : null);
     for (const [at, face] of structuredClone(display.faces).entries()) {
-      const storedName = faceStored?.[at];
-      faces.push({ ...(storedName ? { name: storedName } : {}), ...(differs(priorFaceNames, at, faceNameList?.[at]) ? { priorName: priorFaceNames[at] ?? null } : {}),
-        ...(differs(mainFaceNames, at, faceNameList?.[at]) ? { mainName: mainFaceNames[at] ?? null } : {}),
+      faces.push({ ...faceNamed[at],
         body: body.id, start: triangleOffset + face.start, count: face.count, index: face.index,
         surface: face.surface, cylinder: face.cylinder, ...(face.axis ? { axis: face.axis } : {}), ...(face.collapse ? { collapse: face.collapse } : {}), plane: face.plane, normal: face.normal || null, bounds: face.bounds, center: face.center,
         ref: face.plane && !body.moved && !body.source && !body.fastener ? matchFaceRef(face, features) : null,
@@ -2649,19 +2638,18 @@ function meshBodies(bodies, features) {
     // are not part of the display record (that belongs to the exact shape alone).
     // With the names the release (the version before the face edits) gives the edges, where they differ (`priorName`, null: none), so
     // a re-edited round finds a name the release stored as the release does (topology-names.js refreshEdgeRefs): both in one pass.
-    // What a pick on an edge stores is its name, marked `full` where it is not the release's (topology-names.js storedEdgeNames).
-    // And version 22's names where they differ (`mainName`).
-    const { names: named, prior: priorNamed, main: mainNamed } = fits ? edgeNamesWithPrior(display.edges, bodyFaceNames) : { names: null, prior: null, main: null };
-    const stored = named ? (copied ? named.map((name) => name && { ...name, full: INSTANCE_VIEW }) : storedEdgeNames(named, priorNamed, mainNamed)) : null;
-    const nameOf = new Map(stored ? display.edges.flatMap((edge, index) => (stored[index] ? [[edge.key, stored[index]]] : [])) : []);
-    const differing = (list) => new Map(list && !copied ? display.edges.flatMap((edge, index) => (!sameEdgeName(list[index] ?? null, named[index] ?? null) ? [[edge.key, list[index] ?? null]] : [])) : []);
-    const priorOf = differing(priorNamed), mainOf = differing(mainNamed);
+    // What a pick on an edge stores is its name, marked `full` where it is not the release's and `full: 23` where it is not version
+    // 22's, with version 22's names where they differ (`mainName`; topology-names.js edgeRecordNames, as a drawing view's model table
+    // has them).
+    const edgeNamed = edgeRecordNames(display.edges, fits ? bodyFaceNames : null);
+    const namedOf = new Map(display.edges.flatMap((edge, index) => (Object.keys(edgeNamed[index]).length ? [[edge.key, edgeNamed[index]]] : [])));
     // (Each record its own copy of a name: plain arrays of strings, copied without structuredClone.)
     const copyName = (name) => name && { ...name, faces: name.faces.map((set) => [...set]) };
     const withName = (edge) => {
-      if (!nameOf.has(edge.key) && !priorOf.has(edge.key) && !mainOf.has(edge.key)) return edge;
-      return { ...edge, ...(nameOf.has(edge.key) ? { name: copyName(nameOf.get(edge.key)) } : {}), ...(priorOf.has(edge.key) ? { priorName: copyName(priorOf.get(edge.key)) } : {}),
-        ...(mainOf.has(edge.key) ? { mainName: copyName(mainOf.get(edge.key)) } : {}) };
+      const named = namedOf.get(edge.key);
+      if (!named) return edge;
+      return { ...edge, ...('name' in named ? { name: copyName(named.name) } : {}), ...('priorName' in named ? { priorName: copyName(named.priorName) } : {}),
+        ...('mainName' in named ? { mainName: copyName(named.mainName) } : {}) };
     };
     edges.push(...structuredClone(display.edges).map(withName));
     selectionEdges.push(...structuredClone(display.selectionEdges ?? display.edges).map(withName));

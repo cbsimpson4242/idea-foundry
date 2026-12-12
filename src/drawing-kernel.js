@@ -1,7 +1,8 @@
 import { getOC } from 'replicad';
 import { shapeEdges, shapeFaces } from './edge-table-kernel.js';
 import { namesOf } from './topology-names-kernel.js';
-import { edgeNames, publicNames } from './topology-names.js';
+import { edgeRecordNames, publicNames } from './topology-names.js';
+import { faceRecordNames } from './face-names.js';
 import { validateViewRequest } from './drawing-views.js';
 
 // Drawing views (docs/DRAWINGS.md): the exact line work of one view of the model, by OpenCascade's hidden-line removal
@@ -21,6 +22,8 @@ import { validateViewRequest } from './drawing-views.js';
 //             null when no model edge could be found (never expected; reported in `stats.unlinked`).
 //   centres: [{ kind: 'mark', c, r, s }  a circle seen along its axis (its centre and radius),
 //             { kind: 'line', a, b, s }  the axis of a cylinder seen from the side, between the ends of the cylinder]
+//   model: { [body id]: { edges, faces } }   every edge and face of each drawn body as exact model geometry (modelTable below),
+//     for the sheet's dimensions,
 //   anchor: the view-plane position of the centre of the bodies' bounding box (views of the same bodies line up on it),
 //   extent: { min, max } of the drawn curves, skipped: body ids without exact geometry (meshes), missing: ids not in the model,
 //   stats: { edges, approximated, unlinked, ms }
@@ -201,6 +204,9 @@ function sourceOf(body, frame) {
         const record = { index, points, t0, t1, faces: edgeFaces[index], m3: null, circle: null };
         const mid = tuple(adaptor.Value((t0 + t1) / 2));
         record.m3 = mid;
+        record.a3 = tuple(adaptor.Value(t0));
+        record.b3 = tuple(adaptor.Value(t1));
+        record.line = adaptor.GetType() === oc.GeomAbs_CurveType.GeomAbs_Line;
         if (adaptor.GetType() === oc.GeomAbs_CurveType.GeomAbs_Circle) {
           const circle = adaptor.Circle();
           try {
@@ -213,9 +219,18 @@ function sourceOf(body, frame) {
         records.push(record);
       } finally { adaptor.delete(); }
     });
-    const names = faceNames && faceNames.length === faces.length
-      ? edgeNames(records.map((record) => ({ m: record.m3, faces: record.faces.length === 2 ? record.faces : null })), faceNames) : null;
-    if (names) records.forEach((record, index) => { if (names[index]) record.name = names[index]; });
+    // The edges' names as every picker stores and resolves them (topology-names.js edgeRecordNames, as kernel.js meshBodies gives the
+    // mesh's edge records): `stored`, what a pick stores (marked `full` where the release names it otherwise, `full: 23` where version
+    // 22 does), `prior` and `main`, the release's and version 22's names where they differ; `name`, the edge's name without the mark,
+    // for the curve's source link.
+    const fits = faceNames && faceNames.length === faces.length;
+    const named = edgeRecordNames(records.map((record) => ({ m: record.m3, faces: record.faces.length === 2 ? record.faces : null })), fits ? faceNames : null);
+    records.forEach((record, index) => {
+      const { name, priorName, mainName } = named[index];
+      if (name) { record.stored = name; const { full: _mark, ...plain } = name; record.name = plain; }
+      if (priorName !== undefined) record.prior = priorName;
+      if (mainName !== undefined) record.main = mainName;
+    });
     const faceRecords = faces.map((face, index) => {
       const type = face.geomType;
       const box = new oc.Bnd_Box();
@@ -224,7 +239,7 @@ function sourceOf(body, frame) {
         const low = tuple(box.CornerMin()), high = tuple(box.CornerMax());
         const corners = [];
         for (const x of [low[0], high[0]]) for (const y of [low[1], high[1]]) for (const z of [low[2], high[2]]) corners.push(project([x, y, z]));
-        const record = { index, type, box: boxOf(corners), edges: records.filter((edge) => edge.faces.includes(index)).map((edge) => edge.index) };
+        const record = { index, type, box: boxOf(corners), edges: records.filter((edge) => edge.faces.includes(index)).map((edge) => edge.index), center: low.map((value, axis) => (value + high[axis]) / 2), size: low.map((value, axis) => high[axis] - value) };
         // The face's names as the page sees them (the public view: topology-names.js, "Two views"; the kernel's marks never leave it).
         const shown = publicNames(faceNames?.[index] ?? null);
         if (shown) record.name = shown;
@@ -233,13 +248,29 @@ function sourceOf(body, frame) {
           try {
             const cylinder = surface.wrapped.Cylinder();
             const position = cylinder.Position(), axis = position.Direction(), location = position.Location();
-            record.cylinder = { axis: tuple(axis), at: tuple(location), r: cylinder.Radius() };
+            // `sweep`: the turn the face covers about its axis (2π for a full cylinder; less for a fillet's face or any part of one).
+            const uv = face.UVBounds;
+            record.cylinder = { axis: tuple(axis), at: tuple(location), r: cylinder.Radius(), sweep: Math.abs(uv.uMax - uv.uMin) };
             position.delete(); cylinder.delete();
+          } finally { surface.delete(); }
+        } else if (type === 'PLANE') {
+          // The plane the face lies in (its normal and a point of it), so a reference's fallback can tell two faces apart whose boxes
+          // share a centre.
+          const surface = face.surface;
+          try {
+            const plane = surface.wrapped.Plane();
+            const position = plane.Position(), axis = position.Direction(), location = position.Location();
+            record.plane = { normal: tuple(axis), at: tuple(location) };
+            position.delete(); plane.delete();
           } finally { surface.delete(); }
         }
         return record;
       } finally { box.delete(); }
     });
+    // The faces' names with their order among faces of the same names, as every picker stores and resolves them (face-names.js
+    // faceRecordNames, as kernel.js meshBodies gives the mesh's face records), for the model table.
+    const faceNamed = faceRecordNames(faceRecords.map((record) => ({ index: record.index, center: record.center })), fits ? faceNames : null);
+    faceRecords.forEach((record, index) => { record.named = faceNamed[index]; });
     return { edges: records, faces: faceRecords, shapes: { faces, edges } };
   } catch (error) {
     free(faces); free(edges);
@@ -454,6 +485,69 @@ function mergeCentres(centres, tolerance) {
   return out;
 }
 
+// ---- The model table: what dimensions measure ------------------------------------------------------------------------------------
+// Every edge and face of a drawn body as exact model geometry (model millimetres), so the sheet's dimensions are measured on the exact
+// model and find their edges and faces again after the model changes, by name first (topology-names.js resolveEdge, face-names.js
+// faceCandidates on the names here), without another kernel request (docs/DRAWINGS.md, Dimensions and notes).
+//   edges[i] (the body's edge index i): { a, m, b: start, middle and end, k: 'line' | 'circle' | 'curve', c?, x?, r?, w?: a circle's
+//              centre, axis, radius and sweep, t?: the sweep of all of the body's arcs of that circle together, name?, priorName?,
+//              mainName?: its names as the mesh's edge records have them (topology-names.js edgeRecordNames: what a pick stores, marked
+//              `full` where the release names it otherwise and `full: 23` where version 22 does, and the release's and version 22's
+//              names where they differ; its order among edges of the same names
+//              counted among this table's edges, every edge between two faces, where the mesh counts only the roundable ones) }
+//   faces[i]: { c: centre of its box, k: 'plane' | 'cylinder' | 'other' (its surface), s: its box's size along x, y and z, name?,
+//              priorName?, mainName?: as the mesh's face records have them (face-names.js faceRecordNames: its public names, and its order among
+//              faces of the same names counted by these box centres: the mesh counts by OpenCascade's face centres, so the order can
+//              differ; a reference stored from this table is resolved on this table),
+//              y?: { x: axis, p: a point on it, r, w: the turn it covers about its axis, t: the turn all of the body's faces of that
+//              cylinder cover together } for a cylinder,
+//              pl?: { x: normal, p: a point of it } for a plane }
+function modelTable(source) {
+  const edges = source.edges.map((record) => {
+    const item = { a: record.a3, m: record.m3, b: record.b3, k: record.line ? 'line' : record.circle ? 'circle' : 'curve' };
+    if (record.circle) Object.assign(item, { c: record.circle.c, x: record.circle.axis, r: record.circle.r, w: record.circle.sweep });
+    if (record.stored) item.name = record.stored;
+    if (record.prior !== undefined) item.priorName = record.prior;
+    if (record.main !== undefined) item.mainName = record.main;
+    return item;
+  });
+  const faces = source.faces.map((record) => {
+    const item = { c: record.center, k: record.cylinder ? 'cylinder' : record.plane ? 'plane' : 'other', s: record.size };
+    Object.assign(item, record.named);
+    if (record.cylinder) item.y = { x: record.cylinder.axis, p: record.cylinder.at, r: record.cylinder.r, w: record.cylinder.sweep };
+    if (record.plane) item.pl = { x: record.plane.normal, p: record.plane.at };
+    return item;
+  });
+  // `t`: the turn all of the body's pieces of one cylinder (the same axis line and radius) or of one circle (the same centre, axis and
+  // radius) cover together, connected or not: a hole made of two half faces (as some STEP files and Booleans give one) is a full
+  // turn, though each half is half of one; a fillet's face alone a quarter.
+  totalTurns(faces.filter((face) => face.y).map((face) => face.y), (u, v) => sameRadius(u.r, v.r) && parallel(u.x, v.x) && onAxisLine(v.p, u.p, u.x));
+  totalTurns(edges.filter((edge) => edge.k === 'circle'), (u, v) => sameRadius(u.r, v.r) && parallel(u.x, v.x) && samePoint(u.c, v.c));
+  return { edges, faces };
+}
+const SAME = 1e-9;
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const size3 = (a) => Math.hypot(a[0], a[1], a[2]);
+const scaleOf = (...points) => Math.max(1, ...points.flat().map(Math.abs));
+const sameRadius = (r, s) => Math.abs(r - s) <= SAME * Math.max(1, r, s);
+const parallel = (u, v) => size3(cross3(u, v)) <= SAME * size3(u) * size3(v);
+const onAxisLine = (q, p, x) => size3(cross3([q[0] - p[0], q[1] - p[1], q[2] - p[2]], x)) / size3(x) <= SAME * scaleOf(q, p);
+const samePoint = (p, q) => size3([p[0] - q[0], p[1] - q[1], p[2] - q[2]]) <= SAME * scaleOf(p, q);
+// Sets `t` on each of `items` (each with `r` and `w`): the sum of `w` over the items `same` says are one with it. Bucketed by radius.
+function totalTurns(items, same) {
+  const buckets = new Map();
+  for (const item of items) { const key = item.r.toPrecision(8); (buckets.get(key) ?? buckets.set(key, []).get(key)).push(item); }
+  for (const bucket of buckets.values()) {
+    const left = new Set(bucket);
+    for (const item of bucket) {
+      if (!left.has(item)) continue;
+      const group = [...left].filter((other) => other === item || same(item, other));
+      const total = group.reduce((sum, other) => sum + other.w, 0);
+      for (const other of group) { other.t = total; left.delete(other); }
+    }
+  }
+}
+
 // ---- The view ---------------------------------------------------------------------------------------------------------------------------
 export function projectDrawingView(bodies, request, progress = () => {}) {
   const started = Date.now();
@@ -466,7 +560,7 @@ export function projectDrawingView(bodies, request, progress = () => {}) {
   const skipped = chosen.filter((body) => !body.shape).map((body) => body.id);
   const missing = wanted ? request.bodies.filter((id) => !bodies.some((body) => body.id === id)) : [];
   const stats = { edges: 0, approximated: 0, unlinked: 0, covered: 0, ms: 0 };
-  if (!exact.length) return { curves: [], centres: [], anchor: null, extent: null, skipped, missing, stats };
+  if (!exact.length) return { curves: [], centres: [], model: {}, anchor: null, extent: null, skipped, missing, stats };
   // The bodies' bounding box: its centre is the view's anchor, its depth range bounds the silhouette rays.
   const box = new oc.Bnd_Box();
   let low, high;
@@ -489,6 +583,7 @@ export function projectDrawingView(bodies, request, progress = () => {}) {
   const projector = new oc.HLRAlgo_Projector(axes);
   let toShape = null;
   const curves = [], centres = [];
+  const model = {};
   const extent = { min: [Infinity, Infinity], max: [-Infinity, -Infinity] };
   try {
     for (const body of exact) algo.Add(body.shape.wrapped, 0);
@@ -500,6 +595,7 @@ export function projectDrawingView(bodies, request, progress = () => {}) {
       progress({ phase: 'drawingLink', current: bodyIndex, total: exact.length });
       const source = sourceOf(body, frame);
       try {
+        model[body.id] = modelTable(source);
         const drawnEdges = new Set(), drawnFaces = new Set();
         for (const [cls, method] of [...CLASSES, ...OUTLINES]) {
           const compound = toShape[method](body.shape.wrapped);
@@ -531,7 +627,7 @@ export function projectDrawingView(bodies, request, progress = () => {}) {
   const drawn = dropCovered(curves, tolerance);
   stats.covered = curves.length - drawn.length;
   return {
-    curves: drawn, centres: mergeCentres(centres, tolerance),
+    curves: drawn, centres: mergeCentres(centres, tolerance), model,
     anchor: [dot3(centre, right), dot3(centre, up)],
     extent: Number.isFinite(extent.min[0]) ? extent : null,
     skipped, missing, stats,

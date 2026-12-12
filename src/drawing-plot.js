@@ -4,15 +4,22 @@
 //
 // plot: { size: [w, h], strokes: [{ layer, weight, dash, curve, view?, source? }], texts: [{ layer, at, size, text, bold? }],
 //         views: [{ id, box: { min, max } | null, state }] }
-//   layer: 'visible' | 'hidden' | 'tangent' | 'centre' | 'border' | 'title' | 'note'; weight: line width in mm (ISO 128-20 line widths);
-//   dash: [dash, gap, ...] in mm or null; curve: drawing.js raw curves; text size: the font size (em) in mm, the text left-aligned at
-//   its baseline. `source` is the model edge or face a stroke came from (drawing-kernel.js), for dimensions later.
+//   layer: 'visible' | 'hidden' | 'tangent' | 'centre' | 'border' | 'title' | 'note' | 'dimension'; weight: line width in mm (ISO 128-20
+//   line widths); dash: [dash, gap, ...] in mm or null; curve: drawing.js raw curves; text size: the font size (em) in mm, the text
+//   left-aligned at its baseline, turned `angle` degrees counter-clockwise about that point when it has one. `source` is the model edge
+//   or face a stroke came from (drawing-kernel.js).
+// A sheet with dimensions and notes (drawing-annotations.js) also has `fills: [{ layer, points }]` (closed filled polygons: the
+// arrowheads) and `annotations: [{ id, kind, view, state, reason?, text }]`; their strokes, fills and texts are on layer 'dimension'
+// and carry `annotation` (its id), and `lost` where its geometry is gone (drawn where it was, its value struck through).
 // Notes (layer 'note') say what a sheet leaves out, on the sheet itself so every export carries them: under a view, what that view
 // does not draw (mesh bodies, bodies gone from the model, fitted curves), and at the top left of the sheet, how the model drawn
 // differs from the complete one (the timeline rolled back, steps that failed).
 import { multiply, scaling, transformCurve, translation } from './drawing.js';
 import { paperSize, TITLE_LABELS } from './drawing-sheet.js';
 import { formatScale, viewScale } from './drawing-views.js';
+import { DIM_UNITS, annotationsOf, styleOf } from './drawing-annotations.js';
+import { measureSheet } from './drawing-measure.js';
+import { UNITS_SIZE, graphicsOf } from './drawing-dimensions.js';
 
 // ISO 128-20 line groups: 0.5 for visible outlines, 0.25 for hidden lines, 0.18 (thin) for centre lines and thin tangent edges.
 export const WEIGHTS = { visible: 0.5, hidden: 0.25, tangent: 0.18, centre: 0.18, border: 0.7, title: 0.35, titleThin: 0.18 };
@@ -246,7 +253,42 @@ export function plotSheet(sheet, results = new Map(), context = {}) {
     texts.push(...viewNoteTexts(sheet, view, box, entry?.note));
     views.push({ id: view.id, box, state: entry?.state ?? 'waiting', ...(entry?.note ? { note: entry.note } : {}) });
   }
-  return { size: paperSize(sheet), strokes, texts, views };
+  const plot = { size: paperSize(sheet), strokes, texts, views };
+  if (annotationsOf(sheet).length) {
+    const extra = annotationPlot(sheet, results, context);
+    strokes.push(...extra.strokes);
+    texts.push(...extra.texts);
+    plot.fills = extra.fills;
+    plot.annotations = extra.annotations;
+  }
+  return plot;
+}
+
+// The dimensions and notes of a sheet on paper: measured on the model (drawing-measure.js) and laid out (drawing-dimensions.js).
+// `context.last`: annotation id -> the text a dimension showed before its geometry was lost (the editor's memory of this session).
+// -> { strokes, fills, texts, annotations }
+export function annotationPlot(sheet, results, context = {}) {
+  const style = styleOf(sheet);
+  const measured = measureSheet(sheet, results, { last: context.last ?? null });
+  const strokes = [], fills = [], texts = [], annotations = [];
+  for (const item of measured.values()) {
+    annotations.push({ id: item.annotation.id, kind: item.annotation.kind, view: item.view, state: item.state, ...(item.reason ? { reason: item.reason } : {}), text: item.text });
+    if (item.state === 'waiting') continue;
+    const view = sheet.views.find((other) => other.id === item.view);
+    const made = view ? graphicsOf(item, style, view) : null;
+    if (!made) continue;
+    strokes.push(...made.strokes); fills.push(...made.fills); texts.push(...made.texts);
+  }
+  const units = unitsText(sheet);
+  if (units) texts.push(units);
+  return { strokes, fills, texts, annotations };
+}
+// The unit of every value, once, just above the title block (ISO 129-1: the drawing says which unit its dimensions are in); null on a
+// sheet without dimensions.
+export function unitsText(sheet) {
+  if (!annotationsOf(sheet).some((item) => item.kind !== 'note')) return null;
+  const [x0, , , y1] = titleBlockCells(paperSize(sheet)).box;
+  return { layer: 'dimension', at: [x0 + 1.5, y1 + 2], size: UNITS_SIZE, text: `Dimensions in ${DIM_UNITS[styleOf(sheet).units].words}` };
 }
 
 // Layers in drawing order (thin under thick), with their DXF colours (AutoCAD colour index) and line types.
@@ -258,5 +300,8 @@ export const LAYERS = [
   { name: 'hidden', dxf: 'HIDDEN', color: 8, linetype: 'DASHED' },
   { name: 'tangent', dxf: 'TANGENT', color: 9, linetype: 'CONTINUOUS' },
   { name: 'visible', dxf: 'VISIBLE', color: 7, linetype: 'CONTINUOUS' },
+  { name: 'dimension', dxf: 'DIMENSIONS', color: 3, linetype: 'CONTINUOUS' },
 ];
-export const strokesByLayer = (plot) => LAYERS.map((layer) => ({ ...layer, strokes: plot.strokes.filter((stroke) => stroke.layer === layer.name) }));
+// The layers a plot uses: every layer of a sheet without dimensions (as before they existed), and DIMENSIONS only where it has some.
+export const plotLayers = (plot) => LAYERS.filter((layer) => layer.name !== 'dimension' || plot.strokes.some((stroke) => stroke.layer === 'dimension') || plot.texts.some((text) => text.layer === 'dimension') || Boolean(plot.fills?.length));
+export const strokesByLayer = (plot) => plotLayers(plot).map((layer) => ({ ...layer, strokes: plot.strokes.filter((stroke) => stroke.layer === layer.name), fills: (plot.fills ?? []).filter((fill) => fill.layer === layer.name) }));

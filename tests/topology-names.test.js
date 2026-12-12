@@ -147,7 +147,7 @@ test('the prior view: a face\'s names without those only this version gives', ()
 
 test('a stored edge name is matched against the release\'s names, or against all of the names where it is marked', () => {
   const stored = (index) => ({ faces: [['f2:end'], ['f2:side:e5']], index, of: 2, axis: 0 });
-  const resolve = ({ records, names, prior }, name, at = 0) => resolveEdge(ref(records[at], name), records, names, edgeMatches, prior);
+  const resolve = ({ records, names, prior }, name, at = 0) => resolveEdge(ref(records[at], name), records, names, edgeMatches, { prior });
   // F and G: that version's names find F's and G's top edges by the stored order.
   const one = front([34.5]);
   assert.deepEqual(resolve(one, stored(0)), { index: 0, by: 'name' });
@@ -158,16 +158,16 @@ test('a stored edge name is matched against the release\'s names, or against all
   assert.deepEqual(resolve(two, stored(0)), { index: 0, by: 'name' });
   assert.deepEqual(resolveEdge(ref(two.records[0], stored(0)), two.records, two.names, edgeMatches), { index: 1, by: 'name' }, 'without the prior view');
   // G's edge is gone: nothing at its coordinates, no edge clearly nearest: refused, as that version refuses it.
-  assert.equal(resolveEdge({ a: [28, -1, 14], m: [34.5, 0, 15], b: [41, 1, 16], name: stored(1) }, two.records, two.names, edgeMatches, two.prior), null);
+  assert.equal(resolveEdge({ a: [28, -1, 14], m: [34.5, 0, 15], b: [41, 1, 16], name: stored(1) }, two.records, two.names, edgeMatches, { prior: two.prior }), null);
   // A name stored now, F's names, marked: matched against all of the names, where F's edge alone has them.
   const now = { faces: [['f2:end'], ['f2:side:e1', 'f2:side:e5']] };
-  assert.deepEqual(resolveEdge({ ...ref(two.records[0], { ...now, full: true }), m: [99, 0, 15] }, two.records, two.names, edgeMatches, two.prior), { index: 0, by: 'name' });
+  assert.deepEqual(resolveEdge({ ...ref(two.records[0], { ...now, full: true }), m: [99, 0, 15] }, two.records, two.names, edgeMatches, { prior: two.prior }), { index: 0, by: 'name' });
   // The same names unmarked are read as the release reads a name: against its names, where no edge has them; the edges sharing a name
   // (F, G1, G2) have none at the stored coordinates and none clearly nearest, and nothing else is there: not found, as in the release.
   // (Before the marker this was found through the names as they are: a departure from the release, now gone.)
-  assert.equal(resolveEdge({ ...ref(two.records[0], now), m: [99, 0, 15] }, two.records, two.names, edgeMatches, two.prior), null);
+  assert.equal(resolveEdge({ ...ref(two.records[0], now), m: [99, 0, 15] }, two.records, two.names, edgeMatches, { prior: two.prior }), null);
   // A marked name is never read against the release's names, an unmarked one never against all of the names.
-  assert.deepEqual(resolveEdge(ref(two.records[0], { ...stored(0), full: true }), two.records, two.names, edgeMatches, two.prior), { index: 1, by: 'name' }, 'G1: first of the two edges of those names as they are');
+  assert.deepEqual(resolveEdge(ref(two.records[0], { ...stored(0), full: true }), two.records, two.names, edgeMatches, { prior: two.prior }), { index: 1, by: 'name' }, 'G1: first of the two edges of those names as they are');
 });
 
 test('a re-edited round finds a name that version stored as it did, keeps it where nothing moved, and takes the name as it is now', () => {

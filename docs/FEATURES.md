@@ -829,7 +829,11 @@ then picked in the open command.) One feature, one timeline tile, one Undo step.
   (where the pointer's ray meets the profile's sketch plane nearer the camera than the face, beyond a small tolerance);
   **Shift**+click takes the other one (as Shift puts the origin planes before a face elsewhere). Once the Extrude has a
   profile, as in a sketch-profile Extrude and the empty Extrude, a click takes the profile. A profile over no flat face is
-  taken either way. The hover shows what a click would take and follows Shift,
+  taken either way. Touch and pen have no Shift (and the app has no other way to ask for the other pick), so there a profile
+  lying on or behind a flat face cannot be added to a face Extrude that has faces and no profiles yet. The way round it: start
+  the Extrude from the profile (select it and press Extrude, or tap it in an empty Extrude), then add the faces; once the
+  Extrude has a profile, a tap on a profile takes the profile. Likewise a face behind a profile floating in front of it is
+  taken where the profile does not cover it. The hover shows what a click would take and follows Shift,
   a pick that changes the rule (the last profile taken off) and the model before the step arriving, with the pointer at rest
   (`data-extrude-hover` on `#viewport`, the face; `data-hover-profile` on `#sketch-layer`, the profile).
 - Every item extrudes along its own normal by the same Distance and options: a face along its outward normal, a profile

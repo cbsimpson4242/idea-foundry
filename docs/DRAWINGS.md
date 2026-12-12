@@ -325,8 +325,8 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
 - **Performance.** Nothing here asks for a view to be computed: dimensions are measured from the view's existing result, and each is
   one SVG group made again only when what it shows changed (`root.dataset.drawCount`, a read-only test hook, counts the views
   computed). *Measured* (`npm run test:browser:drawing` prints a TIMING line): a sheet with 200 dimensions redrawn while one of them is
-  dragged takes a median of about 7 to 9 ms per redraw (at most about 20 ms) on a machine with software rendering, in the development
-  server; no view is computed during the drag.
+  dragged takes a median of 3 to 9 ms per redraw (at most about 20 ms) across runs on a machine with software rendering, in the development
+  server and the production build (3.3 and 3.6 ms in the last full run); no view is computed during the drag.
 
 ### On paper and in the exports
 

@@ -24,12 +24,14 @@
 // An object reference is one of
 //   { kind: 'plane', ref }                          an origin plane, construction plane or primitive face plane (construction.js
 //                                                   plane refs); `resolveFeatures` adds its concrete `plane`
-//   { kind: 'face', body, index, center, planar, source? }
+//   { kind: 'face', body, index, center, planar, source?, name? }
 //                                                   one exact face of a body, guarded like Split/Shell faces. A flat face acts as
-//                                                   its infinite plane; a curved face is used exactly (To Object only)
+//                                                   its infinite plane; a curved face is used exactly (To Object only). `name`: the
+//                                                   face's persistent name (face-names.js), by which the kernel finds it first
 //   { kind: 'body', body }                          a whole body (To Object only): the extrusion stops where it meets the body
 import { isPlaneRef, resolveSupport } from './construction.js';
 import { frameOf, isValidPlane } from './frames.js';
+import { checkFaceName, storedFaceName } from './face-names.js';
 
 export const DIRECTIONS = ['one', 'two', 'symmetric'];
 export const DIRECTION_LABELS = { one: 'One Side', two: 'Two Sides', symmetric: 'Symmetric' };
@@ -58,7 +60,7 @@ export const hasExtrudeOptions = (feature) => OPTION_KEYS.some((key) => feature?
 // The reference a picked face record of the mesh ({ body, index, center, plane, ref }) becomes.
 export function faceObject(face) {
   if (!face || !isId(face.body) || !Number.isInteger(face.index) || face.index < 0 || !vector(face.center)) throw new Error('Select an exact face of a solid body.');
-  return { kind: 'face', body: face.body, index: face.index, center: [...face.center], planar: Boolean(face.plane), ...(face.ref ? { source: structuredClone(face.ref) } : {}) };
+  return { kind: 'face', body: face.body, index: face.index, center: [...face.center], planar: Boolean(face.plane), ...(face.ref ? { source: structuredClone(face.ref) } : {}), ...(face.name ? { name: storedFaceName(face.name) } : {}) };
 }
 export const planeObject = (ref) => ({ kind: 'plane', ref: structuredClone(ref) });
 export const bodyObject = (body) => ({ kind: 'body', body });
@@ -73,6 +75,7 @@ export function validateObject(object, { what = 'object', allowBody = true, allo
   if (object.kind === 'face') {
     if (!isId(object.body) || !Number.isInteger(object.index) || object.index < 0 || !vector(object.center)) throw new Error(`The ${what} face reference is invalid.`);
     if (object.source && (!isId(object.source.feature) || !SOURCE_NORMALS.has(object.source.normal))) throw new Error(`The ${what} face source is invalid.`);
+    checkFaceName(object.name, `${what} face`, { body: false });
     if (!allowCurved && object.planar === false) throw new Error(`The ${what} must be a plane or a flat face: a curved face cannot be used here.`);
     return;
   }

@@ -187,17 +187,24 @@ test('malformed annotations are refused by validation or measured without throwi
     for (const [format, text] of [['SVG', svg], ['PDF', pdf], ['DXF', dxf]]) assert.doesNotMatch(text, /NaN|Infinity/, `${what}: ${format}`);
     return measured;
   };
-  let refused = 0;
-  for (const annotation of malformed) {
+  // Each is refused by validation except these, which are valid data that cannot be measured: accepted, and measured as lost with why.
+  const accepted = new Map([
+    [17, 'its edges are parallel in this view'],               // an angle between an edge and itself
+    [23, 'its two points lie on one another in this view'],    // a distance from a point to itself
+  ]);
+  malformed.forEach((annotation, index) => {
     const sheet = { ...base, annotations: [...base.annotations, annotation] };
-    const what = JSON.stringify(annotation);
+    const what = `${index}: ${JSON.stringify(annotation)}`;
     let valid = true;
-    try { validateDrawings({ sheets: [sheet] }); } catch { valid = false; refused++; }
+    try { validateDrawings({ sheets: [sheet] }); } catch { valid = false; }
+    assert.equal(valid, accepted.has(index), `${what}: ${accepted.has(index) ? 'accepted' : 'refused'} by validation`);
     // Refused or not, measuring, drawing and exporting such a sheet does not throw (an editor bypassing validation, a bug elsewhere).
     const measured = check(sheet, what);
-    if (valid) assert.ok(measured.size >= 3, what);
-  }
-  assert.ok(refused >= malformed.length - 3, `validation refuses nearly all of them (${refused} of ${malformed.length})`);
+    if (valid) {
+      assert.equal(measured.size, 4, what);
+      assert.deepEqual([measured.get(annotation.id).state, measured.get(annotation.id).reason], ['lost', accepted.get(index)], what);
+    }
+  });
   // The zero axis, zero radius and a straight edge of no length are refused by validation.
   for (const index of [0, 1, 2, 3]) assert.throws(() => validateDrawings({ sheets: [{ ...base, annotations: [...base.annotations, malformed[index]] }] }), /invalid|no length/);
   // All of them on one sheet at once, and twice the same id: measured, drawn and written.

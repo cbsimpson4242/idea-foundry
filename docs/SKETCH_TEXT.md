@@ -146,9 +146,10 @@ to test containment and to find a point inside a region.
 
 General sketch curves go through the pairwise arrangement (`sketch-arrangement.js`). Text contours do not: a few hundred
 characters are thousands of segments, and contours of a font never cross. Instead each glyph (or cluster of touching glyphs,
-below) becomes a component of its own, each contour a face (keyed `text:<id>:<identity>.<contour>`), and nesting with the other
-components (and the other contours) is done by the usual smallest-enclosing-region rule. A region is **ink** when it lies inside an odd number of its text's contours; the
-counter of an "O" is then a hole in the "O" and a region of its own, as Fusion offers it.
+below) becomes a component of its own, each contour a face keyed `text:<id>:<identity>.<path>` (the region path, see *Region
+paths*), and nesting with the other components (and the other contours) is done by the usual smallest-enclosing-region rule. A
+region is **ink** when it lies inside an odd number of its text's contours; the counter of an "O" is then a hole in the "O" and a
+region of its own, as Fusion offers it.
 
 What is refused, with a message, instead of repaired:
 

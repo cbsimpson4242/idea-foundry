@@ -60,6 +60,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  let savedView=null;
  // `autoTargets`: a new Extrude's participating bodies (extrude-targets.js) are still the default, the shown bodies its profiles
  // reach, which the kernel works out with every preview; picking a body in Objects makes the list the user's own.
+ let inputNote='';
  let autoTargets=false,explicitOperation=false,extrudePreview=Promise.resolve(false),extrudeAnchor=null,extrudeFrame=null,lastShown=null,extrudeInput=null,extrudeSource=null;
  // Each canvas arrow edits the value its current arrow names ('distance' or 'distance2'); see extrusionArrows.
  const arrowKeys=['distance','distance2'];
@@ -268,7 +269,8 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   if(!editor.begin(index===null?feature:null,index)){phase=null;extrusion=null;return;}
   extrusion.id=editor.state.draft.id;
   // Objects are picked on the model before this extrude (its own result is not a valid object).
-  const session=extrusion;void editor.inputMesh().then(mesh=>{if(extrusion===session){extrudeInput=mesh;refresh();}});
+  // A note that waits for this model (extrusionNotice `untilInput`) goes when it comes, unless another message has replaced it.
+  const session=extrusion;inputNote='';void editor.inputMesh().then(mesh=>{if(extrusion===session){extrudeInput=mesh;if(inputNote&&error===inputNote)error='';inputNote='';refresh();}});
   void previewExtrusion();refresh();
   distanceInput.focus();distanceInput.select();
  }
@@ -1887,7 +1889,8 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   },
   // The profiles of a face Extrude whose last face was taken away (main.js): it continues as this profile Extrude, in the same draft
   // position, with the operation and Objects as they were.
-  extrusionNotice(message){if(phase==='extrude')say(message);},
+  // `untilInput`: the note is about the model before the step not having come yet, and goes when it comes.
+  extrusionNotice(message,{untilInput=false}={}){if(phase!=='extrude')return;inputNote=untilInput&&!extrudeInput?message:'';say(message);},
   continueExtrusion(feature,index,carried){if(phase)return false;beginExtrusion(clone(feature),index,carried);return phase==='extrude';},get extrudeInputMesh(){return phase==='extrude'?extrudeInput:null;},
   // The profile Extrude as its instant preview needs it (main.js): the candidate, the sketch plane and profiles, whether the
   // operation was chosen (else the kernel infers it), whether Objects is still the default (inferred too), the model before the step. Null outside a solid profile Extrude.

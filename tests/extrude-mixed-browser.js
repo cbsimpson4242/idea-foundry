@@ -12,6 +12,22 @@ import { originPlane } from './origin-pick.js';
 import { nowhere, onlyIn } from './message-places.js';
 import { startToEdit } from './box-tool-browser.js';
 
+// The page's kernel workers hold their evaluation replies (meshes) while `window.__holdMeshes` is set, in arrival order, until the
+// test lets them through (releaseMeshes): an Extrude then waits for the model before its step. Install with page.addInitScript.
+export function extrudeMixedInitScript() {
+  const Native = window.Worker;
+  window.__heldMeshes = [];
+  window.Worker = class extends Native {
+    constructor(url, options) {
+      super(url, options);
+      if (!/^occt-(model|single)$/.test(options?.name ?? '')) return;
+      this.addEventListener('message', (event) => {
+        if (window.__holdMeshes && event.data && 'mesh' in event.data) { event.stopImmediatePropagation(); window.__heldMeshes.push({ worker: this, data: event.data }); }
+      });
+    }
+  };
+}
+const releaseMeshes = (page) => page.evaluate(() => { window.__holdMeshes = false; const held = window.__heldMeshes.splice(0); for (const { worker, data } of held) worker.dispatchEvent(new MessageEvent('message', { data })); return held.length; });
 const status = (page) => page.locator('#status');
 const panel = (page) => page.locator('#extrude-panel');
 const read = async (page, name, fallback = null) => { const text = await status(page).getAttribute(`data-${name}`); return text === null ? fallback : JSON.parse(text); };
@@ -818,4 +834,22 @@ export async function exerciseExtrudeMixedOrder(page, mode) {
   await panel(page).waitFor({ state: 'hidden' });
   assert.deepEqual(await features(page), stored);
   console.log(`PASS ${mode}: a face under a profile: a plain click takes the face in a face Extrude, Shift the profile; with profiles picked, the profile`);
+
+  // ---- 6. A face clicked in the block's profile Extrude before the model before it has come: the panel says to click again, and
+  // the note goes when the model arrives -------------------------------------------------------------------------------------------
+  const loading = /still loading: click the face again/;
+  await page.evaluate(() => { window.__holdMeshes = true; });
+  await page.locator('.timeline-feature').nth(2).dblclick();
+  await pickIs(page, 'profiles');
+  await page.waitForFunction(() => window.__heldMeshes.length > 0, null, { timeout: 30000 });
+  await clickAt(page, [15, 10, 30]);
+  await onlyIn(page, '#extrude-error', loading, { timeout: 10000 });
+  assert.equal(await panel(page).getAttribute('data-pick'), 'profiles', 'the face was not picked');
+  assert.ok(await releaseMeshes(page) > 0, 'the model was held');
+  await nowhere(page, loading, { timeout: 15000 });
+  await ready(page);
+  await page.keyboard.press('Escape');
+  await panel(page).waitFor({ state: 'hidden' });
+  assert.deepEqual(await features(page), stored);
+  console.log(`PASS ${mode}: a face clicked before the model has come says to click again, and the note clears when it comes`);
 }

@@ -857,7 +857,7 @@ then picked in the open command.) One feature, one timeline tile, one Undo step.
   model under them (a sketch on the face, say); anything else previews exactly, as several faces on several planes do.
 - A Thin Extrude of open sketch curves is not mixed: a face clicked in it is refused with a note in the panel. A face
   clicked before the model the Extrude picks on (the model before the step) has loaded is not picked: the panel says to
-  click it again in a moment.
+  click it again in a moment, and the note goes when that model arrives (in a face and a sketch-profile Extrude alike).
 - The limits: the profiles of one step come from one sketch (profiles of another sketch need a step of their own), and the
   arrow of a reopened mix is on its first face (above). Problems with the input (the Thin refusal, a tool that reaches no
   listed body) show in the Extrude panel's line only; a face that is gone after an upstream edit is a rebuild failure, on
@@ -875,7 +875,7 @@ then picked in the open command.) One feature, one timeline tile, one Undo step.
   on shelled and threaded bodies, the names it gives), `tests/drawing-mixed.test.js` (file versions beside drawing sheets, a
   drawing view) and `npm run test:browser:extrude-mixed` (also the inferred Objects of a new mix, × clearing it, where
   its messages show, stored steps of either kind gaining the other, Enter right after a pick, the field at the arrow, and a
-  negative Join taken down to one kind, a reopened step offering only the sketches before it, and a face under a profile).
+  negative Join taken down to one kind, a reopened step offering only the sketches before it, a face under a profile, and the note on a face clicked before the model has loaded).
 
 Objects are picked on the model as it was before the extrude, and are stored as references
 (origin/construction planes by id, faces as guarded exact references like Split's), so they

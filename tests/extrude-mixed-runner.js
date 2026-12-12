@@ -1,6 +1,6 @@
 import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
-import { exerciseExtrudeMixed, exerciseExtrudeMixedConfirm, exerciseExtrudeMixedHandover, exerciseExtrudeMixedOrder, exerciseExtrudeMixedPanel } from './extrude-mixed-browser.js';
+import { exerciseExtrudeMixed, exerciseExtrudeMixedConfirm, exerciseExtrudeMixedHandover, exerciseExtrudeMixedOrder, exerciseExtrudeMixedPanel, extrudeMixedInitScript } from './extrude-mixed-browser.js';
 import { browserModes } from './browser-modes.js';
 
 // Sketch profiles and flat faces in one Extrude (a mixed Extrude), in the development server and the
@@ -15,6 +15,8 @@ try {
       : await preview({ preview: { host: '127.0.0.1', port: 0 } });
     if (mode === 'development') await server.listen();
     const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
+    // (Holds kernel replies only while a test asks: extrudeMixedInitScript.)
+    await page.addInitScript(extrudeMixedInitScript);
     const errors = [];
     page.on('pageerror', (error) => { errors.push(error.message); console.error('PAGE ERROR', error.stack); });
     page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });

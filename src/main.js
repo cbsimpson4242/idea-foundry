@@ -3923,7 +3923,7 @@ function extrudeFaceIntoProfiles(event) {
   if (!sketchUI?.extrusionPick || editor.state.pending || kernelState !== 'ready') return false;
   const input = sketchUI.extrudeInputMesh;
   if (!input) {
-    if (viewport.pickFace(event.clientX, event.clientY)) sketchUI.extrusionNotice(EXTRUDE_INPUT_LOADING);
+    if (viewport.pickFace(event.clientX, event.clientY)) sketchUI.extrusionNotice(EXTRUDE_INPUT_LOADING, { untilInput: true });
     return true;
   }
   const face = viewport.pickInputFace(event.clientX, event.clientY);

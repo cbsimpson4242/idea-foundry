@@ -38,19 +38,27 @@ stored before face Extrude sides were named (`[['b:+u'], ['x:end']]`) still find
   A face cut in two keeps its name on both pieces; two coplanar faces of different steps merged into one carry both names (a
   face's names are a sorted set). The tool's faces bring the tool's names (a Cut's pocket floor is `<cut id>:end`).
 - Fillet and Chamfer: the trimmed faces keep their names (Modified), the blend faces get their `blend:` name (Generated from the
-  rounded edge), so a fillet picked on an earlier fillet's blend also follows upstream edits.
+  rounded edge), so a fillet picked on an earlier fillet's blend also follows upstream edits. A round OpenCascade's blend builder
+  refuses and `round-sweep.js` builds with Booleans instead (a chamfer past a neighbouring face, a full round, a fillet past a face)
+  is named the same way: its cuts (`BRepAlgoAPI_Cut` / `Fuse`, unsimplified) carry the names through their history, the merge of
+  same-surface faces that follows (`ShapeUpgrade_UnifySameDomain`, whose history is not reachable from JavaScript) gives a merged
+  face the names of every face that went into it, found by a point of each, and each face the round made on an edge's section takes
+  that edge's `blend:<set>.<edge>` name (a full round's one half cylinder carries both edges' names).
 - Move (and joints): a rigid motion keeps every face and the face order, so the names are carried over unchanged.
-- Create Copy: the copy's faces take the source's names prefixed with the copy's id, `<copy id>#<name>` (`f4:copy:f2#f2:end`;
-  `topology-names.js copyNames`), so a copy never carries the names of the faces it was copied from, and a copy joined back onto
-  its source does not carry the same names twice. Edge references stored on a copy before copies were prefixed (stage 1 kept the
-  source's names) still resolve: when no edge has the stored names exactly or in part, and the stored names have no copy prefix,
-  the edges are compared by their names with the copy prefix taken off (`resolveEdge`).
+- Create Copy: the copy's faces take the source's names under the Move that made the copy, `<move id>:copy#<name>`
+  (`f4:copy#f2:end`; `topology-names.js copyNames`), so a copy never carries the names of the faces it was copied from, and a copy
+  joined back onto its source does not carry the same names twice. A name has one copy prefix at most: a copy of a copy replaces
+  the inner prefix (`f4:copy#f2:end` copied by f6 is `f6:copy#f2:end`), so names stay the same length however deep copies of copies
+  go (a name may be 200 characters). The prefix is a feature id then `:copy#` at the start of a name only; a face Extrude side's
+  name that embeds a copy's name (`f7:side:f4:copy#f2:+u`) is not a copy's name.
 - Combine records only its target in the result's lineage and keeps no face names: its results are unnamed until a later stage
   (see the table at the end).
 
 **Edges.** An edge is named by the unordered pair of its two faces' name sets. Where several edges of the body have the same pair
 (a rib whose top meets a cylinder on both sides of the cylinder's seam, a face split in two), the edge also stores its order among
 them: `index` of `of` edges, sorted by their midpoints along the world axis `axis` along which those midpoints spread the most.
+A plain pair (no copy name in it) is counted among every edge with the same names once copy prefixes are taken off, as versions
+before copies were prefixed counted it (a copy then carried its source's names); a copy's pair among edges of the same pair.
 
 ## References and resolution
 
@@ -61,6 +69,11 @@ A round's edge reference keeps everything it stored before and adds the name:
 ```
 
 `topology-names.js resolveEdge` finds the edge on the body the round sees:
+
+A stored pair with no copy name in it (every pair saved before copies were prefixed, and a pick on faces that are not a copy's) is
+compared throughout with the edges' names with their copy prefixes taken off: so a round saved before then on a copy joined onto its
+source finds, among the source's and the copy's edges, the one its stored order says, exactly as it did. A pair with a copy name in
+it is compared with the names as they are.
 
 1. **Name.** The edges whose pair of name sets equals the stored one. One: that edge. Several and the same count as when it was
    picked: the stored `index` along `axis`.

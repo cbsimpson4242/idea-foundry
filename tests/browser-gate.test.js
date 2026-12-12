@@ -26,12 +26,14 @@ const NOT_IN_GATE = new Map([
   ['tests/primitive-preview-benchmark.js', 'kernel-only benchmark run by hand with node; it has no script'],
   ['tests/naming-rebuild-benchmark.js', 'kernel-only benchmark run by hand with node; it has no script'],
   ['tests/face-names-benchmark.js', 'kernel-only benchmark run by hand with node; it has no script'],
+  ['tests/round-check-benchmark.js', 'kernel-only benchmark of the Fillet / Chamfer checks, run by hand with node; it has no script'],
   ['tests/interaction-cost-benchmark.js', 'kernel-only benchmark (bench:interaction-cost), run by hand with node on models given by hand'],
   ['tests/interaction-cost-browser.js', 'benchmark (bench:interaction-browser) on models given by hand'],
   // Subsets of a gated suite, for running one scenario by hand.
   ['tests/pattern-feature-pick-runner.js', 'the Features face-pick scenario alone; the gated pattern suite already runs it (test:browser:pattern-feature-pick)'],
   // Diagnostics: they log evidence and do not assert.
   ['tests/pattern-axis-repro-browser.js', 'diagnostic reproduction of the Circular Pattern axis report; logs, does not assert'],
+  ['tests/round-limit-survey.js', 'kernel-only survey of Fillet / Chamfer size limits (node tests/round-limit-survey.js); prints a table, does not assert'],
 ]);
 
 // [name, file, pinned mode or null] rows of the SUITES table, read from the source so the gate script itself is not run.

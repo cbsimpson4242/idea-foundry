@@ -18,7 +18,7 @@ of a sketch on a face, face Extrude, Hole on a face, Extrude From / To Object an
 | Box | `+u` `-u` `+v` `-v` `+n` `-n`: the axis of the box's plane (right `u`, up `v`, normal `n`) its outward normal runs along, with its sign |
 | Cylinder | `top` (the cap it grows toward), `bottom`, `side` |
 | Extrude (profile) | `start`, `end` (the caps, by whether they face back or along the extrusion), `side:<sketch entity id>` for each side face |
-| Extrude (face) | `start`, `end`, `side:<names of the body face beside it>` for each side face (the names of the face across the source face's edge it was swept from, joined by `\|`: `f5:side:f2:side:e2`) |
+| Extrude (face) | `start`, `end`, `beside:<root>` for each side face, after the face across the source face's edge it was swept from: `<root>` is the first of that face's names once copy prefixes and earlier `beside:` names are taken off them (`f5:beside:f2:side:e2`; a push of the top of `f5` again gives `f6:beside:f2:side:e2`), so names keep one length however often a face is pushed. Versions before stage 2 left these sides unnamed. |
 | Fillet / Chamfer | `blend:<set>.<edge>`: each blend face, after the stored edge reference (set index, edge index) it rounds |
 
 A role is worked out from the exact face (its outward normal, its surface type, a point in it taken back onto the sketch plane), never
@@ -49,16 +49,22 @@ stored before face Extrude sides were named (`[['b:+u'], ['x:end']]`) still find
   (`f4:copy#f2:end`; `topology-names.js copyNames`), so a copy never carries the names of the faces it was copied from, and a copy
   joined back onto its source does not carry the same names twice. A name has one copy prefix at most: a copy of a copy replaces
   the inner prefix (`f4:copy#f2:end` copied by f6 is `f6:copy#f2:end`), so names stay the same length however deep copies of copies
-  go (a name may be 200 characters). The prefix is a feature id then `:copy#` at the start of a name only; a face Extrude side's
-  name that embeds a copy's name (`f7:side:f4:copy#f2:+u`) is not a copy's name.
+  go (a name may be 200 characters). The prefix is a feature id then `:copy#`, at the start of a name only. Each copied set is
+  stored as any face's names are (sorted, no repeats): a merged face of a body and its copy joined on, [`f1:bottom`,
+  `f3:copy#f1:bottom`], copied again by f5 carries `f5:copy#f1:bottom` once.
+  The copy names stop at one Move: one Move with Create Copy applied to a body and to its own copy, or a copy of a body that already
+  has its copy joined on, gives both halves the same names (`f5:copy#f1:bottom` on each). A reference picked on one of them is told
+  from the other as any faces or edges of the same names are: by its stored order among them, or for a face reference by its
+  stored point; one that cannot be told apart, or a face that is really gone, gives the repairable error, never the other half.
 - Combine records only its target in the result's lineage and keeps no face names: its results are unnamed until a later stage
   (see the table at the end).
 
 **Edges.** An edge is named by the unordered pair of its two faces' name sets. Where several edges of the body have the same pair
 (a rib whose top meets a cylinder on both sides of the cylinder's seam, a face split in two), the edge also stores its order among
 them: `index` of `of` edges, sorted by their midpoints along the world axis `axis` along which those midpoints spread the most.
-A plain pair (no copy name in it) is counted among every edge with the same names once copy prefixes are taken off, as versions
-before copies were prefixed counted it (a copy then carried its source's names); a copy's pair among edges of the same pair.
+A plain pair (no copy name and no face Extrude side name in it) is counted among every edge with the same names as versions before
+stage 2 gave them (copy prefixes taken off, side names left out: a copy then carried its source's names, and a face Extrude's
+sides had none), as those versions counted it; any other pair among edges of the same pair.
 
 ## References and resolution
 
@@ -70,10 +76,12 @@ A round's edge reference keeps everything it stored before and adds the name:
 
 `topology-names.js resolveEdge` finds the edge on the body the round sees:
 
-A stored pair with no copy name in it (every pair saved before copies were prefixed, and a pick on faces that are not a copy's) is
-compared throughout with the edges' names with their copy prefixes taken off: so a round saved before then on a copy joined onto its
-source finds, among the source's and the copy's edges, the one its stored order says, exactly as it did. A pair with a copy name in
-it is compared with the names as they are.
+A stored pair with no copy name and no face Extrude side name in it (every pair saved by versions before stage 2, and a pick on
+faces that are neither a copy's nor such a side) is compared throughout with the edges' names as those versions gave them: copy
+prefixes taken off, and side names left out (a face that had only a side name had no name then, and its edges are not candidates).
+So a round saved then finds the same candidates, and by its stored order the same edge, as it did then: on a copy joined onto its
+source, and on a face a face Extrude's side has merged into since. A pair with a copy or side name in it is compared with the names
+as they are.
 
 1. **Name.** The edges whose pair of name sets equals the stored one. One: that edge. Several and the same count as when it was
    picked: the stored `index` along `axis`.

@@ -1855,7 +1855,7 @@ From / To Object face and a construction plane on a face (Offset, Angle, Midplan
 an earlier step changes its size or position, as in Fusion: resizing the extrude or box under them, moving the body with an earlier
 Move, or editing the sketch the face was extruded from. Each such reference stores the face's persistent name (a placement or a
 construction plane only when it is a fixed plane: on a primitive's own face it already follows the primitive) (a Box's `+n`, an
-Extrude's `end` or `side:<sketch line>`, a face Extrude's `side:<the face beside it>`, carried through Join, Cut, Intersect, rounds
+Extrude's `end` or `side:<sketch line>`, a face Extrude's `beside:<the face beside it>`, carried through Join, Cut, Intersect, rounds
 and Moves); the kernel finds the face by it first, and when an earlier step has moved the face the step is rebuilt on the face where
 it is now and its stored plane, face index and centre are brought up to date in the same Undo step, so a file always says what the
 model is. Where the name is not found, the reference is found as before (its fixed plane, the primitive face, or the face's index

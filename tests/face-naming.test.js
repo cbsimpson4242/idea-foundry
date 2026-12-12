@@ -156,6 +156,13 @@ test('a face Extrude, a Hole, an Extrude To Object face and a construction plane
     // A post beside the part extruded up to the top (where the top still faces up).
     if (sign > 0 && axis === 2) near(boundsOf(run([...base(), move, post, toTop]), 'f5').max[2], at, `the post ends on the top ${what}`);
   }
+  // Turned onto its side about the world origin (the top then faces -y, through y = -10): a post sketched on the XZ plane runs to it.
+  const turn = { id: 'f3', type: 'move', bodies: ['f2'], t: [0, 0, 0], r: [90, 0, 0], pivot: [0, 0, 0] };
+  const sidePost = { ...circleSketch(2, [40, 5], { id: 'f4' }), placement: { origin: 'XZ' } };
+  const turned = run([...base(), turn, sidePost, extrude(sidePost, 'f5', 1, 'new', { extent: { type: 'object', object: faceObject(top) } })]);
+  near(boundsOf(turned, 'f5').min[1], -10, 'the post ends on the turned top');
+  near(boundsOf(turned, 'f5').max[1], 0, 'the post starts on its sketch');
+  assert.ok(turned.faceRefresh.f5.extent, 'the To Object face is brought up to date');
 });
 
 test('a face Extrude follows its face, and names its sides after the faces beside it', () => {
@@ -165,10 +172,10 @@ test('a face Extrude follows its face, and names its sides after the faces besid
   assert.deepEqual(push().faceRef.name, { faces: ['f2:end'] });
   const pushed = run([...base(), push()]);
   // The prism's sides merge with the walls below them; each carries the name of the wall it was swept beside.
-  for (const side of ['e1', 'e2', 'e3', 'e4']) assert.ok(pushed.faces.some((face) => face.name?.faces.includes(`f3:side:f2:side:${side}`)), `side beside ${side}`);
+  for (const side of ['e1', 'e2', 'e3', 'e4']) assert.ok(pushed.faces.some((face) => face.name?.faces.includes(`f3:beside:f2:side:${side}`)), `side beside ${side}`);
   // New Body keeps the prism apart: its sides are its own faces.
   const apart = run([...base(), push({ operation: 'new' })]);
-  assert.deepEqual(faceNamed(apart, 'f3:side:f2:side:e2').bounds.min[0], 20);
+  assert.deepEqual(faceNamed(apart, 'f3:beside:f2:side:e2').bounds.min[0], 20);
   for (const [distance, width] of [[10, 20], [22, 20], [3, 26]]) {
     const result = run([...base({ distance, width }), push()]);
     near(boundsOf(result, 'f2').max[2], distance + 5, `pushed from the top at ${distance}`);
@@ -181,7 +188,7 @@ test('a face Extrude follows its face, and names its sides after the faces besid
     }
   }
   // A sketch on a side of the New Body prism follows it when the base grows wider.
-  const side = faceNamed(apart, 'f3:side:f2:side:e2');
+  const side = faceNamed(apart, 'f3:beside:f2:side:e2');
   const tab = { ...circleSketch(2, [5, 12], { id: 'f4' }), placement: placementOn(side) };
   const result = run([...base({ width: 25 }), push({ operation: 'new' }), tab, extrude(tab, 'f5', 3)]);
   near(boundsOf(result, 'f3').max[0], 28, 'the tab stands on the prism side at the new width');
@@ -373,4 +380,56 @@ test('names of a copy of a copy, eight levels deep, stay short: a face and an ed
   near(taller.faceRefresh.f11.face.center[2], 12, 'the Hole is on the deepest copy\'s top where it now is');
   const blend = taller.faces.find((face) => face.round === 'f12');
   assert.ok(blend && blend.body === deepest && Math.abs(blend.center[0] - 19.6) < 0.1 && Math.abs(blend.center[2] - 11.6) < 0.1, `the fillet is on the moved edge: ${blend?.center}`);
+});
+
+test('a merged face of a body and its joined copy, copied again, has valid names: a face and an edge picked on it are stored', () => {
+  // A cylinder (f1), a copy of it overlapping it (f3), a bridge Joining the two (f4): their bottoms merge into one face carrying
+  // f1:bottom and f3:copy#f1:bottom. That body copied again by f5: the copy's merged bottom carries f5:copy#f1:bottom once.
+  const cylinder = { id: 'f1', type: 'cylinder', operation: 'new', placement: { origin: 'XY' }, u: 0, v: 0, diameter: 20, height: 20 };
+  const copy = { id: 'f3', type: 'move', bodies: ['f1'], t: [10, 0, 0], r: [0, 0, 0], pivot: [0, 0, 0], copy: true };
+  const bridge = { id: 'f4', type: 'box', operation: 'join', placement: { origin: 'XY' }, u: 2, v: -2, length: 6, width: 4, height: 4, lift: 8 };
+  const again = { id: 'f5', type: 'move', bodies: ['f1'], t: [0, 40, 0], r: [0, 0, 0], pivot: [0, 0, 0], copy: true };
+  const joined = run([cylinder, copy, bridge]);
+  assert.deepEqual(joined.bodies.map((body) => body.id), ['f1']);
+  assert.ok(joined.faces.some((face) => JSON.stringify(face.name?.faces) === JSON.stringify(['f1:bottom', 'f3:copy#f1:bottom'])), 'the merged bottom');
+  const mesh = run([cylinder, copy, bridge, again]);
+  const bottom = faceNamed(mesh, 'f5:copy#f1:bottom', 'f5:copy:f1');
+  assert.equal(validFaceName(bottom.name), true);
+  // A sketch, a Hole and a face Extrude on that face, and a fillet on its rim: valid references, and they build.
+  const sketch = { ...circleSketch(2, [5, -40], { id: 'f6' }), placement: placementOn(bottom) };
+  const hole = { id: 'f7', type: 'hole', placement: 'point', face: faceObject(bottom), point: [5, 40, 0], holeType: 'simple', tap: 'simple', diameter: 2, extent: 'distance', depth: 3, drillPoint: 'flat' };
+  const push = { id: 'f8', type: 'extrude', body: bottom.body, plane: bottom.plane, pivot: [...bottom.center], faceRef: exactFaceReference(bottom, { named: true }), distance: 2, operation: 'join' };
+  const rim = mesh.edges.find((edge) => edge.body === 'f5:copy:f1' && edge.name?.faces.some((set) => JSON.stringify(set) === JSON.stringify(['f5:copy#f1:bottom'])));
+  assert.ok(rim, 'an edge of the merged bottom');
+  const round = { id: 'f9', type: 'round', body: 'f5:copy:f1', kind: 'fillet', size: 0.5, edges: [{ a: rim.a, m: rim.m, b: rim.b, d: rim.d, name: rim.name }] };
+  for (const step of [sketch, hole, push, round]) assert.doesNotThrow(() => validateFeature(step), `${step.id} is a valid reference`);
+  const model = [cylinder, copy, bridge, again];
+  assert.ok(run([...model, round]).faces.some((face) => face.round === 'f9' && face.body === 'f5:copy:f1'), 'the fillet is on the copy\'s merged bottom');
+  near(run([...model, hole]).bodies.find((body) => body.id === 'f5:copy:f1').volume, run(model).bodies.find((body) => body.id === 'f5:copy:f1').volume - Math.PI * 3, 'the hole in it');
+  assert.ok(run([...model, push]).volume > run(model).volume, 'the face pushed out');
+});
+
+test('a face pushed ten times over keeps side names of one length: a side face and a side edge picked after each push are stored', () => {
+  const features = base();
+  const names = [];
+  for (let push = 0; push < 10; push++) {
+    const id = `f${3 + push}`;
+    const mesh = run(features);
+    const top = mesh.faces.filter((face) => face.body === 'f2' && face.plane?.axis === 'z' && face.plane.sign === 1).sort((a, b) => b.plane.offset - a.plane.offset)[0];
+    near(top.plane.offset, 10 + 2 * push, 'the top');
+    features.push({ id, type: 'extrude', body: 'f2', plane: top.plane, pivot: [...top.center], faceRef: exactFaceReference(top, { named: true }), distance: 2, operation: 'join' });
+    const pushed = run(features);
+    // The side beside the sketch's right side: named after f2's wall however many pushes lie between.
+    const side = pushed.faces.find((face) => face.body === 'f2' && face.name?.faces.includes(`${id}:beside:f2:side:e2`));
+    assert.ok(side, `${id}'s side beside the right wall`);
+    names.push(...pushed.faces.flatMap((face) => face.name?.faces ?? []));
+    assert.ok(names.every((name) => name.length <= 40), `names stay short after ${push + 1} pushes`);
+    const tab = { ...circleSketch(1, [5, 3], { id: 'f90' }), placement: placementOn(side) };
+    const edge = pushed.edges.find((item) => item.body === 'f2' && item.name?.faces.some((set) => set.includes(`${id}:beside:f2:side:e2`)) && Math.abs(item.m[2] - (10 + 2 * push + 2)) < 1e-9);
+    assert.ok(edge, `an edge of ${id}'s side at its top`);
+    const round = { id: 'f91', type: 'round', body: 'f2', kind: 'fillet', size: 0.5, edges: [{ a: edge.a, m: edge.m, b: edge.b, d: edge.d, name: edge.name }] };
+    assert.doesNotThrow(() => { validateFeature(tab); validateFeature(round); }, `picks after ${push + 1} pushes are valid`);
+    const rounded = run([...features, round]);
+    assert.ok(rounded.faces.some((face) => face.round === 'f91'), `the fillet on the side edge after ${push + 1} pushes`);
+  }
 });

@@ -194,6 +194,23 @@ test('a file saved before copies were prefixed, with rounds on a copy joined ont
   assert.deepEqual(valuesOf([...longer.slice(0, 4), ...picked]).blends, { f5: [[94.63662, 0, 11.63662]], f6: [[34.5, 0, 11.5]] });
 });
 
+test('a file saved before face Extrude sides were named, with rounds on faces those sides merged into, rebuilds exactly as it did', async () => {
+  // Saved by the version before stage 2: a block (f1) whose front and top are each cut in two by a notch and a slot (f2, f3), its
+  // left end pushed out 5 mm by a face Extrude (f4: its sides merge into the left halves of the front and the top), a fillet on the
+  // left front/top edge (f5, stored by its two face names, the first of 2 along x) and a chamfer on the right one (f6). Its sides
+  // now carry names that version did not give (`f4:beside:...`): the left halves' names differ from the right halves', and only the
+  // right edge has exactly the stored names. Read as that version read them, the fillet stays on the left edge.
+  const project = parseProject(await readFile(new URL('./fixtures/pushed-sides-rounds-v9.foundry.json', import.meta.url), 'utf8'));
+  assert.deepEqual(project.features[4].edges[0].name, { faces: [['f1:+n'], ['f1:-v']], index: 0, of: 2, axis: 0 });
+  const mesh = run(project.features.slice(0, 4));
+  assert.ok(mesh.faces.some((face) => face.name?.faces.includes('f4:beside:f1:-v') && face.name.faces.includes('f1:-v')), 'a side merged into the left front');
+  const edit = (changes) => project.features.map((feature) => (changes[feature.id] ? { ...feature, ...changes[feature.id] } : feature));
+  // The values that version gives for the file, with the block made longer, and with the end pushed further: the same, bit for bit.
+  assert.deepEqual(valuesOf(project.features), { volume: 4260.814157758142, bodies: ['f1'], vertices: 396, hash: '61b398d893b099ee5cf287bca551e1bb0ddb9542', blends: { f5: [[6.5,  0.36338,  9.63662]], f6: [[31,  0.25,  9.75]] } });
+  assert.deepEqual(valuesOf(edit({ f1: { length: 44 } })), { volume: 4660.314157758141, bodies: ['f1'], vertices: 396, hash: 'e1daf2807073acd73e2c5a289aeb2e9581b19195', blends: { f5: [[6.5,  0.36338,  9.63662]], f6: [[33,  0.25,  9.75]] } });
+  assert.deepEqual(valuesOf(edit({ f4: { distance: 8 } })), { volume: 4560.170352248333, bodies: ['f1'], vertices: 396, hash: 'feea84e41f4be33bef3d616b5095d0ea981fdd65', blends: { f5: [[5,  0.36338,  9.63662]], f6: [[31,  0.25,  9.75]] } });
+});
+
 test('the evaluator\'s checkpoints, the B-rep hand-over and Save / Open keep the names', () => {
   const rounds = pickedRounds();
   // A checkpoint after every step (rungMs: 0), so the edit below resumes after the cylinder.

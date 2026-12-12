@@ -4,6 +4,7 @@
 import { getOC, makeVertex } from 'replicad';
 import { shapeFaces } from './edge-table-kernel.js';
 import { namesOf } from './topology-names-kernel.js';
+import { besideName } from './topology-names.js';
 import { extrudeOnFaces, faceCandidates, faceNameIndex, facePlane, faceStillStored, insideExtent, namedReferences, pickCandidate, planesAgree, refreshFields, withinSize } from './face-names.js';
 import { resolveFeatureStep, resolvePlacement, stepReplacesResolved } from './document.js';
 import { resolveSupport } from './construction.js';
@@ -315,8 +316,8 @@ export function reresolveFrom(features, index, raw, before) {
 }
 
 // Names for the side faces of a face Extrude's tool: each side swept from an edge of the source face is named after the body face
-// across that edge, `<feature id>:side:<its names joined by |>` (a side of a straight wall only: square to the extrusion and lying
-// over the edge). `names`: the tool's names so far (its caps, extrudeNames), completed in place. `face`: the source face (a face of
+// across that edge, `<feature id>:beside:<one of its names>` (topology-names.js besideName: of one length however often a face is
+// pushed again; a side of a straight wall only: square to the extrusion and lying over the edge). `names`: the tool's names so far (its caps, extrudeNames), completed in place. `face`: the source face (a face of
 // `body`), `direction`: the unit extrusion direction.
 export function nameFaceExtrudeSides(featureId, tool, names, face, body, direction) {
   const sets = namesOf(body);
@@ -356,7 +357,8 @@ export function nameFaceExtrudeSides(featureId, tool, names, face, body, directi
         try { edges = sourceEdges.flatMap((edge, at) => (distance(vertex, edge) <= 1e-6 * Math.max(1, ...foot.map(Math.abs)) ? [at] : [])); }
         finally { vertex.delete(); }
         if (edges.length !== 1 || !across[edges[0]]) return;
-        out[index] = [`${featureId}:side:${across[edges[0]].join('|')}`];
+        const name = besideName(featureId, across[edges[0]]);
+        if (name) out[index] = [name];
       } catch { /* left unnamed */ }
     });
     return out.some(Boolean) ? out : names;

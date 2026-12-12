@@ -14,10 +14,17 @@
 //      neighbour is one face as before.
 // Which side of a face a cell lies on is decided by exact point-in-solid queries (BRepExtrema_DistShapeShape InnerSolution)
 // at points just off the face. The result is checked: one valid solid, and for an offset, a face on every offset surface.
+//
+// The faces of the result keep or get persistent names (docs/TOPOLOGY_NAMING.md, face-ops-names-kernel.js) when the body has names:
+// through the history of the splitter and of each Boolean, and through the merge of one surface's faces by a point of each. A step
+// names nothing, and computes nothing more, on a body without names.
 import { cast, getOC, makeBox, makeCompound, measureVolume } from 'replicad';
 import { PRIMITIVES } from './primitives.js';
 import { frameOf, planeFromNormal, samePlane } from './frames.js';
 import { moveFaceGroups, offsetCollapseReason } from './face-ops.js';
+import { namedBoolean, namedRecord, namesOf } from './topology-names-kernel.js';
+import { timelineRank } from './topology-names.js';
+import { builderNames, COVER, coverNames, draftNames, faceEditNaming, faceSide, finishedNames, partNames, planeSide, solidNames as namesOfSolid, startFaceEditNaming, unifyNames, withNames } from './face-ops-names-kernel.js';
 
 const free = (items) => items.forEach((item) => { try { item?.delete(); } catch { /* already freed */ } });
 const tuple = (point) => { try { return point.toTuple(); } finally { point.delete(); } };
@@ -37,14 +44,18 @@ export function boundsOf(shape) {
   try { return box.bounds.map((corner) => [...corner]); } finally { box.delete?.(); }
 }
 // Exactly one valid solid of positive volume, or a refusal. Takes ownership of `shape`.
-export function oneSolid(shape, { split = 'The result would split the body into separate pieces.', empty = 'The result would remove the whole body.' } = {}) {
+export const oneSolid = (shape, messages = {}) => oneNamedSolid(shape, null, messages).solid;
+// oneSolid, with the names of the solid's faces from `names`, the names of `shape`'s faces. -> { solid, names }
+function oneNamedSolid(shape, names, { split = 'The result would split the body into separate pieces.', empty = 'The result would remove the whole body.' } = {}) {
   const solids = shape.solids;
   try {
     if (!solids.length) throw new Error(empty);
     if (solids.length > 1) throw new Error(split);
     if (!(measureVolume(solids[0]) > 1e-7)) throw new Error(empty);
     if (!isValidShape(solids[0])) throw new Error('OCCT produced an invalid solid.');
-    return solids.pop();
+    let solidNames = null;
+    try { solidNames = names ? namesOfSolid(shape, names, solids[0]) : null; } catch { solidNames = null; }
+    return { solid: solids.pop(), names: solidNames };
   } finally { free(solids); if (shape) shape.delete(); }
 }
 
@@ -80,11 +91,31 @@ function targetOf(feature, bodies) {
   if (target.kind === 'mesh' || target.kind === 'surface' || !target.shape) throw failure(feature, 'This command needs an exact solid body; a mesh or an open surface cannot be changed.');
   return target;
 }
-// The body list with `target` replaced by `shape`. Changed geometry is no longer where a primitive built it: `moved`.
-function replaced(bodies, target, shape) {
-  const next = bodies.map((body) => (body === target ? { ...body, shape, display: undefined, moved: true } : body));
+// The body list with `target` replaced by `shape`. Changed geometry is no longer where a primitive built it: `moved`. `names`: the
+// face names of `shape` (face-ops-names-kernel.js), or none (the body is unnamed from here on).
+function replaced(bodies, target, shape, names = null) {
+  const next = bodies.map((body) => (body === target ? withShape(body, shape, names) : body));
   target.shape.delete();
   return next;
+}
+const withShape = (body, shape, names) => {
+  const { names: _stale, ...rest } = body;
+  const record = names ? namedRecord(shape, finishedNames(names)) : undefined;
+  return { ...rest, shape, display: undefined, moved: true, ...(record ? { names: record } : {}) };
+};
+// The naming of one face edit of `target` (face-ops-names-kernel.js), or null when the body has no names (nothing is named then).
+function namingOf(target, featureId, history) {
+  const sets = namesOf(target);
+  if (!sets) return null;
+  startFaceEditNaming();
+  try { return faceEditNaming(target.shape, sets, featureId, timelineRank(history)); } catch { return null; }
+}
+// The merge of one surface's faces (unify) with its names. -> { shape, names }
+function unifyNamed(shape, names, keepEdges) {
+  const merged = unify(shape, keepEdges);
+  let mergedNames = null;
+  try { mergedNames = names ? unifyNames(shape, names, merged) : null; } catch { mergedNames = null; }
+  return { shape: merged, names: mergedNames };
 }
 
 // ---- Topology helpers --------------------------------------------------------------------------------
@@ -355,7 +386,12 @@ export function splitLines(shape) {
 // The region between the chosen faces and the extended surfaces around them (see the header). `tools` are extra splitting
 // faces (offset surfaces). Returns { outside: [solids], inside: [solids] }: bounded cells against the outside (material-free)
 // or inside (material) of a chosen face; `want` limits it to one side.
-function cellsBesideFaces(shape, chosen, others, extra, { eps, want = 'both', kept = null, walls = [], requireOn = null }) {
+// `naming`: the step's naming (face-ops-names-kernel.js faceEditNaming) with `wallSets` (each wall's name), or null; then the cells'
+// faces are named through the splitter's history (an extended neighbour is that neighbour, an `extra` face's piece takes the
+// item's `set`, a wall's its name; the chosen faces' own pieces none), and `cellNames(cell)` gives a cell's face names. An `extra`
+// item with `cover` (a Replace Face target) gives each of its pieces the names of the chosen faces its cell lies against instead
+// (`setOf` of each chosen face; face-ops-names-kernel.js coverNames).
+function cellsBesideFaces(shape, chosen, others, extra, { eps, want = 'both', kept = null, walls = [], requireOn = null, naming = null }) {
   const [min, max] = boundsOf(shape);
   const diagonal = Math.hypot(...max.map((value, axis) => value - min[axis]));
   const margin = Math.max(diagonal * 0.5, 10) + Math.max(0, ...extra.map(({ reach }) => reach ?? 0));
@@ -365,16 +401,19 @@ function cellsBesideFaces(shape, chosen, others, extra, { eps, want = 'both', ke
     const world = makeBox(min.map((value) => value - margin), max.map((value) => value + margin));
     owned.push(world);
     const tools = [...chosen, ...walls];
-    for (const face of others) { const extended = extendFace(face, reach); owned.push(extended); tools.push(extended); }
-    for (const item of extra) { const extended = extendFace(item.face, reach); owned.push(extended); tools.push(extended); if (item.keepExtended) item.extended = extended.clone(); }
+    const toolSets = [...chosen.map(() => null), ...walls.map((_, index) => naming?.wallSets?.[index] ?? null)];
+    for (const face of others) { const extended = extendFace(face, reach); owned.push(extended); tools.push(extended); toolSets.push(naming ? naming.setOf(face) : null); }
+    for (const item of extra) { const extended = extendFace(item.face, reach); owned.push(extended); tools.push(extended); toolSets.push(naming && item.cover ? [COVER] : item.set ?? null); if (item.keepExtended) item.extended = extended.clone(); }
     const { shape: divided, splitter } = splitByTools(world, tools);
-    splitter.delete();
+    let dividedNames = null;
+    try { if (naming) dividedNames = builderNames(splitter, tools.map((tool, index) => ({ shape: tool, set: toolSets[index] })), divided); } finally { splitter.delete(); }
     owned.push(divided);
     const cells = divided.solids;
     const worldMin = min.map((value) => value - margin), worldMax = max.map((value) => value + margin);
     const tight = 1e-6 * Math.max(1, diagonal);
-    const samples = chosen.flatMap((face) => facePoints(face));
+    const samples = chosen.flatMap((face, at) => facePoints(face).map((sample) => ({ ...sample, at })));
     const outside = [], inside_ = [];
+    const covered = new Map();
     for (const cell of cells) {
       const [lo, hi] = boundsOf(cell);
       const bounded = lo.every((value, axis) => value > worldMin[axis] + tight) && hi.every((value, axis) => value < worldMax[axis] - tight);
@@ -391,8 +430,15 @@ function cellsBesideFaces(shape, chosen, others, extra, { eps, want = 'both', ke
       // Replace Face: only the region the target closes off (a cell with a face on the target surface).
       if (side && requireOn && !liesOnKept(cell, requireOn)) side = null;
       if (side === 'outside') outside.push(cell); else if (side === 'inside') inside_.push(cell); else cell.delete();
+      if (side && naming && extra.some((item) => item.cover)) covered.set(cell, { side, within });
     }
-    return { outside, inside: inside_, diagonal };
+    // The used cells' face names, read while the divided space is at hand.
+    const named = partNames(divided, dividedNames, [...outside, ...inside_]);
+    if (covered.size) {
+      const sets = chosen.map((face) => naming.setOf(face));
+      for (const [cell, { side, within }] of covered) named.set(cell, coverNames(named.get(cell) ?? null, cell, { samples, sets, side, eps, within }));
+    }
+    return { outside, inside: inside_, diagonal, cellNames: (cell) => named.get(cell) ?? null };
   } finally { free(owned); }
 }
 
@@ -406,6 +452,21 @@ function liesOnKept(cell, kept) {
   } finally { free(faces); }
 }
 
+// fuseAll with the names of the faces through each Boolean's history (`names`: base's face names; `cellNames(cell)`: a cell's). The
+// Booleans are those fuseAll makes (unsimplified), so the result is the same shape. -> { shape, names }
+function fuseAllNamed(base, names, cells, operation, cellNames) {
+  if (!names) return { shape: fuseAll(base, cells, operation), names: null };
+  let current = base.clone(), currentNames = names;
+  try {
+    for (const cell of cells) {
+      const next = namedBoolean(operation === 'fuse' ? 'fuse' : 'cut', current, currentNames, cell, cellNames(cell), { simplify: false, history: builderNames });
+      current.delete();
+      current = next.shape;
+      currentNames = next.names;
+    }
+    return { shape: current, names: currentNames };
+  } catch (error) { current.delete(); throw error; }
+}
 function fuseAll(base, cells, operation) {
   let current = base.clone();
   try {
@@ -426,6 +487,8 @@ function fuseAll(base, cells, operation) {
 function boundaryOf(faces, chosenIndices, neighbours, reach, doing) {
   const others = [];
   const walls = [];
+  // For each wall, the changed face and the coplanar neighbour it stands between (what it is named after).
+  const pairs = [];
   for (const index of new Set(chosenIndices.flatMap((at) => [...neighbours[at]]))) {
     if (chosenIndices.includes(index)) continue;
     const tangentTo = chosenIndices.filter((at) => tangentAcross(faces[at], faces[index]));
@@ -435,10 +498,12 @@ function boundaryOf(faces, chosenIndices, neighbours, reach, doing) {
         free(walls);
         throw new Error(`The ${surfaceWord(faces[at])} face blends tangentially into a ${surfaceWord(faces[index])} neighbour (a fillet or a smooth transition), so ${doing} it cannot keep the body closed. Select the blend too, or delete it first.`);
       }
-      walls.push(...edgeWalls(faces[at], faces[index], reach));
+      const made = edgeWalls(faces[at], faces[index], reach);
+      walls.push(...made);
+      pairs.push(...made.map(() => [faces[at], faces[index]]));
     }
   }
-  return { others, walls };
+  return { others, walls, pairs };
 }
 
 // ---- Offset Face -------------------------------------------------------------------------------------
@@ -447,6 +512,8 @@ export function offsetFaceBodies(feature, bodies, history = []) {
   const faces = target.shape.faces;
   const owned = [];
   let cells = { outside: [], inside: [] };
+  // The offset face's new surface carries the face's names; the walls it builds beside a coplanar neighbour are new.
+  const naming = namingOf(target, feature.id, history);
   try {
     const chosenIndices = resolveFaceIndices(faces, target, feature.faces, history, 'A face to offset no longer exists. Select the faces again.');
     const chosen = chosenIndices.map((index) => faces[index]);
@@ -456,22 +523,22 @@ export function offsetFaceBodies(feature, bodies, history = []) {
     const neighbours = faceNeighbours(faces);
     const [lo, hi] = boundsOf(target.shape);
     const reach = 2 * Math.hypot(...hi.map((value, axis) => value - lo[axis])) + 4 * Math.abs(feature.distance) + 20;
-    const { others, walls } = boundaryOf(faces, chosenIndices, neighbours, reach, 'offsetting');
+    const { others, walls, pairs } = boundaryOf(faces, chosenIndices, neighbours, reach, 'offsetting');
     owned.push(...walls);
     if (!others.length && !walls.length) throw new Error('A whole body cannot be offset face by face; use Shell or Scale.');
     const offsets = chosen.map((face) => {
-      try { const made = offsetFace(face, feature.distance); owned.push(made); return { face: made, reach: Math.abs(feature.distance) }; }
+      try { const made = offsetFace(face, feature.distance); owned.push(made); return { face: made, reach: Math.abs(feature.distance), set: naming?.setOf(face) ?? null }; }
       catch { throw new Error(`The ${surfaceWord(face)} face cannot be offset by ${feature.distance} mm.`); }
     });
     const keep = splitLines(target.shape);
     const eps = Math.min(Math.abs(feature.distance) / 4, 0.01);
-    cells = cellsBesideFaces(target.shape, chosen, others, offsets, { eps, want: feature.distance > 0 ? 'outside' : 'inside', walls });
+    cells = cellsBesideFaces(target.shape, chosen, others, offsets, { eps, want: feature.distance > 0 ? 'outside' : 'inside', walls, naming: naming && { setOf: (face) => naming.setOf(face), wallSets: pairs.map(([face, other]) => naming.wallSet(face, other)) } });
     const used = feature.distance > 0 ? cells.outside : cells.inside;
     if (!used.length) throw new Error('The neighbouring faces cannot be extended to meet the offset face. Try a smaller distance.');
-    const combined = fuseAll(target.shape, used, feature.distance > 0 ? 'fuse' : 'cut');
-    owned.push(combined);
-    const merged = unify(combined, keep);
-    const solid = oneSolid(merged, { empty: 'The offset collapses the body.', split: 'The offset would split the body into separate pieces.' });
+    const combined = fuseAllNamed(target.shape, naming?.sets ?? null, used, feature.distance > 0 ? 'fuse' : 'cut', cells.cellNames);
+    owned.push(combined.shape);
+    const merged = unifyNamed(combined.shape, combined.names, keep);
+    const { solid, names } = oneNamedSolid(merged.shape, merged.names, { empty: 'The offset collapses the body.', split: 'The offset would split the body into separate pieces.' });
     owned.push(solid);
     // Every offset surface must be part of the new boundary, or the neighbours closed before reaching it.
     const resultFaces = solid.faces;
@@ -489,28 +556,33 @@ export function offsetFaceBodies(feature, bodies, history = []) {
       }
     } finally { free(resultFaces); }
     owned.splice(owned.indexOf(solid), 1);
-    return replaced(bodies, target, solid);
+    return replaced(bodies, target, solid, names);
   } catch (cause) {
     throw failure(feature, cause instanceof Error ? cause.message : String(cause));
-  } finally { free(owned); free(cells.outside); free(cells.inside); free(faces); }
+  } finally { naming?.dispose(); free(owned); free(cells.outside); free(cells.inside); free(faces); }
 }
 
 // ---- Delete Face ---------------------------------------------------------------------------------------
 export function deleteFaceBodies(feature, bodies, history = []) {
   const target = targetOf(feature, bodies);
   const faces = target.shape.faces;
+  // The neighbours that close the gap keep their names (their extensions carry them); the deleted faces' names are gone.
+  const naming = namingOf(target, feature.id, history);
   try {
     const chosenIndices = resolveFaceIndices(faces, target, feature.faces, history, 'A face to delete no longer exists. Select the faces again.');
-    return replaced(bodies, target, deleteFacesOfShape(target.shape, chosenIndices, faces));
+    const named = naming ? {} : null;
+    const solid = deleteFacesOfShape(target.shape, chosenIndices, faces, naming, named);
+    return replaced(bodies, target, solid, named?.names ?? null);
   } catch (cause) {
     throw failure(feature, cause instanceof Error ? cause.message : String(cause));
-  } finally { free(faces); }
+  } finally { naming?.dispose(); free(faces); }
 }
 
 // The defeaturing core of Delete Face: `shape` with the faces at `chosenIndices` (indices into `faces`, default
 // `shape.faces`) removed and the gap healed by extending their neighbours. Returns a new valid solid; `shape` is not
-// consumed. Shell uses it to take blends smaller than the wall thickness off before offsetting (see shell-kernel.js).
-export function deleteFacesOfShape(shape, chosenIndices, faces = null) {
+// consumed. Shell uses it to take blends smaller than the wall thickness off before offsetting (see shell-kernel.js). `naming` (a
+// face edit's naming of `shape`, face-ops-names-kernel.js) and `named` (an object): the result's face names are put in `named.names`.
+export function deleteFacesOfShape(shape, chosenIndices, faces = null, naming = null, named = null) {
   const ownFaces = !faces;
   if (ownFaces) faces = shape.faces;
   const owned = [];
@@ -526,13 +598,14 @@ export function deleteFacesOfShape(shape, chosenIndices, faces = null) {
     const eps = Math.min(0.01, 1e-4 * Math.max(1, Math.hypot(...max.map((value, axis) => value - min[axis]))));
     const kept = makeCompound(faces.filter((_, index) => !chosenIndices.includes(index)).map((face) => face.clone()));
     owned.push(kept);
-    cells = cellsBesideFaces(shape, chosen, others, [], { eps, kept });
+    cells = cellsBesideFaces(shape, chosen, others, [], { eps, kept, naming: naming && { setOf: (face) => naming.setOf(face), wallSets: [] } });
     if (!cells.outside.length && !cells.inside.length) throw new Error('The neighbouring faces cannot be extended to close the gap. Select more faces (a whole fillet, hole or boss) or fewer.');
-    let combined = fuseAll(shape, cells.outside, 'fuse');
-    owned.push(combined);
-    if (cells.inside.length) { const cut = fuseAll(combined, cells.inside, 'cut'); owned.push(cut); combined = cut; }
-    const merged = unify(combined, keep);
-    const solid = oneSolid(merged, { empty: 'Deleting these faces removes the whole body.', split: 'Deleting these faces would split the body.' });
+    let combined = fuseAllNamed(shape, naming?.sets ?? null, cells.outside, 'fuse', cells.cellNames);
+    owned.push(combined.shape);
+    if (cells.inside.length) { const cut = fuseAllNamed(combined.shape, combined.names, cells.inside, 'cut', cells.cellNames); owned.push(cut.shape); combined = cut; }
+    const merged = unifyNamed(combined.shape, combined.names, keep);
+    const { solid, names } = oneNamedSolid(merged.shape, merged.names, { empty: 'Deleting these faces removes the whole body.', split: 'Deleting these faces would split the body.' });
+    if (named) named.names = names;
     // The deleted faces must be gone: no face of the result may still pass through their interior.
     const remaining = solid.faces;
     try {
@@ -554,30 +627,34 @@ export function replaceFaceBodies(feature, bodies, history = []) {
   const owned = [];
   const extra = [];
   let cells = { outside: [], inside: [] };
+  // Each piece of the target carries the names of the faces it replaces (those its cell lies against); the walls beside a coplanar
+  // neighbour are new.
+  const naming = namingOf(target, feature.id, history);
   try {
     const chosenIndices = resolveFaceIndices(faces, target, feature.faces, history, 'A face to replace no longer exists. Select the faces again.');
     const chosen = chosenIndices.map((index) => faces[index]);
     const [lo, hi] = boundsOf(target.shape);
     const diagonal = Math.hypot(...hi.map((value, axis) => value - lo[axis]));
-    const { others, walls } = boundaryOf(faces, chosenIndices, faceNeighbours(faces), 2 * diagonal + 20, 'replacing');
+    const { others, walls, pairs } = boundaryOf(faces, chosenIndices, faceNeighbours(faces), 2 * diagonal + 20, 'replacing');
     owned.push(...walls);
     if (!others.length && !walls.length) throw new Error('Every face of the body is selected: nothing is left to extend to the target.');
     const tool = splitFaceTool({ ...feature, extend: false }, target, bodies, history);
     owned.push(tool);
-    extra.push({ face: tool, reach: diagonal, keepExtended: true });
+    extra.push({ face: tool, reach: diagonal, keepExtended: true, cover: true });
     const keep = splitLines(target.shape);
     const eps = Math.min(0.01, 1e-4 * Math.max(1, diagonal));
     // The target has been extended inside cellsBesideFaces; its extension decides which cells it closes off.
-    cells = cellsBesideFaces(target.shape, chosen, others, extra, { eps, walls, requireOn: { get wrapped() { return extra[0].extended.wrapped; } } });
+    cells = cellsBesideFaces(target.shape, chosen, others, extra, { eps, walls, requireOn: { get wrapped() { return extra[0].extended.wrapped; } }, naming: naming && { setOf: (face) => naming.setOf(face), wallSets: pairs.map(([face, other]) => naming.wallSet(face, other)) } });
     if (!cells.outside.length && !cells.inside.length) throw new Error('The neighbouring faces cannot be extended to meet the target. Pick a target that the faces around the selection reach.');
-    let combined = fuseAll(target.shape, cells.outside, 'fuse');
-    owned.push(combined);
-    if (cells.inside.length) { const cut = fuseAll(combined, cells.inside, 'cut'); owned.push(cut); combined = cut; }
-    const solid = oneSolid(unify(combined, keep), { empty: 'Replacing these faces removes the whole body.', split: 'Replacing these faces would split the body.' });
-    return replaced(bodies, target, solid);
+    let combined = fuseAllNamed(target.shape, naming?.sets ?? null, cells.outside, 'fuse', cells.cellNames);
+    owned.push(combined.shape);
+    if (cells.inside.length) { const cut = fuseAllNamed(combined.shape, combined.names, cells.inside, 'cut', cells.cellNames); owned.push(cut.shape); combined = cut; }
+    const merged = unifyNamed(combined.shape, combined.names, keep);
+    const { solid, names } = oneNamedSolid(merged.shape, merged.names, { empty: 'Replacing these faces removes the whole body.', split: 'Replacing these faces would split the body.' });
+    return replaced(bodies, target, solid, names);
   } catch (cause) {
     throw failure(feature, cause instanceof Error ? cause.message : String(cause));
-  } finally { free(owned); free(extra.map((item) => item.extended)); free(cells.outside); free(cells.inside); free(faces); }
+  } finally { naming?.dispose(); free(owned); free(extra.map((item) => item.extended)); free(cells.outside); free(cells.inside); free(faces); }
 }
 
 // ---- Move Face ----------------------------------------------------------------------------------------
@@ -642,13 +719,13 @@ function moveFaceGroupsOf(feature, groups, transform, bodies, history) {
   try {
     for (const group of groups) {
       const target = targetOf({ ...feature, body: group.body }, bodies);
-      try { made.push({ target, solid: movedSolid(transform, target, group.faces, history) }); } catch (cause) {
+      try { made.push({ target, ...movedSolid(transform, target, group.faces, history, feature.id) }); } catch (cause) {
         const message = cause instanceof Error ? cause.message : String(cause);
         throw failure(feature, several || /no longer exists/.test(message) ? `${whichFace(group, target, history, several)}${message}` : message);
       }
     }
   } catch (error) { free(made.map((item) => item.solid)); throw error; }
-  const next = bodies.map((body) => { const item = made.find((entry) => entry.target === body); return item ? { ...body, shape: item.solid, display: undefined, moved: true } : body; });
+  const next = bodies.map((body) => { const item = made.find((entry) => entry.target === body); return item ? withShape(body, item.solid, item.names) : body; });
   made.forEach((item) => item.target.shape.delete());
   return next;
 }
@@ -674,11 +751,13 @@ export function pushFaceEditBodies(edit, bodies, history = []) {
   }
   return moveFaceGroupsOf(edit, groups, { translation: normal.map((value) => value * edit.distance) }, bodies, history);
 }
-// The moved solid of one body (the body itself is left as it is).
-function movedSolid(feature, target, references, history) {
+// The moved solid of one body (the body itself is left as it is), with its face names: a moved face's new place carries the face's
+// names, the extended neighbours theirs, the walls beside a coplanar neighbour are new (face-ops-names-kernel.js). -> { solid, names }
+function movedSolid(feature, target, references, history, featureId) {
   const faces = target.shape.faces;
   const owned = [];
   let cells = [];
+  const naming = namingOf(target, featureId, history);
   try {
     const chosenIndices = resolveFaceIndices(faces, target, references, history, 'A face to move no longer exists. Select the faces again.');
     const chosen = chosenIndices.map((index) => faces[index]);
@@ -686,7 +765,7 @@ function movedSolid(feature, target, references, history) {
     const diagonal = Math.hypot(...hi.map((value, axis) => value - lo[axis]));
     const travel = Math.hypot(...(feature.translation ?? [0, 0, 0])) + (feature.rotation ? diagonal * Math.min(1, Math.abs(feature.rotation.angle) * Math.PI / 180) : 0);
     const reach = 2 * diagonal + 4 * travel + 20;
-    const { others, walls } = boundaryOf(faces, chosenIndices, faceNeighbours(faces), reach, 'moving');
+    const { others, walls, pairs } = boundaryOf(faces, chosenIndices, faceNeighbours(faces), reach, 'moving');
     owned.push(...walls);
     if (!others.length && !walls.length) throw new Error('Every face of the body is selected: move the body instead.');
     const moved = chosen.map((face) => { const copy = movedCopy(face, feature); owned.push(copy); return copy; });
@@ -696,9 +775,13 @@ function movedSolid(feature, target, references, history) {
     owned.push(world);
     const [wMin, wMax] = boundsOf(world);
     const tools = [...chosen, ...walls];
+    // What each splitting tool stands for: the chosen faces' own places nothing, a wall its name, an extended neighbour that neighbour,
+    // an extended moved copy the face it moves.
+    const toolSets = naming ? [...chosen.map(() => null), ...pairs.map(([face, other]) => naming.wallSet(face, other)), ...others.map((face) => naming.setOf(face)), ...chosen.map((face) => naming.setOf(face))] : null;
     for (const face of [...others, ...moved]) { const extended = extendFace(face, reach); owned.push(extended); tools.push(extended); }
     const { shape: divided, splitter } = splitByTools(world, tools);
-    splitter.delete();
+    let dividedNames = null;
+    try { if (naming) dividedNames = builderNames(splitter, tools.map((tool, index) => ({ shape: tool, set: toolSets[index] })), divided); } finally { splitter.delete(); }
     owned.push(divided);
     cells = divided.solids;
     const tight = 1e-6 * Math.max(1, diagonal);
@@ -720,17 +803,20 @@ function movedSolid(feature, target, references, history) {
       if (material && !was) add.push(cell); else if (!material && was) remove.push(cell);
     }
     if (!add.length && !remove.length) throw new Error('The neighbouring faces cannot be extended to follow the moved faces.');
-    let combined = fuseAll(target.shape, add, 'fuse');
-    owned.push(combined);
-    if (remove.length) { const cut = fuseAll(combined, remove, 'cut'); owned.push(cut); combined = cut; }
-    const solid = oneSolid(unify(combined, keep), { empty: 'Moving these faces removes the whole body.', split: 'Moving these faces would split the body.' });
+    const named = partNames(divided, dividedNames, [...add, ...remove]);
+    const cellNames = (cell) => named.get(cell) ?? null;
+    let combined = fuseAllNamed(target.shape, naming?.sets ?? null, add, 'fuse', cellNames);
+    owned.push(combined.shape);
+    if (remove.length) { const cut = fuseAllNamed(combined.shape, combined.names, remove, 'cut', cellNames); owned.push(cut.shape); combined = cut; }
+    const merged = unifyNamed(combined.shape, combined.names, keep);
+    const { solid, names } = oneNamedSolid(merged.shape, merged.names, { empty: 'Moving these faces removes the whole body.', split: 'Moving these faces would split the body.' });
     // Every moved face must now bound the body, or the neighbours could not follow it.
     for (const face of moved) {
       const probe = facePoints(face, 3).find(Boolean);
       if (probe && pointDistance(solid, probe.p).value > 1e-6 * Math.max(1, diagonal)) { solid.delete(); throw new Error('The neighbouring faces cannot follow a moved face there: move it less, or select its neighbours too.'); }
     }
-    return solid;
-  } finally { free(owned); free(cells); free(faces); }
+    return { solid, names };
+  } finally { naming?.dispose(); free(owned); free(cells); free(faces); }
 }
 
 // ---- Split Face ---------------------------------------------------------------------------------------
@@ -772,9 +858,10 @@ const internalEdges = (face) => {
   try { return edges.filter((edge) => edge.wrapped.Orientation() === oc.TopAbs_Orientation.TopAbs_INTERNAL || edge.wrapped.Orientation() === oc.TopAbs_Orientation.TopAbs_EXTERNAL).length; } finally { free(edges); }
 };
 
-// Splits the chosen faces of `shape` along `tool` (a face or shell). Returns { shape, pieces: [[faces of chosen i]] } or throws.
-// The faces are divided by the exact section edges of the tool with each chosen face, so no other face of the body changes.
-export function splitFacesOf(shape, chosen, tool, { describe = (i) => `face ${i + 1}` } = {}) {
+// Splits the chosen faces of `shape` along `tool` (a face or shell). Returns { shape, pieces: [[faces of chosen i]], names } or throws.
+// The faces are divided by the exact section edges of the tool with each chosen face, so no other face of the body changes. `names`:
+// the names of `shape`'s faces; the result's then come through the splitter's history (each piece keeps its face's names), else null.
+export function splitFacesOf(shape, chosen, tool, { describe = (i) => `face ${i + 1}`, names = null } = {}) {
   const edges = [];
   try {
     chosen.forEach((face, index) => {
@@ -802,7 +889,7 @@ export function splitFacesOf(shape, chosen, tool, { describe = (i) => `face ${i 
         if (after.some((face) => internalEdges(face) > 0)) throw new Error('The splitting tool only crosses part of a face: it must run from edge to edge.');
       } finally { free(after); }
       if (Math.abs(measureVolume(solid) - measureVolume(shape)) > 1e-6 * Math.max(1, Math.abs(measureVolume(shape)))) throw new Error('Splitting faces changed the volume of the body.');
-      return { shape: solid, pieces };
+      return { shape: solid, pieces, names: names ? builderNames(splitter, [{ shape, names }], solid) : null };
     } catch (error) { solid?.delete(); throw error; } finally { splitter.delete(); }
   } finally { free(edges); }
 }
@@ -834,22 +921,40 @@ function splitFaceTool(feature, target, bodies, history) {
   throw new Error('Choose a splitting tool.');
 }
 
+// Each piece keeps the names of the face it was cut from (the splitter's history), and where the side of the tool it lies on can be
+// told exactly (a plane: its centre; a face: a point inside it, straight along the face's normal; not for sketch curves) it also gets
+// `<step id>:front:<root>` or `<step id>:back:<root>`, so the pieces are told apart by name.
 export function splitFaceBodies(feature, bodies, history = [], context = {}) {
   const target = targetOf(feature, bodies);
   const faces = target.shape.faces;
-  let tool;
+  let tool, split = null;
+  const naming = namingOf(target, feature.id, history);
   try {
     const chosenIndices = resolveFaceIndices(faces, target, feature.faces, history, 'A face to split no longer exists. Select the faces again.');
     tool = splitFaceTool({ ...feature, sketchTool: context.sketchTool }, target, bodies, history);
-    const { shape } = splitFacesOf(target.shape, chosenIndices.map((index) => faces[index]), tool, { describe: (i) => `${surfaceWord(faces[chosenIndices[i]])} face` });
-    return replaced(bodies, target, shape);
+    const chosen = chosenIndices.map((index) => faces[index]);
+    split = splitFacesOf(target.shape, chosen, tool, { describe: (i) => `${surfaceWord(faces[chosenIndices[i]])} face`, names: naming?.sets ?? null });
+    let names = split.names;
+    if (naming) {
+      const plane = feature.tool.kind === 'plane' && feature.plane ? frameOf(feature.plane) : null;
+      const sideOf = plane ? (piece) => planeSide(piece, plane.origin, plane.normal) : feature.tool.kind === 'face' ? (piece) => faceSide(piece, tool) : () => null;
+      names = withNames(split.shape, names, split.pieces.flatMap((pieces, at) => pieces.map((piece) => {
+        const role = sideOf(piece);
+        return { face: piece, name: role ? naming.pieceName(naming.setOf(chosen[at]), role) : null };
+      })));
+    }
+    const shape = split.shape;
+    split.shape = null;
+    return replaced(bodies, target, shape, names);
   } catch (cause) {
     throw failure(feature, cause instanceof Error ? cause.message : String(cause));
-  } finally { tool?.delete(); free(faces); }
+  } finally { naming?.dispose(); if (split) { free(split.pieces.flat()); split.shape?.delete(); } tool?.delete(); free(faces); }
 }
 
 // ---- Draft -----------------------------------------------------------------------------------------------
-function draftOnce(shape, items, origin) {
+// The drafted solid, with its face names through the draft builder's history when `names` (of `shape`'s faces) are given: a drafted
+// face keeps its names, its neighbours theirs. -> { solid, names }
+function draftOnce(shape, items, origin, names = null) {
   const oc = getOC();
   const drafter = new oc.BRepOffsetAPI_DraftAngle(shape.wrapped);
   const kept = [];
@@ -868,14 +973,19 @@ function draftOnce(shape, items, origin) {
     drafter.Build(range);
     range.delete();
     if (!drafter.IsDone()) throw new Error('OCCT cannot draft these faces together: a neighbouring face cannot be extended to meet them.');
-    return oneSolid(cast(drafter.Shape()), { split: 'The draft would split the body.', empty: 'The draft collapses the body.' });
+    const solid = oneSolid(cast(drafter.Shape()), { split: 'The draft would split the body.', empty: 'The draft collapses the body.' });
+    return { solid, names: names ? draftNames(drafter, shape, names, solid) : null };
   } finally { free(kept); drafter.delete(); }
 }
 
+// A Two Sides or Symmetric draft cuts each face at the neutral plane first: each half keeps the face's names and gets
+// `<step id>:front:<root>` (the half on the side the neutral plane's own normal points to, whether or not Flip turns the pull) or
+// `<step id>:back:<root>`; a half whose side its outline does not tell gets only the face's names.
 export function draftBodies(feature, bodies, history = []) {
   const target = targetOf(feature, bodies);
   const faces = target.shape.faces;
   let split = null;
+  const naming = namingOf(target, feature.id, history);
   try {
     if (!feature.plane) throw new Error('The pull direction plane could not be resolved.');
     const chosenIndices = resolveFaceIndices(faces, target, feature.faces, history, 'A face to draft no longer exists. Select the faces again.');
@@ -888,26 +998,29 @@ export function draftBodies(feature, bodies, history = []) {
     }
     let result;
     if (feature.sides === 'one') {
-      result = draftOnce(target.shape, chosenIndices.map((index) => ({ face: faces[index], direction: pull, angle: feature.angle, name: name(index) })), origin);
+      result = draftOnce(target.shape, chosenIndices.map((index) => ({ face: faces[index], direction: pull, angle: feature.angle, name: name(index) })), origin, naming?.sets ?? null);
     } else {
       // Two Sides / Symmetric: the faces are split at the neutral plane, then each half leans away from it.
       const plane = bigPlaneFace(origin, pull, target.shape);
-      try { split = splitFacesOf(target.shape, chosenIndices.map((index) => faces[index]), plane, { describe: (i) => name(chosenIndices[i]) }); } finally { plane.delete(); }
+      try { split = splitFacesOf(target.shape, chosenIndices.map((index) => faces[index]), plane, { describe: (i) => name(chosenIndices[i]), names: naming?.sets ?? null }); } finally { plane.delete(); }
       const second = feature.sides === 'symmetric' ? feature.angle : feature.angle2;
-      const items = [];
+      const items = [], roles = [];
       split.pieces.forEach((pieces, at) => {
         for (const piece of pieces) {
           const c = centreOf(piece);
           const above = dot(pull, c.map((value, axis) => value - origin[axis])) >= 0;
           items.push(above ? { face: piece, direction: pull, angle: feature.angle, name: name(chosenIndices[at]) } : { face: piece, direction: pull.map((value) => -value), angle: second, name: name(chosenIndices[at]) });
+          // The role is the piece's side of the neutral plane by the plane's own normal, as a Split Face by a plane reads it, never
+          // the pull: Flip leaves a Symmetric draft as it is and must not swap its halves' names.
+          if (naming) roles.push({ face: piece, name: naming.pieceName(naming.setOf(faces[chosenIndices[at]]), planeSide(piece, origin, normal)) });
         }
       });
-      result = draftOnce(split.shape, items, origin);
+      result = draftOnce(split.shape, items, origin, naming ? withNames(split.shape, split.names, roles) : null);
     }
-    return replaced(bodies, target, result);
+    return replaced(bodies, target, result.solid, result.names);
   } catch (cause) {
     throw failure(feature, cause instanceof Error ? cause.message : String(cause));
-  } finally { if (split) { free(split.pieces.flat()); split.shape.delete(); } free(faces); }
+  } finally { naming?.dispose(); if (split) { free(split.pieces.flat()); split.shape.delete(); } free(faces); }
 }
 
 // ---- Scale -----------------------------------------------------------------------------------------------

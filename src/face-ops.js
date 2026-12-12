@@ -27,9 +27,13 @@
 //       whole, naming the body (and face) that could not be moved. (Not `targets`: other steps use that name for body ids.)
 //   { id, type: 'remove', bodies: [id] }
 //       takes bodies out of the model from this point of the timeline on.
-// A faceRef is the guarded exact face reference Shell uses ({ index, center, source? }; see shell.js), on the body before the step.
+// A faceRef is the guarded exact face reference Shell uses ({ index, center, plane?, source?, name? }; see shell.js), on the body
+// before the step. A face picked on a named face stores its persistent name (face-names.js, docs/TOPOLOGY_NAMING.md), as does a face
+// tool (`tool.name`) and a Draft pull direction picked on a face (`pullName`, with its body, beside `pull: { frame }`): the kernel
+// finds the face by that name first and brings the stored values up to date with it, so the step follows upstream edits.
 // `resolveFeatures` gives a draft its concrete `plane` and a plane split tool its `plane`.
 import { isPlaneRef, isPointRef, resolvePoint, resolveSupport } from './construction.js';
+import { checkFaceName } from './face-names.js';
 
 export const FACE_OP_TYPES = ['offset-face', 'draft', 'scale', 'split-face', 'delete-face', 'replace-face', 'move-face', 'remove'];
 export const isFaceOp = (feature) => FACE_OP_TYPES.includes(feature?.type);
@@ -59,6 +63,7 @@ export function validateFaceRefs(faces, what = 'faces') {
   for (const face of faces) {
     if (!Number.isInteger(face?.index) || face.index < 0 || !isVector(face.center) || seen.has(face.index)) throw new Error('A face reference is invalid or repeated.');
     if (face.source !== undefined && (!isId(face.source?.feature) || !SOURCE_NORMALS.has(face.source.normal))) throw new Error('A face source is invalid.');
+    checkFaceName(face.name, 'face', { body: false });
     seen.add(face.index);
   }
 }
@@ -111,6 +116,7 @@ export function validateFaceOp(feature) {
     if (!isPlaneRef(feature.pull)) throw new Error('Select the pull direction: an origin plane, a construction plane or a flat face.');
     if (!DRAFT_SIDES.includes(feature.sides)) throw new Error('Choose One Side, Two Sides or Symmetric.');
     if (feature.flip !== undefined && typeof feature.flip !== 'boolean') throw new Error('Flip must be on or off.');
+    checkFaceName(feature.pullName, 'pull direction face', { body: true });
     const angles = feature.sides === 'two' ? [feature.angle, feature.angle2] : [feature.angle];
     if (angles.some((value) => !Number.isFinite(value) || value === 0 || Math.abs(value) > MAX_DRAFT_ANGLE)) throw new Error(`The draft angle must be non-zero and at most ${MAX_DRAFT_ANGLE}°.`);
     return;
@@ -138,6 +144,7 @@ function validateTool(tool, sketches, missing) {
   else if (tool.kind === 'face') {
     if (!isId(tool.body) || !Number.isInteger(tool.index) || tool.index < 0 || !isVector(tool.center)) throw new Error('The splitting face reference is invalid.');
     if (tool.source !== undefined && (!isId(tool.source?.feature) || !SOURCE_NORMALS.has(tool.source.normal))) throw new Error('The splitting face source is invalid.');
+    checkFaceName(tool.name, 'splitting face', { body: false });
   } else if (sketches && tool.kind === 'sketch') { if (!isId(tool.sketch)) throw new Error('The splitting sketch reference is invalid.'); }
   else throw new Error(missing);
 }

@@ -58,8 +58,9 @@ import { checkJointOrigin, finalAssembly, solveJointStep, solveRigidGroup } from
 import { runSolidAnalysis } from './solid-analysis.js';
 import { readExactBodies, writeExactBodies } from './brep-transfer.js';
 import { extrudeNames, historyNames, namedBoolean, namedRecord, namesOf, primitiveNames, sameFaceNames } from './topology-names-kernel.js';
-import { copyNames, edgeNames, publicNames, resolveEdge, timelineRank } from './topology-names.js';
-import { faceNameRecords, mergeFaceRefresh } from './face-names.js';
+import { builderNames, faceEditNaming, finishedNames, solidNames as namesOfSolid, startFaceEditNaming, unifyNames } from './face-ops-names-kernel.js';
+import { copyNames, edgeNamesWithPrior, priorSets, publicNames, resolveEdge, sameEdgeName, storedEdgeNames, timelineRank } from './topology-names.js';
+import { faceNameRecords, mergeFaceRefresh, sameFaceName, storedFaceNames } from './face-names.js';
 import { nameFaceExtrudeSides, refreshStep, reresolveFrom } from './face-names-kernel.js';
 import { checkPatternSpeedup } from './pattern-speedup-kernel.js';
 import { writeStepFile } from './step-export-kernel.js';
@@ -759,7 +760,11 @@ function wallsRunAlong(face, shape, direction) {
       .every((edge) => Math.abs(dot3(other.normalAt(edge.pointAt(0.5)).toTuple(), direction)) <= 1e-6));
 }
 
-function editFace(edit, shape) {
+// `naming`: the edit's naming of `shape` (face-ops-names-kernel.js), or null. -> { shape, names } (names: of the result's faces, or
+// null): the pushed face's new place carries the face's names (the face of the half-space on the new plane is named after it before the
+// Booleans, whose history carries it on), the walls lengthened or shortened keep theirs, and the faces merged after (simplify) are
+// matched by a point of each.
+function editFace(edit, shape, naming = null) {
   const matches = findFlatFace(edit, shape);
   try {
   if (!matches.length) throw failure(edit, 'The face this edit sits on no longer exists.');
@@ -779,30 +784,61 @@ function editFace(edit, shape) {
     const plane = planeFromNormal(tilted, centre);
     const [u, v] = toPlaneCoordinates(plane, centre);
     const above = keep(BUILDERS.box({ plane, u: u - 2 * reach, v: v - 2 * reach, length: 4 * reach, width: 4 * reach, height: 2 * reach }));
+    // The half-space's face on the new plane (its outward normal against the tilted normal) is the pushed face's new place.
+    const aboveNames = naming ? pushedFaceNames(above, tilted, naming.setOf(face)) : null;
     const column = (sign) => keep(basicFaceExtrusion(face, new Vector(normal.map((value) => value * sign * reach))));
-    let next = keep(shape.clone());
-    const added = keep(column(1).cut(above));
-    if (volumeOf(added) > EMPTY_VOLUME) { const fused = keep(next.fuse(added)); next.delete(); next = fused; }
-    const removed = keep(column(-1).intersect(above));
-    if (volumeOf(removed) > EMPTY_VOLUME) { const cutDown = keep(next.cut(removed)); next.delete(); next = cutDown; }
-    const solids = solidsOf(next);
+    let next = keep(shape.clone()), names = naming?.sets ?? null;
+    // The same Booleans as replicad's cut, fuse and intersect (namedBoolean), with the names of their results.
+    const boolean = (kind, left, leftNames, right, rightNames) => { const made = namedBoolean(kind, left, leftNames, right, rightNames, { history: builderNames }); keep(made.shape); return made; };
+    const added = boolean('cut', column(1), null, above, aboveNames);
+    if (volumeOf(added.shape) > EMPTY_VOLUME) { const fused = boolean('fuse', next, names, added.shape, added.names); next.delete(); next = fused.shape; names = fused.names; }
+    const removed = boolean('intersect', column(-1), null, above, aboveNames);
+    if (volumeOf(removed.shape) > EMPTY_VOLUME) { const cutDown = boolean('cut', next, names, removed.shape, removed.names); next.delete(); next = cutDown.shape; names = cutDown.names; }
+    // (`next` is freed with the temporaries, after its solid's names are read from it.)
+    const solids = next.solids;
     if (solids.length !== 1) { free(solids); throw failure(edit, solids.length ? 'The result would split the body.' : 'The result would remove the whole body.'); }
-    const result = simplified(solids[0]);
+    let solidNames = null;
+    try { solidNames = names ? namesOfSolid(next, names, solids[0]) : null; } catch { solidNames = null; }
+    const result = solids[0].simplify();
+    let resultNames = null;
+    try { resultNames = solidNames ? unifyNames(solids[0], solidNames, result) : null; } catch { resultNames = null; }
+    if (result !== solids[0]) solids[0].delete();
     if (!(measureVolume(result) > EMPTY_VOLUME)) { result.delete(); throw failure(edit, 'The result would remove the whole body.'); }
-    return result;
+    return { shape: result, names: resultNames };
   } finally {
     free(temporaries);
   }
   } finally { free(matches); }
 }
-function editFaceOfBody(edit, bodies) {
-  if (edit.extraFaces?.length) return pushFaceEditBodies(edit, bodies); // several faces: one rigid Move Face of them all
+function editFaceOfBody(edit, bodies, history = []) {
+  if (edit.extraFaces?.length) return pushFaceEditBodies(edit, bodies, history); // several faces: one rigid Move Face of them all
   const target = bodies.find((body) => body.id === edit.body);
   if (!target) throw failure(edit, `Body ${edit.body} no longer exists.`);
-  const shape = editFace(edit, target.shape);
+  const sets = namesOf(target);
+  if (sets) startFaceEditNaming();
+  let naming = null;
+  try { naming = sets ? faceEditNaming(target.shape, sets, edit.id, timelineRank(history)) : null; } catch { naming = null; }
+  let edited;
+  try { edited = editFace(edit, target.shape, naming); } finally { naming?.dispose(); }
   target.shape.delete();
-  // Edited geometry is no longer where its features built it, so its faces are fixed planes.
-  return bodies.map((body) => (body === target ? { id: body.id, shape, moved: true, marks: body.marks } : body));
+  // Edited geometry is no longer where its features built it, so its faces are fixed planes. Its faces keep or get names (of the
+  // public view alone: the version before left a face-edited body unnamed).
+  const record = edited.names ? namedRecord(edited.shape, finishedNames(edited.names)) : undefined;
+  return bodies.map((body) => (body === target ? { id: body.id, shape: edited.shape, moved: true, marks: body.marks, ...(record ? { names: record } : {}) } : body));
+}
+// The names of the faces of the half-space `above` of a face edit: its face on the new plane (outward normal against `tilted`) takes
+// the pushed face's names `set`; -> names by face, or null.
+function pushedFaceNames(above, tilted, set) {
+  if (!set) return null;
+  const faces = shapeFaces(above);
+  try {
+    const out = faces.map((item) => {
+      if (item.geomType !== 'PLANE') return null;
+      const n = item.normalAt();
+      try { return dot3(n.toTuple(), tilted) <= -(1 - 1e-9) ? set : null; } finally { n.delete(); }
+    });
+    return out.filter(Boolean).length === 1 ? out : null;
+  } finally { free(faces); }
 }
 
 // An extrude turns one flat face of one body into a prism along the face's outward normal
@@ -1483,12 +1519,14 @@ function ellipticRound(feature, target, picked) {
 // (`<set>.<edge>`: the first stored reference that found the edge).
 function pickRoundEdges(feature, found, sets, frames, offset = 0, faceNames = null, setOffset = 0) {
   const groups = [];
-  const names = faceNames ? edgeNames(found.map((item) => ({ m: item.m, faces: item.faceIndices })), faceNames) : null;
+  const edges = faceNames ? found.map((item) => ({ m: item.m, faces: item.faceIndices })) : null;
+  // With the names the version before the face edits gave them, where they differ (a face has names this version alone gives).
+  const { names, prior } = faceNames ? edgeNamesWithPrior(edges, faceNames) : { names: null, prior: null };
   let index = offset;
   sets.forEach((set, setIndex) => {
     const picked = [], labels = [];
     set.edges.forEach((reference, edgeIndex) => {
-      const match = resolveEdge(reference, found, names, edgeMatches);
+      const match = resolveEdge(reference, found, names, edgeMatches, prior);
       if (!match) throw failure(feature, 'An edge this rounding sits on no longer exists. Edit the feature and select the edges again.');
       const item = found[match.index];
       if (!picked.includes(item) && !groups.some((group) => group.picked.includes(item))) {
@@ -1802,6 +1840,16 @@ const DELTA_REPLAY = {
   'boundary-fill': (feature, bodies) => boundaryBodies(feature, bodies),
   web: (feature, bodies, history) => ribBodies(feature, bodies, history),
 };
+// The face edits among them: they find their faces by index and centre (or a primitive's face), and the names of their result are
+// all the copies' names are for. The replay keeps only the material a step adds and removes and its marks, so a face edit's copies
+// are handed on unnamed (naming them costs exact distances on every face; a step on an unnamed body names nothing). A Fillet's copies
+// keep their names: it finds its edges by them.
+const UNNAMED_REPLAY = new Set(['face', 'offset-face', 'delete-face', 'replace-face', 'move-face', 'draft']);
+// The copies of `bodies` a Features pattern replays `feature` on (each with its own shape and marks).
+export function deltaReplayInput(feature, bodies) {
+  const input = clonePatternBodies(bodies);
+  return UNNAMED_REPLAY.has(feature.type) ? input.map(({ names: _unused, ...body }) => body) : input;
+}
 const PATTERN_SOURCE_LABELS = { round: 'This fillet or chamfer', face: 'This face edit', 'offset-face': 'Offset Face', 'delete-face': 'Delete Face', 'replace-face': 'Replace Face', 'move-face': 'Move Face', draft: 'Draft', mirror: 'This Mirror', rib: 'This Rib', web: 'This Web', 'boundary-fill': 'This Boundary Fill' };
 const patternSourceLabel = (feature) => PATTERN_SOURCE_LABELS[feature.type] ?? feature.type;
 function featurePatternTools(feature, bodies, history = []) {
@@ -1911,7 +1959,7 @@ function featurePatternTools(feature, bodies, history = []) {
     // Dress-ups, the face steps and Mirror repeat their exact added and removed BRep material (Fusion's Identical compute): the
     // step runs once on a copy of the bodies before it, and each body's change is the exact Boolean difference of before and after.
     // Never an owning-body copy and never a triangulated approximation.
-    const input = clonePatternBodies(bodies);
+    const input = deltaReplayInput(feature, bodies);
     let output = input;
     const shapes = [];
     try {
@@ -2350,7 +2398,7 @@ function applySolidFeatureGeometry(feature, bodies, history = []) {
   if (isMirror(feature)) return mirrorBodies(feature, bodies, history);
   if (isCombine(feature)) return combineBodies(feature, bodies);
   if (isExtrude(feature)) return extrudeFace(feature, bodies, history);
-  if (feature.type === 'face') return editFaceOfBody(feature, bodies);
+  if (feature.type === 'face') return editFaceOfBody(feature, bodies, history);
   if (feature.type === 'round') return roundBodies(feature, bodies);
   if (feature.type === 'shell') return onCopies(bodies, (body) => body.id === feature.body, (working) => shellBodies(feature, working, history));
   if (feature.type === 'offset-face') return offsetFaceBodies(feature, bodies, history);
@@ -2469,11 +2517,22 @@ function meshBodies(bodies, features) {
     vertexLength += mesh.vertices.length;
     normalLength += mesh.normals.length;
     triangleLength += mesh.triangles.length;
+    // The face and edge records with their names (the `meshRecords` phase of an evaluation's timing).
+    const recordsStarted = timing ? now() : 0;
     // Each face's persistent name (face-names.js), for a reference picked on it to store.
     const bodyFaceNames = namesOf(body);
-    const faceNameList = bodyFaceNames && display.faces?.[0]?.faceCount === bodyFaceNames.length ? faceNameRecords(display.faces, bodyFaceNames.map(publicNames)) : null;
+    const fits = bodyFaceNames && display.faces?.[0]?.faceCount === bodyFaceNames.length;
+    const faceNameList = fits ? faceNameRecords(display.faces, bodyFaceNames.map(publicNames)) : null;
+    // Where a face's names differ from those the release (the version before the face edits) gives it (it has names this version
+    // alone gives), those too, as `priorName` (null: the release gives it none), so the page finds a name the release stored as the
+    // release does (thread.js); and what a pick on it stores is its name marked `full` (face-names.js storedFaceNames).
+    const givenSets = fits ? priorSets(bodyFaceNames) : null;
+    const priorFaceNames = givenSets ? faceNameRecords(display.faces, givenSets.map(publicNames)) : null;
+    const differs = (list, at, name) => Boolean(list) && !sameFaceName(list[at] ?? null, name ?? null);
+    const faceStored = storedFaceNames(faceNameList, priorFaceNames);
     for (const [at, face] of structuredClone(display.faces).entries()) {
-      faces.push({ ...(faceNameList?.[at] ? { name: faceNameList[at] } : {}),
+      const storedName = faceStored?.[at];
+      faces.push({ ...(storedName ? { name: storedName } : {}), ...(differs(priorFaceNames, at, faceNameList?.[at]) ? { priorName: priorFaceNames[at] ?? null } : {}),
         body: body.id, start: triangleOffset + face.start, count: face.count, index: face.index,
         surface: face.surface, cylinder: face.cylinder, ...(face.axis ? { axis: face.axis } : {}), ...(face.collapse ? { collapse: face.collapse } : {}), plane: face.plane, normal: face.normal || null, bounds: face.bounds, center: face.center,
         ref: face.plane && !body.moved && !body.source && !body.fastener ? matchFaceRef(face, features) : null,
@@ -2483,11 +2542,20 @@ function meshBodies(bodies, features) {
     }
     // Each roundable edge's persistent name (topology-names.js), for a round picked on it to store: from this body's face names, which
     // are not part of the display record (that belongs to the exact shape alone).
-    const named = bodyFaceNames && display.faces?.[0]?.faceCount === bodyFaceNames.length ? edgeNames(display.edges, bodyFaceNames) : null;
-    const nameOf = new Map(named ? display.edges.flatMap((edge, index) => (named[index] ? [[edge.key, named[index]]] : [])) : []);
-    const withName = (edge) => (nameOf.has(edge.key) ? { ...edge, name: structuredClone(nameOf.get(edge.key)) } : edge);
+    // With the names the release (the version before the face edits) gives the edges, where they differ (`priorName`, null: none), so
+    // a re-edited round finds a name the release stored as the release does (topology-names.js refreshEdgeRefs): both in one pass.
+    // What a pick on an edge stores is its name, marked `full` where it is not the release's (topology-names.js storedEdgeNames).
+    const { names: named, prior: priorNamed } = fits ? edgeNamesWithPrior(display.edges, bodyFaceNames) : { names: null, prior: null };
+    const stored = named ? storedEdgeNames(named, priorNamed) : null;
+    const nameOf = new Map(stored ? display.edges.flatMap((edge, index) => (stored[index] ? [[edge.key, stored[index]]] : [])) : []);
+    const priorOf = new Map(priorNamed ? display.edges.flatMap((edge, index) => (!sameEdgeName(priorNamed[index] ?? null, named[index] ?? null) ? [[edge.key, priorNamed[index] ?? null]] : [])) : []);
+    const withName = (edge) => {
+      if (!nameOf.has(edge.key) && !priorOf.has(edge.key)) return edge;
+      return { ...edge, ...(nameOf.has(edge.key) ? { name: structuredClone(nameOf.get(edge.key)) } : {}), ...(priorOf.has(edge.key) ? { priorName: structuredClone(priorOf.get(edge.key)) } : {}) };
+    };
     edges.push(...structuredClone(display.edges).map(withName));
     selectionEdges.push(...structuredClone(display.selectionEdges ?? display.edges).map(withName));
+    if (timing) timing.phases.meshRecords = (timing.phases.meshRecords ?? 0) + now() - recordsStarted;
     summary.push({ id: body.id, volume: bodyVolume, ...(body.kind?{kind:body.kind}:{}), ...(body.name?{name:body.name}:{}), ...(body.conversion?{conversion:structuredClone(body.conversion)}:{}), ...(body.fastener?{fastener:body.fastener}:{}), ...(body.source?{source:body.source}:{}), ...(body.link?{link:body.link}:{}), ...(body.grouping?{grouping:{groupCount:body.grouping.groupCount,angle:body.grouping.angle,boundaryEdges:body.grouping.boundaryEdges,nonManifoldEdges:body.grouping.nonManifoldEdges,inconsistentEdges:body.grouping.inconsistentEdges}}:{}) });
     volume += bodyVolume??0;
   }

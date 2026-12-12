@@ -23,6 +23,7 @@ const NOT_IN_GATE = new Map([
   ['tests/kernel-reuse-benchmark.js', 'kernel-only benchmark (bench:kernel-reuse), run by hand with node'],
   ['tests/step-reuse-benchmark.js', 'kernel-only benchmark (bench:step-reuse), run by hand with node'],
   ['tests/shell-naming-benchmark.js', 'kernel-only benchmark (bench:shell-naming), run by hand with node'],
+  ['tests/face-edit-naming-benchmark.js', 'kernel-only benchmark (bench:face-edit-naming), run by hand with node'],
   ['tests/pattern-preview-benchmark.js', 'benchmark (bench:pattern-preview)'],
   ['tests/pattern-speed-benchmark.js', 'kernel-only benchmark (bench:pattern-speed), run by hand with node'],
   ['tests/pattern-speedup-benchmark.js', 'kernel-only benchmark (bench:pattern-speedup), run by hand with node'],

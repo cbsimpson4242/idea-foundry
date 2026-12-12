@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { readFile, readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { extrudeBodies, isExtrude } from '../src/extrude.js';
+import { multiBodyIds } from '../src/face-ops.js';
 import { resolveFeatures, validateFeature } from '../src/document.js';
 import { featureReferences, timelinePlan } from '../src/timeline.js';
 import { parseProject } from '../src/project.js';
@@ -25,7 +26,8 @@ function referencePlan(features, position, failures = new Map()) {
     const missing = [...featureReferences(feature)].filter((id) => !accepted.has(id));
     if (!error && missing.some((id) => order.has(id) && order.get(id) >= index)) error = 'A reference points to a later feature in the timeline (circular or forward reference).';
     if (!error && missing.length) {
-      const bodies = isExtrude(feature) ? extrudeBodies(feature) : feature.targets ?? feature.bodies ?? (feature.body ? [feature.body] : []);
+      // (a Move Face of several bodies and a Press Pull across bodies name every body they change: face-ops.js multiBodyIds)
+      const bodies = isExtrude(feature) ? extrudeBodies(feature) : multiBodyIds(feature) ?? feature.targets ?? feature.bodies ?? (feature.body ? [feature.body] : []);
       error = bodies.some((id) => missing.includes(sourceId(id)))
         ? `Body ${missing.join(', ')} no longer exists or is unavailable. Repair its source first.`
         : `Needs repair: source ${missing.join(', ')} no longer exists, is suppressed, or could not be rebuilt.`;
@@ -128,10 +130,15 @@ function variant(base, rand) {
 const failuresFor = (doc, rand) => new Map(rand() < 0.3 && doc.length ? [[pick(rand, doc).id, 'The exact kernel could not build this step.']] : []);
 const positionFor = (doc, rand) => (rand() < 0.6 ? doc.length : Math.floor(rand() * (doc.length + 2)));
 
+// The project fixtures, and those of the face edits' old-file test (tests/fixtures/face-edits/).
 async function fixtures() {
-  const dir = fileURLToPath(new URL('./fixtures/', import.meta.url));
-  const names = (await readdir(dir)).filter((name) => name.endsWith('.foundry.json')).sort();
-  return Promise.all(names.map(async (name) => ({ name, project: parseProject(await readFile(dir + name, 'utf8')) })));
+  const found = [];
+  for (const folder of ['./fixtures/', './fixtures/face-edits/']) {
+    const dir = fileURLToPath(new URL(folder, import.meta.url));
+    const names = (await readdir(dir)).filter((name) => name.endsWith('.foundry.json')).sort();
+    found.push(...await Promise.all(names.map(async (name) => ({ name, project: parseProject(await readFile(dir + name, 'utf8')) }))));
+  }
+  return found;
 }
 
 test('the rich document plans every step active, so the variants change real references', () => {

@@ -127,8 +127,9 @@ test('faces whose normals differ, on two bodies: the rigid Move Face moves them 
 test('an upstream edit that removes one of the faces: the whole step fails, naming the body and the face, and nothing changes', () => {
   const faces = bottoms(rings);
   const edit = pushEdit(faces, 2);
-  // References without a primitive source (as on a body an earlier step changed) are held by their exact index and centre.
-  const groups = ['f1', 'f3'].map((body) => ({ body, faces: refsOf(faces, body).map(({ source, ...face }) => face) }));
+  // References without a primitive source and without a name (as on a body an earlier step changed and left unnamed) are held by
+  // their exact index and centre. (With their names they follow the moved ring: tests/face-edit-naming.test.js.)
+  const groups = ['f1', 'f3'].map((body) => ({ body, faces: refsOf(faces, body).map(({ source, name, ...face }) => face) }));
   const step = moveFaces(groups, [0, 0, -2]);
   // The inner ring moved 1 mm sideways upstream: its bottom face is not where the step found it any more.
   const shifted = [outer, bore, { ...inner, u: 1 }, { ...pin, u: 1 }];
@@ -217,7 +218,11 @@ test('Save and Open keep every face and body of both forms (file version 17), an
   const groups = ['f1', 'f3'].map((body) => ({ body, faces: refsOf(bottoms(pushed), body) }));
   const features = [...pushed, { ...moveFaces(groups, [0, 0, 1]), id: 'f10' }];
   const text = serializeProject({ name: 'Rings', features, metadata: {}, timelinePosition: features.length });
-  assert.equal(JSON.parse(text).version, 17);
+  // Picked on the pushed rings (face-edited: version 21 gives them no names), the faces store their names marked `full`, which
+  // makes the file 22 (docs/TOPOLOGY_NAMING.md); without those names the body groups alone are 17.
+  assert.equal(JSON.parse(text).version, 22);
+  const unmarked = JSON.parse(JSON.stringify(features, (key, value) => (key === 'full' ? undefined : value)));
+  assert.equal(JSON.parse(serializeProject({ name: 'Rings', features: unmarked, metadata: {}, timelinePosition: features.length })).version, 17);
   const opened = parseProject(text);
   assert.deepEqual(opened.features, features);
   const [before, after] = [run(features), run(opened.features)];

@@ -11,8 +11,10 @@
 // The key: the document as the evaluator's own step keys (kernel.js stepKey: what the kernel reads of each resolved step) and the
 // exact engine build. The build is told by the production worker's own file name, which carries a content hash of the whole worker
 // bundle (Vite; the engine's WebAssembly file is named by its hash inside it), and the WebAssembly file in use (single- or
-// multi-threaded). A development build has no hash in its worker's name: there the cache is off. So any release that changes
-// anything in the worker rebuilds once. A lookup compares an index hash first and then every step key in full, so a wrong hit
+// multi-threaded), and the bundled font files (sketch-text-font-urls.js: separate assets, each named by its content hash, which sketch
+// text is built from but the worker bundle no longer holds), as one digest of their names. A development build has no hash in its
+// worker's name, or in a font's: there the cache is off. So any release that changes anything in the worker, or a font, rebuilds
+// once. A lookup compares an index hash first and then every step key in full, so a wrong hit
 // cannot happen. An entry also serves a longer document that starts with the same steps (the evaluator resumes after it).
 //
 // Writing: after a successful accepted evaluation (a commit, Undo, Redo, a marker move, opening) of a document whose cold rebuild
@@ -46,11 +48,13 @@ const ENTRIES = 'entries';
 
 // ---- The key ---------------------------------------------------------------------------------------------------------------------
 // The engine build, or null where the cache must be off (no content hash in the worker's file name: a development build).
-export function engineKey({ workerUrl, wasmUrl, extra = '' }) {
-  let worker, wasm;
-  try { worker = new URL(workerUrl); wasm = new URL(wasmUrl, worker); } catch { return null; }
+export function engineKey({ workerUrl, wasmUrl, extra = '', fonts = [] }) {
+  let worker, wasm, files;
+  try { worker = new URL(workerUrl); wasm = new URL(wasmUrl, worker); files = fonts.map((font) => new URL(font, worker).pathname); } catch { return null; }
   if (!/-[\w-]{8,}\.js$/.test(worker.pathname)) return null;
-  return `${worker.pathname}|${wasm.pathname}${extra ? `|${extra}` : ''}`;
+  if (files.some((file) => !/-[\w-]{8,}\.\w+$/.test(file))) return null;
+  const typeface = files.length ? `|fonts:${prefixHashes('', files.slice().sort(), [files.length]).get(files.length)}` : '';
+  return `${worker.pathname}|${wasm.pathname}${typeface}${extra ? `|${extra}` : ''}`;
 }
 
 // Index hashes of the first `length` keys for each wanted length, in one pass: two independent 32-bit lanes over the engine key and

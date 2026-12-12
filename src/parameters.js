@@ -25,6 +25,7 @@
 import { ExpressionError, PARAMETER_UNITS, evaluateExpression, isPlainNumber, isReservedName, parseExpression, referencedNames, unitDims, MAX_EXPRESSION_LENGTH } from './expressions.js';
 import { NAMES as CONSTRAINT_NAMES, setDimension } from './sketch-solver.js';
 import { isDimension } from './sketch-model.js';
+import { MAX_TEXT_HEIGHT, MIN_TEXT_HEIGHT, textHeightPath } from './sketch-text-model.js';
 import { updateSketchPattern } from './sketch-patterns.js';
 import { METHOD_SPECS } from './construction.js';
 import { AXIS_POINT_SPECS, valueSpecFor } from './construction-axes.js';
@@ -44,9 +45,12 @@ const NONE = '';
 // ---- Model parameter registry --------------------------------------------------------------------------------------------------
 // Paths are dotted keys into the feature ("length", "side2.distance", "t.0", "directions.1.spacing"), except two sketch forms:
 // "dim.<constraintId>" is the value of a driving dimension and "pattern.<patternId>.<key>[.<i>.<key>]" a sketch pattern value.
+// A sketch text's height is "text.<entityId>.height" (sketch-text.js).
 const finite = (value) => typeof value === 'number' && Number.isFinite(value);
+const textEntityOf = (feature, path) => { const [, id, key] = path.split('.'); return key === 'height' ? feature.entities?.find((e) => e.id === id && e.kind === 'text') : undefined; };
 export function getPath(feature, path) {
   if (path.startsWith('dim.')) return feature.constraints?.find((c) => c.id === path.slice(4))?.value;
+  if (path.startsWith('text.')) return textEntityOf(feature, path)?.height;
   if (path.startsWith('pattern.')) {
     const [, id, ...rest] = path.split('.');
     return dotted(feature.patterns?.find((p) => p.id === id), rest);
@@ -144,7 +148,8 @@ export function modelParameterSpecs(feature) {
       const patterns = (feature.patterns ?? []).flatMap((p) => (p.kind === 'rectangular'
         ? (p.directions ?? []).flatMap((_, i) => [entry(`pattern.${p.id}.directions.${i}.count`, `Pattern Quantity ${i + 1}`, NONE), entry(`pattern.${p.id}.directions.${i}.distance`, `Pattern Distance ${i + 1}`, LEN)])
         : [entry(`pattern.${p.id}.count`, 'Pattern Quantity', NONE), ...(p.mode === 'angle' ? [entry(`pattern.${p.id}.angle`, 'Pattern Angle', ANG)] : [])]));
-      return present(feature, [...dims, ...patterns]);
+      const texts = (feature.entities ?? []).filter((e) => e.kind === 'text').map((e) => entry(textHeightPath(e.id), 'Text Height', LEN));
+      return present(feature, [...dims, ...patterns, ...texts]);
     }
     default: return [];
   }
@@ -381,8 +386,14 @@ function refreshDerived(feature) {
 // patterns through the sketch solver, derived move transforms re-made. Throws a message when the result is not a valid feature.
 export function applyValues(feature, changes) {
   let next = structuredClone(feature);
-  const plain = changes.filter(({ path }) => !path.startsWith('dim.') && !path.startsWith('pattern.'));
+  const plain = changes.filter(({ path }) => !path.startsWith('dim.') && !path.startsWith('pattern.') && !path.startsWith('text.'));
   for (const { path, value } of plain) setDotted(next, path, value);
+  for (const { path, value } of changes.filter(({ path }) => path.startsWith('text.'))) {
+    const text = textEntityOf(next, path);
+    if (!text) throw new Error('That sketch text no longer exists.');
+    if (!(value >= MIN_TEXT_HEIGHT && value <= MAX_TEXT_HEIGHT)) throw new Error(`A text height must be from ${MIN_TEXT_HEIGHT} to ${MAX_TEXT_HEIGHT} mm.`);
+    text.height = value;
+  }
   for (const { path, value } of changes.filter(({ path }) => path.startsWith('dim.'))) {
     const result = setDimension(next, path.slice(4), value);
     if (!result.ok) throw new Error(result.error || 'The sketch cannot be solved with that value.');

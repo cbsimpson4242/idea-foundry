@@ -1,0 +1,26 @@
+/* Sketch text (sketch-text-ui.js): the Text panel, a text's frame and outline in the sketch being drawn, its context menu. */
+#sketch-text-panel { position:absolute; right:14px; top:130px; width:276px; max-height:calc(100% - 154px); overflow:auto; z-index:9; background:#131416f5; border:1px solid #33353b; border-radius:5px; padding:10px 12px; color:#dbe4ef; box-shadow:0 8px 24px #0005; font-size:12px; }
+#sketch-text-panel[hidden] { display:none; }
+#sketch-text-panel header { font-size:13px; font-weight:650; letter-spacing:.08em; margin-bottom:8px; }
+#sketch-text-panel .panel-row { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:28px; margin:3px 0; }
+#sketch-text-panel .sketch-text-string { align-items:flex-start; }
+#sketch-text-panel textarea { flex:1; min-width:0; min-height:54px; resize:vertical; background:#0d0e10; color:inherit; border:1px solid #35373d; border-radius:3px; padding:4px 6px; font:inherit; }
+#sketch-text-panel select { max-width:170px; min-width:0; background:var(--bg2,#1a1b1e); border:1px solid #35373d; color:inherit; padding:2px 4px; border-radius:3px; font-size:12px; }
+#sketch-text-panel .field { display:flex; align-items:center; gap:4px; }
+#sketch-text-panel .field input { width:90px; }
+#sketch-text-panel .sketch-text-toggles { display:flex; gap:10px; }
+#sketch-text-panel label:has(input:disabled) { opacity:.45; }
+#sketch-text-panel .row-hint { color:var(--muted,#8b93a0); font-size:11px; margin:6px 0 0; }
+#sketch-text-panel footer { display:flex; justify-content:flex-end; gap:7px; margin-top:10px; }
+#sketch-text-panel button { color:inherit; background:#1f2023; border:1px solid #35373d; border-radius:3px; padding:5px 9px; cursor:pointer; font-size:12px; }
+#sketch-text-panel button.primary { background:#2d7454; border-color:#7bc293; color:white; }
+#sketch-text-panel button:disabled { opacity:.4; cursor:default; }
+@media (max-width:600px) { #sketch-text-panel { top:95px; right:8px; width:230px; max-height:calc(100% - 112px); } }
+.sk-entity.sk-text { stroke-width:1.5; pointer-events:none; }
+.sk-text-frame { fill:transparent; stroke:none; pointer-events:fill; cursor:pointer; }
+.sk-text-frame:hover { stroke:#8cc4ff; stroke-width:1; stroke-dasharray:4 3; }
+.sk-text-frame.selected { stroke:#fff1a2; stroke-width:1; stroke-dasharray:4 3; }
+#sketch-text-menu { position:absolute; z-index:30; min-width:120px; }
+#sketch-text-menu[hidden] { display:none; }
+#sketch-text-menu button { display:flex; width:100%; padding:5px 14px; border:0; border-radius:0; background:transparent; color:inherit; text-align:left; font-size:12px; cursor:pointer; }
+#sketch-text-menu button:hover, #sketch-text-menu button:focus-visible { background:var(--accent-soft,#2a4a63); }

@@ -41,7 +41,7 @@ import { coilShape, holeAxes, holeBoreRadius, holeCutter, pipeTools, sphereShape
 import { isPipe } from './pipe.js';
 import { isHole, holeThread } from './hole.js';
 import { isMirror, mirrorBodyId, reflectPoint } from './mirror.js';
-import { profilesOf } from './sketch-profiles.js';
+import { pickProfiles, profilesOf } from './sketch-profiles.js';
 import { polygonArea, arcMiddle, ellipseAxes } from './sketch-geometry.js';
 import { reverseSegment } from './sketch-arrangement.js';
 import { ellipseArcEdge, resolveSketchProjections, sketchCurveEdges, splineEdges } from './sketch-kernel.js';
@@ -62,6 +62,7 @@ import { edgeNames, resolveEdge } from './topology-names.js';
 import { checkPatternSpeedup } from './pattern-speedup-kernel.js';
 import { writeStepFile } from './step-export-kernel.js';
 import { carryFactToken, carryToken, createStepReuse } from './step-reuse.js';
+import { needsUnion, unitedProfileFace } from './sketch-text-kernel.js';
 
 // Both the browser worker and Node tests load the same exact CAD kernel.
 export async function initializeKernel(options = {}, initializer = initOpenCascade) {
@@ -800,6 +801,8 @@ function ellipseEdge(curve, plane, normal) {
   return a >= b ? makeEllipse(a, b, world(curve.c), normal, direction(x)) : makeEllipse(b, a, world(curve.c), normal, direction(y));
 }
 function profileFace(profile, plane) {
+  // Touching letters of a sketch text are united exactly, as faces (sketch-text-kernel.js).
+  if (needsUnion(profile)) return unitedProfileFace(profile, (part) => profileFace(part, plane));
   const { normal } = frameOf(plane);
   const wires = [loopWire(profile.outer, plane, normal, true), ...profile.holes.map((hole) => loopWire(hole, plane, normal, false))];
   try {
@@ -860,9 +863,9 @@ function inspectSketchBodies(features) {
       try { profiles=profilesOf(sketch); }
       catch(error){ diagnostics.push({sketch:sketch.id,message:error.message}); }
       for(const profile of profiles){
-        const wires=[loopWire(profile.outer,sketch.plane,normal,true),...profile.holes.map(hole=>loopWire(hole,sketch.plane,normal,false))];
-        try { add('profile',profile.key,makeFace(wires[0],wires.slice(1)),{plane:sketch.plane,polygon:profile.outer.polygon.map(world),holes:profile.holes.map(hole=>hole.polygon.map(world))}); }
-        finally { free(wires); }
+        let face;
+        try { face=profileFace(profile,sketch.plane); } catch(error){ diagnostics.push({sketch:sketch.id,message:error.message}); continue; }
+        add('profile',profile.key,face,{plane:sketch.plane,polygon:profile.outer.polygon.map(world),holes:profile.holes.map(hole=>hole.polygon.map(world))});
       }
     }
     return {extra,diagnostics};
@@ -930,11 +933,9 @@ function extrudeProfiles(feature, bodies, inference = null, history = []) {
   } catch (error) {
     throw failure(feature, error.message);
   }
-  const chosen = feature.profiles.map((key) => {
-    const profile = profiles.find((item) => item.key === key);
-    if (!profile) throw failure(feature, `The profile ${key} no longer exists in the sketch: select a profile again.`);
-    return profile;
-  });
+  // A whole-text key picks every letter of the text (sketch-text.js).
+  const { profiles: chosen, missing, error: lost } = pickProfiles(profiles, feature.profiles);
+  if (missing) throw failure(feature, lost ?? `The profile ${missing} no longer exists in the sketch: select a profile again.`);
   let tools;
   try {
     tools = profileTools(feature, chosen, bodies, history);
@@ -943,7 +944,7 @@ function extrudeProfiles(feature, bodies, inference = null, history = []) {
     throw failure(feature, `could not build the profile solid (${error instanceof Error ? error.message : error}).`);
   }
   // The profile pieces in plane coordinates, each with the sketch entity it is part of: the tools' side faces are named after them.
-  const segments = chosen.flatMap((profile) => [profile.outer, ...profile.holes].flatMap((loop) => loop.segments));
+  const segments = chosen.flatMap((profile) => (profile.parts ?? [profile]).flatMap((part) => [part.outer, ...part.holes]).flatMap((loop) => loop.segments));
   const names = tools.map((tool) => extrudeNames(feature.id, tool, feature.source.plane, extrudeSign(feature), segments));
   return applyProfileTools(feature, tools, bodies, inference, names);
 }
@@ -1692,11 +1693,8 @@ function featurePatternTools(feature, bodies, history = []) {
     const available = feature.profiles.length ? profilesOf(liveSketch(feature.source)) : [];
     let tools = [];
     try {
-      const chosen = feature.profiles.map(key => {
-        const profile = available.find(p => p.key === key);
-        if (!profile) throw failure(feature, `Profile ${key} no longer exists.`);
-        return profile;
-      });
+      const { profiles: chosen, missing, error: lost } = pickProfiles(available, feature.profiles);
+      if (missing) throw failure(feature, lost ?? `Profile ${missing} no longer exists.`);
       tools = profileTools(feature, chosen, bodies, history);
       if (feature.operation === 'cut' || feature.operation === 'intersect') {
         // Repeat the selected profiles as one Cut, just like extrudeProfiles:

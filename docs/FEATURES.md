@@ -867,7 +867,8 @@ then picked in the open command.) One feature, one timeline tile, one Undo step.
   clicked before the model the Extrude picks on (the model before the step) has loaded is not picked: the panel says to
   click it again in a moment, and the note goes when that model arrives (in a face and a sketch-profile Extrude alike).
   A sketch-profile Extrude makes that model a pick target for faces only at the first click on the canvas (not on a profile
-  or the arrow), and keeps it for the rest of the Extrude: pointer moves over the model or the preview and arrow drags pick
+  or the arrow) or when its Objects, To Object or From Object field picks on it, and keeps it for the rest of the Extrude (a
+  field opened again builds no pick mesh again): pointer moves over the model or the preview and arrow drags pick
   nothing, as in an Extrude of profiles alone, which builds no pick mesh, no screen pick index and casts no ray
   (`bodyPickBuilds`, `pickIndexBuilds` and `raycasts` among the `?timing` counters).
 - The limits: the profiles of one step come from one sketch (profiles of another sketch need a step of their own), and the
@@ -887,7 +888,7 @@ then picked in the open command.) One feature, one timeline tile, one Undo step.
   on shelled and threaded bodies, the names it gives), `tests/drawing-mixed.test.js` (file versions beside drawing sheets, a
   drawing view) and `npm run test:browser:extrude-mixed` (also the inferred Objects of a new mix, × clearing it, where
   its messages show, stored steps of either kind gaining the other, Enter right after a pick, the field at the arrow, and a
-  negative Join taken down to one kind, a reopened step offering only the sketches before it, a face under a profile and a profile floating in front of one, the hover after a toggle and when the model arrives, the note on a face clicked before the model has loaded, and the pick mesh a profile Extrude builds).
+  negative Join taken down to one kind, a reopened step offering only the sketches before it, a face under a profile and a profile floating in front of one, the hover after a toggle and when the model arrives, the note on a face clicked before the model has loaded, and the pick work a profile Extrude does).
 
 Objects are picked on the model as it was before the extrude, and are stored as references
 (origin/construction planes by id, faces as guarded exact references like Split's), so they

@@ -1082,4 +1082,37 @@ export async function exerciseExtrudeMixedCost(page, mode) {
   await panel(page).waitFor({ state: 'hidden' });
   await waitVolume(page, 6000, 'the model as it was');
   console.log(`PASS ${mode}: a face clicked in a sketch-profile Extrude, hovered first or not, builds the body pick mesh then, and joins`);
+
+  // ---- 5. To Object and Objects each opened and closed twice in one profile Extrude: the body pick mesh is built once and kept ----
+  await page.mouse.move(8, 8);
+  await clickProfile(page, [45, 5, 0]);
+  await page.keyboard.press('e');
+  await pickIs(page, 'profiles');
+  await ready(page);
+  await zero();
+  const objectActive = (active) => page.waitForFunction((want) => (document.querySelector('#extrude-object')?.dataset.active === 'true') === want, active, { timeout: 10000 });
+  const objectsPicking = (picking) => page.waitForFunction((want) => (document.querySelector('#viewport').dataset.extrudeObjects === 'picking') === want, picking, { timeout: 10000 });
+  for (let round = 0; round < 2; round++) {
+    await page.locator('#extrude-extent').selectOption('object');
+    await objectActive(true);
+    await frames(page, 2);
+    await page.locator('#extrude-extent').selectOption('distance');
+    await objectActive(false);
+    await frames(page, 2);
+  }
+  // (Objects shows for Join; this Join touches nothing, which the preview says, and the field still opens.)
+  await page.locator('#extrude-operation').selectOption('join');
+  for (let round = 0; round < 2; round++) {
+    await page.locator('#extrude-objects').click();
+    await objectsPicking(true);
+    await frames(page, 2);
+    await page.locator('#extrude-objects').click();
+    await objectsPicking(false);
+    await frames(page, 2);
+  }
+  assert.equal(await builds(), 1, 'the fields opened again reuse the body pick mesh');
+  await page.keyboard.press('Escape');
+  await panel(page).waitFor({ state: 'hidden' });
+  await waitVolume(page, 6000, 'the model as it was');
+  console.log(`PASS ${mode}: To Object and Objects opened again in a sketch-profile Extrude reuse its body pick mesh`);
 }

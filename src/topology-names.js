@@ -117,6 +117,9 @@ export const priorSets = (sets) => (sets?.some(hasJoined) ? sets.map(withoutJoin
 // matched against these; one marked `full: 23` against all of a face's names (docs/TOPOLOGY_NAMING.md).
 const hasInstance = (set) => Boolean(set) && set.some(isInstance);
 export const withoutInstances = (set) => (hasInstance(set) ? nameSet(set.filter((name) => !isInstance(name))) : set);
+// Does every face of a body carry only INSTANCE_ONLY names, or none (a pattern's or a Mirror's copy)? Then each view but the public
+// one is empty.
+export const onlyInstances = (sets) => sets.every((set) => !set || set.every(isInstance));
 // A body's face name sets as version 22 gave them, or null where they are this version's (no face has an INSTANCE_ONLY name).
 export const mainSets = (sets) => (sets?.some(hasInstance) ? sets.map(withoutInstances) : null);
 // Which mark a name a step builds from faces `sets` (a side, a wall, a rim) takes: none where every one has a name the version
@@ -267,6 +270,9 @@ export function priorEdgeNames(edges, sets) {
 export function edgeNamesWithPrior(edges, sets) {
   if (!sets) return { names: edges.map(() => null), prior: null, main: null };
   if (!sets.some(hasMarks)) return { names: viewEdgeNames(edges, sets), prior: null, main: null };
+  // A copy's names alone (every name INSTANCE_ONLY: a pattern's or a Mirror's copy): the earlier views have none, so only the names as
+  // they are need working out (one pass where four would give the same).
+  if (onlyInstances(sets)) { const none = edges.map(() => null); return { names: viewEdgeNames(edges, sets.map(publicNames)), prior: none, main: none }; }
   const then = viewEdgeNames(edges, sets.map(earlierNames));
   const now = viewEdgeNames(edges, sets.map(publicNames));
   const names = then.map((name, index) => name ?? now[index]);

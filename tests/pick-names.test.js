@@ -9,11 +9,11 @@ import { fileURLToPath } from 'node:url';
 import { createDocumentEvaluator, evaluateDocument, initializeKernel } from '../src/kernel.js';
 import { resolveFeatures } from '../src/document.js';
 import { exactFaceReference } from '../src/face-reference.js';
-import { faceCandidates, faceNameIndex, planesAgree, storedFaceName } from '../src/face-names.js';
+import { faceCandidates, faceNameIndex, faceNameRecords, planesAgree, sameFaceName, storedFaceName } from '../src/face-names.js';
 import { rectangle } from './sketch-fixtures.js';
 import { findNamedFace } from '../src/face-names-kernel.js';
 import { readExactBodies } from '../src/brep-transfer.js';
-import { edgeNames, mainEdgeNames, priorEdgeNames, refreshEdgeRefs, resolveEdge, sameEdgeName } from '../src/topology-names.js';
+import { edgeNames, mainEdgeNames, mainSets, priorEdgeNames, priorSets, publicNames, refreshEdgeRefs, resolveEdge, sameEdgeName } from '../src/topology-names.js';
 import { edgeMatches } from '../src/round.js';
 import { canonicalPlane, frameOf } from '../src/frames.js';
 import { parseProject } from '../src/project.js';
@@ -138,15 +138,22 @@ function checkPicks(features, what) {
       if (!sets) { assert.ok(faces.every((face) => !face.name) && edges.every((edge) => !edge.name), `${what}: ${body.id} has no names`); continue; }
       const index = faceNameIndex(sets);
       const centre = new Map(faces.map((face) => [face.index, face.center]));
+      const recordsOf = (list) => (list ? faceNameRecords(faces, list.map(publicNames)) : null);
+      const views = { all: recordsOf(sets), prior: recordsOf(priorSets(sets)), main: recordsOf(mainSets(sets)) };
       for (const face of faces) {
         if (!face.name) { counts.unnamed++; continue; }
         counts.faces++;
         if (face.name.full) counts.marked++;
         if (face.name.full === 23) counts.instances++;
+        // The names the release and version 22 give the face, from the body's names by the kernel's own views (a record carries them as
+        // `priorName` / `mainName` where they differ, but for a copy's names alone, which neither gives).
+        const at = faces.indexOf(face);
         const own = storedFaceName({ ...face.name, full: undefined });
-        const release = face.priorName !== undefined ? face.priorName : own;
-        const kept = face.mainName !== undefined ? face.mainName : own;
-        const mark = JSON.stringify(kept) !== JSON.stringify(own) ? 23 : JSON.stringify(release) !== JSON.stringify(own) ? true : undefined;
+        assert.deepEqual(own, storedFaceName(views.all[at]), `${what}: ${body.id} face ${face.index}'s name`);
+        const release = views.prior ? views.prior[at] : views.all[at], kept = views.main ? views.main[at] : views.all[at];
+        if (face.priorName !== undefined) assert.deepEqual(face.priorName, release, `${what}: ${body.id} face ${face.index}'s release name`);
+        if (face.mainName !== undefined) assert.deepEqual(face.mainName, kept, `${what}: ${body.id} face ${face.index}'s version 22 name`);
+        const mark = !sameFaceName(kept, views.all[at]) ? 23 : !sameFaceName(release, views.all[at]) ? true : undefined;
         assert.equal(face.name.full, mark, `${what}: ${body.id} face ${face.index} is marked where it differs from the release's, and from version 22's`);
         const name = storedFaceName(face.name);
         const candidates = faceCandidates(name, index, (at) => centre.get(at));

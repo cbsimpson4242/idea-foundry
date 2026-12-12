@@ -22,12 +22,26 @@ offset inside out is rejected.
 Selection uses the frozen input body, so a removed face stays selectable while
 its preview is visible. Timeline double-click/Edit Feature reconstructs that
 input. Shell supports rollback, suppress/unsuppress, rename, deletion, Undo/Redo,
-and insertion at the timeline marker. Primitive-owned planar opening faces follow
-upstream dimensions and placement when they resolve uniquely, including a box or
-cylinder on a tilted plane whose faces are keyed `+r`/`+u`/`+n` (and their opposites)
-rather than a world axis. Other references
-use guarded exact face index and centre; topology changes or ambiguous faces may
-require clearing and selecting the opening faces again. Historical handles are
+and insertion at the timeline marker. An opening face picked on a named face stores
+its persistent name beside its index, exact centre and plane
+([TOPOLOGY_NAMING.md](TOPOLOGY_NAMING.md)): it is found by that name first, on the
+Shell's body, so it follows an upstream resize, Move or rotation of the body, and the
+stored index, centre and plane are brought up to date with it. A face that is really
+gone (its name is found nowhere on the body) gives the repairable error, never another
+face. Without a name (a file saved before names, or a body a step without names made
+last), primitive-owned planar opening faces follow upstream dimensions and placement
+when they resolve uniquely, including a box or cylinder on a tilted plane whose faces
+are keyed `+r`/`+u`/`+n` (and their opposites) rather than a world axis, and other
+references use guarded exact face index and centre, exactly as before; topology
+changes or ambiguous faces may require clearing and selecting the opening faces again.
+
+The shelled body's faces are named, so a Hole, sketch, face Extrude or Fillet picked
+on it afterwards follows upstream edits too: a face lying on a face the Shell kept
+keeps that face's names, walls offset inside or outside from a kept face are
+`<shell>:inner:<root>` / `<shell>:outer:<root>` (a Rounded corner: the roots of the faces
+that meet there, joined by `&`), and the face a removed face leaves round the opening is
+`<shell>:rim:<root>`. They are read from the finished result's exact geometry, so the
+same faces get the same names whichever way (offset or fallback) built the walls. Historical handles are
 hidden after a downstream Move/face edit that would put them in the wrong place.
 
 ## Geometry limits

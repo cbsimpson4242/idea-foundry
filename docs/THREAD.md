@@ -66,8 +66,14 @@ fit is not claimed. Mating pairs have been verified mathematically in the exact 
 Modeled threads adjust a nonstandard shaft or bore to the actual profile diameter, including
 adding or removing material as required. Cosmetic threads remain annotations on the original
 geometry. Resizing is reported in the panel; no separate confirmation is required. Duplicate threads on the same face are refused.
-Supports use exact face-center references and fail with a repair message when upstream edits
-remove or ambiguously replace the referenced face; repair by reopening and reselecting.
+A support face picked on a named face stores the face's persistent name beside its body and
+exact centre ([TOPOLOGY_NAMING.md](TOPOLOGY_NAMING.md)): it is found by that name first, so the
+thread follows an upstream move or resize of its cylinder, and the stored body and centre are
+brought up to date with it. A support without a name (a file saved before names) is found by its
+exact face centre as before; a support that is really gone, or ambiguously replaced, fails with a
+repair message; repair by reopening and reselecting. A modeled thread keeps the names of the faces
+it does not replace (its Booleans are named through OpenCascade's history), so a face picked on a
+threaded body afterwards, its cap for example, follows upstream edits too.
 Modeled threads are limited to 80 turns per face and eight selected faces per operation.
 No tapered leads, runouts, or automatic chamfers are generated.
 

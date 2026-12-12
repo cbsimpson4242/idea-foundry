@@ -14,7 +14,7 @@ import { evaluateDocument, initializeKernel } from '../src/kernel.js';
 import { resolveFeatures, validateFeature } from '../src/document.js';
 import { analyzeSketch } from '../src/sketch-profiles.js';
 import { shellFaceReference } from '../src/shell.js';
-import { defaultThread, threadFaceReference } from '../src/thread.js';
+import { defaultThread, threadFaceReference, threadSupportFaces } from '../src/thread.js';
 import { shellNames, shellNamingCost } from '../src/shell-kernel.js';
 import { makeBox, makeCompound } from 'replicad';
 import { faceObject } from '../src/extrude-options.js';
@@ -436,4 +436,30 @@ test('a Shell reference picked on a curved face (a cylinder\'s side) resolves by
   sameModel(stored, run([...ends(13), pick(ends(13))]), 'the ends 13 high');
   assert.ok(stored.faceRefresh?.f3?.faces, 'the reference is brought up to date');
   assert.throws(() => run([...ends(13), withoutNames(picked)]), (error) => error.featureId === 'f3' && /selected face no longer exists/.test(error.message), 'without the name: as before');
+});
+
+test('a tube\'s bore and its outside share a centre and each takes its own thread', () => {
+  // A 20 mm cylinder (f1) with a 10.2 mm bore cut through it (f2): both walls have their exact centre at the middle of the axis.
+  const tube = [cylinder({ diameter: 20 }), { id: 'f2', type: 'cylinder', operation: 'cut', placement: XY, u: 0, v: 0, diameter: 10.2, height: 20 }];
+  const mesh = run(tube);
+  const outer = mesh.faces.find((face) => face.body === 'f1' && face.cylinder && !face.cylinder.internal);
+  const bore = mesh.faces.find((face) => face.body === 'f1' && face.cylinder?.internal);
+  assert.deepEqual(outer.center.map((value) => Math.round(value * 1e9) / 1e9 + 0), bore.center.map((value) => Math.round(value * 1e9) / 1e9 + 0), 'the walls share their centre');
+  const threads = (modeled) => [
+    { ...defaultThread(outer.cylinder), id: 'f3', faces: [threadFaceReference(outer)], modeled },
+    { ...defaultThread(bore.cylinder), id: 'f4', faces: [threadFaceReference(bore)], modeled: false },
+  ];
+  for (const modeled of [false, true]) {
+    for (const [what, list] of [['by name', threads(modeled)], ['without names (by radius)', threads(modeled).map(withoutNames)]]) {
+      const model = run([...tube, ...list]);
+      const cosmetic = model.cosmeticThreads.map((thread) => thread.id).sort();
+      assert.deepEqual(cosmetic, modeled ? ['f4'] : ['f3', 'f4'], `${modeled ? 'modeled' : 'cosmetic'} outside, ${what}`);
+    }
+  }
+  // The same face twice is still refused.
+  const again = { ...threads(false)[0], id: 'f5' };
+  assert.throws(() => run([...tube, ...threads(false), again]), (error) => error.featureId === 'f5' && /already has a thread/.test(error.message));
+  assert.throws(() => run([...tube, ...threads(false), withoutNames(again)]), (error) => error.featureId === 'f5' && /already has a thread/.test(error.message));
+  // Re-editing the bore's thread finds the bore, not the outside.
+  assert.deepEqual(threadSupportFaces(threads(false)[1], mesh).map((face) => face.index), [bore.index]);
 });

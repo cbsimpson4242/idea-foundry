@@ -3,7 +3,7 @@ import { makeHelix, makePolygon, makeLine, makeThreePointArc, assembleWire, gene
 import { compatibleThread, validateThread } from './thread.js';
 import { findNamedFace } from './face-names-kernel.js';
 import { namedBoolean, namedRecord, namesOf } from './topology-names-kernel.js';
-import { newOnly } from './topology-names.js';
+import { newOnly, publicNames } from './topology-names.js';
 const dot=(a,b)=>a.reduce((n,x,i)=>n+x*b[i],0);
 const add=(a,b)=>a.map((x,i)=>x+b[i]);
 const sub=(a,b)=>a.map((x,i)=>x-b[i]);
@@ -105,6 +105,14 @@ function resizeBlank(shape,c,params,f,names=null) {
  }finally{[outer,inner,shell].forEach(free);}
 }
 
+// Is an earlier thread `thread` (a body's thread record) on the face `face` ({ center, radius, faceNames? })? The same exact centre
+// and, where both carry face names, a name in common; otherwise the same radius (two coaxial walls, a tube's bore and its outside,
+// share their centre but not their radius).
+export function sameThreadFace(thread,face){
+ if(!(Math.hypot(...sub(thread.center,face.center))<1e-4))return false;
+ if(thread.faceNames&&face.faceNames)return thread.faceNames.some(name=>face.faceNames.includes(name));
+ return !(Number.isFinite(thread.radius)&&Number.isFinite(face.radius))||Math.abs(thread.radius-face.radius)<=1e-6*Math.max(1,face.radius);
+}
 export function threadBodies(feature,bodies) {
  validateThread(feature);
  const selected=[];
@@ -127,13 +135,17 @@ export function threadBodies(feature,bodies) {
    if(matches.length!==1)throw new Error('The cylindrical thread face no longer exists or is ambiguous. Reselect it.');
    const c=threadCylinder(matches[0]);if(!c)throw new Error('Select a complete cylindrical wall, without trims or openings.');
    const center=named?named.center:ref.center;
-   if((body.threads??[]).some(t=>Math.hypot(...sub(t.center,center))<1e-4))throw new Error('This face already has a thread. Edit its existing timeline feature.');
-   selected.push({body,c,ref:{...ref,center},params:compatibleThread(c,feature)});
+   // Its names as the page sees them (none on an unnamed body), so that a face with the same centre as another (a tube's bore and
+   // its outside) is told from it: an earlier thread is on this face when it is at the same centre and, where both have names, on a
+   // face of the same names, otherwise on a cylinder of the same radius.
+   const faceNames=publicNames(namesOf(body)?.[faces.indexOf(matches[0])]??null);
+   if((body.threads??[]).some(t=>sameThreadFace(t,{center,radius:c.radius,faceNames})))throw new Error('This face already has a thread. Edit its existing timeline feature.');
+   selected.push({body,c,ref:{...ref,center},faceNames,params:compatibleThread(c,feature)});
   }finally{faces.forEach(free);}
  }
  const replacements=new Map();
  try {
-  for(const {body,c,ref,params} of selected) {
+  for(const {body,c,ref,faceNames,params} of selected) {
    let next=replacements.get(body.id)??{...body,threads:[...(body.threads??[])]};
    if(feature.modeled){
     let tool,result,working,names=null;
@@ -159,7 +171,7 @@ export function threadBodies(feature,bodies) {
    }
    const axis=feature.reversed?mul(c.axis,-1):c.axis;
    const origin=add(c.origin,mul(c.axis,feature.reversed?c.length-params.offset:params.offset));
-   next={...next,threads:[...next.threads,{id:feature.id,center:ref.center,origin,axis,radial:radialFor(axis),radius:c.radius,length:params.length,pitch:params.pitch,direction:feature.direction,modeled:feature.modeled,designation:feature.designation,class:feature.class}]};
+   next={...next,threads:[...next.threads,{id:feature.id,center:ref.center,...(faceNames?{faceNames}:{}),origin,axis,radial:radialFor(axis),radius:c.radius,length:params.length,pitch:params.pitch,direction:feature.direction,modeled:feature.modeled,designation:feature.designation,class:feature.class}]};
    replacements.set(body.id,next);
   }
  }catch(e){for(const [id,b] of replacements)if(b.shape!==bodies.find(b=>b.id===id).shape)free(b.shape);throw e;}

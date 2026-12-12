@@ -73,7 +73,9 @@ brought up to date with it. A support without a name (a file saved before names)
 exact face centre as before; a support that is really gone, or ambiguously replaced, fails with a
 repair message; repair by reopening and reselecting. A modeled thread keeps the names of the faces
 it does not replace (its Booleans are named through OpenCascade's history), so a face picked on a
-threaded body afterwards, its cap for example, follows upstream edits too.
+threaded body afterwards, its cap for example, follows upstream edits too. Two walls with the same exact
+centre (a tube's bore and its outside) each take their own thread: a wall already has a thread only when an
+earlier thread is on a face of its names (by its radius where there are no names).
 Modeled threads are limited to 80 turns per face and eight selected faces per operation.
 No tapered leads, runouts, or automatic chamfers are generated.
 

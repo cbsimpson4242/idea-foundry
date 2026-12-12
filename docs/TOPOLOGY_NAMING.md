@@ -169,7 +169,12 @@ by neither (an edited or damaged file), and since it cannot be known which of th
 trusted to move the reference. This guards no case a pick makes: a curved face (a cylinder's side: no plane) and every picked flat
 face use their name (tests/shell-thread-naming.test.js). The Shell kernel itself (`shellBodies`) also asks the name first, before
 the primitive `source` and the index and centre. A Thread face (it stores no index) is still where it was stored when its body and
-exact centre are; the found face must be a complete cylinder of the Thread's gender, or today's rule decides.
+exact centre are; the found face must be a complete cylinder of the Thread's gender, or today's rule decides. Two walls of one body
+can share their exact centre (a tube's bore and its outside): a thread's record on the body keeps the public names of the face it
+is on, and a face already has a thread only when an earlier one is at its centre and, where both have names, shares a name with it,
+otherwise has its radius (`thread-kernel.js sameThreadFace`), so each wall takes its own thread, with or without names. Nothing
+stored changes: a Thread face reference is `{ body, center, name? }` as before, and two references in one Thread are the same face
+when their body, centre and name (or both no name) are (`thread.js validateThread`), so a file without names reads as before.
 
 The interface copies the name from the picked face record: the kernel adds `name` to each face record of the mesh from the body's
 names (`kernel.js meshBodies`, `face-names.js faceNameRecords`), as it does for edges.

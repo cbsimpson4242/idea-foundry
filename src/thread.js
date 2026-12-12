@@ -23,7 +23,8 @@ export function validateThread(f) {
  for(const ref of f.faces){
   if(typeof ref.body!=='string'||!ref.body||!Array.isArray(ref.center)||ref.center.length!==3||!ref.center.every(Number.isFinite))throw new Error('Invalid cylindrical face reference.');
   checkFaceName(ref.name,'thread face',{body:false});
-  const key=JSON.stringify([ref.body,ref.center]);if(seen.has(key))throw new Error('A face can only be selected once.');seen.add(key);
+  // Two faces at one centre (a tube's bore and its outside) are told apart by their names where they have them.
+  const key=JSON.stringify([ref.body,ref.center,ref.name?.faces??null]);if(seen.has(key))throw new Error('A face can only be selected once.');seen.add(key);
  }
  if(!threadDefinition(f))throw new Error('Choose a supported thread type, size and designation.');
  if(!['6g','6H','2A','2B'].includes(f.class))throw new Error('Choose a thread class.');
@@ -55,9 +56,14 @@ export const describeThread = f => 'Thread · '+f.designation+' · '+f.class+' �
 
 // Resolve supports from the input mesh, including concentric annular nut faces
 // whose centers coincide. Keep the same gender distinction used by the kernel.
+// Where several faces are at a reference's centre, the one of its stored name.
 export function threadSupportFaces(feature,mesh) {
  const internal=['6H','2B'].includes(feature.class);
- return feature.faces.map(ref=>mesh?.faces.find(face=>face.body===ref.body&&
-  face.cylinder?.internal===internal&&Array.isArray(face.center)&&
-  Math.hypot(...face.center.map((v,i)=>v-ref.center[i]))<1e-4)).filter(Boolean);
+ const same=(a,b)=>Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((name,i)=>name===b[i]);
+ return feature.faces.map(ref=>{
+  const found=(mesh?.faces??[]).filter(face=>face.body===ref.body&&
+   face.cylinder?.internal===internal&&Array.isArray(face.center)&&
+   Math.hypot(...face.center.map((v,i)=>v-ref.center[i]))<1e-4);
+  return (found.length>1&&ref.name?found.find(face=>same(face.name?.faces,ref.name.faces)):null)??found[0];
+ }).filter(Boolean);
 }

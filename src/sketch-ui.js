@@ -10,9 +10,9 @@ import { placeLabel, leaderEnd } from './overlay-layout.js';
 import { createSketchDraft } from './sketch-draft.js';
 import { emptySketch, curveOf, coordinates, entityOf, entityPointIds, isDimension, ORIGIN, X_AXIS, Y_AXIS } from './sketch-model.js';
 import { curveSamples, distance, circumcircle, distanceToCurve } from './sketch-geometry.js';
-import { curveSnap, pickSnap, snapTargets } from './sketch-snap.js';
+import { curveSnap, pickSnap, SNAP_LABELS, snapTargets } from './sketch-snap.js';
 import { typedConstraints, typedPlacement, typedStep, typedValues } from './sketch-typed.js';
-import { directionSpec, inferDirection, snapSpecs } from './sketch-infer.js';
+import { EXACT_DEGREES, exactInference, exactTangents, inferArcThrough, inferDirection, inferLineTouch, inferredSpecs, inferRoundTouch, snapSpecs, tangentSources } from './sketch-infer.js';
 import { createGizmoField, formatFieldValue } from './gizmo-field.js';
 import { CLICKS, OPEN_ENDED, polygonSides } from './sketch-create.js';
 import { constraintStatus, fixedPoints, NAMES } from './sketch-solver.js';
@@ -332,7 +332,8 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   const step=viewport.gridStep();return p.map(v=>Math.round(v/step)*step);
  }
  // Tools whose next click ends a straight edge from positions[0]: that edge snaps to horizontal / vertical (and a line in a
- // chain to perpendicular to the segment before it) within INFER_DEGREES, and gets that constraint when it is placed.
+ // chain to perpendicular to the segment before it, a line started on an arc's end or on a circle or arc tangent to it) within
+ // INFER_DEGREES, and gets that constraint when it is placed.
  const DIRECTED=['line','rectangle3','polygonEdge','slot','slotOverall','slotCenter'];
  const creating=()=>phase==='draw'&&tool!=='select'&&!MODIFY.includes(tool)&&!PICKING.includes(tool);
  const typedText=key=>String(typedTexts[key]??'').trim();
@@ -348,20 +349,63 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   if(!event.altKey){snap=snapAt(event);if(!snap)snap=curveSnap(sketch(),at,viewport.unitsPerPixel(planePoint(plane,...at))*9);}
   const grid=event.altKey?at:at.map(v=>Math.round(v/viewport.gridStep())*viewport.gridStep());
   let out=placeFrom(snap?snap.p:grid,snap,event.altKey);
-  // A typed value moved the click off the snap: it keeps no snap, and the pointer's own position is inferred from instead.
-  if(snap&&distance(out.p,snap.p)>1e-9)out=placeFrom(grid,null,event.altKey);
+  // A typed value moved the click off the snap (a tangent snap may have moved the snap itself along its curve): it keeps no
+  // snap, and the pointer's own position is inferred from instead.
+  if(snap&&distance(out.p,(out.snap??snap).p)>1e-9)out=placeFrom(grid,null,event.altKey);
   return out;
  }
  function placeFrom(p,snap,alt){
   let infer=null;
-  if(!alt&&!snap&&positions.length===1&&DIRECTED.includes(tool)&&!typedText('angle')){
-   const chained=tool==='line'&&lastLine&&distance(lastLine.end,positions[0])<1e-9;
-   infer=inferDirection(positions[0],p,{previous:chained?lastLine.dir:null});
-   if(infer){p=infer.p;if(infer.type==='perpendicular')infer={...infer,previousLine:lastLine.id};}
-  }
+  const inferred=alt?null:inferAt(p,snap);
+  if(inferred)({p,snap,infer}=inferred);
   const pointer=p,step=anyTyped()?currentStep():null;
   if(step){const r=typedPlacement(step,p,typedTexts);if(r.point)p=r.point;}
   return {p,pointer,snap,infer};
+ }
+ // A snap moved along its curve to the exact touch point.
+ const onCurve=(snap,p)=>snap.kind==='quadrant'&&distance(p,snap.p)<1e-9?{...snap,p}:{...snap,kind:'curve',p,label:SNAP_LABELS.curve};
+ // What the click about to land at `p` (with its snap) infers (sketch-infer.js): { p, snap, infer } with the click moved exactly
+ // onto it, or null. A directed tool's edge: Horizontal / Vertical / Perpendicular, and for a line Tangent to the arc, circle
+ // or curve it starts on or (snapped On curve) ends on. A Center / 2-Point Circle's rim or a Center Point Arc's start snapped
+ // On curve, and a 3-Point Arc's end, Tangent. A click held by a snap it cannot leave (a point) keeps only what holds there
+ // exactly. Typed values win: no angle inference with a typed angle, none for a circle or arc with a typed size.
+ function inferAt(p,snap){
+  const s=sketch(),n=positions.length,a=positions[0],first=clickInfo[0]?.snap??null;
+  if(!s||!n)return null;
+  const entity=snap&&(snap.kind==='curve'||snap.kind==='quadrant')&&snap.entity?entityOf(s,snap.entity):null;
+  const target=entity?{curve:entity.id,geometry:curveOf(s,entity)}:null;
+  if(n===1&&DIRECTED.includes(tool)){
+   if(typedText('angle'))return null;
+   const chained=tool==='line'&&lastLine&&distance(lastLine.end,a)<1e-9,previous=chained?lastLine.dir:null;
+   const tag=r=>r&&chained?{...r,previousLine:lastLine.id}:r;
+   const starts=tool==='line'?tangentSources(s,a,{snap:first,round:true}):[];
+   if(!snap){const r=tag(inferDirection(a,p,{previous,tangents:starts}));return r?{p:r.p,snap,infer:r}:null;}
+   if(tool!=='line')return null;
+   // A snapped end keeps its snap: Tangent to the circle or arc it lands on (moved to the touch point), else only what holds exactly.
+   const touch=target?inferLineTouch(a,snap.p,target):null,q=touch?touch.p:snap.p,d=[q[0]-a[0],q[1]-a[1]];
+   const ends=tangentSources(s,q,{snap:touch?null:snap,round:true}).filter(t=>t.curve!==touch?.curve);
+   const list=[...(touch?[touch]:[]),...exactTangents(d,starts),...exactTangents(d,ends)];
+   if(!list.length)return null;
+   const axis=inferDirection(a,q,{previous,tolerance:EXACT_DEGREES});
+   return {p:q,snap:touch?onCurve(snap,q):snap,infer:tag(exactInference(q,[...list,...(axis?[{type:axis.type}]:[])]))};
+  }
+  if(anyTyped())return null;
+  if(n===1&&['circle','circle2','arcCenter'].includes(tool)&&snap){
+   // The rim (a 2-Point Circle's second point, a Center Point Arc's start) about positions[0].
+   const touch=target?inferRoundTouch(a,snap.p,target):null,q=touch?touch.p:snap.p,radial=[q[0]-a[0],q[1]-a[1]];
+   const others=tangentSources(s,q,{snap:touch?null:snap}).filter(t=>t.curve!==touch?.curve);
+   const r=exactInference(q,[...(touch?[touch]:[]),...exactTangents([-radial[1],radial[0]],others)]);
+   return r?{p:q,snap:touch?onCurve(snap,q):snap,infer:r}:null;
+  }
+  if(n===2&&tool==='arc'){
+   const starts=tangentSources(s,a,{snap:first});
+   if(!snap){const r=inferArcThrough(a,positions[1],p,starts);return r?{p:r.p,snap,infer:r}:null;}
+   const c=circumcircle(a,positions[1],snap.p);if(!c)return null;
+   const along=q=>[-(q[1]-c.center[1]),q[0]-c.center[0]];
+   const r=exactInference(snap.p,[...exactTangents(along(a),starts),...exactTangents(along(snap.p),tangentSources(s,snap.p,{snap}))]);
+   return r?{p:snap.p,snap,infer:r}:null;
+  }
+  return null;
  }
  // The snap marker: names the snap under the pointer before the click. Its own element, so showing it never redraws the sketch.
  const snapMark=document.createElement('div');snapMark.id='sketch-snap';snapMark.hidden=true;snapMark.setAttribute('aria-hidden','true');
@@ -378,15 +422,16 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   snapMark.style.left=`${q.x}px`;snapMark.style.top=`${q.y}px`;snapMark.hidden=false;
   container.dataset.sketchSnap=JSON.stringify({kind:snap.kind,p:snap.p.map(v=>Math.round(v*1e6)/1e6)});
  }
- // The inferred-constraint glyph: H, V or ⊥ beside the pointer before the click (Alt bypasses inference).
+ // The inferred-constraint glyph: H, V, ⊥ or T beside the pointer before the click, two when both hold (Alt bypasses inference).
  const inferMark=document.createElement('div');inferMark.id='sketch-infer';inferMark.hidden=true;inferMark.setAttribute('aria-hidden','true');container.append(inferMark);
  function hideInfer(){if(!inferMark.hidden){inferMark.hidden=true;delete container.dataset.sketchInfer;}}
  function showInfer(pick,event){
   if(!pick?.infer||phase!=='draw'){hideInfer();return;}
   const box=container.getBoundingClientRect();
-  inferMark.textContent=GLYPHS[pick.infer.type]??'';inferMark.dataset.kind=pick.infer.type;inferMark.title=NAMES[pick.infer.type]??pick.infer.type;
+  const kinds=[pick.infer.type,...(pick.infer.also??[]).map(a=>a.type)].filter((k,i,all)=>all.indexOf(k)===i);
+  inferMark.textContent=kinds.map(k=>GLYPHS[k]??'').join(' ');inferMark.dataset.kind=kinds.join(' ');inferMark.title=kinds.map(k=>NAMES[k]??k).join(' + ');
   inferMark.style.left=`${Math.round(event.clientX-box.left+14)}px`;inferMark.style.top=`${Math.round(event.clientY-box.top-30)}px`;inferMark.hidden=false;
-  container.dataset.sketchInfer=pick.infer.type;
+  container.dataset.sketchInfer=kinds.join(' ');
  }
  container.addEventListener('pointerleave',hideInfer);
  container.addEventListener('pointerdown',hideInfer,true);
@@ -430,14 +475,18 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   const read=typedValues(currentStep(),typedTexts);if(read.error)return read;
   return {typed:Object.fromEntries(Object.entries(read.typed).filter(([key])=>typedFrom[key]!=='panel'))};
  }
- // Draws the entity with the constraints its clicks meant, in one draft Undo step: the dimensions of the typed values, the
- // direction inferred for its first edge (unless an angle was typed), and each snapped point held to what it snapped to.
+ // Draws the entity with the constraints its clicks meant, in one draft Undo step: the dimensions of the typed values, what its
+ // clicks inferred (the direction of its first edge unless an angle was typed, Tangent), and each snapped point held to what it
+ // snapped to.
  function placeShape(points,merge,clicks,typed){
   const t=tool;
   const extras=(s,made)=>{
    const list=typedConstraints(t,s,made,typed);
-   const dir=clicks[1]?.infer;
-   if(dir&&DIRECTED.includes(t)&&!typed.angle){const line=directedLine(t,s,made),spec=line&&directionSpec(dir.type,line,dir.previousLine);if(spec)list.push({spec,quiet:true});}
+   for(const c of clicks){
+    if(!c?.infer||(DIRECTED.includes(t)&&typed.angle))continue;
+    const target=DIRECTED.includes(t)?directedLine(t,s,made):made.find(id=>['circle','arc'].includes(entityOf(s,id)?.kind));
+    for(const spec of inferredSpecs(c.infer,target))list.push({spec,quiet:true});
+   }
    clicks.forEach((c,i)=>{if(!c?.snap)return;const id=newPointAt(s,made,points[i]);for(const spec of snapSpecs(c.snap,id))list.push({spec,quiet:true});});
    return list;
   };

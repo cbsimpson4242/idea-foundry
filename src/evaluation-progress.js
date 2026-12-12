@@ -6,7 +6,10 @@
 //                                                     `from` steps before them came from a checkpoint and are not replayed
 //   { phase: 'display' }                              every step is done: the bodies are being meshed for the screen
 //   { phase: 'cache' }                                the shapes kept on this computer are being read (geometry-cache.js)
-//   { phase: 'kept', steps, of }                      `steps` of the `of` steps came from them (the editor's load reports it)
+//   { phase: 'kept', steps, of, from? }               `steps` of the `of` steps came from them (the editor's load reports it);
+//                                                     `from`: { machine, save } when they were fetched from the project store
+//   { phase: 'fetch', done, total, from }             the shapes another computer built are downloading from the project store
+//                                                     (geometry-share.js): `done` of `total` bytes; `from` as above
 // The worker posts every update of an evaluation that asks for progress (never a preview): one small message as each step starts,
 // because a step that turns out to be slow can only be named if its start was said (the worker cannot post while OCCT is inside a
 // step), and a message saved by skipping a start could name the wrong step. The page draws at most every REDRAW_MS.
@@ -16,7 +19,9 @@
 //   "step 161 of 309"                when every step is replayed, or "step 3 of the last 9" when the first ones came from a checkpoint;
 //   "step 161 of 309 (Fillet 4)"     once that one step has been running for NAME_AFTER_MS;
 //   "preparing the display"          after the last step;
-//   "reading the shapes kept from last time".
+//   "reading the shapes kept from last time";
+//   "fetching the shapes built on Workshop PC (1.2 of 3.1 MB)" (the label of the computer that sent them, as the store keeps it).
+// After the open: " · shapes from Workshop PC (save 12)" when they came from the store (keptWords).
 export const COUNT_DELAY_MS = 1000;
 export const NAME_AFTER_MS = 1500;
 export const REDRAW_MS = 250;
@@ -29,6 +34,11 @@ export function progressDetail(progress, { now, began, name = () => '' }) {
   if (!progress || !(now - began >= COUNT_DELAY_MS)) return '';
   if (progress.phase === 'display') return 'preparing the display';
   if (progress.phase === 'cache') return 'reading the shapes kept from last time';
+  if (progress.phase === 'fetch') {
+    const mb = (bytes) => (bytes / 1048576).toLocaleString('en-US', { maximumFractionDigits: bytes < 10485760 ? 1 : 0 });
+    const part = Number.isFinite(progress.total) && progress.total > 0 && Number.isFinite(progress.done) ? ` (${mb(Math.min(progress.done, progress.total))} of ${mb(progress.total)} MB)` : '';
+    return `fetching the shapes built on ${sourceName(progress.from)}${part}`;
+  }
   if (progress.phase !== 'step' || !Number.isFinite(progress.total) || progress.total <= 0) return '';
   const current = Math.min(progress.total, Math.max(1, (progress.done ?? 0) + 1));
   const of = progress.from > 0 ? `of the last ${count(progress.total)}` : `of ${count(progress.total)}`;
@@ -45,9 +55,19 @@ export function nextDetailChange(progress, { now, began }) {
   return null;
 }
 
+// The computer that sent shared shapes, in words: its label as the store keeps it, or "another computer".
+export function sourceName(from) {
+  const label = typeof from?.machine === 'string' ? from.machine.replace(/\s+/g, ' ').trim().slice(0, 100) : '';
+  return label || 'another computer';
+}
+
 // After "Opened "Name" · 309 steps": what came from the shapes kept on this computer (geometry-cache.js), from the editor's load
-// result ({ kept, of }: steps read from the cache, of the steps built).
-export function keptWords({ kept = 0, of = 0 } = {}) {
+// result ({ kept, of }: steps read from the cache, of the steps built; `from`: they were fetched from the project store).
+export function keptWords({ kept = 0, of = 0, from = null } = {}) {
   if (!(kept > 0)) return '';
+  if (from) {
+    const save = Number.isSafeInteger(from.save) ? ` (save ${from.save})` : '';
+    return kept >= of ? ` · shapes from ${sourceName(from)}${save}` : ` · ${count(kept)} of ${count(of)} steps from ${sourceName(from)}${save}`;
+  }
   return kept >= of ? ' · shapes kept from last time' : ` · ${count(kept)} of ${count(of)} steps kept from last time`;
 }

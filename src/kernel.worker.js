@@ -5,6 +5,9 @@ import { fetchFonts, fontsMissing, receiveFont } from './sketch-text-font-worker
 import { brokenInstance, failureMessage, instanceHealthy } from './kernel-failure.js';
 import { readExactBodies, transferList, writeExactBodies } from './brep-transfer.js';
 import { createGeometryCache, createIndexedGeometryStore, engineKey } from './geometry-cache.js';
+import { createGeometryShare, dropLocalEntries } from './geometry-share.js';
+import { createIndexedShareMarks, createMemoryShareMarks } from './geometry-share-marks.js';
+import { createStoreClient } from './store-client.js';
 import { FONT_URLS } from './sketch-text-font-urls.js';
 
 // Start-up reports its progress so the client can time out a stalled start, not a slow download (kernel-client.js):
@@ -77,7 +80,10 @@ try {
   };
   // The modeling engine's geometry cache (geometry-cache.js); the analysis engine (same script, unnamed) has none.
   const modeling = self.name === 'occt-model' || self.name === 'occt-single';
-  let cache = null;
+  let cache = null, cacheStore = null, cacheEngine = null;
+  // Shared geometry (geometry-share.js): the store project the page says this document belongs to ({ project, machine, save,
+  // command, fetch } or null).
+  let share = null, shareConfig = null;
   // Requests are handled one at a time and in order; one that must read the cache first waits for it, and so do those behind it.
   const queue = [];
   let handling = false;
@@ -86,11 +92,22 @@ try {
     if (!modeling) return;
     // The cache it replaces lets go of its connection to the database first.
     void cache?.close();
+    share?.close();
     cache = null;
+    share = null;
     const engine = engineKey({ workerUrl: self.location.href, wasmUrl: parallel ? __OCCT_MULTI_WASM__ : wasmUrl, extra, fonts: Object.values(FONT_URLS) });
     let store = null;
     try { store = engine ? createIndexedGeometryStore() : null; } catch { store = null; }
-    cache = store ? createGeometryCache({ evaluator, store, engine, brep: { write: writeExactBodies, read: readExactBodies }, ...(Number.isFinite(worthMs) ? { worthMs } : {}), readOnly: Boolean(readOnly), busy: () => handling || queue.length > 0, report: (note) => self.postMessage({ type: 'cache', note }) }) : null;
+    const report = (note) => self.postMessage({ type: 'cache', note });
+    cacheStore = store;
+    cacheEngine = engine;
+    if (store && !readOnly) {
+      let marks;
+      try { marks = createIndexedShareMarks(); } catch { marks = createMemoryShareMarks(); }
+      share = createGeometryShare({ client: createStoreClient(), store, evaluator, engine, report, marks, busy: () => handling || queue.length > 0 });
+      share.configure(shareConfig);
+    }
+    cache = store ? createGeometryCache({ evaluator, store: share ? share.wrap(store) : store, engine, brep: { write: writeExactBodies, read: readExactBodies }, ...(Number.isFinite(worthMs) ? { worthMs } : {}), readOnly: Boolean(readOnly), busy: () => handling || queue.length > 0, report }) : null;
   };
   configure();
   const handle = (message) => {
@@ -105,6 +122,7 @@ try {
       self.postMessage({ type: 'cache', note: { configured: { on: Boolean(cache), readOnly: Boolean(cache && config?.readOnly) } } });
       return;
     }
+    if (kind === 'geometry-share') { shareConfig = config ?? null; share?.configure(shareConfig); return; }
     if (kind === 'end-session') { evaluator.endSession(session); return; }
     if (kind === 'analysis') {
       try {
@@ -171,13 +189,30 @@ try {
     }
     // A long operation's progress (evaluation-progress.js): one small message as each replayed step starts, then one for meshing.
     const progress = options?.progress ? (update) => self.postMessage({ id, progress: update }) : null;
+    if (options?.accepted && options.preview !== true && !options.inferProfileOperation && !options.export) share?.accepted(features);
+    // Rebuild from scratch (a fresh engine, kernel-client.js rebuild): neither this browser's kept shapes nor shared ones are read,
+    // this browser's entries for the document are deleted, and its own build replaces the store's entry when it is uploaded.
+    if (options?.fromScratch && cache) {
+      share?.distrust();
+      return dropLocalEntries({ store: cacheStore, evaluator, engine: cacheEngine, features }).catch(() => 0).then(() => { if (!broken) evaluate(id, features, options, progress, 0); });
+    }
     // An evaluation with a long replay ahead looks for the document's shapes in the cache first (geometry-cache.js).
     if (cache?.wanted(features, options)) {
-      return cache.restore(features, { onProgress: progress }).catch(() => null).then((found) => {
-        if (broken) return;
-        if (found?.failure) { self.postMessage({ id, featureId: found.failure.featureId, error: found.failure.error }); return; }
-        if (found?.kept && progress) progress({ phase: 'kept', steps: found.kept, of: features.length });
-        evaluate(id, features, options, progress, found?.kept ?? 0);
+      // Shapes another computer built (the project store) come into this browser's cache first, when it has none as long.
+      const fetched = share && !cache.off ? share.fill(features, { onProgress: progress }).catch(() => null) : Promise.resolve(null);
+      let rejected = null;
+      const restored = () => cache.restore(features, { onProgress: progress, onRejected: (what) => { rejected = what; } }).catch(() => null);
+      return fetched.then((got) => restored().then((found) => { if (got) void share?.settle(got, found, rejected); return { got, found }; })).then(({ got, found }) => {
+        if (broken) return undefined;
+        if (found?.failure) self.postMessage({ id, featureId: found.failure.featureId, error: found.failure.error });
+        else {
+          // `from`: the shapes came from the store (the computer that sent them, and the save they were built from).
+          const from = got && found?.kept === got.steps ? { from: { machine: got.machine, save: got.save } } : {};
+          if (found?.kept && progress) progress({ phase: 'kept', steps: found.kept, of: features.length, ...from });
+          evaluate(id, features, options, progress, found?.kept ?? 0);
+        }
+        // The fetched shapes' mark comes down once the evaluation using them is over; an engine that dies first leaves it up.
+        return broken ? undefined : share?.release(got);
       });
     }
     evaluate(id, features, options, progress, 0);

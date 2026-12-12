@@ -2341,7 +2341,7 @@ function createDocument() {
     view: null, fitOnShow: false, restoring: null, restoringSaved: false, restoringStore: null, restoringId: null, engineNotice: '', closed: false, project: null,
     progress: null, progressSince: 0,
   };
-  doc.kernel = createKernelClient((state, error, detail) => documentKernelState(doc, state, error, detail));
+  doc.kernel = createKernelClient((state, error, detail) => documentKernelState(doc, state, error, detail), { share: () => storeUI?.geometryShare(doc) ?? null });
   // Only the shown document's progress reaches the status line (noteProgress); another one's Open says nothing until it is shown,
   // and then says how far it is at once (its latest update is kept here until its operation ends: documentChanged).
   const own = createEditor(doc.kernel, (state) => documentChanged(doc, state), {
@@ -2433,8 +2433,8 @@ const editorFacade = Object.defineProperty(Object.fromEntries(EDITOR_METHODS.map
 const stopButton = $('#kernel-stop');
 const restartButton = $('#kernel-restart');
 const STOP_DELAY_MS = 1000;
-const OPERATION_TEXT = { undo: 'Undoing', redo: 'Redoing', marker: 'Moving the timeline marker', rename: 'Renaming', suppress: 'Suppressing', unsuppress: 'Unsuppressing', delete: 'Deleting', parameters: 'Applying the parameter change', change: 'Rebuilding the model', apply: 'Applying', open: 'Opening the project', export: 'Exporting' };
-const STOPPED_TEXT = { undo: 'Undo', redo: 'Redo', marker: 'the timeline marker move', rename: 'Rename', suppress: 'Suppress', unsuppress: 'Unsuppress', delete: 'Delete', parameters: 'the parameter change', change: 'the change', apply: 'applying the command', open: 'opening the project', export: 'the export', preview: 'the preview' };
+const OPERATION_TEXT = { rebuild: 'Rebuilding from scratch', undo: 'Undoing', redo: 'Redoing', marker: 'Moving the timeline marker', rename: 'Renaming', suppress: 'Suppressing', unsuppress: 'Unsuppressing', delete: 'Deleting', parameters: 'Applying the parameter change', change: 'Rebuilding the model', apply: 'Applying', open: 'Opening the project', export: 'Exporting' };
+const STOPPED_TEXT = { rebuild: 'Rebuild from scratch', undo: 'Undo', redo: 'Redo', marker: 'the timeline marker move', rename: 'Rename', suppress: 'Suppress', unsuppress: 'Unsuppress', delete: 'Delete', parameters: 'the parameter change', change: 'the change', apply: 'applying the command', open: 'opening the project', export: 'the export', preview: 'the preview' };
 // How far it is (evaluation-progress.js): `runProgress` is the latest update of the pending operation, `runBegan` when it started.
 // An update redraws only the status line (never the whole page), at most every REDRAW_MS; one timer covers what changes by itself
 // (the count appearing, a slow step being named).
@@ -2581,9 +2581,19 @@ function restartKernel() {
   unexpectedError = '';
   render(editor.state);
 }
+// Rebuild from scratch: every step built again on a fresh engine, reading neither the shapes kept on this computer nor shapes shared
+// through the project store (kernel-client.js rebuild; geometry-share.js). The model and its history are kept.
+function rebuildFromScratch() {
+  if (editor.state.pending || editor.state.draft) { notice = 'Finish the current command before rebuilding from scratch.'; render(editor.state); return; }
+  activeDoc.kernel.rebuild();
+  notice = '';
+  void editor.rebuildModel().then((ok) => { if (ok) { notice = 'Rebuilt from scratch: every step was built again here.'; render(editor.state); } });
+  render(editor.state);
+}
 stopButton.addEventListener('click', () => { stopOperation(); });
 restartButton.addEventListener('click', restartKernel);
 $('#restart-kernel').addEventListener('click', restartKernel);
+$('#rebuild-from-scratch').addEventListener('click', rebuildFromScratch);
 
 // The last safety net: an error that nothing else handled shows one plain message (the app's own messages keep priority) and is
 // logged with its details. Rejections of cancelled or superseded requests are expected and stay quiet; a repeat of the message
@@ -5967,6 +5977,8 @@ recoveryUI = createRecoveryUI({
 // The project store (store-ui.js), when this page is served with one. Nothing waits for its detection: the recovery copies are
 // looked at at once, and a tab that comes back linked to a store project waits for the answer by itself; a Save or Open pressed
 // before the answer waits for it. Without a store nothing changes: files only, as before.
+// A tab's share configuration may have changed (a save, a command): its engine is told (kernel-client.js shareChanged).
+projectUI.host.shareChanged = (doc) => doc.kernel?.shareChanged?.();
 storeUI = createStoreUI({ host: projectUI.host, client: createStoreClient(), container: $('#doc-banner').parentElement, statusBar: status });
 const storePanel = createStorePanel({ store: storeUI });
 storeUI.attachPanel(storePanel);

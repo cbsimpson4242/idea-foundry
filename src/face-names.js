@@ -182,6 +182,21 @@ export function pickCandidate(candidates, stored = {}, { guarded = false, contai
   return on.length === 1 ? on[0] : null;
 }
 
+// Does a step store a name marked `full` (an edge name or a face name of any reference: a round's edges, a placement's, a construction
+// plane's, a face Extrude's, a face object's, a Shell's, a Thread's, a face edit's)? The release's validation refuses a stored name
+// with a field it does not know, and with it the whole file, so such a file needs project version 21 (project.js). Every object of the
+// step is looked at (a name is `{ faces: [...], ..., full: true }` wherever it is stored), except arrays of numbers and typed arrays.
+export function usesFullNames(feature) {
+  const seen = (value, depth) => {
+    if (!value || typeof value !== 'object' || depth > 12 || ArrayBuffer.isView(value)) return false;
+    if (Array.isArray(value)) return typeof value[0] !== 'number' && value.some((item) => seen(item, depth + 1));
+    if (value.full === true && Array.isArray(value.faces)) return true;
+    for (const key in value) if (seen(value[key], depth + 1)) return true;
+    return false;
+  };
+  return seen(feature, 0);
+}
+
 // ---- Planes --------------------------------------------------------------------------------------------------------------
 // The plane a flat face lies in, canonical (frames.js): from its exact outward normal and a point of it (its centre).
 export const facePlane = (normal, centre) => planeFromNormal(normal, centre);

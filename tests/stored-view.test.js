@@ -65,3 +65,37 @@ test('a later join: a sketch on A\'s top is not patched onto B\'s top when the j
   assert.equal(merged.faceRefresh?.f5, undefined, 'not moved onto B\'s top (z 10)');
 });
 
+// ---- The file ------------------------------------------------------------------------------------------------------------------
+test('a file holding a marked name is version 21; without one it is written as before', async () => {
+  const { parseProject, projectVersionFor, serializeProject } = await import('../src/project.js');
+  const { usesFullNames } = await import('../src/face-names.js');
+  const steps = laterJoin();
+  const mesh = run(steps);
+  const edge = topFrontEdge(mesh, 4);
+  const fillet = { id: 'f5', type: 'round', body: 'f1', kind: 'fillet', size: 1, edges: [edgeReferenceOf(edge)] };
+  assert.equal(projectVersionFor(steps), 1, 'boxes and a Press Pull of one face');
+  const features = [...steps, fillet];
+  const text = serializeProject({ name: 'Marked', features, metadata: {}, timelinePosition: features.length });
+  assert.equal(JSON.parse(text).version, 21);
+  assert.deepEqual(parseProject(text).features.at(-1).edges[0].name, fillet.edges[0].name, 'read back with its mark');
+  // A name the release stores (B's edge: the release's names) is written as before.
+  const other = { ...fillet, edges: [edgeReferenceOf(mesh.edges.find((item) => item.body === 'f1.2' && Math.abs(item.m[1]) < 1e-9 && item.m[2] === 10))] };
+  assert.equal(other.edges[0].name.full, undefined);
+  assert.equal(projectVersionFor([...steps, other]), 1);
+  // Every place a name is stored: a round's edges and edge sets, a placement, a construction plane's slots, a face Extrude's faces,
+  // a face object, a Shell's, a Thread's and a face edit's faces, a Move Face's body groups, a face tool and a Draft's pull.
+  const name = { faces: ['a:x'], full: true };
+  const places = [
+    { type: 'round', edges: [{ name: { faces: [['a:x'], ['b:y']], full: true } }] },
+    { type: 'round', edges: [{}], sets: [{ edges: [{ name: { faces: [['a:x'], ['b:y']], full: true } }] }] },
+    { type: 'sketch', placement: { frame: {}, name: { ...name, body: 'f1' } } },
+    { type: 'plane', faceNames: { support: { ...name, body: 'f1' } } },
+    { type: 'extrude', faceRef: { name } }, { type: 'extrude', faceRef: {}, extraFaces: [{ faceRef: { name } }] },
+    { type: 'profile-extrude', extent: { object: { kind: 'face', name } } }, { type: 'hole', face: { kind: 'face', name } },
+    { type: 'shell', faces: [{ name }] }, { type: 'thread', faces: [{ name }] }, { type: 'offset-face', faces: [{ name }] },
+    { type: 'move-face', bodyFaces: [{ body: 'f1', faces: [{ name }] }] }, { type: 'split-face', tool: { kind: 'face', name } },
+    { type: 'draft', pullName: { ...name, body: 'f1' } },
+  ];
+  for (const place of places) assert.ok(usesFullNames(place), JSON.stringify(place));
+  assert.ok(!usesFullNames({ type: 'shell', faces: [{ name: { faces: ['a:x'] } }] }), 'an unmarked name');
+});

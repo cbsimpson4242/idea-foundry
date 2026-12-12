@@ -66,8 +66,8 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
   let epoch = 0;
   let shownRevision = 0;
   let shownKey = null;
-  // The draft a refused quiet request goes back to when no preview is on screen: the draft before the newest request, carried
-  // over the requests asked while it was unsettled (each of those is a size never shown).
+  // The draft a refused quiet request goes back to when no preview is on screen: the draft before the newest request (normal or
+  // quiet), carried over the requests asked while it was unsettled (each of those is a size never shown).
   let quietBefore = null;
   let previewMesh = null;
   let previewFeature = null;
@@ -549,7 +549,9 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         publish(); return Promise.resolve(quiet ? { ok: true, stale: false, error: '' } : true);
       }
       // While the newest request is unsettled (previewPending), the draft is that request, not a settled one: keep what came before.
-      const before = quiet ? (previewPending && quietBefore ? quietBefore : { feature: draft.feature, resolved: draft.resolved }) : null;
+      // Recorded for every request, normal or quiet (it is read only when a quiet one is refused): a quiet request refused while a
+      // normal one is still unsettled goes back to the draft before both, not to a size that was only asked for.
+      const before = previewPending && quietBefore ? quietBefore : { feature: draft.feature, resolved: draft.resolved };
       quietBefore = before;
       revision++;
       clearQueuedPreview();
@@ -564,7 +566,9 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         if (entry?.status !== 'active') throw new Error(entry?.error || 'The edited feature is not active.');
         draft.resolved = plan.resolved.find((item) => item.id === feature.id);
       } catch (cause) {
-        if (quiet) { draftBackToScreen(before); previewPending = false; publish(); return refuse(false, message(cause)); }
+        // Refused at once, the newest request is settled with the screen as it is: an older build still running is not shown over it
+        // (as for a request back to the candidate on screen), so the draft and the screen keep agreeing.
+        if (quiet) { draftBackToScreen(before); shownRevision = revision; previewPending = false; publish(); return refuse(false, message(cause)); }
         error = message(cause); previewPending = false; publish();
         return Promise.resolve(false);
       }

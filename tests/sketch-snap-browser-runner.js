@@ -1,9 +1,10 @@
 import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
 import { exerciseSketchSnaps } from './sketch-snap-browser.js';
+import { exerciseSketchTangent } from './sketch-tangent-browser.js';
 import { browserModes } from './browser-modes.js';
 
-// Sketch object snaps (point, midpoint, intersection, quadrant), in the development server and (unless RIBBON_DEV_ONLY is set) the production build.
+// Sketch object snaps (point, midpoint, intersection, quadrant) and tangent inference, in the development server and (unless RIBBON_DEV_ONLY is set) the production build.
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium', chromiumSandbox: true, headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 await mkdir('.cache', { recursive: true });
 try {
@@ -24,6 +25,9 @@ try {
       await exerciseSketchSnaps(page);
       if (errors.length) throw new Error(errors.join('\n'));
       console.log(`PASS ${mode}: sketch snaps: the marker names midpoints, intersections, quadrants and points; clicks land on them exactly; Alt bypasses`);
+      await exerciseSketchTangent(page);
+      if (errors.length) throw new Error(errors.join('\n'));
+      console.log(`PASS ${mode}: tangent inference: line off an arc end, line onto a circle, 3-Point Arc off a line end; T before the click, exact, one Undo; Alt bypasses`);
     } catch (error) {
       await page.screenshot({ path: `.cache/sketch-snap-${mode}-failure.png` }).catch(() => {});
       throw error;

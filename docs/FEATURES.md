@@ -563,9 +563,30 @@ SOLID. The right panel contains options and properties only.
   intersection (on an existing point it is that point, as before). A line, and the first edge of a 3-Point
   Rectangle, Edge Polygon or slot, within **3°** of horizontal or vertical snaps onto it and gets Horizontal or
   Vertical; a line chained from a slanted line within 3° of perpendicular to it snaps perpendicular and gets
-  Perpendicular. The constraint's glyph (H, V, ⊥) shows beside the pointer before the click. An inferred constraint
-  that would over-constrain the sketch or conflict with a typed dimension is silently left out. Tangent is not
-  inferred (the Tangent Arc keeps its own). **Alt** bypasses snapping and inference
+  Perpendicular. **Tangent** is inferred too, and the click is moved so the new curve is exactly tangent (nothing is left
+  for the solver to move):
+  - a line started on the end of an arc, or on a circle or arc (On curve or a quadrant), within 3° of the curve's tangent
+    there (either way along it) snaps onto that tangent and gets Tangent to the arc or circle;
+  - a line whose end snaps On curve (or to a quadrant) on a circle or arc, within 3° of tangent to it there, ends on the
+    exact touch point and gets Tangent as well as the point-on-curve it already gets; a line that merely passes near a
+    circle or arc in free space, its end not on it, infers nothing;
+  - a Center Circle's rim point, a 2-Point Circle's second point and a Center Point Arc's start that snap On curve (or to
+    a quadrant) on a line, circle or arc, within 3° of tangent there, move to the exact touch point (the foot of the
+    perpendicular from the centre, or the point on the line of centres) and get Tangent (inside or outside, as drawn; the
+    arc's start also keeps its point-on-curve);
+  - a 3-Point Arc started on the end of a line or arc, or On curve on a line, circle or arc, whose tangent at its start is
+    within 3° of that curve's: its end moves onto the circle tangent there through its middle click, and it gets Tangent;
+  - a click that cannot move (snapped to an existing point, such as a 3-Point Arc ending on a line end or a Center Point
+    Arc starting on one) gets Tangent only where it already holds exactly. The Tangent Arc tool keeps its own Tangent.
+  When several inferences are within 3° at once, Horizontal and Vertical still beat Perpendicular; otherwise the one the
+  pointer is closer to (in degrees) wins and places the point (a tie goes to Horizontal / Vertical, then Perpendicular),
+  and any other is kept as well only when it holds exactly there (a line leaving the top of an arc can be both Horizontal
+  and Tangent). The constraint's glyph (H, V, ⊥, T; two glyphs when two are kept) shows beside the pointer before the
+  click. An inferred constraint that would over-constrain the sketch or conflict with a typed dimension is silently left
+  out; typed values win over the snap (a typed angle turns off direction and tangent inference for that click, a typed
+  length keeps the inferred direction, a circle or arc with a typed size infers nothing). Inference is for newly drawn
+  geometry: dragging an existing point snaps it but adds no constraint, tangent or otherwise. One Draft Undo removes an
+  entity with everything it inferred. **Alt** bypasses snapping and inference
   (`src/sketch-snap.js`, `npm run test:browser:sketch-snap`, `npm run test:browser:sketch-typed`). Construction geometry
   is dashed and does not create a solid profile. Select entities or points (Ctrl/Shift
   adds), Delete selected, or drag a point. Middle-button camera navigation still works
@@ -573,7 +594,8 @@ SOLID. The right panel contains options and properties only.
 - **Constraints** (SKETCH ribbon, CONSTRAINTS group and menu): Coincident (two points, or a point
   on a line, circle, arc or ellipse), Collinear, Concentric, Midpoint (line or arc), Fix/Unfix,
   Horizontal, Vertical, Parallel, Perpendicular, Tangent (line–circle/arc, circle/arc–circle/arc,
-  inside or outside), Equal (lines, circles/arcs, ellipses) and Symmetry (two points or two curves
+  inside or outside; where an end of one is held on the other by a point-on-curve Coincident, tangent at that point),
+  Equal (lines, circles/arcs, ellipses) and Symmetry (two points or two curves
   about a line). Click the button, then the geometry (Fusion's way), or select first and click the
   button. The sketch origin and its axes can be picked like any point or line. Each constraint has
   a glyph beside its geometry; a glyph (or its chip in the panel) selects it and Delete removes it.

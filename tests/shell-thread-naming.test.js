@@ -122,8 +122,8 @@ test('a removed face that is gone gives the plain repairable message, with no th
     assert.equal(fieldOf('shell', failure.message), '');
     assert.doesNotMatch(messageText(failure.message, { command: 'shell' }), /thickness/i);
   }
-  // A thickness problem still names the Inside Thickness field.
-  assert.equal(fieldOf('shell', 'OCCT shell failed: offset failed Try a smaller thickness, a different selection, or another offset type.'), 'inside');
+  // A thickness problem that names no side still goes under the thickness field shown.
+  assert.equal(fieldOf('shell', 'OCCT shell failed: offset failed Try a smaller thickness, a different selection, or another offset type.'), 'thickness');
 });
 
 test('the faces a Shell makes are named after the faces they come from, in every direction', () => {

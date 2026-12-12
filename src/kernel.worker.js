@@ -107,7 +107,8 @@ try {
     void cache?.close();
     cache = null;
     plain = Boolean(plainReplay);
-    const engine = engineKey({ workerUrl: self.location.href, wasmUrl: parallel ? __OCCT_MULTI_WASM__ : wasmUrl, extra: [extra, plain ? 'plain' : ''].filter(Boolean).join('|'), fonts: Object.values(FONT_URLS) });
+    const tag = plain ? [extra, 'plain'].filter(Boolean).join('|') : extra;
+    const engine = engineKey({ workerUrl: self.location.href, wasmUrl: parallel ? __OCCT_MULTI_WASM__ : wasmUrl, extra: tag, fonts: Object.values(FONT_URLS) });
     let store = null;
     try { store = engine ? createIndexedGeometryStore() : null; } catch { store = null; }
     cache = store ? createGeometryCache({ evaluator, store, engine, brep: { write: writeExactBodies, read: readExactBodies }, ...(Number.isFinite(worthMs) ? { worthMs } : {}), readOnly: Boolean(readOnly), busy: () => handling || queue.length > 0, report: (note) => self.postMessage({ type: 'cache', note }) }) : null;

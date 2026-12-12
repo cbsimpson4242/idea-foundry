@@ -116,7 +116,7 @@ try {
     if (kind === 'cache-config') {
       configure(config);
       // Said back (kernel-client.js keeps it for tests): whether this engine's cache is on, and whether it only reads.
-      self.postMessage({ type: 'cache', note: { configured: { on: Boolean(cache), readOnly: Boolean(cache && config?.readOnly), plain } } });
+      self.postMessage({ type: 'cache', note: { configured: { on: Boolean(cache), readOnly: Boolean(cache && config?.readOnly), ...(plain ? { plain } : {}) } } });
       return;
     }
     if (kind === 'end-session') { evaluator.endSession(session); return; }

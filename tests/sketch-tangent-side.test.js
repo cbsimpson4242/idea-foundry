@@ -47,7 +47,8 @@ const steps = (s, id, target, n = 60, { kept = false } = {}) => {
   return { sketch: s, refused };
 };
 // What a drag's side-keeping solves give: dragPoint's hard solve, then the point moved alone with the rest of the sketch
-// held, every other point and every size (taken if that brings it nearer the target), then the fallback, all with the side
+// held, every other point and every size (taken if that brings it nearer the target; an end of the line is then slid along
+// it to the point nearest the target), then the fallback, all with the side
 // read from before the target. A drag that returns exactly this (and this succeeded) did not need the retry that reads the
 // side with the target written.
 const keepingSide = (s, id, target) => {
@@ -59,7 +60,14 @@ const keepingSide = (s, id, target) => {
   if (Object.keys(hold).length) {
     const alone = solveSketch(moved, { fixed: hold, mobility: { [id]: 1e-3 }, before: s, holdRadii: true });
     const gap = (t) => len(sub(P(t, id), target));
-    if (alone.ok && gap(alone.sketch) < gap(s) - 1e-7) return alone;
+    if (alone.ok && gap(alone.sketch) < gap(s) - 1e-7) {
+      // An end of the Tangent line L is then put at the point of the line (as it came to rest) nearest the target.
+      const e = entityOf(s, 'L');
+      if (e.a !== id && e.b !== id) return alone;
+      const o = P(alone.sketch, e.a === id ? e.b : e.a), d = sub(P(alone.sketch, id), o), t = (sub(target, o)[0] * d[0] + sub(target, o)[1] * d[1]) / (d[0] * d[0] + d[1] * d[1]);
+      const slid = solveSketch(alone.sketch, { fixed: { ...hold, [id]: [o[0] + d[0] * t, o[1] + d[1] * t] }, before: s, holdRadii: true });
+      return slid.ok && gap(slid.sketch) < gap(alone.sketch) - 1e-7 ? slid : alone;
+    }
   }
   return solveSketch(moved, { mobility: { [id]: 1e-3 }, before: s });
 };
@@ -550,4 +558,22 @@ test('a drag whose target changes no side is exactly what it was: free sizes do 
   assert.deepEqual(crossing, ok(keepingSide(s0, 'b', [60, 25])), 'the side-keeping solve');
   assert.equal(geometricSide(crossing, s0, 'L', 'K'), 1, 'the circle above the line');
   touches(crossing, 'L', 'K', '(60, 25)');
+});
+
+test('an end of a Horizontal line under a fixed circle, dragged where the line cannot follow, comes to the point of the line nearest the pointer', () => {
+  // The line can only stay along v = 0 (the circle above it): b goes to the point of v = 0 under the pointer, so it does not
+  // slide sideways as the pointer moves up and down.
+  const s0 = horizontalUnderFixedCircle();
+  for (const u of [-10, 0, 5, 15, 25]) {
+    for (const v of [7, 9.7, 10, 10.5, 12]) {
+      const what = `(${u}, ${v})`, r = dragPoint(s0, 'b', [u, v]);
+      if (!sideChanges(s0, 'b', [u, v])) continue;
+      const s = ok(r);
+      close(P(s, 'b')[0], u, STORED, `${what}: b under the pointer`);
+      close(P(s, 'b')[1], 0, STORED, `${what}: on v = 0`);
+      assert.deepEqual(P(s, 'a'), [-20, 0], `${what}: a held`);
+      assert.equal(geometricSide(s, s0, 'L', 'K'), 1, `${what}: below the circle`);
+      touches(s, 'L', 'K', what);
+    }
+  }
 });

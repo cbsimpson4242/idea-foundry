@@ -1135,9 +1135,26 @@ export function dragPoint(sketch, pointId, target) {
       const hold = {}, fixedIds = fixedSet(sketch).points, copies = patternRelations(sketch).points;
       for (const p of sketch.points) if (p.id !== id && !fixedIds.has(p.id) && !copies.has(p.id)) hold[p.id] = [p.u, p.v];
       const alone = Object.keys(hold).length ? solveSketch(moved(), { fixed: hold, mobility: { [id]: 1e-3 }, before, holdRadii: true }) : null;
-      if (alone?.ok && gap(alone.sketch) < gap(sketch) - SOLVED) return alone;
+      if (alone?.ok && gap(alone.sketch) < gap(sketch) - SOLVED) return nearest(alone, hold, before);
     }
     return solveSketch(moved(), { mobility: { [id]: 1e-3 }, before });
+  };
+  // The point moved alone comes to rest on what it can reach, but not at the point of it nearest the target. Where it is an
+  // end of a line Tangent to a circle or arc, the rest held, that line can only turn about its other end, and with the line
+  // where it came to rest its end can slide along it: the end is put at the point of that line nearest the target, which
+  // is taken if every constraint holds there (one more solve, with everything held).
+  const nearest = (alone, hold, before) => {
+    for (const c of sketch.constraints) {
+      if (c.type !== 'tangent' || tangentPoint(sketch, c) !== undefined) continue;
+      const e = c.entities.map((eid) => entityOf(sketch, eid)).find((f) => f?.kind === 'line' && (f.a === id || f.b === id));
+      if (!e) continue;
+      const o = pointOf(alone.sketch, e.a === id ? e.b : e.a), q = pointOf(alone.sketch, id), d = [q.u - o.u, q.v - o.v], dd = d[0] * d[0] + d[1] * d[1];
+      if (!(dd > MIN_SIZE * MIN_SIZE)) continue;
+      const t = ((u - o.u) * d[0] + (v - o.v) * d[1]) / dd, at = [o.u + d[0] * t, o.v + d[1] * t];
+      const slid = solveSketch(alone.sketch, { fixed: { ...hold, [id]: at }, before, holdRadii: true });
+      return slid.ok && gap(slid.sketch) < gap(alone.sketch) - SOLVED ? slid : alone;
+    }
+    return alone;
   };
   // A circle or arc Tangent to a line keeps the side of it, in space, that it was on before this step (see buildModel
   // `before`). Where the target written would put one on its other side, the drag is tried that way first; where the side

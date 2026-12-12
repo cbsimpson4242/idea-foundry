@@ -32,7 +32,7 @@ try {
           console.log(`PASS Create ${mode} ${name}`);
         } catch (error) {
           console.error('STATUS', await page.locator('#status').evaluate((el) => ({ text: el.textContent, data: { ...el.dataset } })).catch(() => null));
-          console.error('CREATE', await page.locator('#create-panel').evaluate((el) => ({ hidden: el.hidden, state: el.dataset.createState, note: document.querySelector('#create-note').textContent, primitive: document.querySelector('#dimension-error').textContent })).catch(() => null));
+          console.error('CREATE', await page.locator('#create-panel').evaluate((el) => ({ hidden: el.hidden, state: el.dataset.createState, note: document.querySelector('#create-note').textContent, primitive: document.querySelector('#canvas-notice').textContent })).catch(() => null));
           await page.screenshot({ path: `.cache/create-${mode}-${name}-failure.png` }).catch(() => {});
           throw error;
         } finally { await page.close(); }

@@ -65,7 +65,7 @@ const accepted = (page, count) => until(page, (expected) => {
 const previewOf = (page, size, size2) => until(page, ([a, b]) => {
   const s = document.querySelector('#status');
   const d = s.dataset.roundDraft && JSON.parse(s.dataset.roundDraft);
-  const error = [...document.querySelectorAll('#round-error, #dimension-error')].some((e) => !e.hidden && e.textContent.trim());
+  const error = [...document.querySelectorAll('#round-error')].some((e) => !e.hidden && e.textContent.trim());
   return s.dataset.state === 'ready' && d && d.kind === 'fillet' && d.size === a && d.size2 === b && Number(s.dataset.previewVolume) > 0 && !error;
 }, [size, size2]);
 const handles = (page) => page.evaluate(() => [...document.querySelectorAll('#round-gizmo .rg-handle')].filter((h) => !h.hasAttribute('hidden') && !document.querySelector('#round-gizmo').hasAttribute('hidden')).map((h) => (h.classList.contains('rg-b') ? 'b' : 'a')).sort().join());

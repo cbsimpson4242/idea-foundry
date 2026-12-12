@@ -32,7 +32,7 @@ const listNames = (names, limit = 5) => (names.length > limit ? `${names.slice(0
 const count = (name) => { const root = document.documentElement; root.dataset[name] = String((Number(root.dataset[name]) || 0) + 1); };
 
 // `host` (main.js): documents (documents.js list), activeDoc(), store (store-ui.js), componentUI(), createHidden() -> { editor,
-// kernel, ready(), dispose() }, startMove(), canStart(), notify(text, kind), changed(), featureName(id, features), isDirty(doc),
+// kernel, ready(), dispose() }, startMove(), canStart(), notify(text, kind, doc), changed(), featureName(id, features), isDirty(doc),
 // container.
 export function createPartsUI(host) {
   const { store } = host;
@@ -426,13 +426,13 @@ export function createPartsUI(host) {
       work.done();
       busy = false;
       const incomplete = geometry.failed ? ` · incomplete: ${plural(geometry.failed, 'step', 'steps')} of the part could not be rebuilt and ${geometry.failed === 1 ? 'is' : 'are'} left out (not kept in the store)` : '';
-      host.notify(`Inserted "${item.name}" (save ${item.save}) as ${component.name} · ${geometrySummary(geometry)}${from === 'built' && !geometry.failed ? ' · its solids were built now and kept in the store' : ''}${incomplete} · place it with Move, or press Esc to leave it at the origin`);
+      host.notify(`Inserted "${item.name}" (save ${item.save}) as ${component.name} · ${geometrySummary(geometry)}${from === 'built' && !geometry.failed ? ' · its solids were built now and kept in the store' : ''}${incomplete} · place it with Move, or press Esc to leave it at the origin`, false, doc);
       // Fusion's Initial Position step: Move on the new component. Accepting or cancelling it leaves the part inserted.
       host.componentUI()?.select(component.id);
       host.startMove();
       return true;
     } catch (error) {
-      host.notify(error?.kind === 'aborted' ? `Insert Part stopped · nothing was inserted` : `Could not insert "${chosen.name}": ${error.plain ? error.message : String(error.message).replace(/\.$/, '')}. Nothing was inserted.`, error?.kind === 'aborted' ? false : true);
+      host.notify(error?.kind === 'aborted' ? `Insert Part stopped · nothing was inserted` : `Could not insert "${chosen.name}": ${error.plain ? error.message : String(error.message).replace(/\.$/, '')}. Nothing was inserted.`, error?.kind === 'aborted' ? false : true, doc);
       return false;
     } finally { if (busy) { busy = false; work.done(); } host.changed(); }
   }
@@ -468,7 +468,7 @@ export function createPartsUI(host) {
     const st = doc.editor.state;
     if (st.timelinePosition === st.features.length) return true;
     const text = `Move the timeline marker to the end before ${what}: every step after the part is rebuilt on its new solids and checked, and steps after the marker would not be.`;
-    host.notify(text, true);
+    host.notify('', false, doc); // the result bar below is its one place (docs/MESSAGES.md); only this source's older message goes
     setResult(doc, { kind: 'marker', text, actions: [{ id: 'marker-end', label: 'Move Marker to End', primary: true, run: () => { setResult(doc, null); doc.editor.setTimelinePosition(doc.editor.state.features.length); } }] });
     return false;
   }
@@ -507,7 +507,7 @@ export function createPartsUI(host) {
       work.done(); busy = false;
       const note = geometry.failed ? ` · incomplete: ${plural(geometry.failed, 'step', 'steps')} of the part could not be rebuilt and ${geometry.failed === 1 ? 'is' : 'are'} left out (not kept in the store)` : '';
       if (!quiet) {
-        host.notify(result.text + note, result.problem ? true : false);
+        host.notify(result.problem ? '' : result.text + note, false, doc); // a problem is said once, in the result bar with its Undo
         // Steps that now fail, bodies matched by position, or insertions left as they were, stay in view with the way back (Undo, while
         // this update is still the latest step of the document's history).
         const mark = doc.editor.state.documentId;
@@ -516,7 +516,7 @@ export function createPartsUI(host) {
       }
       return result.ok;
     } catch (error) {
-      if (!quiet) host.notify(error?.kind === 'aborted' ? `Update of "${name}" stopped · nothing was changed` : `Could not update "${name}": ${String(error.message).replace(/\.$/, '')}. Nothing was changed.`, error?.kind !== 'aborted');
+      if (!quiet) host.notify(error?.kind === 'aborted' ? `Update of "${name}" stopped · nothing was changed` : `Could not update "${name}": ${String(error.message).replace(/\.$/, '')}. Nothing was changed.`, error?.kind !== 'aborted', doc);
       return false;
     } finally { if (busy) { busy = false; work.done(); } host.changed(); renderDialog(); }
   }
@@ -549,7 +549,8 @@ export function createPartsUI(host) {
     const failed = after.features.filter((feature) => statusBefore.get(feature.id) === 'active' && statusAfter.get(feature.id)?.status === 'error').map((feature) => featureName(feature.id));
     const updated = plan.entries.map((entry) => entry.insertion.state.componentName);
     const matched = matchReport(plan.entries);
-    const failText = failed.length ? ` These steps of this project now fail because they used faces or edges of the part: ${listNames(failed)}. Undo restores the previous version.` : '';
+    // The steps that now fail are named once, by the canvas notice and the timeline (docs/MESSAGES.md); this message keeps the way back.
+    const failText = failed.length ? ` ${plural(failed.length, 'step', 'steps')} of this project now ${failed.length === 1 ? 'fails' : 'fail'}: Undo restores the previous version.` : '';
     return {
       ok: true, problem: Boolean(failed.length || plan.refused.length || matched), failed,
       text: `Updated "${geometry.project.name}" to save ${geometry.project.save} in ${listNames(updated)}.${matched ? ` ${matched}` : ''}${refusedText.length ? ` ${refusedText.join(' ')}` : ''}${failText}`,
@@ -578,7 +579,10 @@ export function createPartsUI(host) {
     if (!still || doc.closed) { host.notify('That part is no longer in this project: nothing was changed.', true); return false; }
     const next = breakLink(st.features, still);
     const done = await doc.editor.replaceDocument(next, st.metadata);
-    host.notify(done ? `${insertion.state.componentName} is no longer linked to "${name}" · it keeps its solid` : `Could not break the link: ${doc.editor.state.error || 'the editor is busy'}`, !done);
+    // One message: "Could not break the link: …" carries the editor's error, whose own copy is then dropped (docs/MESSAGES.md).
+    const why = done ? '' : doc.editor.state.error;
+    if (why) doc.editor.dismissError?.();
+    host.notify(done ? `${insertion.state.componentName} is no longer linked to "${name}" · it keeps its solid` : `Could not break the link: ${why || 'the editor is busy'}`, !done, doc);
     renderDialog();
     return done;
   }
@@ -775,7 +779,7 @@ export function createPartsUI(host) {
       work.done(); busy = false;
       lastSaved = made;
       const said = `Saved "${made.name}" as a part in the store (save 1, ${withHistory ? `with its history: ${plural(documentForPart.features.length, 'step', 'steps')}` : 'as a solid without history'})${linked ? ` · ${row.name} is now linked to it; Undo removes the link and keeps the new project in the store` : notLinked ? ` · ${row.name} was not replaced by a link: ${notLinked}` : ''}`;
-      host.notify(said, Boolean(notLinked));
+      host.notify('', false, doc); // said once, in the result bar with Open Part; only this source's older message goes
       setResult(doc, { kind: notLinked ? 'saved-part-unlinked' : 'saved-part', text: said, actions: [{ id: 'open-part', label: 'Open Part', primary: true, run: () => { setResult(doc, null); return openPart(made.id); } }] });
       return true;
     } catch (error) {
@@ -783,7 +787,7 @@ export function createPartsUI(host) {
       host.notify(made ? `"${made.name}" was saved in the store (save 1), but ${row.name} was not replaced by a link: ${why}.`
         : error?.maybeSaved ? `The store did not confirm the new part "${answer.name}": it may have been saved (${why}). Look for it in the Projects panel before saving it again.`
           : error?.kind === 'aborted' ? 'Save as Part stopped · nothing was saved'
-            : error.plain ? `${error.message}. Nothing was saved.` : `Could not save the part: ${why}. Nothing was saved.`, error?.kind !== 'aborted' || Boolean(made));
+            : error.plain ? `${error.message}. Nothing was saved.` : `Could not save the part: ${why}. Nothing was saved.`, error?.kind !== 'aborted' || Boolean(made), doc);
       return false;
     } finally { if (busy) { busy = false; work.done(); } host.changed(); }
   }

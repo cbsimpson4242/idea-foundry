@@ -111,7 +111,7 @@ export function createTimelineUI({ editor, onEdit, stepActions = {} }) {
     if (editStep) parts.push(`Editing ${editStep.name || editStep.defaultName}`);
     const step = stepOf(selection.primary);
     if (selection.ids.length > 1) parts.push(`${selection.ids.length} steps selected`);
-    else if (step) parts.push(step.title);
+    else if (step) parts.push(step.label ?? step.title);
     const text = parts.join(' · ');
     if (detail.textContent !== text) detail.textContent = text;
     detail.dataset.state = step?.status === 'error' ? 'error' : model.rolledBack ? 'rolled' : '';
@@ -194,7 +194,7 @@ export function createTimelineUI({ editor, onEdit, stepActions = {} }) {
     button.setAttribute('aria-haspopup', 'menu');
     const label = document.createElement('span');
     label.className = 'sr-only';
-    label.textContent = [step.name ? `${step.name}: ${step.description}` : step.description, step.status === 'error' ? `(error: ${step.error || 'cannot be rebuilt'})` : step.suppressed ? '(suppressed)' : step.status === 'future' ? '(after the marker)' : ''].filter(Boolean).join(' ');
+    label.textContent = [step.name ? `${step.name}: ${step.description}` : step.description, step.status === 'error' ? `(error: ${step.message || step.error || 'cannot be rebuilt'})` : step.suppressed ? '(suppressed)' : step.status === 'future' ? '(after the marker)' : ''].filter(Boolean).join(' ');
     button.append(timelineIcon(step.feature), label);
     const owners = options.owners[step.index] ?? [];
     if (owners.length) {

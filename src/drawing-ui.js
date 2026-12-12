@@ -11,6 +11,11 @@
 // View results are keyed by the document (its editor history, `historyId`), the model and the view's request; the slot of a view is
 // the document, sheet and view id, and ids are never reused while a document is open (nextId), so a view never shows another view's
 // lines. A view whose result is not for its current inputs is drawn faded and marked (Out of date, Waiting, Computing, Failed).
+//
+// Messages follow docs/MESSAGES.md: the status line (statusText) is information only; a problem while a panel is open is that panel's
+// own line (#drawing-error, panelMessage); a refused action with no panel open is the canvas notice (`refuse`), a command that cannot
+// start now is the status line until the next action (`sayBlocked`); views that failed are one canvas notice (failureText); a failed
+// export goes to the document's file failures (`fileNotify`). The notes printed on a sheet are its content and stay on it.
 import { displayName, geometryFeatures, geometryToken, timelinePositionOf } from './timeline-view.js';
 import {
   SHEET_SIZES, SHEET_SIZE_NAMES, TITLE_FIELDS, TITLE_LABELS, addSheet, addView, defaultProjection, deleteSheet, deleteViews, drawingsOf,
@@ -25,6 +30,7 @@ import { svgPath, writeSvg } from './drawing-svg.js';
 import { writePdf } from './drawing-pdf.js';
 import { writeDxf } from './drawing-dxf.js';
 import { computeText, createDrawingCompute, hashText } from './drawing-compute.js';
+import { showPanelMessage } from './messages.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const DRAG_PX = 4;
@@ -79,6 +85,10 @@ export function createDrawingUI({
   resultLimit = 0,                    // how many view results are kept (0: drawing-compute.js RESULT_LIMIT); lowered by tests
   onModeChange = () => {},
   stopOperation = () => {},
+  refuse = () => {},                  // (text) a refused action with no panel open: the canvas notice until the next action
+  sayBlocked = () => {},              // (text) a command that cannot start now, with no panel open: the status line until the next action
+  fileNotify = () => {},              // (text, failed, doc, flags) main.js fileNotify: an export's outcome, kept per document
+  currentDocument = () => null,       // the document shown (an export's failure belongs to the one it was started in)
 }) {
   let active = false;
   let sheetId = null;                 // the open sheet
@@ -86,7 +96,8 @@ export function createDrawingUI({
   let selected = new Set();           // selected view ids of the open sheet
   let pointer = null;                 // a press on the sheet: { id, x, y, kind, ... }
   let camera = null;                  // { k, x, y, sheet } screen px per mm and offset
-  let message = '';                   // a one-off note or error for the status line
+  let message = '';                   // a one-off note for the status line: information only, never a problem
+  let panelError = '';                // a problem with the open panel's input, in its own line (cleared by the next change)
   let pausedHash = null;              // Stop: nothing is recomputed until Update or the model changes
   let exporting = null;               // { format, jobs }
   let lastState = editor.state;
@@ -231,16 +242,31 @@ export function createDrawingUI({
   function commit(drawings, note = '') {
     const state = editor.state;
     if (!editor.setMetadata(withDrawings(state.metadata, drawings))) {
-      message = editor.state.error || 'The drawing could not be changed now; try again when the model has finished updating.';
-      changed();
+      // The editor's own error is routed by main.js (the open panel's line, else the canvas notice); only a refusal without one is said.
+      if (editor.state.error && session) { session.editorError = editor.state.error; panelError = ''; showPanelLine(); changed(); }
+      else if (editor.state.error) changed();
+      else fail('The drawing could not be changed now; try again when the model has finished updating.');
       return false;
     }
     message = note;
     return true;
   }
   const attempt = (action) => {
-    try { return action(); } catch (error) { message = error instanceof Error ? error.message : String(error); changed(); return null; }
+    try { return action(); } catch (error) { fail(error instanceof Error ? error.message : String(error)); return null; }
   };
+  // A problem: the open panel's own line while a panel is open, else a refusal on the canvas notice. Never the status line.
+  function fail(text) {
+    message = '';
+    if (session) { panelError = text; showPanelLine(); changed(); } else refuse(text);
+  }
+  // A command that cannot start now: the open panel's line, else the status line until the next action (main.js sayBlocked).
+  function block(text) {
+    message = '';
+    if (session) { panelError = text; showPanelLine(); changed(); } else sayBlocked(text);
+  }
+  // What the open panel's line says: its own problem, else the editor's error (a sheet edit the editor refused).
+  const panelMessage = (state = editor.state) => (active && session ? panelError || (session.editorError && state.error === session.editorError ? state.error : '') : '');
+  const showPanelLine = () => showPanelMessage(panelLine, panelMessage());
 
   // ---- DOM: workspace switcher -----------------------------------------------------------------------------------------------------
   const workspaceMenu = html('div', { id: 'workspace-menu', role: 'menu', 'aria-label': 'Workspace', hidden: true });
@@ -350,6 +376,11 @@ export function createDrawingUI({
     if (!workspaceMenu.hidden && !workspaceMenu.contains(event.target) && !workspaceButton.contains(event.target)) closeMenus();
     for (const { button, menu } of popups) if (!menu.hidden && !menu.contains(event.target) && !button.contains(event.target)) { menu.hidden = true; button.setAttribute('aria-expanded', 'false'); }
   }, true);
+  // A press on a command that cannot run now says why, as the modeling ribbon's do (a disabled button gets the press, never a click).
+  for (const holder of [nav, workspaceMenu]) holder.addEventListener('pointerdown', (event) => {
+    const button = event.button === 0 && event.target instanceof Element ? event.target.closest('button') : null;
+    if (button?.disabled && button.dataset.reason) block(button.dataset.reason);
+  });
   designItem.addEventListener('click', () => { closeMenus(); leave(); });
   drawingItem.addEventListener('click', () => { closeMenus(); run('open'); });
   newItem.addEventListener('click', () => { closeMenus(); run('new'); });
@@ -369,6 +400,7 @@ export function createDrawingUI({
   canvas.append(cameraGroup);
   const empty = html('div', { class: 'drawing-empty', hidden: true });
   const panel = html('section', { id: 'drawing-panel', role: 'group', 'aria-label': 'Drawing command', hidden: true });
+  const panelLine = html('p', { id: 'drawing-error', class: 'panel-error', role: 'alert', hidden: true });
   const fitButton = html('button', { id: 'drawing-fit', type: 'button', class: 'drawing-fit', title: 'Fit the sheet to the window (F)', 'aria-label': 'Fit sheet', text: 'Fit' });
   fitButton.addEventListener('click', () => fit());
   root.append(canvas, empty, panel, fitButton);
@@ -593,10 +625,12 @@ export function createDrawingUI({
     const [x0, y0] = [box.min[0] - HIT_PAD, box.min[1] - HIT_PAD], [x1, y1] = [box.max[0] + HIT_PAD, box.max[1] + HIT_PAD];
     g.prepend(svg('rect', { class: 'dw-hit', x: x0, y: y0, width: x1 - x0, height: y1 - y0 }));
     g.append(svg('rect', { class: 'dw-outline', x: x0, y: y0, width: x1 - x0, height: y1 - y0 }));
-    const label = entry.state === 'failed' ? `Failed: ${entry.error}` : STATE_LABEL[entry.state] ?? '';
+    // A failed view is marked here; its failure's words are the canvas notice's (failureText), and this mark's tooltip.
+    const label = STATE_LABEL[entry.state] ?? '';
     if (label) {
       const text = svg('text', { class: `dw-state dw-state-${entry.state}`, transform: `matrix(1 0 0 -1 ${round(x0)} ${round(y1 + 1.2)})` });
-      text.textContent = label.length > 90 ? `${label.slice(0, 89)}…` : label;
+      text.textContent = label;
+      if (entry.state === 'failed' && entry.error) { const title = svg('title'); title.textContent = entry.error; text.append(title); g.dataset.error = entry.error; }
       g.append(text);
     }
     if (note) {
@@ -667,6 +701,16 @@ export function createDrawingUI({
     lastNotes = notes;
   }
   let lastNotes = {};
+  let reportedFailure = '';           // what failureText last gave main.js for the canvas notice
+  // The views of the open sheet that failed, as the one canvas notice says it ('' when none): the first by name, with its failure.
+  function failureText() {
+    const sheet = active ? sheetOf() : null;
+    const failed = sheet ? sheet.views.filter((view) => lastEntries.get(view.id)?.state === 'failed') : [];
+    if (!failed.length) return '';
+    const error = String(lastEntries.get(failed[0].id).error ?? '').trim().replace(/[.\s]+$/, '');
+    const more = failed.length > 1 ? ` (and ${failed.length === 2 ? '1 more view' : `${failed.length - 1} more views`})` : '';
+    return `${sheet.name}, ${viewName(sheet, failed[0])} could not be drawn${more}: ${error}. Update Views tries again.`;
+  }
   const baseScale = (sheet, view) => {
     const byId = new Map(sheet.views.map((item) => [item.id, item]));
     let current = view, guard = 0;
@@ -711,7 +755,8 @@ export function createDrawingUI({
     if (refreshQueued) return;
     refreshQueued = true;
     // A view's state or result changed: the sheet, the commands that depend on the computation (Stop Updating) and the status words.
-    requestAnimationFrame(() => { refreshQueued = false; redraw(); if (autoScale()) { want(editor.state); redraw(); } refreshCommands(); statusChanged(); });
+    // A view that failed, or no longer fails, changes the canvas notice: a full render, not only the status words.
+    requestAnimationFrame(() => { refreshQueued = false; redraw(); if (autoScale()) { want(editor.state); redraw(); } refreshCommands(); if (failureText() !== reportedFailure) changed(); else statusChanged(); });
   }
   // A new base view takes the largest standard scale that leaves room for projected views around it, once its extent is known.
   function autoScale() {
@@ -754,12 +799,14 @@ export function createDrawingUI({
     closeMenus();
     session = { ops: [], memo: null, ...next };
     message = '';
+    panelError = '';
     renderPanel(true);
     refresh();
   }
   function cancelSession() {
     if (!session) return;
     session = null;
+    panelError = '';
     panel.hidden = true;
     ghost.setAttribute('visibility', 'hidden');
     refresh();
@@ -770,11 +817,12 @@ export function createDrawingUI({
     const done = session;
     // The panel's edits on the sheets as they are now; one that no longer applies (its sheet or view went away) cancels the command.
     const edited = draft();
-    if (done.broken) { message = `${done.broken} The command was cancelled.`; cancelSession(); changed(); return; }
+    if (done.broken) { cancelSession(); fail(`${done.broken} The command was cancelled.`); return; }
     if (done.kind === 'new') {
       const made = attempt(() => addSheet(committed(), { size: done.size, orientation: done.orientation, projection: done.projection, id: freshId(committed().sheets, 's') }));
       if (!made || !commit(made.drawings)) return;
       session = null;
+      panelError = '';
       panel.hidden = true;
       open(made.id);
       startBase();
@@ -794,6 +842,7 @@ export function createDrawingUI({
       if (done.kind === 'base') selected = new Set([done.viewId]);
     }
     session = null;
+    panelError = '';
     panel.hidden = true;
     ghost.setAttribute('visibility', 'hidden');
     refresh();
@@ -812,7 +861,7 @@ export function createDrawingUI({
     const view = { kind: 'base', orientation, scale: 1, at, bodies: { mode: 'visible' } };
     if (orientation === 'current') {
       const pose = cameraPose();
-      if (!pose) { message = 'The current model orientation is not known.'; changed(); return; }
+      if (!pose) { fail('The current model orientation is not known.'); return; }
       const frame = frameFromPose(pose);
       view.frame = { normal: frame.normal, up: frame.up };
     }
@@ -825,14 +874,14 @@ export function createDrawingUI({
   function startProjected() {
     const sheet = sheetOf(committed());
     if (!sheet) return;
-    if (!sheet.views.length) { message = 'Place a base view first: Projected View projects from an existing view.'; changed(); return; }
+    if (!sheet.views.length) { block('Place a base view first: Projected View projects from an existing view.'); return; }
     const parent = selected.size === 1 ? [...selected][0] : sheet.views.length === 1 ? sheet.views[0].id : null;
     startSession({ kind: 'projected', sheetId: sheet.id, parent, made: [] });
   }
   function startEdit(id = [...selected][0]) {
     const sheet = sheetOf(committed());
     const view = sheet?.views.find((item) => item.id === id);
-    if (!view) { message = 'Select a view to edit first.'; changed(); return; }
+    if (!view) { block('Select a view to edit first.'); return; }
     startSession({ kind: 'edit', sheetId: sheet.id, viewId: view.id });
   }
   function startSheetSettings(focusName = false) {
@@ -842,7 +891,10 @@ export function createDrawingUI({
   }
   // Apply a change to the open command's views or sheet.
   function change(update) {
+    panelError = '';
+    if (session) session.editorError = '';
     if (apply(update)) refresh();
+    else showPanelLine();
   }
 
   function renderPanel(fresh = false) {
@@ -902,7 +954,7 @@ export function createDrawingUI({
           const patch = { orientation: orientation.value };
           if (orientation.value === 'current') {
             const pose = cameraPose();
-            if (!pose) { message = 'The current model orientation is not known.'; changed(); return; }
+            if (!pose) { fail('The current model orientation is not known.'); return; }
             const frame = frameFromPose(pose);
             patch.frame = { normal: frame.normal, up: frame.up };
           }
@@ -933,7 +985,7 @@ export function createDrawingUI({
         mode.addEventListener('change', () => {
           const value = mode.value;
           const bodies = value === 'visible' ? { mode: 'visible' } : value === 'bodies' ? { mode: 'bodies', ids: ctx.visible.length ? [...ctx.visible] : ctx.bodies.map(({ id }) => id).slice(0, 1) } : { mode: 'component', id: ctx.components[0]?.id };
-          if (value === 'bodies' && !bodies.ids.length) { message = 'There are no bodies to choose.'; changed(); renderPanel(true); return; }
+          if (value === 'bodies' && !bodies.ids.length) { renderPanel(true); fail('There are no bodies to choose.'); return; }
           change((drawings) => updateView(drawings, session.sheetId, session.viewId, { bodies }));
           renderPanel(true);
         });
@@ -944,7 +996,7 @@ export function createDrawingUI({
             const box = html('input', { type: 'checkbox', checked: view.bodies.ids.includes(body.id), 'aria-label': body.name });
             box.addEventListener('change', () => {
               const ids = ctx.bodies.map(({ id }) => id).filter((id) => (id === body.id ? box.checked : view.bodies.ids.includes(id)));
-              if (!ids.length) { box.checked = true; message = 'A view needs at least one body.'; changed(); return; }
+              if (!ids.length) { box.checked = true; fail('A view needs at least one body.'); return; }
               change((drawings) => updateView(drawings, session.sheetId, session.viewId, { bodies: { mode: 'bodies', ids } }));
               renderPanel(true);
             });
@@ -979,7 +1031,10 @@ export function createDrawingUI({
       rows.push(html('p', { class: 'drawing-note', text: parent ? `${sheet.projection === 'third' ? 'Third' : 'First'} angle · click or drag out from the parent: beside, above or below gives an aligned view, a corner an isometric one · OK places them` : 'Click the view to project from' }));
       rows.push(footer('OK', false));
     }
+    // The panel's own message line, just above OK / Cancel (the footer is the last row of every panel).
+    rows.splice(rows.length - 1, 0, panelLine);
     panel.replaceChildren(...rows);
+    showPanelLine();
     if (fresh) {
       const first = session.kind === 'sheet' && session.focusName ? panel.querySelector('[name="name"]') : null;
       (first ?? panel.querySelector(focusedName ? `[name="${focusedName}"]` : 'select, input'))?.focus({ preventScroll: true });
@@ -1030,7 +1085,7 @@ export function createDrawingUI({
   }
   function run(id) {
     const reason = blocked(id);
-    if (reason) { message = reason; changed(); return; }
+    if (reason) { block(reason); return; }
     message = '';
     if (id === 'new') { if (!active) enter(null); startNew(); return; }
     if (id === 'open') { enter(sheetId ?? committed().sheets[0]?.id ?? null); return; }
@@ -1096,6 +1151,15 @@ export function createDrawingUI({
     if (!sheets.length) return;
     const state = editor.state;
     const ctx = context(state);
+    // An export that writes nothing is a file failure of the document it was started in (main.js fileNotify): the canvas notice, kept
+    // for that document until its next export works, Dismiss or its tab closing; never the status line.
+    const doc = currentDocument();
+    const failed = (reason) => {
+      message = '';
+      const what = format === 'print' ? 'Could not print the drawing' : `Could not export the drawing as ${format.toUpperCase()}`;
+      fileNotify(`${what}: ${String(reason).trim().replace(/[.\s]+$/, '')}. Nothing was ${format === 'print' ? 'printed' : 'exported'}.`, true, doc);
+    };
+    const done = (text) => { message = text; fileNotify('', false, doc); };
     const perSheet = sheets.map((sheet) => ({ sheet, jobs: jobsOf(sheet, state, ctx) }));
     exporting = { format, jobs: perSheet.flatMap(({ jobs }) => jobs), stopped: false };
     pausedHash = null;
@@ -1120,7 +1184,7 @@ export function createDrawingUI({
         const results = new Map();
         for (const [index, view] of sheet.views.entries()) {
           const job = jobs[index];
-          if (!job) { message = `${sheet.name}: its views depend on each other in a cycle; nothing was exported.`; refresh(); return null; }
+          if (!job) { failed(`${sheet.name}: its views depend on each other in a cycle`); refresh(); return null; }
           if (job.empty) {
             // Nothing to draw (every body it was given is gone, or none is visible): the sheet still says why, as on screen.
             const note = sheetNoteOf({ state: 'empty', gone: job.gone }, ctx);
@@ -1130,7 +1194,7 @@ export function createDrawingUI({
           }
           const entry = compute.entry(job.slot, job.key);
           if (entry.state !== 'current') {
-            message = entry.state === 'failed' ? `${sheet.name}, ${viewName(sheet, view)}: ${entry.error} Nothing was exported.` : `${sheet.name}: a view is not up to date; nothing was exported.`;
+            failed(entry.state === 'failed' ? `${sheet.name}, ${viewName(sheet, view)} could not be drawn: ${entry.error}` : `${sheet.name}: a view is not up to date`);
             refresh();
             return null;
           }
@@ -1145,28 +1209,30 @@ export function createDrawingUI({
       return { plots, notes, sheetNotes };
     }
     const stem = fileStem(projectName());
-    const leftOut = (sheetNotes.length ? ` · ${sheetNotes.join(' ')}` : '') + (notes.length ? ` · ${notes[0]}${notes.length > 1 ? ` (and ${notes.length - 1} more views leave something out)` : ''}` : '');
+    // What the drawing leaves out is printed on its sheets (their notes); the status line only points to them.
+    const noteCount = sheetNotes.length + notes.length;
+    const leftOut = noteCount ? ` · ${noteCount === 1 ? '1 note on the drawing says' : `${noteCount} notes on the drawing say`} what it leaves out` : '';
     try {
       if (format === 'pdf' || format === 'print') {
         const bytes = writePdf(plots.map(({ plot }) => plot), { title: stem });
-        if (format === 'print') printPdf(bytes);
+        if (format === 'print') { printPdf(bytes); done(''); }
         else {
           const saved = await saveFile({ data: bytes, fileName: `${stem}.pdf`, mime: 'application/pdf', description: 'PDF document', extensions: ['.pdf'] });
-          message = saved?.cancelled ? '' : `Exported ${plots.length === 1 ? '1 sheet' : `${plots.length} sheets`} as PDF${leftOut}`;
+          if (saved?.cancelled) message = ''; else done(`Exported ${plots.length === 1 ? '1 sheet' : `${plots.length} sheets`} as PDF${leftOut}`);
         }
       } else if (format === 'svg') {
         const { sheet, plot } = plots[0];
         const text = writeSvg(plot, { title: `${stem} – ${sheet.name}` });
         const saved = await saveFile({ data: new TextEncoder().encode(text), fileName: `${stem} - ${fileStem(sheet.name)}.svg`, mime: 'image/svg+xml', description: 'SVG drawing (the open sheet only)', extensions: ['.svg'] });
-        message = saved?.cancelled ? '' : `Exported ${sheet.name} as SVG (the open sheet; Export PDF writes every sheet)${leftOut}`;
+        if (saved?.cancelled) message = ''; else done(`Exported ${sheet.name} as SVG (the open sheet; Export PDF writes every sheet)${leftOut}`);
       } else if (format === 'dxf') {
         const { sheet, plot } = plots[0];
         const { text } = writeDxf(plot);
         const saved = await saveFile({ data: new TextEncoder().encode(text), fileName: `${stem} - ${fileStem(sheet.name)}.dxf`, mime: 'application/dxf', description: 'DXF drawing (the open sheet only)', extensions: ['.dxf'] });
-        message = saved?.cancelled ? '' : `Exported ${sheet.name} as DXF (the open sheet; Export PDF writes every sheet)${leftOut}`;
+        if (saved?.cancelled) message = ''; else done(`Exported ${sheet.name} as DXF (the open sheet; Export PDF writes every sheet)${leftOut}`);
       }
     } catch (error) {
-      message = `Export failed: ${error instanceof Error ? error.message : String(error)}`;
+      failed(error instanceof Error ? error.message : String(error));
     }
     root.dataset.exported = format;
     refresh();
@@ -1248,7 +1314,7 @@ export function createDrawingUI({
     for (const sheet of drawings.sheets) {
       const row = html('div', { class: 'tree-row depth-2 drawing-sheet-row', 'data-sheet': sheet.id, 'aria-selected': String(active && sheet.id === sheetId), hidden: folded });
       const name = html('button', { type: 'button', class: 'drawing-sheet-name', title: `Open ${sheet.name} (double-click renames it)`, 'aria-label': `Open sheet ${sheet.name}`, text: sheet.name });
-      name.addEventListener('click', () => { if (!active && !canEnter()) { message = 'Finish the open command first.'; changed(); return; } enter(sheet.id); });
+      name.addEventListener('click', () => { if (!active && !canEnter()) { block('Finish the open command first.'); return; } enter(sheet.id); });
       name.addEventListener('dblclick', () => { if (active && sheet.id === sheetId) run('rename-sheet'); });
       row.append(name, html('span', { class: 'drawing-sheet-count', text: sheet.views.length === 1 ? '1 view' : `${sheet.views.length} views` }));
       rows.push(row);
@@ -1307,7 +1373,8 @@ export function createDrawingUI({
     }
     if (!active) return;
     showSolid();
-    if (session?.broken) { message = `${session.broken} The command was cancelled.`; cancelSession(); }
+    if (session?.broken) { const broken = session.broken; cancelSession(); fail(`${broken} The command was cancelled.`); return; }
+    if (session) showPanelMessage(panelLine, panelMessage(state));
     const drawings = committed();
     // The open sheet went away (Undo of New Sheet, a project opened): show another, or none.
     if (sheetId && !drawings.sheets.some((sheet) => sheet.id === sheetId) && !session?.drawings?.sheets.some((sheet) => sheet.id === sheetId)) {
@@ -1337,17 +1404,15 @@ export function createDrawingUI({
     if (session?.kind === 'projected') return session.parent ? `Projected View · click or drag out from the parent to place views (${session.made.length} placed) · Enter: OK · Esc: Cancel` : 'Projected View · click the view to project from';
     const states = [...lastEntries.values()].map((entry) => entry.state);
     const stale = states.filter((state) => state === 'stale' || state === 'waiting').length;
-    const failed = states.filter((state) => state === 'failed').length;
     const noted = Object.keys(lastNotes).length;
     const parts = [`${sheet.name} · ${sheet.views.length === 1 ? '1 view' : `${sheet.views.length} views`}`];
     // A view that sticks out of the paper (the sheet was made smaller, or the view was dragged there) is not printed whole.
     const [w, h] = paperSize(sheet);
     const off = sheet.views.filter((view) => { const box = boxes.get(view.id); return box && (box.min[0] < 0 || box.min[1] < 0 || box.max[0] > w || box.max[1] > h); }).length;
     if (off) parts.push(`${off === 1 ? '1 view goes' : `${off} views go`} off the paper`);
-    if (failed) parts.push(`${failed} failed · Update Views tries again`);
-    const model = modelNotes(editor.state);
-    if (model.length) parts.push(model.join(' '));
-    if (noted) parts.push(noted === 1 ? `${Object.values(lastNotes)[0]}` : `${noted} views leave something out (see the notes under them)`);
+    // Views that failed are the canvas notice's, and what the sheet and its views leave out is said by their notes on the sheet (a
+    // failed step's own failure is the canvas notice's too); the line only counts the views with a note.
+    if (noted) parts.push(noted === 1 ? '1 view leaves something out (see the note under it)' : `${noted} views leave something out (see the notes under them)`);
     if (stale) parts.push(`${stale} out of date${pausedHash !== null ? ' · Update Views recomputes' : ''}`);
     if (selected.size) parts.push(`${selected.size === 1 ? '1 view' : `${selected.size} views`} selected · drag to move · double-click to edit · Delete removes`);
     else if (sheet.views.length) parts.push('drag a view to move it · double-click to edit it · drag the paper to pan · wheel zooms');
@@ -1387,5 +1452,10 @@ export function createDrawingUI({
     rebuilt: () => rebuilt(),
     run,
     clearMessage() { message = ''; },
+    // main.js routing (docs/MESSAGES.md): the open panel ({ kind: 'drawing' } while one is shown), what its line says, and the
+    // views that failed for the canvas notice.
+    get panelOpen() { return active && Boolean(session); },
+    panelMessage: (state) => panelMessage(state),
+    failureText: () => (reportedFailure = failureText()),
   };
 }

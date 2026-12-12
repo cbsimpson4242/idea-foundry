@@ -7,7 +7,7 @@
 // Picks are made on the model as it was before the step (the editor's input mesh) and on the sketches before it. Releasing a handle
 // drag, a pick or a typed value only previews; OK / Enter commits one timeline step and one Undo step; Cancel / Esc restores the
 // accepted model.
-import { showFailure } from './failure-view.js';
+import { showPanelMessage } from './messages.js';
 import { createRemembered } from './remembered.js';
 import { expressionRecorder, fieldNumber } from './expression-field.js';
 import { reachableSpot } from './handle-reach.js';
@@ -960,6 +960,12 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
     select.replaceChildren(...values.map((value, index) => new Option(labels[index], value)));
   };
   const planeLabel = (object) => (!object ? 'Select' : object.kind === 'plane' ? (object.ref.origin ? `${object.ref.origin} plane` : 'Construction plane') : 'Face');
+  // What the panel's message line shows for `state` (messages.js routes the editor's error by it, from the state, not the page).
+  function panelMessage(state) {
+    if (!session) return '';
+    const missing = Boolean(firstField(session));
+    return session.notice || (state.error && isDraft() ? state.error : '') || (!missing ? reason() : '');
+  }
   function render(state, { unavailable = false } = {}) {
     el.panel.hidden = !session;
     if (!session) { draw(); return; }
@@ -1030,9 +1036,7 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
       ['ref1-distance', s.refs[0]?.text ?? ''], ['ref2-distance', s.refs[1]?.text ?? '']];
     const unitOf = (key) => (key === 'distance' ? '' : key.endsWith('angle') ? 'deg' : 'mm');
     for (const [key, value] of inputs) { setText(el[key], value); el[key].readOnly = locked; el[key].setAttribute('aria-invalid', String(!Number.isFinite(number(value, unitOf(key))))); }
-    const missing = Boolean(firstField(s));
-    const text = s.notice || (state.error && isDraft() ? state.error : '') || (!missing ? reason() : '');
-    showFailure(el.note, text, { command: kind });
+    showPanelMessage(el.note, panelMessage(state), { command: kind });
     el.info.title = `${prompt() || LABELS[kind]}. Enter: OK · Esc: Cancel`;
     el.ok.disabled = locked || !isValid() || Boolean(state.error) || Boolean(drag) || (kind === 'boundary-fill' && !s.cells.length);
     el.panel.dataset.createState = JSON.stringify({ field: s.field, texts: t, operation: s.operation, objects: s.objects, points: s.points, path: s.path.length, refs: s.refs.map((ref) => ref?.text ?? null), point: s.point, center: s.center, centres: s.centres.map((centre) => centre.point), valid: isValid(), reason: reason() });
@@ -1114,6 +1118,7 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
     // Cancel is main.js's: it also discards the editor draft.
   }
   return {
+    panelMessage,
     get active() { return Boolean(session); },
     get kind() { return session?.kind ?? null; },
     get dragging() { return Boolean(drag); },

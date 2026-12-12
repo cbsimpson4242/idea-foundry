@@ -59,7 +59,7 @@ local files exactly as follows:
   back linked to it (see *Projects in the project store*). A one-time note in this
   tab's session storage names the copy; it is removed before the restore starts, so a restore
   that fails, or a tab that dies on the way, leaves the copy in the ordinary offer bar, and a
-  restore that fails says so in the status line. When the copy cannot be written (recovery
+  restore that fails says so in the canvas notice. When the copy cannot be written (recovery
   copies are off, the write fails, or it does not finish within two seconds) the keys reload
   like the browser's own reload: the browser asks first if there is unsaved work, and the next
   start only offers copies. A reload any other way (the browser's menu or button, a crash) keeps
@@ -288,7 +288,11 @@ changes and its engine's reports only update its tab (an Open can finish in the 
 handled as for the shown one and reported when you return to it. The selection, hover, the open command panel and the
 temporary analyses (Section Analysis, Measure, Interference…) belong to the session: switching tabs first accepts the open
 command or sketch, as starting another command does (an input that cannot be applied keeps you on the tab and the status line
-says why), then clears the selection and closes the analyses. Each open tab costs the memory of one geometry engine.
+says why), then clears the selection and closes the analyses. Each document keeps its own file failures: they show over its
+own tab, and one that happens while another tab is shown is named there until the next tab switch; switching tabs, an edit or an
+Undo does not clear them; a failed save lasts
+until a save of that document works, Dismiss, or its tab closing, and a closed tab's failures go with it (docs/MESSAGES.md). Each
+open tab costs the memory of one geometry engine.
 
 ## Inspect > Measure
 
@@ -345,8 +349,9 @@ Autodesk Fusion's *Insert into Current Design* works, and a component can be sav
   step, so everything later in the timeline (the placing Move, joints, patterns, sketches and features on its faces) is rebuilt on the
   new solids, as Fusion recomputes after Get Latest. Get Latest, Get All Latest and Use Save need the timeline marker at the end
   (every later step is rebuilt and checked); with the marker rolled back they say so and offer **Move Marker to End**. Steps that
-  used faces or edges of the part may then fail (faces are found by their place and order): the message names each of them, and
-  **Undo** in the message restores the previous version (offered only while the update is still the document's latest step).
+  used faces or edges of the part may then fail (faces are found by their place and order): they are marked in the timeline and the
+  canvas notice names them with **Edit** (as for any step that fails on a rebuild), and the update's message says how many and
+  offers **Undo**, which restores the previous version (only while the update is still the document's latest step).
 - Bodies are matched **by name**: each insertion remembers the names of the part's bodies it holds, and when the names are unique in
   the insertion and in the new save, every body keeps its place in the host (its joints, Moves, features, visibility and looks) even
   when the part lists its bodies in another order. Bodies left over on both sides (a renamed body), and every body when names are
@@ -1443,19 +1448,30 @@ so Measure stays unavailable (and says so) until the open command ends. Not ende
 dragged, the Component Library and anything while the engine is busy (an Undo, a timeline marker move, an Open, an
 Apply: "Wait for Undo to finish (Esc stops it)"). The Insert menu keeps its old rule (its file pickers need the
 click itself), and view, file and selection commands are never affected. A command that cannot start says why
-wherever it is started: in the status line after its key or Repeat, in its palette row, in the radial centre and in
+wherever it is started: in the status line (or the open command's panel, when that command blocks it) after its key or Repeat, in its palette row, in the radial centre and in
 the ribbon tooltip (engine loading or stopped, an operation running, a sketch open, an open command that cannot be
 applied or may not be ended, or what the command needs: "Needs two bodies", "Needs an exact solid body").
 
 **Errors where you are looking.** Every command panel shows its own failures in its note or error line (Fillet/Chamfer, Box
 and the other primitives and Construction geometry have one of their own; Shell, Combine, Move and Press Pull show the geometry
-engine's refusal there too), the same sentence as the status line and the strip at the bottom of the canvas. A failure reads in
+engine's refusal there too), and only there: not in the status line, not on the canvas. Where the failure concerns one input (a
+Fillet or Chamfer size, a Shell thickness, an Extrude distance or taper) the line sits just below that input, which is marked
+invalid, and OK is described by the line; it clears as soon as the input changes or the preview succeeds, and with the command.
+A step that fails when the timeline is rebuilt (after an upstream edit, on open, after Undo or Redo) shows on its timeline step
+and in one notice at the bottom of the canvas that names it ("Round 1 could not be rebuilt. …") with **Edit Round 1** to repair
+it and **Dismiss**; it waits while a command is open and goes when a rebuild succeeds. A dismissed notice stays hidden while that
+failure lasts unchanged, through other commands and edits, and shows again only when it changes or comes back after going away.
+The same notice carries failures no panel owns: a failed save, open or export, the geometry engine stopping, a command refused
+before it could open (a Fillet on an edge that cannot be rounded). The status line never shows an error; a dialog only asks for
+a decision. Every place uses the same sentence, from one module (`src/messages.js`); [MESSAGES.md](MESSAGES.md) has the rules
+and where each message shows. A failure reads in
 plain words, without the engine's "OCCT … failed:" prefix, and says what to try, with advice that fits the command: "The shell
 cannot be made at this thickness: the offset walls would cross each other or split the body. Try a smaller thickness, a different
 selection, or another offset type." The engine's own words stay available as the line's tooltip (and `data-raw-error`). One
 table in `src/kernel-failure.js` (`plainFailure`) turns the raw texts into sentences; `tests/failure-text.test.js` lists them.
-Clicking a blocked ribbon button says why in the status line, as its key does ("Needs a body with edges", "Fillet can't be
-applied: …").
+Clicking a blocked ribbon button says why, as its key does: in the open command's panel when the open command is what blocks
+it ("Fillet can't be applied: …") when that panel has a message line, otherwise in the status line ("Needs a body with edges"),
+so the reason is always visible in exactly one place.
 
 **Status line.** It says what the geometry engine is doing from the moment it starts ("Undoing… · Esc stops it", "Fillet ·
 Updating preview…", "Confirming shell…"); once that has taken longer than a moment (about 300 ms) a small spinning ring joins
@@ -2125,3 +2141,9 @@ Design choices, line work rules and file formats are in [DRAWINGS.md](DRAWINGS.m
   view, even a view whose every body is gone, and the sheet's own) are written on the exported sheet in all three formats, inside
   the border and off the title block. However many views the sheets have, the result cache does not evict their results while the
   export waits for them; it lets go of them once the export has collected them, before it writes the files.
+- **Messages** (docs/MESSAGES.md, docs/DRAWINGS.md): the status line is information only. A problem with a drawing panel's input
+  shows in that panel's own line; a command that cannot run now says why when pressed (the open panel's line, else the status line,
+  until the next action); a refused action with no panel open, views of the open sheet that failed, and a failed step are the canvas
+  notice, shown above the sheet. An export or print that writes nothing is a file failure of its document (*Could not export the
+  drawing as PDF: … Nothing was exported.*), kept until one of its exports works, Dismiss or its tab closing. The notes on a sheet
+  are its content: the status line only counts views with a note, and the message after an export how many notes it carries.

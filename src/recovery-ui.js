@@ -163,10 +163,10 @@ export function createRecoveryUI({ documents, projectUI, banner, status, openSke
     // A copy from a page with a project store: the store's answer decides the words below.
     if (binding || session) await storeSide()?.whenDetected?.();
     const steps = doc.editor.state.features.length;
-    const failed = result.failed?.length ? ` · ${result.failed.length} ${result.failed.length === 1 ? 'step' : 'steps'} could not be rebuilt and ${result.failed.length === 1 ? 'is' : 'are'} marked in the timeline` : '';
+    // Steps that could not be rebuilt are named by the canvas notice and marked in the timeline (messages.js), not here.
     const sketchText = sketch === 'restored' ? ' · the open sketch was restored as a finished sketch step'
       : sketch === 'dropped' ? ` · the open sketch could not be recovered (${reason.replace(/\.$/, '')})` : '';
-    return { ok: true, details: `${steps} ${steps === 1 ? 'step' : 'steps'}${keptWords(result)}${sketchText}${failed}${!storeSide()?.available ? (saved ? ' · the next Save asks which file to save to' : ' · not saved yet: save it to a file to keep it') : saved ? ' · the next Save puts it in the project store' : ' · not saved yet'}`, kind: sketch === 'dropped' ? 'note' : false };
+    return { ok: true, details: `${steps} ${steps === 1 ? 'step' : 'steps'}${keptWords(result)}${sketchText}${!storeSide()?.available ? (saved ? ' · the next Save asks which file to save to' : ' · not saved yet: save it to a file to keep it') : saved ? ' · the next Save puts it in the project store' : ' · not saved yet'}`, kind: sketch === 'dropped' ? 'note' : false };
   }
   // The document's own copy is written first; only then is the recovered one deleted, so there is never a moment without a copy.
   async function replaceCopy(summary, doc) {
@@ -284,9 +284,9 @@ export function createRecoveryUI({ documents, projectUI, banner, status, openSke
       if (done.ok) {
         restoredCount++;
         const shown = done.moved ?? doc;
-        const failed = done.failed?.length ? ` · ${done.failed.length} ${done.failed.length === 1 ? 'step' : 'steps'} could not be rebuilt and ${done.failed.length === 1 ? 'is' : 'are'} marked in the timeline` : '';
+        // Steps that could not be rebuilt are named by the canvas notice and marked in the timeline (messages.js), not here.
         const moved = done.moved ? ' · its tab had been changed meanwhile, so it opened in a new tab and the changes stay in an Untitled one' : '';
-        if (shown === documents.active || doc === documents.active) notify(`Reloaded · "${projectUI.nameOf(shown)}" is back · save ${binding.save} from the store${Number.isInteger(done.steps) ? ` · ${done.steps} ${done.steps === 1 ? 'step' : 'steps'}${keptWords(done)}` : ''}${done.deleted ? ' · its project was deleted, so it is unsaved work here' : ''}${moved}${failed}`, done.deleted || done.moved ? true : false);
+        if (shown === documents.active || doc === documents.active) notify(`Reloaded · "${projectUI.nameOf(shown)}" is back · save ${binding.save} from the store${Number.isInteger(done.steps) ? ` · ${done.steps} ${done.steps === 1 ? 'step' : 'steps'}${keptWords(done)}` : ''}${done.deleted ? ' · its project was deleted, so it is unsaved work here' : ''}${moved}`, done.deleted || done.moved ? true : false);
       } else if (done.kept) {
         // Work started in the tab stays there; only its project did not arrive.
         notify(`"${binding?.name ?? 'a project'}" did not come back: ${String(done.why).replace(/\.$/, '')}. What you did in its tab is kept there.`, true);

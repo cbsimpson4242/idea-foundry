@@ -137,6 +137,8 @@ export function createExtrudeOptions({ prefix, panel, distanceRow, format = Stri
     get texts() { return texts; },
     get picking() { return picking; },
     get notice() { return notice.text; },
+    // A refusal the owner says in this panel's line (an Objects pick the model before the step does not have); '' clears it.
+    say(text) { notice.text = String(text ?? ''); },
     load(feature) { texts = optionTexts(feature, format); picking = null; notice.text = ''; for (const key of Object.keys(faces)) delete faces[key]; },
     // The option fields for the feature, from what the panel shows.
     // `read(path, text, unit)`: the owner's expression reader (expression-field.js), so the option fields take expressions too.

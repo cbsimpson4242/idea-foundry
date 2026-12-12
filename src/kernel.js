@@ -56,8 +56,8 @@ import { checkJointOrigin, finalAssembly, solveJointStep, solveRigidGroup } from
 import { runSolidAnalysis } from './solid-analysis.js';
 import { readExactBodies, writeExactBodies } from './brep-transfer.js';
 import { extrudeNames, historyNames, namedBoolean, namedRecord, namesOf, primitiveNames, sameFaceNames } from './topology-names-kernel.js';
-import { edgeNames, resolveEdge } from './topology-names.js';
-import { faceNameRecords } from './face-names.js';
+import { copyNames, edgeNames, resolveEdge } from './topology-names.js';
+import { faceNameRecords, mergeFaceRefresh } from './face-names.js';
 import { nameFaceExtrudeSides, refreshStep, reresolveFrom } from './face-names-kernel.js';
 import { checkPatternSpeedup } from './pattern-speedup-kernel.js';
 import { writeStepFile } from './step-export-kernel.js';
@@ -476,7 +476,12 @@ function moveBodies(feature, bodies, history = []) {
       if (!moving.has(body.id)) continue;
       const id = copyBodyId(feature, body.id);
       if (bodies.some((other) => other.id === id)) throw failure(feature, `Body ${id} already exists.`);
-      copies.push({ ...movedBody(body, move, false, id), id, lineage: [...new Set([body.id, ...(body.lineage ?? [])])] });
+      const copy = { ...movedBody(body, move, false, id), id, lineage: [...new Set([body.id, ...(body.lineage ?? [])])] };
+      // The copy's faces are named under its id (topology-names.js copyNames), never as the source's.
+      const sets = namesOf(copy);
+      const named = sets ? namedRecord(copy.shape, copyNames(sets, id)) : undefined;
+      if (named) copy.names = named; else delete copy.names;
+      copies.push(copy);
     }
   } catch (error) { free(copies.map((body) => body.shape)); throw error; }
   return [...bodies, ...copies];
@@ -813,7 +818,7 @@ function refreshNamedStep(features, index, bodies, onChange) {
   if (list.length !== features.length) return;
   features.splice(0, features.length, ...list);
   for (const [id, message] of failures) refreshFailures.set(id, message);
-  faceRefresh.set(feature.id, { ...(faceRefresh.get(feature.id) ?? {}), ...refreshed.fields });
+  faceRefresh.set(feature.id, mergeFaceRefresh(faceRefresh.get(feature.id), refreshed.fields));
   onChange?.(index);
   if (refreshFailures.has(feature.id)) throw failure(feature, refreshFailures.get(feature.id));
 }

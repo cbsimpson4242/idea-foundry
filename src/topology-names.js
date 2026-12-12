@@ -14,6 +14,15 @@ const sameSet = (x, y) => x.length === y.length && x.every((value, index) => val
 const meets = (x, y) => x.some((value) => y.includes(value));
 const isNameSet = (value) => Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === 'string' && item.length > 0 && item.length <= 200);
 
+// A copy's names (Move with Create Copy): each name of the source's faces under the copy's body id, `<copy id>#<name>`, so a copy's
+// faces are never taken for its source's (a reference names the source's faces; docs/TOPOLOGY_NAMING.md). `sets`: the source's face
+// name sets by face index.
+export const copyNames = (sets, copyId) => sets.map((set) => (set ? set.map((name) => `${copyId}#${name}`) : null));
+// A name without the copy prefixes in front of it (`m:copy:b#b:+n` -> `b:+n`): how the names of a copy were stored before copies
+// were prefixed, which an edge reference saved then still finds its edge by.
+const COPY_PREFIX = /^(?:[^#]*:copy:[^#]*#)+/;
+export const withoutCopyPrefix = (name) => name.replace(COPY_PREFIX, '');
+
 // The names of one face as stored: sorted, without repeats, or null when it has none.
 export function nameSet(names) {
   const list = [...new Set(names ?? [])].filter((name) => typeof name === 'string' && name).sort();
@@ -84,6 +93,15 @@ export function resolveEdge(ref, candidates, names, matches) {
       if (samePair(name.faces, wanted)) exact.push(index);
       else if (meetingPair(name.faces, wanted)) meeting.push(index);
     });
+    // Stored before copies were prefixed: a copy's edges by their names without the prefix.
+    if (!exact.length && !meeting.length && !ref.name.faces.flat().some((name) => COPY_PREFIX.test(name))) {
+      names.forEach((name, index) => {
+        if (!name) return;
+        const plain = name.faces.map((set) => nameSet(set.map(withoutCopyPrefix)));
+        if (samePair(plain, wanted)) exact.push(index);
+        else if (meetingPair(plain, wanted)) meeting.push(index);
+      });
+    }
     if (exact.length === 1) return { index: exact[0], by: 'name' };
     if (exact.length > 1 && ref.name.of === exact.length) {
       const ordered = along(exact.map((index) => ({ index, m: candidates[index].m })), ref.name.axis);

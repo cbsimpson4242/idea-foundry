@@ -131,6 +131,21 @@ test('a round saved without names is found by its coordinates exactly as before'
   assert.throws(() => run([cylinder(), rib({ length: 35 }), ...legacy]), (error) => error.featureId === 'f3' && /no longer exists/.test(error.message));
 });
 
+test('a round on a copy saved with the copy\'s names unprefixed (as before copies were prefixed) still follows its edge', () => {
+  // A copy of the part 60 mm along y: its faces are named under the copy (`f3:copy:f1#f2:+n`). A fillet on the copy's rib edge as
+  // an older version stored it: the source's names, without the prefix.
+  const copy = { id: 'f3', type: 'move', bodies: ['f1'], t: [0, 60, 0], r: [0, 0, 0], pivot: [0, 0, 0], copy: true };
+  const mesh = run([cylinder(), rib(), copy]);
+  const edge = pick(mesh, (item) => item.body === 'f3:copy:f1' && JSON.stringify(item.name?.faces) === JSON.stringify([['f3:copy:f1#f2:+n'], ['f3:copy:f1#f2:+u']]));
+  const old = { ...reference(edge), name: { faces: [['f2:+n'], ['f2:+u']] } };
+  const round = { id: 'f4', type: 'round', body: 'f3:copy:f1', kind: 'fillet', size: 1, edges: [old] };
+  assert.equal(blends(run([cylinder(), rib(), copy, round]), 'f4').length, 1);
+  // The rib made longer: the copy's edge moved, and the old reference follows it by its names.
+  const longer = run([cylinder(), rib({ length: 35 }), copy, round]);
+  const [centre] = blends(longer, 'f4');
+  assert.ok(Math.abs(centre[0] - 40) < 1 && centre[1] > 50, `the blend is on the copy's moved rib edge: ${centre}`);
+});
+
 test('an old project with rounds and no names opens and rebuilds exactly as before names existed', async () => {
   const project = parseProject(await readFile(new URL('./fixtures/legacy-round-face-v1.foundry.json', import.meta.url), 'utf8'));
   assert.ok(project.features.filter((feature) => feature.type === 'round').every((round) => round.edges.every((edge) => !edge.name)));

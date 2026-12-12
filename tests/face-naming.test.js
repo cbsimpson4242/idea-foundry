@@ -12,7 +12,8 @@ import { resolveFeatures, validateFeature } from '../src/document.js';
 import { analyzeSketch } from '../src/sketch-profiles.js';
 import { faceObject } from '../src/extrude-options.js';
 import { exactFaceReference } from '../src/face-reference.js';
-import { applyFaceRefresh, faceCandidates, faceNameRecords, storedFaceName, validFaceName } from '../src/face-names.js';
+import { applyFaceRefresh, faceCandidates, faceNameRecords, insideExtent, mergeFaceRefresh, refreshFields, storedFaceName, validFaceName } from '../src/face-names.js';
+import { planeFromNormal } from '../src/frames.js';
 import { parseProject, projectVersionFor, serializeProject } from '../src/project.js';
 import { circleSketch, rectangle } from './sketch-fixtures.js';
 
@@ -267,4 +268,34 @@ test('the Construct tool keeps the names of faces picked for plane slots, and lo
   tool.clear(0);
   tool.pick('plane', { origin: 'YZ' });
   assert.equal(tool.toFeature().faceNames, undefined, 'a slot picked again without a face drops its name');
+});
+
+test('a refresh patch reports removed fields, and two patches of one step merge as applied one after the other', () => {
+  const before = { id: 'f4', type: 'extrude', distance: 5, extraFaces: [{ body: 'f2' }] };
+  const after = { id: 'f4', type: 'extrude', distance: 5, plane: { axis: 'z', sign: 1, offset: 12 } };
+  const fields = refreshFields(before, after);
+  assert.deepEqual(fields, { plane: after.plane, $removed: ['extraFaces'] });
+  assert.deepEqual(applyFaceRefresh([before], { f4: fields }), [after]);
+  // Removed, then set again later in the same evaluation: set; set, then removed: removed.
+  assert.deepEqual(mergeFaceRefresh({ $removed: ['extraFaces'] }, { extraFaces: [] }), { extraFaces: [] });
+  assert.deepEqual(mergeFaceRefresh({ extraFaces: [], plane: 1 }, { $removed: ['extraFaces'] }), { plane: 1, $removed: ['extraFaces'] });
+  assert.deepEqual(mergeFaceRefresh(undefined, { plane: 1 }), { plane: 1 });
+});
+
+test('a face\'s pieces lie inside the box it covered, seen in its plane', () => {
+  const top = { axis: 'z', sign: 1, offset: 10 };
+  const region = [[[0, 0, 10], [20, 10, 10]]];
+  // Two pieces of the top, and the same pieces moved up along the normal: inside. A face beside it: not.
+  assert.equal(insideExtent([[[0, 0, 10], [9, 10, 10]], [[11, 0, 10], [20, 10, 10]]], region, top), true);
+  assert.equal(insideExtent([[[0, 0, 14], [9, 10, 14]]], region, top), true);
+  assert.equal(insideExtent([[[20, 0, 10], [30, 10, 10]]], region, top), false);
+  // Within a micrometre of the edge (the stored box is the display mesh's): inside.
+  assert.equal(insideExtent([[[-5e-4, 0, 10], [9, 10, 10]]], region, top), true);
+  // A tilted face: compared in its own plane's axes.
+  const tilted = planeFromNormal([Math.SQRT1_2, 0, Math.SQRT1_2], [0, 0, 0]);
+  const slab = [[[-5, -5, -5], [5, 5, 5]]];
+  assert.equal(insideExtent([[[-1, -1, -1], [1, 1, 1]]], slab, tilted), true);
+  assert.equal(insideExtent([[[10, -1, -10], [12, 1, -8]]], slab, tilted), false);
+  // Nothing stored to compare with: not inside.
+  assert.equal(insideExtent([[[0, 0, 10], [9, 10, 10]]], [undefined], top), false);
 });

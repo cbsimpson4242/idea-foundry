@@ -11,7 +11,8 @@
 //   - a placement on a face (sketches and primitives): `placement: { face | frame, name }`;
 //   - a construction plane's plane slots (support, Midplane's a and b): `faceNames: { [slot]: name }` beside the slot references,
 //     whose shapes construction.js keeps strict;
-//   - a face Extrude's faces: `faceRef: { index, center, name }` (and each extra face's);
+//   - a face Extrude's faces: `faceRef: { index, center, name, bounds }` (and each extra face's; `bounds`, the box the face
+//     covered, tells the pieces of that face, split since, from other faces of the same name);
 //   - a face object reference (extrude-options.js faceObject: Extrude From / To Object faces, a Hole's face and To object):
 //     `{ kind: 'face', body, index, center, planar, source?, name }`.
 //
@@ -21,7 +22,7 @@
 // before from its stored values, which stay true. A reference whose name is not found is left as it is: today's guard (the stored
 // plane, the primitive face, the index and centre) then decides as it always did, and a face that was really removed still gives the
 // repairable error.
-import { isValidPlane, planeFromNormal, samePlane } from './frames.js';
+import { frameOf, isValidPlane, planeFromNormal, samePlane } from './frames.js';
 
 const isId = (value) => typeof value === 'string' && value.length > 0;
 const isNameSet = (value) => Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === 'string' && item.length > 0 && item.length <= 200);
@@ -182,7 +183,7 @@ export function namedReferences(feature) {
     const faces = [feature, ...(feature.extraFaces ?? [])];
     faces.forEach((face, at) => {
       if (!face?.faceRef?.name) return;
-      out.push({ kind: 'face', body: face.body, name: face.faceRef.name, stored: { index: face.faceRef.index, center: face.faceRef.center }, flat: true, position: at,
+      out.push({ kind: 'face', body: face.body, name: face.faceRef.name, stored: { index: face.faceRef.index, center: face.faceRef.center, bounds: face.faceRef.bounds, plane: face.plane }, flat: true, position: at,
         patch: (step, found) => {
           const moved = movedFace(at ? step.extraFaces[at - 1] : step, found);
           if (!at) return { ...step, ...moved };
@@ -223,7 +224,7 @@ export function extrudeOnFaces(step, positions, assigned, added) {
     if (!positions.includes(position)) extras.push(face);
     else if (assigned.has(position)) extras.push({ ...face, ...movedFace(face, assigned.get(position)) });
   });
-  for (const found of added) extras.push({ body: found.body, plane: found.plane, pivot: [...found.center], faceRef: { index: found.index, center: [...found.center], name: structuredClone(name) } });
+  for (const found of added) extras.push({ body: found.body, plane: found.plane, pivot: [...found.center], faceRef: { index: found.index, center: [...found.center], name: structuredClone(name), ...boundsOf(found) } });
   const next = assigned.has(0) ? { ...step, ...movedFace(step, assigned.get(0)) } : { ...step };
   if (extras.length) next.extraFaces = extras; else delete next.extraFaces;
   return next;
@@ -233,7 +234,25 @@ export function extrudeOnFaces(step, positions, assigned, added) {
 function movedFace(face, found) {
   const shift = found.center.map((value, axis) => value - face.faceRef.center[axis]);
   const pivot = face.pivot.map((value, axis) => value + shift[axis]);
-  return { body: found.body, plane: found.plane, pivot: onPlane(pivot, found), faceRef: { index: found.index, center: [...found.center], name: face.faceRef.name } };
+  return { body: found.body, plane: found.plane, pivot: onPlane(pivot, found), faceRef: { index: found.index, center: [...found.center], name: face.faceRef.name, ...boundsOf(found, face.faceRef) } };
+}
+// The box a face Extrude face stores: the found face's, else (not measured) what it stored before.
+const boundsOf = (found, before = null) => (found.bounds ? { bounds: found.bounds.map((corner) => [...corner]) } : before?.bounds ? { bounds: before.bounds } : {});
+
+// Does every box of `boxes` ([[min], [max]]) lie inside what the boxes `region` covered, seen in `plane` (each taken onto the plane:
+// a face that an earlier step moved along its normal is still inside)? Within 1 µm (the stored box comes from the display mesh).
+export function insideExtent(boxes, region, plane) {
+  if (!region.length || !region.every(Boolean) || !boxes.every(Boolean) || !isValidPlane(plane)) return false;
+  const { right, up } = frameOf(plane);
+  const flat = (box) => {
+    const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((bits) => [0, 1, 2].map((axis) => box[(bits >> axis) & 1][axis]));
+    const u = corners.map((corner) => corner[0] * right[0] + corner[1] * right[1] + corner[2] * right[2]);
+    const v = corners.map((corner) => corner[0] * up[0] + corner[1] * up[1] + corner[2] * up[2]);
+    return [Math.min(...u), Math.min(...v), Math.max(...u), Math.max(...v)];
+  };
+  const covered = region.map(flat).reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
+  const tolerance = 1e-3 + 1e-6 * Math.max(...covered.map(Math.abs));
+  return boxes.map(flat).every((box) => box[0] >= covered[0] - tolerance && box[1] >= covered[1] - tolerance && box[2] <= covered[2] + tolerance && box[3] <= covered[3] + tolerance);
 }
 function onPlane(point, found) {
   const n = found.normal;
@@ -251,8 +270,10 @@ function setPath(value, path, leaf) {
 // (both OpenCascade's centre of the face: the same bits while the face has not changed); its plane then has not changed either.
 export const faceStillStored = (stored, found, body) => found.body === body && found.index === stored.index && closeTo(found.center, stored.center);
 
-// Steps brought up to date by the kernel come back as patches (mesh.faceRefresh: step id -> the fields to replace, recipe fields
-// only). Applied to a recipe list, they give the list the kernel built. -> the same array when nothing applies.
+// Steps brought up to date by the kernel come back as patches (mesh.faceRefresh: step id -> the recipe fields to replace, and under
+// `$removed` the names of the fields to remove: a face Extrude's `extraFaces` once the pieces of its face are one face again).
+// Applied to a recipe list, they give the list the kernel built. -> the same array when nothing applies.
+export const REMOVED = '$removed';
 export function applyFaceRefresh(features, refresh) {
   if (!refresh || !Object.keys(refresh).length) return features;
   let changed = false;
@@ -260,13 +281,28 @@ export function applyFaceRefresh(features, refresh) {
     const patch = feature && Object.hasOwn(refresh, feature.id) ? refresh[feature.id] : null;
     if (!patch) return feature;
     changed = true;
-    return { ...feature, ...structuredClone(patch) };
+    const { [REMOVED]: removed = [], ...fields } = patch;
+    const step = { ...feature, ...structuredClone(fields) };
+    for (const key of removed) delete step[key];
+    return step;
   });
   return changed ? next : features;
 }
-// The recipe fields a patched step changed (what a patch carries back to the interface).
+// The recipe fields a patched step changed, and those it removed (what a patch carries back to the interface).
 export function refreshFields(before, after) {
   const fields = {};
   for (const key of Object.keys(after)) if (JSON.stringify(after[key]) !== JSON.stringify(before[key])) fields[key] = structuredClone(after[key]);
+  const removed = Object.keys(before).filter((key) => !Object.hasOwn(after, key));
+  if (removed.length) fields[REMOVED] = removed;
   return fields;
+}
+// Two patches of one step in one evaluation, the later one last: what applying both gives.
+export function mergeFaceRefresh(earlier, later) {
+  if (!earlier) return later;
+  const { [REMOVED]: gone = [], ...kept } = earlier;
+  const { [REMOVED]: goneNow = [], ...set } = later;
+  const fields = { ...kept, ...set };
+  for (const key of goneNow) delete fields[key];
+  const removed = [...new Set([...gone.filter((key) => !Object.hasOwn(set, key)), ...goneNow])];
+  return removed.length ? { ...fields, [REMOVED]: removed } : fields;
 }

@@ -6632,7 +6632,7 @@ function flatFaceEntry(face, mesh, named = false) {
   const lift = normal.reduce((sum, component, axis) => sum + component * (centre[axis] - origin[axis]), 0);
   const pivot = centre.map((value, axis) => Math.round((value - normal[axis] * lift) * 1e4) / 1e4);
   const plane = face.plane.axis ? canonicalPlane({ ...face.plane, offset: Math.round(face.plane.offset * 1e4) / 1e4 }) : face.plane;
-  return { body: face.body, plane, pivot, ...(Number.isInteger(face.index) && face.center ? {faceRef:exactFaceReference(face, { named })} : {}) };
+  return { body: face.body, plane, pivot, ...(Number.isInteger(face.index) && face.center ? {faceRef:exactFaceReference({ ...face, bounds }, { named })} : {}) };
 }
 // Extrude takes every selected face, all flat: the first is where the gizmo sits, the rest are its extra faces.
 function selectedFacesForExtrude(state) {

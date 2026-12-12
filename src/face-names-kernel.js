@@ -4,8 +4,7 @@
 import { makeVertex } from 'replicad';
 import { shapeFaces } from './edge-table-kernel.js';
 import { namesOf } from './topology-names-kernel.js';
-import { extrudeOnFaces, faceCandidates, faceNameIndex, facePlane, faceStillStored, namedReferences, pickCandidate, planesAgree, refreshFields } from './face-names.js';
-import { isCopyId } from './move-refs.js';
+import { extrudeOnFaces, faceCandidates, faceNameIndex, facePlane, faceStillStored, insideExtent, namedReferences, pickCandidate, planesAgree, refreshFields } from './face-names.js';
 import { resolveFeatureStep, resolvePlacement, stepReplacesResolved } from './document.js';
 import { resolveSupport } from './construction.js';
 import { distance } from './extrude-kernel.js';
@@ -85,54 +84,98 @@ function contains(body, item, point) {
   } catch { return false; } finally { free(faces); }
 }
 
-// Does `body` carry on the faces of body `id` that no longer exists under its id? Only a body that `id` went into (its lineage names
-// `id`: a Join that kept another body's id, a Combine), never a copy of it (Create Copy keeps the names on the copy and its lineage
-// names the source; its id, or one in its lineage, is `<move>:copy:<id>`) nor a sibling body made by the same step (`<step>.2`,
-// whose lineage does not name `id`).
-const successorOf = (body, id) => (body.lineage ?? []).includes(id) && ![body.id, ...(body.lineage ?? [])].some((other) => isCopyId(other) && other.endsWith(`:copy:${id}`));
-// The bodies a reference to body `bodyId` may find its face on: that body while it exists, else the bodies it went into.
+// Does `body` carry on the faces of body `id` that no longer exists under its id? A body that `id` went into: its lineage names `id`
+// (a Join that kept another body's id). A copy never carries them: Create Copy names a copy's faces under the copy's id
+// (topology-names.js copyNames), so a copy of `id`, or of a body `id` went into, does not carry `id`'s names. A piece split off `id`
+// (`<id>.2`: a Cut or Split cut the body in two, and the piece that kept the id went on into another body) names `id` in its lineage
+// too, but it is a sibling of the face's body rather than its continuation: `sibling`, taken only where the reference's stored point
+// lies on the face found. (Combine records only its target in a lineage and keeps no face names: its results are unnamed.)
+const lineageOf = (body) => [body.id, ...(body.lineage ?? [])];
+const successorOf = (body, id) => (body.lineage ?? []).includes(id);
+const siblingOf = (body, id) => lineageOf(body).some((other) => other.startsWith(`${id}.`) && /^\d+$/.test(other.slice(id.length + 1)));
+// The bodies a reference to body `bodyId` may find its face on: that body while it exists, else the bodies it went into, each with
+// whether it is a sibling piece.
 function bodiesFor(bodies, bodyId) {
   const own = bodies.find((body) => body.id === bodyId && body.shape);
-  return own ? { own, others: [] } : { own: null, others: bodies.filter((body) => body.shape && successorOf(body, bodyId)) };
+  if (own) return { own, others: [] };
+  return { own: null, others: bodies.filter((body) => body.shape && successorOf(body, bodyId)).map((body) => ({ body, sibling: siblingOf(body, bodyId) })) };
 }
 
 // The face of `bodies` a stored name means, or null (today's guard then decides, and gives the repairable error where the face is
 // gone). `kind`: 'plane' (the face's plane is what counts: several faces of the name all in one plane are that plane) or 'face'
 // (one face, told apart by the stored guard `stored`: { index, center, point? }, pickCandidate). The name is looked for on `bodyId`
 // while that body exists, and only there; when it no longer exists under its id, on the bodies it went into (successorOf), where
-// it must be found on exactly one. -> { body, index, center, planar, normal?, plane? }
+// it must be found on exactly one (or on several, the one the stored point lies on); a sibling piece only where the stored point (a Hole's point, else the stored centre) lies on the
+// face found, and never for a plane reference, which stores no point. -> { body, index, center, planar, normal?, plane? }
 export function findNamedFace(bodies, bodyId, name, kind, stored = {}) {
-  const look = (body, own) => {
+  const look = (body, own, sibling = false) => {
     const facts = factsOf(body);
     const candidates = facts ? faceCandidates(name, facts.index, (index) => faceInfo(body, facts, [index])[0]?.center ?? [0, 0, 0]) : null;
     if (!candidates) return null;
     if (kind === 'plane') {
-      if (candidates.guarded) return null; // the stored plane is today's guard
+      if (candidates.guarded || sibling) return null; // the stored plane is today's guard
       const planes = facePlanes(body, facts, candidates.faces);
       if (!planes.length || !planes.every((item) => item?.planar && planesAgree(item.plane, planes[0].plane))) return null;
       return planes.length === 1 ? planes[0] : { ...planes[0], several: true };
     }
     const items = faceInfo(body, facts, candidates.faces).filter(Boolean);
     if (!items.length) return null;
-    return pickCandidate(items, own ? stored : { ...stored, index: undefined }, { guarded: Boolean(candidates.guarded), contains: (item, point) => contains(body, item, point) });
+    const found = pickCandidate(items, own ? stored : { ...stored, index: undefined }, { guarded: Boolean(candidates.guarded), contains: (item, point) => contains(body, item, point) });
+    if (found && sibling) {
+      const point = isVector(stored.point) ? stored.point : stored.center;
+      if (!isVector(point) || !contains(body, found, point)) return null;
+    }
+    return found;
   };
   const { own, others } = bodiesFor(bodies, bodyId);
   if (own) return look(own, true);
-  const found = others.map((body) => look(body, false)).filter(Boolean);
-  return found.length === 1 ? found[0] : null;
+  const found = others.map(({ body, sibling }) => look(body, false, sibling)).filter(Boolean);
+  if (found.length <= 1) return found[0] ?? null;
+  // Found on several of the bodies it went into: only the one whose face the stored point lies on.
+  const point = isVector(stored.point) ? stored.point : stored.center;
+  const on = isVector(point) ? found.filter((item) => contains(bodies.find((body) => body.id === item.body), item, point)) : [];
+  return on.length === 1 ? on[0] : null;
 }
-// Every face that carries a stored name (no stored order) on the body of a face Extrude's face (as findNamedFace finds the body):
-// the face, or the pieces of a face split since. -> items ordered along the axis their centres spread on, or null.
-function namedFaces(bodies, bodyId, name) {
-  const look = (body) => {
+// The exact box of faces `indices` of `body` (BRepBndLib), [[min], [max]] (a face Extrude face's stored `bounds`).
+function faceBounds(body, facts, indices) {
+  facts.bounds ??= new Map();
+  const missing = indices.filter((index) => !facts.bounds.has(index));
+  if (missing.length) {
+    const faces = shapeFaces(body.shape);
+    try {
+      for (const index of missing) {
+        const face = faces[index];
+        let bounds = null;
+        if (face) { const box = face.boundingBox; try { bounds = box.bounds.map((corner) => [...corner]); } finally { box.delete(); } }
+        facts.bounds.set(index, bounds);
+      }
+    } finally { free(faces); }
+  }
+  return indices.map((index) => facts.bounds.get(index));
+}
+// Found faces with their exact boxes (measured only where a box is compared or stored).
+function measured(bodies, items) {
+  return items.map((item) => {
+    const body = bodies.find((other) => other.id === item.body);
+    const facts = body ? factsOf(body) : null;
+    return facts ? { ...item, bounds: faceBounds(body, facts, [item.index])[0] } : item;
+  });
+}
+// Every face that carries a stored name (no stored order) on the body of a face Extrude's face (as findNamedFace finds the body; a
+// sibling piece only where `point`, the face's stored centre, lies on one of its faces): the face, or the pieces of a face split
+// since. -> items ordered along the axis their centres spread on, or null.
+function namedFaces(bodies, bodyId, name, point) {
+  const look = (body, sibling = false) => {
     const facts = factsOf(body);
     const candidates = facts ? faceCandidates(name, facts.index, () => [0, 0, 0]) : null;
     if (!candidates || candidates.guarded) return null;
     const items = faceInfo(body, facts, candidates.faces);
-    return items.every(Boolean) ? items : null;
+    if (!items.every(Boolean)) return null;
+    if (sibling && !(isVector(point) && items.some((item) => contains(body, item, point)))) return null;
+    return items;
   };
   const { own, others } = bodiesFor(bodies, bodyId);
-  const found = own ? [look(own)].filter(Boolean) : others.map(look).filter(Boolean);
+  const found = own ? [look(own)].filter(Boolean) : others.map(({ body, sibling }) => look(body, sibling)).filter(Boolean);
   if (found.length !== 1) return null;
   const items = found[0];
   const spread = [0, 1, 2].map((axis) => Math.max(...items.map((item) => item.center[axis])) - Math.min(...items.map((item) => item.center[axis])));
@@ -159,8 +202,18 @@ export function refreshStep(feature, bodies, history) {
   }
   for (const group of groups.values()) {
     let faces = null;
-    try { faces = namedFaces(bodies, group[0].body, group[0].name); } catch { faces = null; }
+    try { faces = namedFaces(bodies, group[0].body, group[0].name, group[0].stored.center); } catch { faces = null; }
     if (!faces || !faces.every((item) => item.planar)) continue; // not found, or not flat: today's guard reports it
+    // Several faces of the name, or several stored: they are the pieces of the face that was picked only when each is a stored face
+    // (a stored centre lies on it) or lies inside what the stored faces covered (their stored boxes, seen in the face's plane).
+    // Another face of the same name (a sibling body's, joined on since) is not a piece of it: today's guard then decides, which gives
+    // the repairable error.
+    if (faces.length > 1 || group.length > 1) {
+      faces = measured(bodies, faces);
+      const region = group.map((ref) => ref.stored.bounds);
+      const stored = (item) => group.some((ref) => isVector(ref.stored.center) && contains(bodies.find((body) => body.id === item.body), item, ref.stored.center));
+      if (!faces.every((item) => insideExtent([item.bounds], region, group[0].stored.plane) || stored(item))) continue;
+    }
     const assigned = new Map();
     const left = [...faces];
     const take = (test) => { const at = left.findIndex(test); return at < 0 ? null : left.splice(at, 1)[0]; };
@@ -173,7 +226,8 @@ export function refreshStep(feature, bodies, history) {
       moved = true;
     }
     if (!moved && !left.length && assigned.size === group.length) continue; // every face where it was stored
-    next = extrudeOnFaces(next, group.map((ref) => ref.position), assigned, left);
+    const [boxed, extra] = [new Map([...assigned].map(([position, item]) => [position, item.bounds ? item : measured(bodies, [item])[0]])), measured(bodies, left)];
+    next = extrudeOnFaces(next, group.map((ref) => ref.position), boxed, extra);
   }
   for (const ref of refs) {
     if (ref.position !== undefined && ref.name.of === undefined) continue;
@@ -187,6 +241,7 @@ export function refreshStep(feature, bodies, history) {
     } else {
       if (ref.flat && !found.planar) continue; // a face Extrude's face must be flat: today's guard reports it
       if (faceStillStored(ref.stored, found, ref.body)) continue;
+      if (ref.flat) found = measured(bodies, [found])[0];
     }
     next = ref.patch(next, found);
   }

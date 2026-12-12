@@ -888,19 +888,21 @@ function duplicate(sketch, constraint) {
   return sketch.constraints.find((item) => family(item.type) === family(constraint.type) && sameTarget(item));
 }
 
+// Do two circles / arcs touch inside one another rather than outside, by their geometry (the nearer of the two)? null when
+// they are not two circles / arcs.
+function touchesInside(sketch, ids) {
+  const [a, b] = ids.map((id) => entityOf(sketch, id));
+  if (!ROUND.has(a?.kind) || !ROUND.has(b?.kind)) return null;
+  const centre = (e) => { const p = pointOf(sketch, e.c); return [p.u, p.v]; };
+  const radius = (e) => (e.kind === 'circle' ? e.r : hypot(pointOf(sketch, e.s).u - pointOf(sketch, e.c).u, pointOf(sketch, e.s).v - pointOf(sketch, e.c).v));
+  const d = hypot(centre(a)[0] - centre(b)[0], centre(a)[1] - centre(b)[1]);
+  return Math.abs(d - Math.abs(radius(a) - radius(b))) < Math.abs(d - (radius(a) + radius(b)));
+}
+
 // Fills in what a new constraint needs from the current geometry (tangent side, angle sense, pairs).
 function prepare(sketch, constraint) {
   const c = clone(constraint);
-  if (c.type === 'tangent' && c.internal === undefined) {
-    const kinds = c.entities.map((id) => entityOf(sketch, id)?.kind);
-    if (kinds.every((kind) => ROUND.has(kind))) {
-      const [a, b] = c.entities.map((id) => entityOf(sketch, id));
-      const centre = (e) => { const p = pointOf(sketch, e.c); return [p.u, p.v]; };
-      const radius = (e) => (e.kind === 'circle' ? e.r : hypot(pointOf(sketch, e.s).u - pointOf(sketch, e.c).u, pointOf(sketch, e.s).v - pointOf(sketch, e.c).v));
-      const d = hypot(centre(a)[0] - centre(b)[0], centre(a)[1] - centre(b)[1]);
-      if (Math.abs(d - Math.abs(radius(a) - radius(b))) < Math.abs(d - (radius(a) + radius(b)))) c.internal = true;
-    }
-  }
+  if (c.type === 'tangent' && c.internal === undefined && touchesInside(sketch, c.entities)) c.internal = true;
   if (c.type === 'angle' && c.sense === undefined) {
     const [d1, d2] = c.lines.map((id) => {
       if (id === X_AXIS) return [1, 0];
@@ -979,6 +981,13 @@ export function addConstraint(sketch, constraint) {
     const message = deps.length ? conflictMessage(result.sketch, deps).replace('this conflicts with', 'this is already determined by') : 'Over-constrained: what it relates is already fixed. Nothing was changed.';
     return fail('redundant', message, { conflicts: deps, ...(canDrive ? { canDrive } : {}) });
   }
+  // Two circles / arcs touching at an end held On curve (or a shared end): tangency is written at that point, so the solve,
+  // not the geometry before it, decides whether they touch inside or outside. Store the kind it reached, which the Tangent
+  // holds on its own if that point is let go (the On curve deleted). Elsewhere the rows hold the stored kind already.
+  const made = result.sketch.constraints.find((item) => item.id === added.id);
+  const inside = made.type === 'tangent' ? touchesInside(result.sketch, made.entities) : null;
+  if (inside === true) made.internal = true;
+  else if (inside === false) delete made.internal;
   return { ...result, constraint: added.id };
 }
 

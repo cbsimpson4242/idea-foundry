@@ -1,0 +1,321 @@
+// Tangent where an end of one curve is held On curve on the other (a point-on-curve Coincident): the solver writes tangency
+// at that held point, as it does at a shared end point (sketch-solver.js, the 'tangent' rows). These tests check that the
+// pair takes away exactly the freedoms the geometry loses, in either order, that each constraint still behaves once the
+// other is deleted, that arcs held on arcs and circles stay tangent on the side they start on while a centre is dragged,
+// and that sketches the Slot, Fillet and Tangent Arc tools make solve to the coordinates they were saved with.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { addConstraint, constraintResidual, constraintStatus, degreesOfFreedom, dragPoint, solveSketch } from '../src/sketch-solver.js';
+import { createSketchDraft } from '../src/sketch-draft.js';
+import { filletSketch } from '../src/sketch-modify.js';
+import { inferDirection, inferredSpecs, tangentSources } from '../src/sketch-infer.js';
+import { coordinates, emptySketch, entityOf } from '../src/sketch-model.js';
+import { sketchOf } from './sketch-fixtures.js';
+
+const ok = (r) => { assert.equal(r.ok, true, r.error); return r.sketch; };
+const P = (s, id) => coordinates(s, id);
+const sub = (u, v) => [u[0] - v[0], u[1] - v[1]];
+const dot = (u, v) => u[0] * v[0] + u[1] * v[1];
+const cross = (u, v) => u[0] * v[1] - u[1] * v[0];
+const len = (v) => Math.hypot(...v);
+const dist = (a, b) => len(sub(a, b));
+// Solved coordinates are stored to 1e-9 (sketch-solver.js write), so distances measured from them after a solve that moved
+// them are good to a few 1e-9.
+const STORED = 5e-9;
+const close = (a, b, t, what) => assert.ok(Math.abs(a - b) <= t, `${what}: ${a} vs ${b}`);
+const coords = (s) => s.points.map((p) => [p.u, p.v]);
+const sameCoords = (s, t, tol, what) => s.points.forEach((p, i) => { close(p.u, t.points[i].u, tol, `${what} ${p.id}.u`); close(p.v, t.points[i].v, tol, `${what} ${p.id}.v`); });
+const radiusOf = (s, id) => { const e = entityOf(s, id); return e.kind === 'circle' ? e.r : dist(P(s, e.s), P(s, e.c)); };
+// Deleting a constraint the way the sketch UI does (Delete on its glyph): the draft drops it and validates what is left.
+const without = (s, id) => { const draft = createSketchDraft(s); draft.remove([id]); return draft.sketch; };
+const idOf = (s, type) => s.constraints.find((c) => c.type === type).id;
+// A line a -> b touching the circle or arc `round` at b: b on it, and the line perpendicular to the radius there.
+const lineTouches = (s, a, b, round, tol = 1e-9) => {
+  const c = P(s, entityOf(s, round).c), q = P(s, b);
+  close(dist(q, c), radiusOf(s, round), tol, 'b on the curve');
+  close(dot(sub(q, P(s, a)), sub(q, c)) / (dist(q, P(s, a)) * dist(q, c)), 0, tol, 'the line perpendicular to the radius at b');
+};
+// Which side of the line a -> b the centre of `round` is on.
+const sideOf = (s, a, b, round) => Math.sign(cross(sub(P(s, b), P(s, a)), sub(P(s, entityOf(s, round).c), P(s, a))));
+
+// ---- 1. Freedom count: a line whose end is held On curve and is Tangent ------------------------------------------------
+// A line from a = (20, 0) to its exact touch point b on a radius-5 circle (or a radius-5 arc) about the origin, as the
+// drawing inference leaves it.
+const R = 5, A = [20, 0], BETA = Math.acos(R / 20), TOUCH = [R * Math.cos(BETA), R * Math.sin(BETA)];
+const lineAnd = (kind) => (kind === 'circle'
+  ? sketchOf({ points: { c: [0, 0], a: A, b: TOUCH }, lines: { L: ['a', 'b'] }, circles: { K: ['c', R] } })
+  : sketchOf({ points: { c: [0, 0], s: [R, 0], e: [-R, 0], a: A, b: TOUCH }, lines: { L: ['a', 'b'] }, arcs: { K: ['c', 's', 'e', true] } }));
+const ON = { type: 'coincident', points: ['b'], entity: 'K' }, TANGENT = { type: 'tangent', entities: ['L', 'K'] };
+
+// Counting by hand (unknowns minus independent equations):
+// - Circle: unknowns are the centre (2) and the radius (1); the line's ends a (2) and b (2): 7, no equations.
+//   On curve: |b - c| = r (1 equation). Tangent, written at the held point b: (b - c) . (b - a) = 0 (1 equation). The two
+//   are independent: only the second involves a. So 7 - 2 = 5, which is what the shape has: the circle (3), where on it the
+//   line touches (1) and how long the line is along its tangent there (1). Either constraint alone leaves 6.
+// - Arc: unknowns are its centre, start and end (6) with one equation of its own (both ends at one radius), so 5; the line
+//   4: 9 free before either constraint, 8 with one, 7 with both: the arc (centre 2, radius 1, two end angles 2), where the
+//   line touches (1) and its length (1).
+// - Fix the circle or arc and the line's far end a: only b is left (2 unknowns), and the two equations hold it (the touch
+//   point from a, one of two, chosen by where b is): 0 freedoms, fully constrained. With only one of the two, 1 is left
+//   (b slides round the circle, or along the tangent line).
+const EXPECTED = { circle: { bare: 7, one: 6, both: 5 }, arc: { bare: 9, one: 8, both: 7 } };
+
+for (const kind of ['circle', 'arc']) {
+  test(`freedom: a line held On curve on ${kind === 'circle' ? 'a circle' : 'an arc'} and Tangent to it, in either order, then each constraint deleted`, () => {
+    const s0 = lineAnd(kind), n = EXPECTED[kind];
+    assert.equal(degreesOfFreedom(s0), n.bare);
+    const shapes = [];
+    for (const order of [[ON, TANGENT], [TANGENT, ON]]) {
+      let s = ok(addConstraint(s0, order[0]));
+      assert.equal(degreesOfFreedom(s), n.one, `${order[0].type} alone`);
+      s = ok(addConstraint(s, order[1]));
+      assert.equal(degreesOfFreedom(s), n.both, `${order[0].type} then ${order[1].type}`);
+      assert.equal(constraintStatus(s).fully, false);
+      lineTouches(s, 'a', 'b', 'K');
+      sameCoords(s, s0, 1e-9, 'nothing moves');
+      shapes.push(s);
+    }
+    sameCoords(shapes[0], shapes[1], 1e-9, 'both orders give the same shape');
+
+    // Fully constrained: fix the curve and the line's far end.
+    const pinned = (s) => ok(addConstraint(ok(addConstraint(s, { type: 'fix', entity: 'K' })), { type: 'fix', points: ['a'] }));
+    const full = pinned(shapes[0]);
+    const status = constraintStatus(full);
+    assert.equal(status.dof, 0);
+    assert.equal(status.fully, true);
+    assert.ok(status.entities.has('L') && status.entities.has('K') && status.points.has('b'));
+    for (const type of ['tangent', 'coincident']) {
+      const one = constraintStatus(without(full, idOf(full, type)));
+      assert.equal(one.dof, 1, `without ${type}: one freedom (b)`);
+      assert.equal(one.fully, false);
+      assert.equal(one.points.has('b'), false);
+      assert.equal(one.entities.has('L'), false);
+    }
+
+    // Delete Tangent: On curve alone stays, and keeps b on the curve when the centre is dragged.
+    const onAlone = without(shapes[0], idOf(shapes[0], 'tangent'));
+    assert.equal(degreesOfFreedom(onAlone), n.one);
+    assert.ok(constraintResidual(onAlone) <= 1e-9);
+    const dragged = ok(dragPoint(onAlone, 'c', [2, -3]));
+    close(dist(P(dragged, 'b'), P(dragged, 'c')), radiusOf(dragged, 'K'), STORED, 'b still on the curve');
+
+    // Delete On curve: Tangent alone is the distance rule again, already satisfied, and keeps the curve on its side of the
+    // line while its centre is dragged towards the line and on past where the line was, in pointer-sized steps (each
+    // shorter than the radius), pushing the line ahead of it.
+    const tangentAlone = without(shapes[1], idOf(shapes[1], 'coincident'));
+    assert.equal(degreesOfFreedom(tangentAlone), n.one);
+    assert.ok(constraintResidual(tangentAlone) <= 1e-9);
+    const side = sideOf(tangentAlone, 'a', 'b', 'K');
+    let moved = tangentAlone;
+    for (let k = 1; k <= 24; k++) {
+      const target = [k * 0.5, k * 0.5];
+      moved = ok(dragPoint(moved, 'c', target));
+      const c = P(moved, 'c'), a = P(moved, 'a'), d = sub(P(moved, 'b'), a);
+      close(Math.abs(cross(d, sub(c, a))) / len(d), radiusOf(moved, 'K'), STORED, `tangent with the centre dragged to ${target}`);
+      assert.equal(sideOf(moved, 'a', 'b', 'K'), side, `same side with the centre dragged to ${target}`);
+      assert.ok(moved.points.every((p) => Number.isFinite(p.u) && Number.isFinite(p.v)));
+    }
+    assert.ok(cross(sub(TOUCH, A), sub(P(moved, 'c'), A)) * side < 0, 'the centre is now beyond where the line started');
+  });
+}
+
+// ---- 2. An arc end held On curve on another arc, or on a circle, and Tangent to it -------------------------------------
+// The other curve: about the origin, radius 10; an arc runs counter-clockwise over the upper half, (10, 0) to (-10, 0).
+// The held arc B: centre c2, starting at q (held on the other curve), sweeping 1.5 rad counter-clockwise.
+const heldArc = (target, q, c2) => {
+  const r2 = dist(q, c2), at = Math.atan2(q[1] - c2[1], q[0] - c2[0]) + 1.5;
+  const points = { c1: [0, 0], c2, q, e2: [c2[0] + r2 * Math.cos(at), c2[1] + r2 * Math.sin(at)] };
+  return target === 'arc'
+    ? sketchOf({ points: { ...points, s1: [10, 0], e1: [-10, 0] }, arcs: { A: ['c1', 's1', 'e1', true], B: ['c2', 'q', 'e2', true] } })
+    : sketchOf({ points, circles: { A: ['c1', 10] }, arcs: { B: ['c2', 'q', 'e2', true] } });
+};
+// Outside: the centre of B beyond q from the other centre. Inside: between them.
+const outside = (s) => dot(sub(P(s, 'c2'), P(s, 'q')), sub(P(s, 'q'), P(s, 'c1'))) > 0;
+const checkHeld = (s, wasOutside, what) => {
+  const q = P(s, 'q'), c1 = P(s, 'c1'), c2 = P(s, 'c2'), r1 = radiusOf(s, 'A'), r2 = radiusOf(s, 'B');
+  assert.ok(s.points.every((p) => Number.isFinite(p.u) && Number.isFinite(p.v)), `${what}: finite`);
+  close(dist(q, c1), r1, STORED, `${what}: q held on the other curve`);
+  close(dist(q, c2), r2, STORED, `${what}: q on its own arc`);
+  // Tangent directions at q (perpendicular to each radius) parallel.
+  close(cross(sub(q, c1), sub(q, c2)) / (r1 * r2), 0, 1e-9, `${what}: tangent directions at q parallel`);
+  assert.equal(outside(s), wasOutside, `${what}: on the side it started on`);
+  close(dist(c1, c2), wasOutside ? r1 + r2 : Math.abs(r1 - r2), STORED, `${what}: centre distance`);
+};
+// Counting by hand: B has 6 unknowns and one equation of its own (5). The other curve: a circle 3, an arc 5. On curve and
+// Tangent (q on the line of centres) are one equation each, independent (only Tangent involves B's centre). So an arc on
+// an arc has 10 - 2 = 8 freedoms and an arc on a circle 8 - 2 = 6: the other curve, where on it B starts (1), B's radius
+// (1; its centre is then on the line of centres) and B's sweep (1).
+const ARC_DOF = { arc: 8, circle: 6 };
+const STARTS = [
+  { name: 'outside', q: [6, 8], c2: [9, 11] },
+  { name: 'inside', q: [6, 8], c2: [3, 4.5] },
+];
+
+for (const target of ['arc', 'circle']) {
+  test(`an arc end held On curve on ${target === 'arc' ? 'an arc' : 'a circle'} and Tangent: tangent there, on its side, while centres are dragged`, () => {
+    for (const start of STARTS) {
+      const s0 = heldArc(target, start.q, start.c2);
+      const wasOutside = outside(s0);
+      assert.equal(wasOutside, start.name === 'outside');
+      const on = { type: 'coincident', points: ['q'], entity: 'A' }, tangent = { type: 'tangent', entities: ['A', 'B'] };
+      for (const order of [[on, tangent], [tangent, on]]) {
+        const what = `${start.name}, ${order[0].type} first`;
+        let s = s0;
+        for (const spec of order) s = ok(addConstraint(s, spec));
+        assert.equal(degreesOfFreedom(s), ARC_DOF[target], `${what}: freedoms`);
+        checkHeld(s, wasOutside, what);
+        // Drag B's centre, then the other curve's centre; each is a re-solve from the moved point.
+        const c2 = P(s, 'c2'), c1 = P(s, 'c1');
+        s = ok(dragPoint(s, 'c2', [c2[0] + 1.5, c2[1] - 1]));
+        checkHeld(s, wasOutside, `${what}, B's centre dragged`);
+        s = ok(dragPoint(s, 'c1', [c1[0] - 2, c1[1] + 1]));
+        checkHeld(s, wasOutside, `${what}, the other centre dragged`);
+        assert.ok(constraintResidual(s) <= STORED);
+      }
+    }
+  });
+}
+
+test('an arc end held On curve on another arc but outside its span: held on that arc\'s circle and tangent there (today)', () => {
+  // q at -60 degrees is on the circle of the upper-half arc A but not on A itself. What the solver does today: On curve on an
+  // arc holds the point on the arc's whole circle (as On curve on a line holds it on the whole line, beyond its ends), and
+  // Tangent between two arcs is tangency of their circles, so the pair solves with B touching A's circle at q, outside A's
+  // span. Whether that is intended: docs/FEATURES.md (Constraints) says only "Coincident (... a point on a line, circle,
+  // arc or ellipse)" and "Tangent (... where an end of one is held on the other by a point-on-curve Coincident, tangent at
+  // that point)"; it does not say whether a point On curve on an arc may lie beyond the arc's ends, so this pins today's
+  // behaviour rather than a documented rule. (Tangent inference while drawing is limited to an arc's sweep; that is
+  // documented, and is tested in sketch-infer-tangent.test.js.)
+  const at = -Math.PI / 3, q = [10 * Math.cos(at), 10 * Math.sin(at)];
+  const s0 = heldArc('arc', q, [q[0] + 3 * Math.cos(at) + 0.5, q[1] + 3 * Math.sin(at) - 0.4]);
+  const on = { type: 'coincident', points: ['q'], entity: 'A' }, tangent = { type: 'tangent', entities: ['A', 'B'] };
+  for (const order of [[on, tangent], [tangent, on]]) {
+    let s = s0;
+    for (const spec of order) s = ok(addConstraint(s, spec));
+    checkHeld(s, true, `${order[0].type} first`);
+    assert.ok(P(s, 'q')[1] < -1, 'q is still below the diameter: outside the span of A');
+    assert.equal(degreesOfFreedom(s), ARC_DOF.arc);
+    s = ok(dragPoint(s, 'c2', [P(s, 'c2')[0] + 1, P(s, 'c2')[1] - 1]));
+    checkHeld(s, true, `${order[0].type} first, dragged`);
+    assert.ok(P(s, 'q')[1] < -1);
+  }
+});
+
+// ---- 3. Old files: what the Slot, Fillet and Tangent Arc tools make solves to where it was saved ------------------------
+// Reading the tools (sketch-create.js slot and arcTangent, sketch-modify.js filletSketch): every Tangent they add is between
+// two curves that share an end point, and none adds a point-on-curve Coincident of its own. A Tangent Arc whose end snaps On
+// curve onto the arc it starts from (the snap adds a point-on-curve Coincident) is a Tangent plus On curve on the same pair;
+// so are the line ending tangent on a circle and the Center Point Arc starting tangent on one that the drawing inference
+// makes. Each is saved (a JSON round trip) and solved once: every point stays where it was to 1e-9.
+const blank = () => ({ ...emptySketch({ origin: 'XY' }), points: [], entities: [], constraints: [], next: 1 });
+const forwardAtEnd = (s, arc) => { const e = entityOf(s, arc), r = sub(P(s, e.e), P(s, e.c)), f = e.ccw ? [-r[1], r[0]] : [r[1], -r[0]]; return f.map((v) => v / len(f)); };
+const toolSketches = () => {
+  const out = {};
+  let d = createSketchDraft(blank());
+  d.draw('slot', [[0, 0], [30, 10], [32, 4]]);
+  out.slot = d.sketch;
+
+  d = createSketchDraft(blank());
+  d.draw('rectangle', [[0, 0], [40, 20]]);
+  let s = d.sketch;
+  out['fillet, two lines'] = ok(filletSketch(s, s.entities[0].id, s.entities[1].id, 5));
+
+  d = createSketchDraft(blank());
+  d.draw('arc', [[0, 0], [10, 8], [20, 0]]);
+  s = d.sketch;
+  const end = P(s, s.entities[0].e);
+  d.draw('line', [end, [end[0] + 5, end[1] - 20]]);
+  s = d.sketch;
+  out['fillet, line and arc'] = ok(filletSketch(s, s.entities[0].id, s.entities[1].id, 2));
+
+  d = createSketchDraft(blank());
+  d.draw('line', [[0, 0], [20, 5]]);
+  const L = d.sketch.entities[0].id;
+  d.draw('arcTangent', [[20, 5], [30, 20]], false, true, { tangent: [20 / Math.hypot(20, 5), 5 / Math.hypot(20, 5)], tangentTo: L });
+  const T = d.sketch.entities.at(-1).id;
+  d.draw('arcTangent', [P(d.sketch, entityOf(d.sketch, T).e), [20, 26]], false, true, { tangent: forwardAtEnd(d.sketch, T), tangentTo: T });
+  out['tangent arcs off a line and off an arc'] = d.sketch;
+
+  // A Tangent Arc off the end of the upper-half arc, its end snapped On curve on that arc's circle: it carries on round it.
+  d = createSketchDraft(blank());
+  d.draw('arc', [[10, 0], [0, 10], [-10, 0]]);
+  const U = d.sketch.entities[0].id;
+  d.draw('arcTangent', [[-10, 0], [10 * Math.cos(-2), 10 * Math.sin(-2)]], false, true, { tangent: forwardAtEnd(d.sketch, U), tangentTo: U },
+    (sk, made) => [{ spec: { type: 'coincident', points: [entityOf(sk, made[0]).e], entity: U }, quiet: true }]);
+  out['tangent arc ending On curve on its own arc'] = d.sketch;
+
+  // What the drawing inference stores: a line ending at its touch point on a circle, and a Center Point Arc starting at its
+  // touch point on a circle (Tangent first, then the point-on-curve of the snap, as sketch-ui.js adds them).
+  d = createSketchDraft(blank());
+  d.draw('circle', [[0, -30], [5, -30]]);
+  const K = d.sketch.entities[0].id;
+  const a = [20, -20], c = [0, -30], beta = Math.acos(5 / dist(a, c)), w = Math.atan2(10, 20), t = [5 * Math.cos(w + beta), -30 + 5 * Math.sin(w + beta)];
+  d.draw('line', [a, t], false, true, {}, (sk, made) => [{ spec: { type: 'tangent', entities: [K, made[0]] }, quiet: true },
+    { spec: { type: 'coincident', points: [entityOf(sk, made[0]).b], entity: K }, quiet: true }]);
+  d.draw('arcCenter', [[0, -15], [0, -25], [-10, -15]], false, true, {}, (sk, made) => [{ spec: { type: 'tangent', entities: [K, made[0]] }, quiet: true },
+    { spec: { type: 'coincident', points: [entityOf(sk, made[0]).s], entity: K }, quiet: true }]);
+  out['inferred line and Center Point Arc on a circle'] = d.sketch;
+  return out;
+};
+
+test('old files: sketches the Slot, Fillet and Tangent Arc tools make, with or without On curve on a Tangent pair, solve to where they were saved', () => {
+  const sketches = toolSketches();
+  const pairs = (s) => s.constraints.filter((c) => c.type === 'tangent' && s.constraints.some((k) => k.type === 'coincident' && k.entity !== undefined && c.entities.includes(k.entity)
+    && c.entities.some((id) => id !== k.entity && [entityOf(s, id).a, entityOf(s, id).b, entityOf(s, id).s, entityOf(s, id).e].includes(k.points[0]))));
+  assert.equal(sketches.slot.constraints.filter((c) => c.type === 'tangent').length, 4);
+  assert.equal(pairs(sketches['tangent arc ending On curve on its own arc']).length, 1, 'the snap kept its point-on-curve on the Tangent pair');
+  assert.equal(pairs(sketches['inferred line and Center Point Arc on a circle']).length, 2);
+  for (const [name, made] of Object.entries(sketches)) {
+    const saved = JSON.parse(JSON.stringify(made));
+    assert.ok(constraintResidual(saved) <= 1e-9, `${name}: saved solved`);
+    const solved = ok(solveSketch(saved));
+    sameCoords(solved, saved, 1e-9, name);
+    assert.deepEqual(solved.constraints, saved.constraints, `${name}: constraints unchanged`);
+    assert.ok(coords(solved).flat().every(Number.isFinite));
+  }
+});
+
+// ---- Pinned, decision pending --------------------------------------------------------------------------------------------
+// Whether a line that doubles back along an arc from its end (a cusp: within the 3 degree snap of the reverse of the arc's
+// tangent there) should infer Tangent is an open question for the project owner. This only pins what happens today.
+test('PINNED (cusp decision pending): a line doubling back along an arc from its end infers Tangent today', () => {
+  const RAD = Math.PI / 180, e = [10 * Math.cos(30 * RAD), 10 * Math.sin(30 * RAD)];
+  const s0 = { ...blank(), points: [{ id: 'c', u: 0, v: 0 }, { id: 's', u: 10, v: 0 }, { id: 'e', u: e[0], v: e[1] }],
+    entities: [{ id: 'a1', kind: 'arc', c: 'c', s: 's', e: 'e', ccw: true, construction: false }], next: 5 };
+  // The arc arrives at e going counter-clockwise; back the way it came, 2 degrees off, is a cusp with the arc.
+  const forward = forwardAtEnd(s0, 'a1'), turn = 2 * RAD;
+  const back = [-(forward[0] * Math.cos(turn) - forward[1] * Math.sin(turn)), -(forward[0] * Math.sin(turn) + forward[1] * Math.cos(turn))];
+  const r = inferDirection(e, [e[0] + 20 * back[0], e[1] + 20 * back[1]], { tangents: tangentSources(s0, e, { round: true }) });
+  assert.equal(r?.type, 'tangent', 'today: Tangent is inferred for the cusp');
+  assert.ok(dot(sub(r.p, e), forward) < 0, 'and the line goes back along the arc');
+  const draft = createSketchDraft(s0);
+  draft.draw('line', [e, r.p], false, true, {}, (s, made) => inferredSpecs(r, made[0]).map((spec) => ({ spec, quiet: true })));
+  const s = draft.sketch;
+  assert.ok(s.constraints.some((c) => c.type === 'tangent'), 'today: the Tangent is kept');
+  assert.ok(constraintResidual(s) <= 1e-9);
+});
+
+// ---- The kind of touch a Tangent stores follows the solve ---------------------------------------------------------------
+// A Tangent between two circles or arcs stores whether they touch inside (`internal`), chosen from the geometry when it is
+// added. Where an end of one is held On curve on the other, tangency is written at that point and the solve decides inside
+// or outside; the stored kind must be what it reached, or deleting the On curve leaves a Tangent the geometry does not
+// satisfy (the sketch draft refuses it: "The sketch constraints are not satisfied by its geometry").
+test('an arc held On curve and then made Tangent stores the kind of touch it was solved to; deleting the On curve keeps it', () => {
+  // B starts at the top of A, (0, 10), with its centre (-3, 8) inside A's circle: nearer an inside touch by the distances,
+  // but the solve moves it out to touch A from outside at the held point.
+  for (const target of ['arc', 'circle']) {
+    const s0 = heldArc(target, [0, 10], [-3, 8]);
+    const on = { type: 'coincident', points: ['q'], entity: 'A' }, tangent = { type: 'tangent', entities: ['A', 'B'] };
+    const s = ok(addConstraint(ok(addConstraint(s0, on)), tangent));
+    checkHeld(s, true, `${target}: held and tangent`);
+    assert.equal(s.constraints.find((c) => c.type === 'tangent').internal, undefined, `${target}: stored as touching outside`);
+    const alone = without(s, idOf(s, 'coincident'));
+    assert.ok(constraintResidual(alone) <= STORED, `${target}: Tangent alone holds as it is`);
+    sameCoords(alone, s, 0, `${target}: deleting the On curve moves nothing`);
+    const moved = ok(dragPoint(alone, 'c2', [P(alone, 'c2')[0] - 0.5, P(alone, 'c2')[1] + 0.5]));
+    close(dist(P(moved, 'c1'), P(moved, 'c2')), radiusOf(moved, 'A') + radiusOf(moved, 'B'), STORED, `${target}: still touching outside after a drag`);
+    // The other order, and an inside start, are unchanged: the kind stored is the one the geometry has.
+    const inside = ok(addConstraint(ok(addConstraint(heldArc(target, [6, 8], [3, 4.5]), on)), tangent));
+    assert.equal(inside.constraints.find((c) => c.type === 'tangent').internal, true, `${target}: inside stays inside`);
+    assert.ok(constraintResidual(without(inside, idOf(inside, 'coincident'))) <= STORED);
+  }
+});

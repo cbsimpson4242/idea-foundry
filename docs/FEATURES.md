@@ -646,7 +646,8 @@ SOLID. The right panel contains options and properties only.
 - **Constraints** (SKETCH ribbon, CONSTRAINTS group and menu): Coincident (two points, or a point
   on a line, circle, arc or ellipse), Collinear, Concentric, Midpoint (line or arc), Fix/Unfix,
   Horizontal, Vertical, Parallel, Perpendicular, Tangent (line–circle/arc, circle/arc–circle/arc,
-  inside or outside; where an end of one is held on the other by a point-on-curve Coincident, tangent at that point),
+  inside or outside; where an end of one is held on the other by a point-on-curve Coincident, tangent at that point,
+  inside or outside as it solves to, which the Tangent keeps if the Coincident is deleted),
   Equal (lines, circles/arcs, ellipses) and Symmetry (two points or two curves
   about a line). Click the button, then the geometry (Fusion's way), or select first and click the
   button. The sketch origin and its axes can be picked like any point or line. Each constraint has

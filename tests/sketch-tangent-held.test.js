@@ -293,3 +293,29 @@ test('PINNED (cusp decision pending): a line doubling back along an arc from its
   assert.ok(s.constraints.some((c) => c.type === 'tangent'), 'today: the Tangent is kept');
   assert.ok(constraintResidual(s) <= 1e-9);
 });
+
+// ---- The kind of touch a Tangent stores follows the solve ---------------------------------------------------------------
+// A Tangent between two circles or arcs stores whether they touch inside (`internal`), chosen from the geometry when it is
+// added. Where an end of one is held On curve on the other, tangency is written at that point and the solve decides inside
+// or outside; the stored kind must be what it reached, or deleting the On curve leaves a Tangent the geometry does not
+// satisfy (the sketch draft refuses it: "The sketch constraints are not satisfied by its geometry").
+test('an arc held On curve and then made Tangent stores the kind of touch it was solved to; deleting the On curve keeps it', () => {
+  // B starts at the top of A, (0, 10), with its centre (-3, 8) inside A's circle: nearer an inside touch by the distances,
+  // but the solve moves it out to touch A from outside at the held point.
+  for (const target of ['arc', 'circle']) {
+    const s0 = heldArc(target, [0, 10], [-3, 8]);
+    const on = { type: 'coincident', points: ['q'], entity: 'A' }, tangent = { type: 'tangent', entities: ['A', 'B'] };
+    const s = ok(addConstraint(ok(addConstraint(s0, on)), tangent));
+    checkHeld(s, true, `${target}: held and tangent`);
+    assert.equal(s.constraints.find((c) => c.type === 'tangent').internal, undefined, `${target}: stored as touching outside`);
+    const alone = without(s, idOf(s, 'coincident'));
+    assert.ok(constraintResidual(alone) <= STORED, `${target}: Tangent alone holds as it is`);
+    sameCoords(alone, s, 0, `${target}: deleting the On curve moves nothing`);
+    const moved = ok(dragPoint(alone, 'c2', [P(alone, 'c2')[0] - 0.5, P(alone, 'c2')[1] + 0.5]));
+    close(dist(P(moved, 'c1'), P(moved, 'c2')), radiusOf(moved, 'A') + radiusOf(moved, 'B'), STORED, `${target}: still touching outside after a drag`);
+    // The other order, and an inside start, are unchanged: the kind stored is the one the geometry has.
+    const inside = ok(addConstraint(ok(addConstraint(heldArc(target, [6, 8], [3, 4.5]), on)), tangent));
+    assert.equal(inside.constraints.find((c) => c.type === 'tangent').internal, true, `${target}: inside stays inside`);
+    assert.ok(constraintResidual(without(inside, idOf(inside, 'coincident'))) <= STORED);
+  }
+});

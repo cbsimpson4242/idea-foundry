@@ -54,17 +54,20 @@ function computer({ client, project: id, engine, stepReuse = true }) {
   };
   return {
     store, notes, evaluate,
-    // An accepted evaluation of the saved document as the worker runs it: shared shapes first, then the cache, then the replay; the
-    // cache writes its entry and the share uploads it.
+    // An accepted evaluation of the saved document as the worker runs it while the page opens it (the only time the store is asked
+    // for shapes, geometry-share.js): shared shapes first, then the cache, then the replay; the cache writes its entry and the share
+    // uploads it.
     async open(features) {
       const resolved = resolveFeatures(features);
+      share.configure(config = { ...config, opening: true });
       share.accepted(resolved);
       const fetched = await share.fill(resolved);
+      share.configure(config = { ...config, opening: false });
       let rejected = null;
       const found = await cache.restore(resolved, { onRejected: (what) => { rejected = what; } });
       await share.settle(fetched, found, rejected);
-      const result = evaluate(features);
       await share.release(fetched);
+      const result = evaluate(features);
       cache.noteResult(resolved);
       config = { ...config, save: 1 };
       share.configure(config);

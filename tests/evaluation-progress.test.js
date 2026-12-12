@@ -39,6 +39,11 @@ test('after the step count of an opened project: what came from the shapes kept 
   // Fetched from the project store: the label of the computer that sent them, and the save they were built from.
   assert.equal(keptWords({ kept: 309, of: 309, from: { machine: 'Workshop PC', save: 12 } }), ' · shapes from Workshop PC (save 12)');
   assert.equal(keptWords({ kept: 300, of: 309, from: { machine: '', save: null } }), ' · 300 of 309 steps from another computer');
+  // Shapes the project store had that were not used: said once with the open, with the way to replace them.
+  assert.equal(keptWords({ unused: { why: 'reading shapes fetched from the store was stopped again', suspect: true } }),
+    ' · this browser skips the project store\'s shapes as suspect (reading shapes fetched from the store was stopped again); Engine ▸ Rebuild From Scratch replaces them with this computer\'s build');
+  assert.equal(keptWords({ kept: 4, of: 9, unused: { why: 'the link to the store is slower than building the steps here.', suspect: false } }),
+    ' · 4 of 9 steps kept from last time · the project store\'s shapes were not used (the link to the store is slower than building the steps here); Engine ▸ Rebuild From Scratch replaces them with this computer\'s build');
   assert.equal(progressDetail({ phase: 'fetch', done: 1258291, total: 3250586, from: { machine: 'Workshop PC' }, at: 0 }, { now: 5000, began: 0 }), 'fetching the shapes built on Workshop PC (1.2 of 3.1 MB)');
   assert.equal(progressDetail({ phase: 'fetch', done: 0, total: 10, at: 0 }, { now: 5000, began: 0 }), 'fetching the shapes built on another computer (0 of 0 MB)');
 });
@@ -101,5 +106,25 @@ test('the editor passes on the progress of its pending operation, not of a previ
   const opened = await editor.load({ features: named });
   assert.equal(opened.ok, true, opened.error);
   assert.deepEqual(heard.filter((update) => update.phase === 'step').map((update) => update.label), ['Base plate', featureName(named, 'f22')]);
+  assert.equal(opened.unused, undefined);
+  evaluator.dispose();
+});
+
+test('the editor\'s load says the project store\'s shapes that were not used, kept from the first evaluation of the opening', async () => {
+  const evaluator = kernel.createDocumentEvaluator();
+  const heard = [];
+  let fail = true;
+  const editor = createEditor({
+    evaluate: async (resolved, options, progress) => {
+      // The opening's first evaluation hears the store (geometry-share.js), then a step fails and the editor evaluates again.
+      if (fail) { progress?.onProgress({ phase: 'shared', unused: 'the entry does not match its record', suspect: true }); fail = false; throw Object.assign(new Error('refused'), { featureId: 'f3' }); }
+      return evaluator.evaluate(structuredClone(resolved), options, progress?.onProgress ?? null);
+    },
+    endSession() {}, cancel() {},
+  }, () => {}, { onProgress: (update) => heard.push(update) });
+  const opened = await editor.load({ features: document(3) });
+  assert.equal(opened.ok, true, opened.error);
+  assert.deepEqual(opened.unused, { why: 'the entry does not match its record', suspect: true });
+  assert.ok(!heard.some((update) => update.phase === 'shared'), 'not shown as progress');
   evaluator.dispose();
 });

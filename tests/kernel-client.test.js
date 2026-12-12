@@ -471,7 +471,7 @@ test('a worker waiting for a font the page is still fetching is not hung: the gr
   } finally { setFontSource(null); }
 });
 
-test('a fetched entry whose engine the page stopped, or saw crash, while reading it is named to every later engine; nothing else is', async () => {
+test('a fetched entry whose engine the user stopped, the page closed, or the page saw crash, while reading it is named to every later engine; nothing else is', async () => {
   const project = 'kcreadkcreadkcread01';
   const client = createKernelClient(() => {}, { share: () => ({ project, machine: 'Test PC', save: 1, command: false }) });
   const configs = (worker) => worker.sent.filter((message) => message.kind === 'geometry-share').map((message) => message.config);
@@ -489,5 +489,53 @@ test('a fetched entry whose engine the page stopped, or saw crash, while reading
   FakeWorker.all[1].onerror({ message: 'out of memory' });
   FakeWorker.all[2].reply({ type: 'ready', execution: 'parallel-cpu' });
   assert.deepEqual(configs(FakeWorker.all[2]).at(-1), { project, machine: 'Test PC', save: 1, command: false, fetch: false, stopped: [a], crashed: [b] });
+  // Rebuild from scratch closes the engine on the page's own account: not a stop by the user (a stop counts towards skipping the
+  // entry, geometry-share.js).
+  const d = 'd'.repeat(64);
+  FakeWorker.all[2].reply({ type: 'cache', note: { shared: { reading: { sha256: d, project } } } });
+  client.rebuild();
+  FakeWorker.all[3].reply({ type: 'ready', execution: 'parallel-cpu' });
+  assert.deepEqual(configs(FakeWorker.all[3]).at(-1), { project, machine: 'Test PC', save: 1, command: false, fetch: false, stopped: [a], closed: [d], crashed: [b] });
+  client.dispose();
+});
+
+test('only the user\'s Stop counts against a fetched entry it interrupts: the page\'s own replacement after a cancel is a close, and a read that finished is nothing', async () => {
+  const project = 'kcgracekcgracekcgr01';
+  const client = createKernelClient(() => {}, { graceMs: 30, share: () => ({ project, machine: 'Test PC', save: 1, command: false }) });
+  const told = () => configs(FakeWorker.all.at(-1)).at(-1);
+  const configs = (worker) => worker.sent.filter((message) => message.kind === 'geometry-share').map((message) => message.config);
+  const has = (list, sha) => (list ?? []).includes(sha);
+  const [during, after, overdue, stopped] = ['1', '2', '3', '4'].map((digit) => digit.repeat(64));
+  FakeWorker.all[0].reply({ type: 'ready', execution: 'parallel-cpu' });
+  // A cancel the engine does not answer within the grace period, while it reads fetched shapes: replaced by the page, not stopped.
+  void settle(client.evaluate([{ id: 'stuck' }]));
+  FakeWorker.all[0].reply({ type: 'cache', note: { shared: { reading: { sha256: during, project } } } });
+  client.cancel();
+  void settle(client.evaluate([{ id: 'next' }]));
+  await wait(60);
+  assert.equal(FakeWorker.all.length, 2, 'replaced after the grace period');
+  FakeWorker.all[1].reply({ type: 'ready', execution: 'parallel-cpu' });
+  assert.ok(has(told().closed, during) && !has(told().stopped, during), `the grace replacement is the page's own: ${JSON.stringify(told())}`);
+  // The read finished; the engine then replays the remaining steps or waits for fonts, and the user stops it: nothing to report.
+  FakeWorker.all[1].reply({ type: 'cache', note: { shared: { reading: { sha256: after, project } } } });
+  FakeWorker.all[1].reply({ type: 'cache', note: { shared: { read: { sha256: after } } } });
+  client.stop();
+  FakeWorker.all[2].reply({ type: 'ready', execution: 'parallel-cpu' });
+  assert.ok(![told().stopped, told().closed, told().crashed].some((list) => has(list, after)), 'a read that finished is not held against the entry');
+  // An abandoned request that outlives the grace period with nothing waiting; the next request replaces the engine: not a stop.
+  void settle(client.evaluate([{ id: 'stuck again' }]));
+  FakeWorker.all[2].reply({ type: 'cache', note: { shared: { reading: { sha256: overdue, project } } } });
+  client.cancel();
+  await wait(60);
+  assert.equal(FakeWorker.all.length, 3, 'kept while nothing waits');
+  void settle(client.evaluate([{ id: 'newer' }]));
+  assert.equal(FakeWorker.all.length, 4, 'replaced for the newer request');
+  FakeWorker.all[3].reply({ type: 'ready', execution: 'parallel-cpu' });
+  assert.ok(has(told().closed, overdue) && !has(told().stopped, overdue));
+  // Stop while the shapes themselves are being read: a stop.
+  FakeWorker.all[3].reply({ type: 'cache', note: { shared: { reading: { sha256: stopped, project } } } });
+  client.stop();
+  FakeWorker.all[4].reply({ type: 'ready', execution: 'parallel-cpu' });
+  assert.ok(has(told().stopped, stopped) && !has(told().closed, stopped));
   client.dispose();
 });

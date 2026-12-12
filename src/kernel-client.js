@@ -42,12 +42,15 @@ export const REPLACED = 'The geometry engine was replaced while it was busy.';
 // geometry-share.js), asked before every evaluation and by `shareChanged()`, and told to the worker when it changes (and to every new
 // worker). A project whose fetched shapes stopped an engine ({ shared: { crashed } }), or that was rebuilt from scratch, is fetched
 // for no more in this page (`fetch: false`, for every document's engine).
-// An engine reading shapes it fetched ({ shared: { reading } } until { shared: { read } }) that this page stops on purpose (Stop, a
-// replacement, Rebuild from scratch, Restart, closing the document) is named in `stopped`, one that crashed or became unusable in
-// `crashed`, to every later engine: geometry-share.js then knows why its mark is still up. Neither is ever told to the store. Either
-// way this page fetches that project's shapes no more (a hang the user stopped would only come back).
+// An engine reading shapes it fetched ({ shared: { reading } } until { shared: { read } }) that the user stops (Stop, Restart) is
+// named in `stopped`, one the page closes or replaces on its own account (Rebuild from scratch, closing the document, the step
+// reuse switch, the replacement after a cancel the engine did not answer within the grace period or before the next request) in
+// `closed`, one that crashed or became unusable in `crashed`, to every later engine: geometry-share.js then knows
+// why its mark is still up (a read stopped twice is one that hangs: that browser skips the entry). None is ever told to the store.
+// Either way this page fetches that project's shapes no more (a hang the user stopped would only come back).
 const noFetch = new Set();
 const stoppedReads = new Set();
+const closedReads = new Set();
 const crashedReads = new Set();
 const MAX_READS = 64;
 const remember = (set, sha) => { set.add(sha); for (const old of [...set].slice(0, Math.max(0, set.size - MAX_READS))) set.delete(old); };
@@ -93,9 +96,9 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
     clearTimeout(startupTimer);
     startupTimer = setTimeout(() => lost(current, 'it took too long to start'), ms);
   };
-  // `crashed`: the worker failed by itself (lost), not stopped by this page.
-  const terminate = (crashed = false) => {
-    if (reading) { remember(crashed ? crashedReads : stoppedReads, reading.sha256); if (reading.project) noFetch.add(reading.project); }
+  // `how` the worker goes: 'stopped' by the user, 'closed' by the page, or 'crashed' (it failed by itself: lost).
+  const terminate = (how) => {
+    if (reading) { remember(how === 'crashed' ? crashedReads : how === 'stopped' ? stoppedReads : closedReads, reading.sha256); if (reading.project) noFetch.add(reading.project); }
     reading = null;
     clearTimeout(startupTimer);
     clearTimeout(graceTimer);
@@ -119,11 +122,12 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
     if (!abandoned.size) { overdue = false; if (graceTimer !== null) { clearTimeout(graceTimer); graceTimer = null; } }
   };
   // Replace the worker on purpose. The requests still wanted are sent again to the new one (in order) once it is ready, except one
-  // with a signal of its own that this worker had already been given.
-  const replace = () => {
+  // with a signal of its own that this worker had already been given. `how`: 'stopped' by the user (Stop), else the page's own
+  // replacement of an engine still busy with an abandoned request ('closed': a cancel or a newer request is not a stop).
+  const replace = (how = 'closed') => {
     for (const [id, request] of requests) if (request.own && request.on === generation) { requests.delete(id); reject(request, REPLACED, { replaced: true }); }
     const waiting = [...requests.entries()].sort(([a], [b]) => a - b).map(([, request]) => request.message);
-    terminate();
+    terminate(how);
     queueing = true;
     outbox = waiting;
     start();
@@ -143,7 +147,7 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
   const lost = (current, detail, scriptError = false) => {
     if (current !== generation) return;
     const wasReady = ready;
-    terminate(true);
+    terminate('crashed');
     if (!wasReady) { void startFailed(current, detail, scriptError); return; }
     rejectRequests(CRASHED, { crashed: true });
     queueing = false;
@@ -253,7 +257,7 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
     let text = 'null';
     try {
       const config = share() ?? null;
-      const reads = { ...(stoppedReads.size ? { stopped: [...stoppedReads] } : {}), ...(crashedReads.size ? { crashed: [...crashedReads] } : {}) };
+      const reads = { ...(stoppedReads.size ? { stopped: [...stoppedReads] } : {}), ...(closedReads.size ? { closed: [...closedReads] } : {}), ...(crashedReads.size ? { crashed: [...crashedReads] } : {}) };
       text = JSON.stringify(config?.project ? { ...config, ...(noFetch.has(config.project) ? { fetch: false } : {}), ...reads } : config);
     } catch { text = 'null'; }
     if (text === shared) return;
@@ -361,7 +365,7 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
     stop() {
       if (disposed || (!ready && !queueing)) return;
       rejectRequests(CANCELLED, { cancelled: true });
-      replace();
+      replace('stopped');
     },
     // Start a fresh engine (the Restart geometry engine command), from any state. The shapes kept on this computer go too
     // (geometry-cache.js): if one of them ever misled the engine, a restart is what the user reaches for. The new engine opens the
@@ -369,7 +373,8 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
     // `keepCache` (the step reuse switch, step-reuse-setting.js restartEngines): the kept shapes stay.
     restart({ keepCache = false } = {}) {
       if (disposed) return;
-      terminate();
+      // The Restart command is the user's stop; the step reuse switch restarting every engine is the page's own (closed).
+      terminate(keepCache ? 'closed' : 'stopped');
       if (!keepCache) void dropGeometryCache();
       reuse = stepReuseEnabled();
       rejectRequests('The geometry engine was restarted.', { cancelled: true });
@@ -391,7 +396,7 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
       if (disposed) return;
       try { const project = share?.()?.project; if (project) noFetch.add(project); } catch { /* no project */ }
       rejectRequests(CANCELLED, { cancelled: true });
-      terminate();
+      terminate('closed');
       queueing = true;
       outbox = [];
       crashRestarts = 0;
@@ -401,7 +406,7 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
       drawing?.dispose();
       drawing = null;
     },
-    dispose() { disposed = true; terminate(); rejectRequests(CANCELLED, { cancelled: true }); analysis.dispose(); drawing?.dispose(); },
+    dispose() { disposed = true; terminate('closed'); rejectRequests(CANCELLED, { cancelled: true }); analysis.dispose(); drawing?.dispose(); },
   };
 }
 

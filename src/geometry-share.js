@@ -21,21 +21,29 @@
 //   that must read back, the mark held while it reads) guards it.
 //   - Nothing this browser finds is ever told to the store: the store drops an entry only when its own sha256 check fails (or to
 //     make room), and only Rebuild from scratch replaces one. What this browser finds wrong stays here (geometry-share-marks.js,
-//     for this engine build only: a new release starts afresh): bytes that arrived whole, match the store's sha256 and then do not
+//     for this engine build only: a new release starts afresh, and two builds open in one browser keep their own marks): bytes that arrived whole, match the store's sha256 and then do not
 //     decode (isDamaged), fail a check, or that the cache refused to read (`settle`; an entry another tab's cache evicted first is a
 //     plain miss) are skipped by this browser. A transfer that fails, stalls or is cut short, bytes that do not match the sha256
 //     (damaged on the way, or on the store's disk: the store notices that itself), or memory this browser could not get, change
 //     nothing: the document is rebuilt and the entry tried again later.
-//   - The read is marked, with a Web Lock held, from before the shapes go to OCCT's reader until the evaluation that uses them has
-//     finished (`release`); the page is told ({ shared: { reading } }, then { read }). A mark still up while nobody holds its lock
-//     means the engine went while reading those shapes. Why, the page tells the next engine (kernel-client.js: config `stopped` or
-//     `crashed`): one the page stopped (Stop, a replacement, Rebuild from scratch, closing the document) is not evidence against
-//     the entry; one that crashed or became unusable (out of memory, say) makes this browser skip the entry; one nobody knows of
-//     (the tab was reloaded or closed, or crashed with the page) counts as an interruption, and only MAX_INTERRUPTED of those in a
-//     row make this browser skip it. A skipped entry's project is not fetched for again in this page (`{ shared: { crashed } }`).
-//   - The store is asked once per opening of the project in an engine (its first evaluation that would read the cache, and again
-//     when the page opens the project into the tab once more: config `opening`), not on every edit; a store that did not answer, or a transfer that failed, is asked again no sooner than RETRY_MS later, doubling
-//     up to MAX_RETRY_MS. Uploads ask it only after a save.
+//   - The read is marked, with a Web Lock held, from before the shapes go to OCCT's reader until the cache's read of them is over
+//     (`release`, as soon as the cache has read or refused them: not after the evaluation, its remaining steps, its meshing or its
+//     wait for fonts); the page is told ({ shared: { reading } }, then { read }). A mark still up while nobody holds its lock means
+//     the engine went while reading those shapes. Why, the page tells the next engine (kernel-client.js: config `stopped`, `closed`
+//     or `crashed`): one the page closed (Rebuild from scratch, closing the document, the engine replaced after a cancel it did not
+//     answer in time, the step reuse switch) is not evidence against the entry; one the user stopped (Stop, Restart) counts as a
+//     stop, and MAX_INTERRUPTED stops in a row make this browser skip the entry (a read that hangs every time); one that crashed or
+//     became unusable (out of memory, say) makes this browser skip it at once; one nobody knows of (the tab was reloaded or closed,
+//     or crashed with the page) counts as an interruption, and MAX_INTERRUPTED of those in a row make this browser skip it. An
+//     engine that goes after the read (a crash while it meshes the shapes, say) is not held against the entry. A skipped entry's
+//     project is not fetched for again in this page (`{ shared: { crashed } }`).
+//   - The store is asked only while the page opens the document (config `opening`: from the project store, or a reload),
+//     once per opening, never from an edit's evaluation: a store that did not answer, or a transfer that failed, is asked again at
+//     the next opening of the document, so a store that hangs never holds up an edit. Uploads ask it only after a save.
+//   - Shapes the store had that were not used ({ phase: 'shared', unused, suspect } through the evaluation's progress: an entry this
+//     browser skips as suspect, or one too large, too slow to fetch, cut short or refused) are said once, with the opening's
+//     result (evaluation-progress.js keptWords), so the user knows a rebuild here did not use them (Engine ▸ Rebuild From Scratch
+//     replaces the store's entry with this computer's build).
 //   - Worth it or not: a fetch is given up, and the document rebuilt, when it would take longer than building the steps did where
 //     they were built (the record's costMs), counting READ_MS_PER_MB for reading the shapes: judged from this engine's last measured
 //     link speed before it starts, and from the transfer's own pace after GRACE_MS. A store that does not answer within LOOKUP_MS,
@@ -50,7 +58,7 @@
 // the cache's notes.
 import { CACHE_FORMAT, MAX_BYTES, MAX_ENTRIES, approxBytes, chooseEntry, entryId, entryProblem, entrySeal, evictionPlan, prefixHashes } from './geometry-cache.js';
 import { ENTRY_CODEC, isDamaged, packEntry, unpackEntry } from './geometry-share-codec.js';
-import { createMemoryShareMarks } from './geometry-share-marks.js';
+import { MARK_DAYS, createMemoryShareMarks } from './geometry-share-marks.js';
 
 export const LOOKUP_MS = 5000; // the store's list of entries, and the start of a download
 export const IDLE_MS = 15000; // a download that receives nothing for this long stops
@@ -58,9 +66,7 @@ export const GRACE_MS = 1500; // a download's own pace is judged only after this
 export const SLOW_FLOOR_MS = 2000; // ... and it is never refused as slow when all of it would take less than this
 export const READ_MS_PER_MB = 60; // reading and checking a fetched entry, per MB of its decoded size (measured: docs/PROJECT_STORE.md)
 export const MAX_SHARED = 256 * 1024 * 1024; // the store's limit for one entry as sent
-export const RETRY_MS = 30000; // a store that did not answer (or a transfer that failed) is asked again no sooner than this ...
-export const MAX_RETRY_MS = 10 * 60 * 1000; // ... doubling each time up to this
-export const MAX_INTERRUPTED = 2; // reads of an entry interrupted for a reason nobody knows before this browser skips it
+export const MAX_INTERRUPTED = 2; // reads of an entry interrupted for a reason nobody knows (or stopped by the user) before this browser skips it
 const HASH = /^[0-9a-f]{16}$/;
 const SHA = /^[0-9a-f]{64}$/;
 const LOCKS = 'idea-foundry-geometry-share';
@@ -110,15 +116,15 @@ export function createGeometryShare({
   client, store, evaluator, engine, report = () => {}, busy = () => false, cacheFormat = CACHE_FORMAT, maxEntries = MAX_ENTRIES, maxBytes = MAX_BYTES,
   marks = createMemoryShareMarks(), locks = globalThis.navigator?.locks ?? null,
   lookupMs = LOOKUP_MS, idleMs = IDLE_MS, graceMs = GRACE_MS, floorMs = SLOW_FLOOR_MS, waitMs = 250, now = () => performance.now(), clock = Date.now,
-  retryMs = RETRY_MS, maxRetryMs = MAX_RETRY_MS, maxInterrupted = MAX_INTERRUPTED,
+  maxInterrupted = MAX_INTERRUPTED, markDays = MARK_DAYS,
   sleep = (ms) => new Promise((done) => setTimeout(done, ms)),
 } = {}) {
-  let config = null; // { project, machine, save, command, fetch, stopped, crashed }
+  let config = null; // { project, machine, save, command, fetch, opening, stopped, closed, crashed }
   let closed = false;
   let judged = false; // marks left up have been judged once (without Web Locks: only then)
   let rate = 0; // bytes per ms of this engine's last transfer
   const noFetch = new Set(); // projects this engine fetches nothing for
-  const asked = new Map(); // project -> { done: true } once the store answered, or { failures, retryAt } after it did not
+  const asked = new Set(); // projects the store was asked about in the current opening (answered or not)
   const distrusted = new Set(); // projects whose shared entries this engine's own build replaces (Rebuild from scratch)
   const held = new Map(); // sha256 -> release of the lock held while this engine reads that fetched entry
   const transfers = new Set(); // { project, controller, upload }
@@ -153,39 +159,52 @@ export function createGeometryShare({
     try { await marks.put({ sha256: record.sha256, project, key: record.key, engine, state: 'bad', why, at: clock() }); } catch { /* skipped by this engine at least */ }
     skippedHere.add(record.sha256);
   }
+  const mine = (sha256) => ({ engine, sha256 });
   const skippedHere = new Set();
   // Is the read marked by `mark` over (nobody holds its lock)? Without Web Locks: only before this engine's first judgement.
   const free = async (mark) => (locks?.request
     ? locks.request(lockName('reading', mark.sha256), { ifAvailable: true }, async (lock) => Boolean(lock)).catch(() => false)
     : !judged);
-  // Marks left up by an engine that went while reading a fetched entry, judged by why it went (see the header); marks of another
-  // engine build have expired.
+  // Marks left up by an engine of this build that went while reading a fetched entry, judged by why it went (see the header).
+  // Another build's marks are its own (two builds of the app can be open in one browser): dropped only once untouched for
+  // `markDays`. Resolves the reasons this judgement made this browser skip an entry of the current project ('' for none).
   async function judgeMarks() {
-    let listed;
-    try { listed = await marks.list(); } catch { return; }
+    let listed, skipped = '';
+    try { listed = await marks.list(); } catch { return skipped; }
     for (const mark of listed) {
-      if (held.has(mark.sha256)) continue;
       if (mark.engine !== engine) {
-        if (mark.state !== 'reading' || await free(mark)) await marks.delete(mark.sha256).catch(() => {});
+        if (!(clock() - (Number(mark.at) || 0) > markDays * 86400000)) continue;
+        if (mark.state !== 'reading' || await free(mark)) await marks.delete({ engine: mark.engine, sha256: mark.sha256 }).catch(() => {});
         continue;
       }
+      if (held.has(mark.sha256)) continue;
       if (mark.state !== 'reading' || !(await free(mark))) continue;
       const count = Number.isSafeInteger(mark.count) ? mark.count : 0;
+      const stops = Number.isSafeInteger(mark.stops) ? mark.stops : 0;
       const base = { sha256: mark.sha256, project: mark.project, key: mark.key, engine, at: clock() };
-      if (config?.stopped?.has(mark.sha256)) {
-        // Stopped by the page: not evidence against the entry (earlier interruptions still count).
-        await (count ? marks.put({ ...base, state: 'interrupted', count }) : marks.delete(mark.sha256)).catch(() => {});
-      } else if (config?.crashed?.has(mark.sha256) || count + 1 >= maxInterrupted) {
+      const left = (counts) => (counts.count || counts.stops ? marks.put({ ...base, state: 'interrupted', ...counts }) : marks.delete(mine(mark.sha256)));
+      const crashed = config?.crashed?.has(mark.sha256), stopped = config?.stopped?.has(mark.sha256);
+      if (config?.closed?.has(mark.sha256) && !crashed && !stopped) {
+        // Closed by the page (Rebuild from scratch, the document closed): not evidence against the entry; earlier counts stand.
+        await left({ ...(count ? { count } : {}), ...(stops ? { stops } : {}) }).catch(() => {});
+      } else if (crashed || (stopped ? stops + 1 : count + 1) >= maxInterrupted) {
         noFetch.add(mark.project);
         note({ crashed: { project: mark.project, key: mark.key } });
-        await skipHere(mark.project, mark, config?.crashed?.has(mark.sha256) ? 'the engine stopped by itself while it was reading shapes fetched from the store'
-          : 'reading shapes fetched from the store was interrupted again');
+        const why = crashed ? 'the engine stopped by itself while it was reading shapes fetched from the store'
+          : stopped ? 'reading shapes fetched from the store was stopped again' : 'reading shapes fetched from the store was interrupted again';
+        await skipHere(mark.project, mark, why);
+        if (mark.project === config?.project) skipped = why;
+      } else if (stopped) {
+        // Stopped by the user: once is no evidence; a read stopped every time is a read that hangs.
+        await left({ ...(count ? { count } : {}), stops: stops + 1 }).catch(() => {});
+        note({ interrupted: { project: mark.project, key: mark.key, count, stops: stops + 1 } });
       } else {
-        await marks.put({ ...base, state: 'interrupted', count: count + 1 }).catch(() => {});
+        await left({ count: count + 1, ...(stops ? { stops } : {}) }).catch(() => {});
         note({ interrupted: { project: mark.project, key: mark.key, count: count + 1 } });
       }
     }
     judged = true;
+    return skipped;
   }
 
   // ---- Fetching ----------------------------------------------------------------------------------------------------------------
@@ -223,7 +242,7 @@ export function createGeometryShare({
         done += value.byteLength;
         rearm();
         const elapsed = now() - started;
-        if (tooSlow({ done, total, elapsed, costMs: record.costMs, readMs: readMs(record.size), graceMs, floorMs })) stop('the store sends the entry more slowly than the steps would build', false);
+        if (tooSlow({ done, total, elapsed, costMs: record.costMs, readMs: readMs(record.size), graceMs, floorMs })) stop('the store sends the entry more slowly than the steps would build');
         if (elapsed - reported >= 100 || done === total) { reported = elapsed; onProgress?.({ phase: 'fetch', done, total, from }); }
       }
       if (signal.aborted) throw signal.reason ?? new Error('stopped');
@@ -237,19 +256,18 @@ export function createGeometryShare({
     return bytes;
   }
 
-  // The store did not answer (or a transfer failed): it is asked again for `project` no sooner than the backoff allows.
-  const unanswered = (project) => {
-    const failures = (asked.get(project)?.failures ?? 0) + 1;
-    asked.set(project, { failures, retryAt: now() + Math.min(retryMs * 2 ** (failures - 1), maxRetryMs) });
-  };
+  // Shapes the store has for the document that this evaluation will not use: said once, with the opening's result (see the header).
+  // `suspect`: this browser skips the entry as wrong, not merely for its size or the link.
+  const unused = (onProgress, why, suspect = false) => onProgress?.({ phase: 'shared', unused: why, suspect });
 
   async function fill(features, { onProgress = null } = {}) {
     const project = config?.project;
     if (closed || !project) return null;
-    // Asked once per opening; after a store that did not answer, only once the backoff allows.
-    const state = asked.get(project);
-    if (state?.done || (state && now() < state.retryAt)) return null;
-    await judgeMarks();
+    // Only while the page opens the document, once per opening: never from an edit's evaluation.
+    if (!config.opening || asked.has(project)) return null;
+    asked.add(project);
+    const skippedNow = await judgeMarks();
+    if (skippedNow && config?.project === project) unused(onProgress, skippedNow, true);
     if (closed || config?.project !== project || config.fetch === false || noFetch.has(project)) return null;
     const { keys, start } = evaluator.replayEstimate(features);
     let have = start;
@@ -259,55 +277,66 @@ export function createGeometryShare({
     const { signal } = transfer.controller;
     const started = now();
     let summary = null, bytes = null;
-    let why = '', retry = true;
-    // `later`: the store may do better another time (it did not answer, or stopped sending); a slow link or a new project: no.
-    const stop = (reason, later = true) => { if (!why) { why = reason; retry = later; transfer.controller.abort(new Error(reason)); } };
+    let why = '', listed = false;
+    const stop = (reason) => { if (!why) { why = reason; transfer.controller.abort(new Error(reason)); } };
+    // Said once: the entry the store has was not used (`suspect`: this browser skips it as wrong).
+    const notUsed = (reason, suspect = false) => { note({ skipped: reason }); unused(onProgress, reason, suspect); };
     try {
       const { entries } = await client.geometryEntries(project, { engine, cacheFormat, codec: ENTRY_CODEC, signal, ms: lookupMs });
-      asked.set(project, { done: true });
       let skipped = new Set(skippedHere), counts = new Map();
       try {
-        const listed = await marks.list();
-        skipped = new Set([...skipped, ...listed.filter((mark) => mark.state === 'bad' && mark.engine === engine).map((mark) => mark.sha256)]);
-        counts = new Map(listed.filter((mark) => mark.state === 'interrupted' && mark.engine === engine).map((mark) => [mark.sha256, mark.count]));
+        const marked = (await marks.list()).filter((mark) => mark.engine === engine);
+        skipped = new Set([...skipped, ...marked.filter((mark) => mark.state === 'bad').map((mark) => mark.sha256)]);
+        counts = new Map(marked.filter((mark) => mark.state === 'interrupted').map((mark) => [mark.sha256, { count: mark.count, stops: mark.stops }]));
       } catch { /* this engine's own skips still hold */ }
-      summary = chooseEntry(entries.filter((record) => !skipped.has(record.sha256)).map((record) => remoteSummary(record, { engine, cacheFormat })).filter(Boolean), { engine, keys, from: have });
+      const usable = entries.map((record) => remoteSummary(record, { engine, cacheFormat })).filter(Boolean);
+      summary = chooseEntry(usable.filter((item) => !skipped.has(item.record.sha256)), { engine, keys, from: have });
+      // The longest entry for the document is one this browser skips: said, whether or not a shorter one serves.
+      const best = chooseEntry(usable, { engine, keys, from: have });
+      if (best && skipped.has(best.record.sha256) && !skippedNow) {
+        const mark = (await marks.list().catch(() => [])).find((item) => item.engine === engine && item.sha256 === best.record.sha256);
+        unused(onProgress, `this browser skips the store's entry: ${mark?.why || 'it was found wrong here before'}`, true);
+      }
       if (!summary) return null;
+      listed = true;
       const { record } = summary;
-      if (record.size > maxBytes || record.bytes > MAX_SHARED) { note({ skipped: 'the entry is larger than this browser keeps' }); return null; }
+      if (record.size > maxBytes || record.bytes > MAX_SHARED) { notUsed('the entry is larger than this browser keeps'); return null; }
       // Not worth it on the link measured last: rebuilding is quicker.
-      if (tooSlow({ total: record.bytes, rate, costMs: record.costMs, readMs: readMs(record.size), graceMs, floorMs })) { note({ skipped: 'the link to the store is slower than building the steps here' }); return null; }
+      if (tooSlow({ total: record.bytes, rate, costMs: record.costMs, readMs: readMs(record.size), graceMs, floorMs })) { notUsed('the link to the store is slower than building the steps here'); return null; }
       const from = { machine: typeof record.machine === 'string' ? record.machine : '', save: Number.isSafeInteger(record.save) ? record.save : null };
       bytes = await download(project, record, { signal, stop, why: () => why, onProgress, from });
       if (!bytes) return null;
       // Only bytes that are exactly what the store keeps say anything about the entry.
-      if (await sha256(bytes) !== record.sha256) { note({ failed: 'the entry arrived damaged; it is tried again later', during: 'fetch' }); unanswered(project); return null; }
+      if (await sha256(bytes) !== record.sha256) {
+        const damaged = 'the entry arrived damaged; it is tried again when the document is next opened';
+        note({ failed: damaged, during: 'fetch' }); unused(onProgress, damaged); return null;
+      }
       let entry;
       try { entry = await unpackEntry(bytes, { size: record.size, signal }); }
       catch (cause) {
-        if (isDamaged(cause) && !signal.aborted) { await skipHere(project, record, message(cause)); return null; }
+        if (isDamaged(cause) && !signal.aborted) { await skipHere(project, record, message(cause)); unused(onProgress, message(cause), true); return null; }
         throw cause;
       }
       bytes = null;
       // Checked as the cache checks a local entry before it reads its shapes; the cache checks it all again when it reads it.
       const problem = entryProblem(entry, { engine, keys }) || (entry.kind !== record.kind || entry.keys.length !== record.steps ? 'the entry is not what its record says'
         : entrySeal(entry) === record.seal ? '' : 'the entry does not match its record');
-      if (problem) { await skipHere(project, record, problem); return null; }
+      if (problem) { await skipHere(project, record, problem); unused(onProgress, problem, true); return null; }
       await keepLocally(summary, entry);
-      // Marked from before OCCT reads the shapes until the evaluation using them has finished (`release`).
+      // Marked from before OCCT reads the shapes until the cache's read of them is over (`release`).
       const release = await hold(lockName('reading', record.sha256));
       held.set(record.sha256, release);
-      const count = counts.get(record.sha256);
-      try { await marks.put({ sha256: record.sha256, project, key: record.key, engine, state: 'reading', ...(count ? { count } : {}), at: clock() }); } catch { /* the mark is a precaution */ }
+      const { count, stops } = counts.get(record.sha256) ?? {};
+      try { await marks.put({ sha256: record.sha256, project, key: record.key, engine, state: 'reading', ...(count ? { count } : {}), ...(stops ? { stops } : {}), at: clock() }); } catch { /* the mark is a precaution */ }
       note({ reading: { sha256: record.sha256, project } });
       note({ fetched: { kind: record.kind, steps: record.steps, bytes: record.bytes, size: record.size, ms: Math.round(now() - started), machine: from.machine, save: from.save } });
       return { project, key: record.key, id: summary.id, sha256: record.sha256, steps: record.steps, kind: record.kind, machine: from.machine, save: from.save };
     } catch (cause) {
       if (closed) return null;
       note({ failed: message(cause), during: 'fetch' });
-      // A store that did not answer, or a transfer that failed: asked again after the backoff. A project left or a slow link: no.
-      if (config?.project === project && retry) unanswered(project);
-      else if (!asked.get(project)?.done) asked.set(project, { done: true });
+      // A store that did not answer, or a transfer that failed: asked again at the next opening, never from an edit. Shapes it
+      // listed and did not send are said (not for a project the document left).
+      if (listed && config?.project === project) unused(onProgress, `${message(cause)}; it is tried again when the document is next opened`);
       return null;
     } finally { end(transfer); }
   }
@@ -315,18 +344,21 @@ export function createGeometryShare({
   // After the cache's lookup (`found`: what restore resolved; `rejected`: { id, why } when the cache refused to read the entry it
   // chose) of a document `fill` fetched an entry for: an entry the cache refused is skipped by this browser. One it did not read for
   // another reason (another tab's cache evicted it first) is a plain miss.
+  // Resolves { why, suspect } when the fetched entry was not used for that reason, or null.
   async function settle(fetched, found, rejected = null) {
-    if (!fetched || found?.failure || found?.kept === fetched.steps) return;
-    if (rejected?.id !== fetched.id) return;
-    await skipHere(fetched.project, fetched, `the cache could not use the fetched entry: ${rejected.why}`);
+    if (!fetched || found?.failure || found?.kept === fetched.steps) return null;
+    if (rejected?.id !== fetched.id) return null;
+    const why = `the cache could not use the fetched entry: ${rejected.why}`;
+    await skipHere(fetched.project, fetched, why);
+    return { why, suspect: true };
   }
 
-  // The evaluation that used the fetched entry has finished (or it was not used): its mark comes down (unless this engine has just
-  // put the entry down as skipped: `settle`).
+  // The cache's read of the fetched entry is over (it read it, refused it, or did not get to it): its mark comes down (unless this
+  // engine has just put the entry down as skipped: `settle`). Called before the evaluation that uses the shapes.
   async function release(fetched) {
     if (!fetched) return;
     if (!skippedHere.has(fetched.sha256)) {
-      try { await marks.delete(fetched.sha256); } catch { /* left up, it would be judged as an interruption: try once more */ try { await marks.delete(fetched.sha256); } catch { /* */ } }
+      try { await marks.delete(mine(fetched.sha256)); } catch { /* left up, it would be judged as an interruption: try once more */ try { await marks.delete(mine(fetched.sha256)); } catch { /* */ } }
     }
     held.get(fetched.sha256)?.();
     held.delete(fetched.sha256);
@@ -401,18 +433,19 @@ export function createGeometryShare({
   const kick = () => { uploading ??= upload().finally(() => { uploading = null; if (waiting && !closed) kick(); }); };
 
   return {
-    // { project, machine, save, command, fetch, opening, stopped, crashed } or null: the store project this engine's document belongs
-    // to (`opening`: it is being opened into the tab; `stopped`, `crashed`: sha256 of fetched entries whose engine the page stopped,
-    // or saw crash, while it read them). Transfers of another project stop; a command that starts stops an upload.
+    // { project, machine, save, command, fetch, opening, stopped, closed, crashed } or null: the store project this engine's document
+    // belongs to (`opening`: it is being opened into the tab, the only time the store is asked for shapes; `stopped`, `closed`,
+    // `crashed`: sha256 of fetched entries whose engine the user stopped, the page closed, or the page saw crash, while it read
+    // them). Transfers of another project stop; a command that starts stops an upload.
     configure(next) {
       const was = config;
       const shas = (list) => new Set(Array.isArray(list) ? list.filter((sha) => typeof sha === 'string' && SHA.test(sha)).slice(-64) : []);
       config = next?.project ? {
         project: String(next.project), machine: String(next.machine ?? ''), save: Number.isSafeInteger(next.save) && next.save > 0 ? next.save : null,
-        command: Boolean(next.command), fetch: next.fetch !== false, opening: Boolean(next.opening), stopped: shas(next.stopped), crashed: shas(next.crashed),
+        command: Boolean(next.command), fetch: next.fetch !== false, opening: Boolean(next.opening), stopped: shas(next.stopped), closed: shas(next.closed), crashed: shas(next.crashed),
       } : null;
-      // The store is asked again for a project left and come back, or opened again into this tab (`opening` starts).
-      for (const project of asked.keys()) if (project !== config?.project || (config.opening && !was?.opening)) asked.delete(project);
+      // The store is asked again at the next opening (`opening` starts), or for a project left and come back.
+      for (const project of [...asked]) if (project !== config?.project || (config.opening && !was?.opening)) asked.delete(project);
       for (const transfer of transfers) {
         if (transfer.project !== config?.project) transfer.controller.abort(new Error('the document is no longer that project'));
         else if (transfer.upload && config?.command) transfer.controller.abort(new Error('a command started'));

@@ -72,10 +72,16 @@ async function clickAt(page, p, modifiers = []) {
   for (const key of modifiers.slice().reverse()) await page.keyboard.up(key);
 }
 // The closed profile drawn under a 3D point of its sketch plane, and a click on it.
+// (The pointer is moved there until the profile is under it: after a view change the sketch layer's targets take no pointer until
+// the view has been still for a frame or the pointer moves, sketch-ui.js data-view-moving.)
 async function clickProfile(page, p) {
-  const q = await at(page, p);
-  await page.mouse.move(q.x, q.y, { steps: 3 });
-  const key = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.dataset?.profile ?? null, q);
+  let q, key = null;
+  for (const end = Date.now() + 10000; !key && Date.now() <= end;) {
+    if (q) await frames(page, 2);
+    q = await at(page, p);
+    await page.mouse.move(q.x, q.y, { steps: 3 });
+    key = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.dataset?.profile ?? null, q);
+  }
   assert.ok(key, `a closed profile is under the pointer at ${p}`);
   await page.mouse.click(q.x, q.y);
   return key;
@@ -689,10 +695,24 @@ export async function exerciseExtrudeMixedConfirm(page, mode) {
 // later one is not. Runs on a fresh page.
 export async function exerciseExtrudeMixedOrder(page, mode) {
   const shot = (name) => page.screenshot({ path: `.cache/extrude-mixed-${mode}-${name}.png` });
-  // The sketch whose profile is the element under a 3D point (null: none takes the pointer there).
-  const profileSketchAt = async (p) => {
-    const q = await at(page, p);
-    return page.evaluate(({ x, y }) => { const node = document.elementFromPoint(x, y); return node?.dataset?.profile ? node.closest('[data-sketch]')?.dataset.sketch ?? null : null; }, q);
+  // The sketches whose profiles are the elements under 3D points, read in one frame (null: none takes the pointer there).
+  const profileSketchesAt = async (...points) => {
+    const project = await createProjector(page);
+    return page.evaluate((qs) => qs.map(({ x, y }) => { const node = document.elementFromPoint(x, y); return node?.dataset?.profile ? node.closest('[data-sketch]')?.dataset.sketch ?? null : null; }), points.map(project));
+  };
+  // Waits until the profile of sketch `expected` takes the pointer at `p`, then returns the sketches under `others` read in the same
+  // frame. After Finish Sketch (the camera restored, the canvas grown as the sketch panel closes) or a step reopened, the sketch
+  // layer's targets take no pointer until a frame has passed with the view still (sketch-ui.js, data-view-moving), so a read at
+  // once can find nothing there; a positive read first also makes a read of a sketch that must take no pointer mean something.
+  const profileSketchIs = async (p, expected, what, others = []) => {
+    let shown;
+    for (const end = Date.now() + 15000; ;) {
+      shown = await profileSketchesAt(p, ...others);
+      if (shown[0] === expected || Date.now() > end) break;
+      await frames(page, 2);
+    }
+    assert.equal(shown[0], expected, what);
+    return shown.slice(1);
   };
   const worldClick = async (p) => {
     const q = await at(page, p);
@@ -747,7 +767,7 @@ export async function exerciseExtrudeMixedOrder(page, mode) {
   const [, early, , , late] = stored.map((feature) => feature.id);
   const onLate = [8.5, 8.5, 30];
   const onEarly = [45, 5, 0];
-  assert.equal(await profileSketchAt(onLate), late, 'idle: the new sketch\'s profile takes the pointer');
+  await profileSketchIs(onLate, late, 'idle: the new sketch\'s profile takes the pointer');
 
   // ---- 3. Extrude1 reopened: the later sketch is not offered, the earlier one is; a click on the later profile reaches the face ----
   await page.locator('.timeline-feature').nth(3).dblclick();
@@ -756,8 +776,8 @@ export async function exerciseExtrudeMixedOrder(page, mode) {
   await ready(page);
   await page.mouse.move(8, 8);
   await frames(page);
-  assert.notEqual(await profileSketchAt(onLate), late, 'the sketch made after the step takes no pointer');
-  assert.equal(await profileSketchAt(onEarly), early, 'the sketch before the step (on XY, on nothing the step makes) is offered');
+  const [lateInFace] = await profileSketchIs(onEarly, early, 'the sketch before the step (on XY, on nothing the step makes) is offered', [onLate]);
+  assert.notEqual(lateInFace, late, 'the sketch made after the step takes no pointer');
   // The box's front wall added; then a click where the later profile lies over the top face takes the top face off.
   await clickAt(page, [15, 0, 10]);
   await waitChip(page, '2 faces');
@@ -782,8 +802,8 @@ export async function exerciseExtrudeMixedOrder(page, mode) {
   await ready(page);
   await page.mouse.move(8, 8);
   await frames(page);
-  assert.equal(await profileSketchAt(onEarly), early, 'its own sketch');
-  assert.notEqual(await profileSketchAt(onLate), late, 'not the sketch made after it');
+  const [lateInProfile] = await profileSketchIs(onEarly, early, 'its own sketch', [onLate]);
+  assert.notEqual(lateInProfile, late, 'not the sketch made after it');
   await page.keyboard.press('Escape');
   await panel(page).waitFor({ state: 'hidden' });
   assert.deepEqual(await features(page), stored);
@@ -802,7 +822,7 @@ export async function exerciseExtrudeMixedOrder(page, mode) {
   await ready(page);
   await page.mouse.move(8, 8);
   await frames(page);
-  assert.equal(await profileSketchAt(onEarly), early, 'the earlier sketch\'s profile lies under the pointer');
+  await profileSketchIs(onEarly, early, 'the earlier sketch\'s profile lies under the pointer');
   const q = await at(page, onEarly);
   await page.mouse.move(q.x - 3, q.y - 3);
   await page.mouse.move(q.x, q.y, { steps: 2 });

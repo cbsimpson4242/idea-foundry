@@ -358,9 +358,9 @@ test('a document with a mixed step is file version 21; one without keeps its ver
   const opened = (project.document ?? project).features;
   assert.deepEqual(opened, features);
   near(run(opened).volume, run(features).volume, 'reopened', 0);
-  // An app that reads up to 19 (or one with drawing sheets, 20) refuses it with the newer-version message; this app refuses 23
+  // An app that reads up to 19 (or one with drawing sheets, 20) refuses it with the newer-version message; this app refuses 24
   // the same way.
-  for (const version of [23]) assert.throws(() => parseProject(text.replace('"version":21', `"version":${version}`)), /newer Idea Foundry/);
+  for (const version of [24]) assert.throws(() => parseProject(text.replace('"version":21', `"version":${version}`)), /newer Idea Foundry/);
   assert.ok(JSON.parse(text).version > 19);
 });
 

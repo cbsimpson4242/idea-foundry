@@ -1368,7 +1368,7 @@ function mirrorFeatures(feature, bodies, history, plane) {
     const point = (p) => reflectPoint(p, plane);
     for (const record of records) {
       for (const item of record.shapes) {
-        current = applyRepeatedTool(feature, record, item, mirroredShape(item.shape, plane), current, () => claim(item.seed), point, (thread) => mirrorThread(thread, plane), coincidentPatternBody, item.names ? instanceNames(item.names, feature.id, MIRROR_INSTANCE) : null);
+        current = applyRepeatedTool(feature, record, item, mirroredShape(item.shape, plane), current, () => claim(item.seed), point, (thread) => mirrorThread(thread, plane), coincidentPatternBody, item.toolNames ? instanceNames(item.toolNames, feature.id, MIRROR_INSTANCE) : null);
       }
     }
     free(bodies.map((body) => body.shape));
@@ -1894,12 +1894,12 @@ export function deltaReplayInput(feature, bodies) {
 }
 const PATTERN_SOURCE_LABELS = { round: 'This fillet or chamfer', face: 'This face edit', 'offset-face': 'Offset Face', 'delete-face': 'Delete Face', 'replace-face': 'Replace Face', 'move-face': 'Move Face', draft: 'Draft', mirror: 'This Mirror', rib: 'This Rib', web: 'This Web', 'boundary-fill': 'This Boundary Fill' };
 const patternSourceLabel = (feature) => PATTERN_SOURCE_LABELS[feature.type] ?? feature.type;
-// Each tool shape carries the names of its faces where the step names them (`names`: by face index, as the step's own tool is named:
+// Each tool shape carries the names of its faces where the step names them (`toolNames`: by face index, as the step's own tool is named:
 // a primitive's, an Extrude's caps and sides, a Combine's tool bodies', a dress-up's material change after the faces it came from), so
 // each instance can name its copy (topology-names.js instanceNames).
 function featurePatternTools(feature, bodies, history = []) {
   feature = asNewBody(feature);
-  let make = (shapes, targetIds = null, names = []) => ({ operation: feature.operation, shapes: shapes.map((shape, i) => ({ shape, seed: i ? `${feature.id}.${i + 1}` : feature.id, ...(names[i] ? { names: names[i] } : {}) })), targetIds, affected: [] });
+  let make = (shapes, targetIds = null, names = []) => ({ operation: feature.operation, shapes: shapes.map((shape, i) => ({ shape, seed: i ? `${feature.id}.${i + 1}` : feature.id, ...(names[i] ? { toolNames: names[i] } : {}) })), targetIds, affected: [] });
   // Extrude and primitive Intersect leave bodies the tool misses alone, unlike Combine (which only names its target).
   if (BUILDERS[feature.type]) { const tool = BUILDERS[feature.type](feature); return { ...make([tool], null, [primitiveNames(feature, tool)]), keepOthers: true }; }
   // An Extrude that lists its participating bodies repeats onto those bodies only (followed through lineage, like any targets),
@@ -2021,12 +2021,12 @@ function featurePatternTools(feature, bodies, history = []) {
         // Each change named after the faces it came from (the Boolean's history: a Fillet's blend faces by their blend names).
         for (const [operation, a, aNames, b, bNames] of [['cut', before.shape, namesOf(before), after.shape, namesOf(after)], ['join', after.shape, namesOf(after), before.shape, namesOf(before)]]) {
           const { shape: delta, names } = namedBoolean('cut', a, aNames, b, bNames);
-          if (measureVolume(delta) > EMPTY_VOLUME) shapes.push({ shape: delta, seed: feature.id, operation, ...(names ? { names } : {}) });
+          if (measureVolume(delta) > EMPTY_VOLUME) shapes.push({ shape: delta, seed: feature.id, operation, ...(names ? { toolNames: names } : {}) });
           else delta.delete();
         }
       }
       // Bodies the step made (Mirror of bodies as New Body) are repeated as new bodies.
-      for (const [index, made] of output.filter(b => !bodies.some(prior => prior.id === b.id)).entries()) { const names = namesOf(made); shapes.push({ shape: made.shape.clone(), seed: index ? `${feature.id}.${index + 1}` : feature.id, operation: 'new', ...(names ? { names } : {}) }); }
+      for (const [index, made] of output.filter(b => !bodies.some(prior => prior.id === b.id)).entries()) { const names = namesOf(made); shapes.push({ shape: made.shape.clone(), seed: index ? `${feature.id}.${index + 1}` : feature.id, operation: 'new', ...(names ? { toolNames: names } : {}) }); }
       if (!shapes.length) throw failure(feature, `${patternSourceLabel(feature)} adds or removes no material, so there is nothing to repeat.`);
       const marks = output.flatMap(b => (b.marks ?? []).filter(m => m.round === feature.id));
       return { operation: 'delta', shapes, targetIds: null, affected: [], marks };
@@ -2287,7 +2287,7 @@ function combinedPatternBodies(feature, records, copies, bodies) {
     for (const transform of copies) {
       for (const entry of entries) {
         const tool = transformedPatternShape(entry.item.shape, transform);
-        uses.push({ ...entry, transform, tool, box: reachBox(tool), hits: [], names: entry.item.names ? instanceNames(entry.item.names, feature.id, transform.key) : null });
+        uses.push({ ...entry, transform, tool, box: reachBox(tool), hits: [], names: entry.item.toolNames ? instanceNames(entry.item.toolNames, feature.id, transform.key) : null });
       }
     }
     if (!toolsApart(uses)) return fallBack('instances touch or overlap each other');
@@ -2395,7 +2395,7 @@ function patternBodies(feature, bodies, history) {
         for (const record of records) {
           for (const item of record.shapes) {
             const point = (p) => transformPatternPoint(transform, p);
-            const names = item.names ? instanceNames(item.names, feature.id, transform.key) : null;
+            const names = item.toolNames ? instanceNames(item.toolNames, feature.id, transform.key) : null;
             current = applyRepeatedTool(feature, record, item, transformedPatternShape(item.shape, transform), current, () => claim(transform.key, item.seed), point, (thread) => transformThread(thread, point), coincident, names);
           }
         }

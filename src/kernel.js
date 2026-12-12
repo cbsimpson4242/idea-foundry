@@ -24,7 +24,7 @@ import { arcPastAxis, blendOverlap, roundCheck } from './round-check.js';
 import { SweepUnsupported, sweepRound, sweepSetbacks } from './round-sweep.js';
 import { unit as unit3 } from './round-section.js';
 import { faceEditNormal } from './face-edit.js';
-import { extrudeBodies, extrudeFaceList, isExtrude } from './extrude.js';
+import { extrudeBodies, extrudeFaceList, isExtrude, isMixedExtrude } from './extrude.js';
 import { distance, extrusionTools, openThinWall, resolveObject } from './extrude-kernel.js';
 import { participatesIn } from './extrude-targets.js';
 import { bodyMention } from './body-mention.js';
@@ -838,13 +838,27 @@ function faceExtrusionTools(feature, bodies, history, named = null) {
 const extrudeSign = (feature) => (feature.extent?.type === 'all' ? (feature.extent.flip ? -1 : 1) : Math.sign(feature.distance || 1));
 // The tool is built on the body's own face and shares that face's edges, which its Boolean with the body may change in place: the
 // extrude works on independent copies of the bodies whose faces it extrudes (onCopies), and builds its tools on the copies' faces.
-function extrudeFace(feature, bodies, history = []) {
+// A mixed Extrude builds its faces' and its profiles' tools inside the same call, on the copies (extrudeFaceOf).
+function extrudeFace(feature, bodies, history = [], inference = null) {
   const sources = new Set(extrudeBodies(feature));
-  return onCopies(bodies, (body) => sources.has(body.id), (working) => extrudeFaceOf(feature, working, history));
+  return onCopies(bodies, (body) => sources.has(body.id), (working) => extrudeFaceOf(feature, working, history, inference));
 }
-function extrudeFaceOf(feature, bodies, history) {
+function extrudeFaceOf(feature, bodies, history, inference) {
   // Each tool's face names: its caps, and its side faces after the faces beside its source face (face-names-kernel.js).
   const named = [];
+  // A mixed Extrude: its faces' tools, then its sketch profiles' tools (each along its own normal), all built on the bodies before
+  // the step and applied together as one step, as several faces are: New Body keeps each, Join fuses each in turn with the bodies
+  // it reaches, Cut and Intersect act once with the union of every tool (so the order of the items never matters). A new step's
+  // default Objects are the faces' own bodies, then the shown bodies the tools reach.
+  if (isMixedExtrude(feature)) {
+    const tools = faceExtrusionTools(feature, bodies, history, named);
+    try {
+      const profiled = profileStepTools(feature, bodies, history);
+      tools.push(...profiled.tools);
+      named.push(...profiled.names);
+    } catch (error) { free(tools); throw error; }
+    return applyProfileTools(feature, tools, bodies, inference, named, extrudeBodies(feature));
+  }
   // Several faces act like several sketch profiles: one tool per face, then the profile Extrude operations.
   if (feature.extraFaces?.length) {
     const tools = faceExtrusionTools(feature, bodies, history, named);
@@ -1041,6 +1055,12 @@ function profileOperation(tools, bodies) {
   return 'new';
 }
 function extrudeProfiles(feature, bodies, inference = null, history = []) {
+  const { tools, names } = profileStepTools(feature, bodies, history);
+  return applyProfileTools(feature, tools, bodies, inference, names);
+}
+// The exact tool solids of a step's sketch profiles (a sketch-profile Extrude, or the profiles of a mixed Extrude), with the face
+// names of each: { tools, names }.
+function profileStepTools(feature, bodies, history) {
   let profiles = [];
   // A Thin Extrude of open curves alone needs no closed profile in its sketch.
   if (feature.profiles.length) try {
@@ -1059,9 +1079,12 @@ function extrudeProfiles(feature, bodies, inference = null, history = []) {
     throw failure(feature, `could not build the profile solid (${error instanceof Error ? error.message : error}).`);
   }
   // The profile pieces in plane coordinates, each with the sketch entity it is part of: the tools' side faces are named after them.
-  const segments = chosen.flatMap((profile) => (profile.parts ?? [profile]).flatMap((part) => [part.outer, ...part.holes]).flatMap((loop) => loop.segments));
-  const names = tools.map((tool) => extrudeNames(feature.id, tool, feature.source.plane, extrudeSign(feature), segments));
-  return applyProfileTools(feature, tools, bodies, inference, names);
+  // The tools are owned here until they are returned: a naming that throws frees them.
+  try {
+    const segments = chosen.flatMap((profile) => (profile.parts ?? [profile]).flatMap((part) => [part.outer, ...part.holes]).flatMap((loop) => loop.segments));
+    const names = tools.map((tool) => extrudeNames(feature.id, tool, feature.source.plane, extrudeSign(feature), segments));
+    return { tools, names };
+  } catch (error) { free(tools); throw error; }
 }
 // What a profile Extrude, Revolve, Sweep or Loft does with its exact tool solids (one per profile, owned here): New Body keeps
 // each, Join fuses each with the bodies it reaches, Cut and Intersect act once with their union. With `inference` the operation
@@ -1069,8 +1092,9 @@ function extrudeProfiles(feature, bodies, inference = null, history = []) {
 // `inference.targets` (a new Extrude whose participating bodies are still the default) only the bodies not in `inference.hidden`
 // are considered, and the ones the tools reach (Join: touch or overlap; Cut, Intersect: overlap) become the step's `targets`,
 // written back to `inference.targets` (none for New Body).
-// `names`: the face names of each tool (topology-names-kernel.js), or null.
-function applyProfileTools(feature, tools, bodies, inference = null, names = null) {
+// `names`: the face names of each tool (topology-names-kernel.js), or null. `first`: bodies the inferred targets list first whether
+// the tools reach them or not (a mixed Extrude's faces' own bodies, as a face Extrude lists them).
+function applyProfileTools(feature, tools, bodies, inference = null, names = null, first = []) {
   let current = bodies;
   const toolNames = names ? [...names] : tools.map(() => null);
   try {
@@ -1081,7 +1105,7 @@ function applyProfileTools(feature, tools, bodies, inference = null, names = nul
       feature = { ...feature, operation: inference.operation };
       if (inference.targets) {
         const reached = ['join', 'cut', 'intersect'].includes(feature.operation) ? reachedBodies(tools, shown, feature.operation !== 'join') : [];
-        inference.targets = reached.map((body) => body.id);
+        inference.targets = [...new Set([...(['join', 'cut', 'intersect'].includes(feature.operation) ? first : []), ...reached.map((body) => body.id)])];
         // No shown body reached: Join, Cut or Intersect is refused below (no body takes part), never applied to a hidden one.
         feature = { ...feature, targets: inference.targets };
       }
@@ -1794,6 +1818,10 @@ function featurePatternTools(feature, bodies, history = []) {
   }
   if (isExtrude(feature)) {
     const tools = faceExtrusionTools(feature, bodies, history);
+    // A mixed Extrude repeats its faces' and its profiles' tools together.
+    if (isMixedExtrude(feature)) {
+      try { tools.push(...profileStepTools(feature, bodies, history).tools); } catch (error) { free(tools); throw error; }
+    }
     if (tools.length > 1 && (feature.operation === 'cut' || feature.operation === 'intersect')) {
       // Several faces cut (or intersect) as one aggregate tool, like extrudeFace.
       let merged;
@@ -3135,7 +3163,7 @@ export function createDocumentEvaluator(limits = {}) {
       // The evaluation's own list: steps whose named face references this replay brings up to date are replaced in it, and their keys
       // with them (refreshNamedFaces), so the checkpoints are those of the brought-up-to-date document the interface then holds.
       const features = [...input];
-      const inferIndex = options.inferProfileOperation ? features.findIndex(f => f.id === options.inferProfileOperation && (isProfileExtrude(f) || isForm(f) || isPipe(f))) : -1;
+      const inferIndex = options.inferProfileOperation ? features.findIndex(f => f.id === options.inferProfileOperation && (isProfileExtrude(f) || isMixedExtrude(f) || isForm(f) || isPipe(f))) : -1;
       if (options.inferProfileOperation && inferIndex < 0) throw new Error('Missing profile extrusion to classify.');
       // `inferTargets: { hidden }` also finds a new Extrude's default participating bodies (applyProfileTools) among the bodies
       // that are not hidden; `keepOperation` keeps the step's own operation (one the user chose) instead of inferring it.
@@ -3206,7 +3234,7 @@ export function createDocumentEvaluator(limits = {}) {
             // Steps from `staleFrom` on were resolved again: each is keyed once, as the replay reaches it.
             if (index >= staleFrom) keys[index] = keysOf([features[index]], true)[0];
             const history = historyBefore(features, index);
-            if (index === inferIndex) bodies = replayStep(features, index, bodies, history, (step, given) => (isForm(step) ? formBodies : isPipe(step) ? pipeBodies : extrudeProfiles)(step, given, inference, history), false);
+            if (index === inferIndex) bodies = replayStep(features, index, bodies, history, (step, given) => (isMixedExtrude(step) ? extrudeFace(step, given, history, inference) : (isForm(step) ? formBodies : isPipe(step) ? pipeBodies : extrudeProfiles)(step, given, inference, history)), false);
             else if (reusing) {
               // The step's recorded result when its own inputs are unchanged; otherwise it runs (and is recorded).
               const stepInput = bodies;

@@ -36,8 +36,9 @@ only when it is shown to read nothing that changed. Anything that cannot be show
   there would start from a body changed by a step that may since have been edited or deleted, and its next Boolean can come
   out differently from a fresh rebuild (found by the randomized run: a face Extrude joined after one that was deleted gave the
   same solid with its faces' triangles in another order). So Join, Cut, Intersect (`join`, `cut`, `intersectBodies`: what
-  primitives, Extrudes, Revolve / Sweep / Loft, Holes, Mirror, Rib and Features patterns do with their tools), face Extrude,
-  Shell and modeled Thread work on independent copies of the bodies they may change (kernel.js `onCopies`: the same topology
+  primitives, Extrudes, Revolve / Sweep / Loft, Holes, Mirror, Rib and Features patterns do with their tools), face Extrude
+  (an Extrude of sketch profiles and faces together included: its faces' and its profiles' tools are both built inside the call,
+  on the copies), Shell and modeled Thread work on independent copies of the bodies they may change (kernel.js `onCopies`: the same topology
   in the same order, the face names carried over), and a body passed through is handed back as it was (its copy freed). Their
   Booleans run on the copies in the same order, so the result is the solid the bodies give; it differs from what earlier
   versions built only where a Boolean that left a body in place (a Join test that found no contact, a Cut that removed nothing)
@@ -47,7 +48,8 @@ only when it is shown to read nothing that changed. Anything that cannot be show
   their own Booleans on the bodies they are given, and a step's tool is not copied (a tool that shares edges with a held body,
   such as a Features pattern's tool cut from one, is not covered).
 
-  A copy is used as it is only by the Booleans of the call that made it (a face Extrude's Join). The bodies a step makes from
+  A copy is used as it is only by the Booleans of the call that made it (a face Extrude's Join, the Join of each tool of a
+  mixed Extrude and its merged Cut or Intersect). The bodies a step makes from
   copies are copied again by its next Boolean: every instance of a Features pattern that is applied instance by instance,
   every tool of a multi-profile Join. Measured on a 400 × 60 × 5 plate with a Features pattern of 100 instances in a row
   (Node, one core, the median of four builds, against main before this change): copying is 97 ms of a 4.8 s build of
@@ -72,7 +74,7 @@ only when it is shown to read nothing that changed. Anything that cannot be show
 | Steps | Scope | Why |
 | --- | --- | --- |
 | Box, Cylinder, Sphere, Torus, Coil as New Body | `ids` | They read nothing but their own feature and named references. |
-| The same as Join, Cut, Intersect; Extrude, profile Extrude, Revolve, Sweep, Loft, Pipe; Hole (to a depth, not tapped) | `box` | Their Boolean tests every other body by its reach box first and passes a body whose box is apart from the tool's through unchanged. A face Extrude also reads the timeline order (above). |
+| The same as Join, Cut, Intersect; Extrude, profile Extrude, Revolve, Sweep, Loft, Pipe; Hole (to a depth, not tapped) | `box` | Their Boolean tests every other body by its reach box first and passes a body whose box is apart from the tool's through unchanged. A face Extrude also reads the timeline order (above). An Extrude of sketch profiles and faces together is a face Extrude here: its feature names its sketch, so the sketch (and what it is placed on) is part of the history it reads. |
 | Pattern of Features or Bodies | `box`, reads Moves and the records of what it repeats | As above; bodies it leaves alone come back as new records with its layout (`patternKept`). |
 | Fillet, Chamfer, Combine, Shell, Thread, Move | `ids` | They read only the bodies they name (a Shell also the timeline order, above). |
 | Anything with an extent of All, Hole Through All, tapped Hole, Mirror, joints, rigid groups, Split, imports and meshes, linked parts, Scale, Rib, Web, Boundary Fill, sketches, face edits other than those above, and any kind not listed | `all` | They read every body, or reports, or were not audited: reused only when every input is the same. |
@@ -139,7 +141,10 @@ the geometry cache and then editing early steps. `tests/step-reuse-naming.test.j
 (after earlier evaluations recorded the steps) and cold, with a Hole and a Fillet on faces the Shell made; a Thread on a moved
 cylinder, cosmetic and modelled; the same after opening from kept shapes and editing an early step; a removed face that is really
 gone (the same repairable error warm and cold); and a reorder of steps whose names a Shell reads. Each result is compared with a
-fresh full replay including the refresh patch the evaluation reports (`faceRefresh`).
+fresh full replay including the refresh patch the evaluation reports (`faceRefresh`). `tests/step-reuse-mixed.test.js` does the
+same for an Extrude of sketch profiles and faces together: reused after an edit of a body it does not read, rebuilt after an edit
+of its sketch, of a body in its Objects list or of the body its face is on; its face found by name on a shelled body (a rim the
+Shell named) and on a threaded cylinder after upstream edits, warm and cold.
 
 `tests/step-reuse-names.test.js` covers face references by name with reuse: a Sketch on a named face (and the Extrude of its
 profile) whose reference an upstream edit brought up to date, reused on the next evaluation whether or not the reported patch
@@ -160,9 +165,10 @@ Moves of the pieces (half of them onto another part, into the reach of the Cuts 
 patterns, Mirrors, Intersects, Extrudes limited to listed bodies and Fillets / Chamfers on a block's edges, all on the bodies
 the current document really has; Sketches (with the Extrude of a profile), Holes and face Extrudes on named faces of a block or
 of a Create Copy of one, followed by resizes of that block and Moves (with or without Create Copy, some rotating) inserted before
-them; a sketch text with the Extrude of one letter, and edits of the string; resized rounds; deletions, suppressions, reorders,
-Undo and Redo. Each result is compared with a fresh rebuild; when an evaluation reports a face refresh, the patched recipe is
-stored (as the editor does) and compared with a fresh rebuild again. A new or resized round is previewed or applied as being edited (`edited`), and compared with a fresh evaluator's
+them; a sketch text with the Extrude of one letter, and edits of the string; Extrudes of a block's top and a sketch profile
+together (with edits of that sketch); resized rounds; deletions, suppressions, reorders, Undo and Redo. Each result is compared
+with a fresh rebuild; when an evaluation reports a face refresh, the patched recipe is stored (as the editor does) and compared
+with a fresh rebuild again. A new or resized round is previewed or applied as being edited (`edited`), and compared with a fresh evaluator's
 cold replay given the same edited set; later evaluations rebuild it without. The unit suite runs two seeds of 70 operations (in
 its own file, about a minute and a half, with a time limit of five minutes a seed); `FUZZ_SEED` and `FUZZ_OPERATIONS` run one seed, and a failure prints the
 command that replays it. `FUZZ=300 FUZZ_SEED=100 FUZZ_SEEDS=6 node tests/step-reuse-benchmark.js` runs the long version on a

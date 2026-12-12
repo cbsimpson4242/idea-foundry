@@ -3,7 +3,7 @@
 // component assembly) and the timeline marker. It is saved as one portable, versioned JSON file and reopened exactly. Evaluated
 // geometry is NOT stored: it is rebuilt by the kernel on open, so a file stays small and can never disagree with its recipe.
 //
-//   { format: 'idea-foundry-project', version: 1 … 20, app, name, savedAt, summary: { steps }, document: { features, metadata, timelinePosition } }
+//   { format: 'idea-foundry-project', version: 1 … 21, app, name, savedAt, summary: { steps }, document: { features, metadata, timelinePosition } }
 //
 // This module is pure (no DOM, no kernel): everything a file contains is validated here before the editor is touched.
 //
@@ -61,10 +61,14 @@
 // them the identities are the character positions.
 // 20: drawing sheets in the metadata (drawing-sheet.js, docs/DRAWINGS.md); an older app would drop them on its next save. A project
 // without sheets is written as before; a project with both sketch text and sheets is 20.
+// 21: an Extrude of sketch profiles and flat faces together (extrude.js isMixedExtrude: a face Extrude with `sketch` and `profiles`);
+// an older app would extrude the faces and silently leave the profiles out. Pure sketch-profile and pure face Extrudes are written
+// exactly as before; a project with both a mixed Extrude and drawing sheets is 21.
 import { validateFeature } from './document.js';
 import { usesAssemblyVersion12 } from './joint-math.js';
 import { hasExtrudeOptions, usesThin } from './extrude-options.js';
 import { usesTargets } from './extrude-targets.js';
+import { isMixedExtrude } from './extrude.js';
 import { validateAssembly } from './components.js';
 import { usesTextVersion, usesVersion3, usesVersion5 } from './sketch-model.js';
 import { isForm } from './form-features.js';
@@ -80,7 +84,7 @@ import { hasProjectLinks } from './part-model.js';
 import { usesDrawings, validateDrawings } from './drawing-sheet.js';
 
 export const PROJECT_FORMAT = 'idea-foundry-project';
-export const PROJECT_VERSION = 20;
+export const PROJECT_VERSION = 21;
 export const PROJECT_EXTENSION = '.foundry.json';
 export const DEFAULT_PROJECT_NAME = 'Untitled';
 export const MAX_PROJECT_BYTES = 400 * 1024 * 1024;
@@ -148,7 +152,8 @@ function usesVersion10(feature, features) {
   return feature?.type === 'pattern' && feature.objectType === 'features' && (feature.objects ?? []).some((id) => PATTERN_V10_SOURCES.has(features.find((item) => item.id === id)?.type));
 }
 // The lowest file version that describes these features (see the header).
-export const projectVersionFor = (features, metadata = {}) => usesDrawings(metadata) ? 20 : features.some(usesTextVersion) ? 19 : features.some(usesTargets) ? 18 : features.some((feature) => multiBodyIds(feature)) ? 17 : features.some((feature) => feature?.type === 'hole' && feature.center !== undefined) ? 16 : features.some((feature) => feature?.type === 'pattern' && feature.booleans !== undefined) ? 15 : hasProjectLinks(features) ? 14 : features.some((feature) => feature?.type === 'extrude' && feature.extraFaces?.length) ? 13 : usesAssemblyVersion12(features, metadata) ? 12 : usesParameters(features, metadata) ? 11 : features.some((feature) => usesVersion10(feature, features)) ? 10 : features.some(usesMoveVersion9) || usesAppearance(metadata) || usesMaterials(metadata) ? 9 : usesVersion8(features) ? 8 : features.some((feature) => isFaceOp(feature) || usesRoundOptions(feature)) ? 7 : features.some((feature) => CREATE_V6_TYPES.includes(feature?.type)) ? 6 : features.some(usesVersion5) ? 5 : features.some(isForm) ? 4 : features.some(usesVersion3) ? 3 : features.some((feature) => hasExtrudeOptions(feature) ||
+export const projectVersionFor = (features, metadata = {}) => features.some(isMixedExtrude) ? 21 : usesDrawings(metadata) ? 20
+  : features.some(usesTextVersion) ? 19 : features.some(usesTargets) ? 18 : features.some((feature) => multiBodyIds(feature)) ? 17 : features.some((feature) => feature?.type === 'hole' && feature.center !== undefined) ? 16 : features.some((feature) => feature?.type === 'pattern' && feature.booleans !== undefined) ? 15 : hasProjectLinks(features) ? 14 : features.some((feature) => feature?.type === 'extrude' && feature.extraFaces?.length) ? 13 : usesAssemblyVersion12(features, metadata) ? 12 : usesParameters(features, metadata) ? 11 : features.some((feature) => usesVersion10(feature, features)) ? 10 : features.some(usesMoveVersion9) || usesAppearance(metadata) || usesMaterials(metadata) ? 9 : usesVersion8(features) ? 8 : features.some((feature) => isFaceOp(feature) || usesRoundOptions(feature)) ? 7 : features.some((feature) => CREATE_V6_TYPES.includes(feature?.type)) ? 6 : features.some(usesVersion5) ? 5 : features.some(isForm) ? 4 : features.some(usesVersion3) ? 3 : features.some((feature) => hasExtrudeOptions(feature) ||
   (['profile-extrude', 'extrude', 'box', 'cylinder'].includes(feature?.type) && feature.operation === 'intersect')) ? 2 : 1;
 
 const stepLabel = (feature, index) => `Step ${index + 1}${typeof feature?.type === 'string' ? ` (${feature.type})` : ''}`;

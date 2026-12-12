@@ -64,6 +64,7 @@
     "test:browser:extrude-multi-face": "node tests/extrude-multi-face-runner.js",
     "test:browser:extrude-targets": "node tests/extrude-targets-runner.js",
     "test:browser:extrude-empty": "node tests/extrude-empty-runner.js",
+    "test:browser:extrude-mixed": "node tests/extrude-mixed-runner.js",
     "test:browser:align-faces": "node tests/align-faces-runner.js",
     "test:browser:browser-panel": "node tests/browser-panel-runner.js",
     "test:browser:construction": "node tests/construction-run.js",

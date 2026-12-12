@@ -1,7 +1,8 @@
 // Step reuse, randomized (tests/step-reuse-fuzz.js): seeded sequences of edits, inserted steps (severing cuts, Moves of the pieces,
 // Create Copy, Bodies patterns, Mirrors, Intersects, Extrudes limited to listed bodies, Fillets and Chamfers, Sketches, Holes and face
-// Extrudes on named faces, sketch text), deletions, suppressions, reorders, Undo and Redo on a generated assembly, each result compared
-// with a fresh full rebuild; an evaluation that reports a face refresh is compared again with the patched recipe stored. A new or resized round is evaluated
+// Extrudes on named faces, sketch text, mixed Extrudes of a block's top and a sketch profile and edits of that sketch), deletions,
+// suppressions, reorders, Undo and Redo on a generated assembly, each result compared with a fresh full rebuild; an evaluation that
+// reports a face refresh is compared again with the patched recipe stored. A new or resized round is evaluated
 // as being edited (the stricter round checks) and compared with a fresh rebuild given the same edited set. A failure prints the command that replays exactly
 // that run: FUZZ_SEED=<seed> FUZZ_OPERATIONS=<operations> node --test tests/step-reuse-fuzz.test.js (the same model, the same
 // sequence). Longer runs: FUZZ=<operations> npm run bench:step-reuse (its own model; it prints its own replay command). In a file of
@@ -36,7 +37,7 @@ test('randomized: seeded edits, inserts, deletes, suppressions, reorders, Undo a
     refreshed += stats.refreshed;
   }
   if (!process.env.FUZZ_SEED) {
-    for (const kind of ['sever', 'move-piece', 'copy', 'bodies-pattern', 'mirror', 'intersect', 'extrude-objects', 'round', 'edit-round', 'face-ref', 'move-ref', 'text', 'edit-text']) assert.ok(kinds[kind] > 0, `the run made a ${kind}: ${JSON.stringify(kinds)}`);
+    for (const kind of ['sever', 'move-piece', 'copy', 'bodies-pattern', 'mirror', 'intersect', 'extrude-objects', 'round', 'edit-round', 'face-ref', 'move-ref', 'text', 'edit-text', 'mixed-extrude', 'edit-mixed-sketch']) assert.ok(kinds[kind] > 0, `the run made a ${kind}: ${JSON.stringify(kinds)}`);
     assert.ok(edited > 0, 'the run evaluated rounds being edited');
     assert.ok(refreshed > 0, 'the run brought face references up to date');
   }

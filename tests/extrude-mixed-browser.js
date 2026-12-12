@@ -894,6 +894,81 @@ export async function exerciseExtrudeMixedOrder(page, mode) {
   await panel(page).waitFor({ state: 'hidden' });
   assert.deepEqual(await features(page), stored);
   console.log(`PASS ${mode}: a face clicked before the model has come says to click again, and the note clears when it comes`);
+
+  // ---- 7. A profile floating in front of a face (a sketch on a plane 40 above XY, over the box whose top is at 30) in a new face
+  // Extrude of the block's top: a plain click takes the profile, Shift the face behind it; a profile drawn on a face still lets the
+  // face take the plain click. The hover says the same. -----------------------------------------------------------------------------
+  await page.getByRole('button', { name: 'Offset Plane', exact: true }).click();
+  await page.locator('#plane-panel').waitFor({ state: 'visible' });
+  await originPlane(page, 'XY').click();
+  await page.locator('#plane-value').fill('40');
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#status').dataset.previewFeature || 'null')?.distance === 40, null, { timeout: 15000 });
+  await page.locator('#plane-value').press('Enter');
+  await page.locator('#plane-panel').waitFor({ state: 'hidden' });
+  await ready(page);
+  // The point of that plane seen in front of the top's centre (the camera is back where it is now after Finish Sketch).
+  const [eye] = JSON.parse(await page.locator('canvas').getAttribute('data-camera'));
+  const centre = [15, 10, 30];
+  const along = (40 - eye[2]) / (centre[2] - eye[2]);
+  const inFront = eye.map((value, axis) => value + (centre[axis] - value) * along);
+  await page.getByRole('button', { name: 'Create Sketch', exact: true }).click();
+  await page.locator('.cplane-row .plane-row').first().click();
+  await page.locator('#sketch-panel[data-phase="draw"]').waitFor();
+  await page.getByRole('button', { name: 'Rectangle', exact: true }).click();
+  await worldClick([inFront[0] - 4, inFront[1] - 4, 40]);
+  await worldClick([inFront[0] + 4, inFront[1] + 4, 40]);
+  await page.waitForFunction(() => /1 closed profile/.test(document.querySelector('#sketch-panel')?.textContent ?? ''), null, { timeout: 10000 });
+  await page.getByRole('button', { name: 'Finish Sketch', exact: true }).click();
+  await page.locator('#sketch-panel').waitFor({ state: 'hidden' });
+  await ready(page);
+  const floated = await features(page);
+  assert.deepEqual(floated.map((feature) => feature.type).slice(-2), ['plane', 'sketch']);
+  const front = floated.at(-1).id;
+  await page.mouse.move(8, 8);
+  await clickAt(page, [45, 5, 10]);
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#viewport').dataset.selection || '[]').length === 1, null, { timeout: 10000 });
+  await page.mouse.move(8, 8);
+  await page.keyboard.press('e');
+  await pickIs(page, 'faces');
+  await waitChip(page, '1 face');
+  await ready(page);
+  await profileSketchIs(inFront, front, 'the floating profile takes the pointer');
+  const f = await at(page, inFront);
+  await page.mouse.move(f.x - 3, f.y - 3);
+  await page.mouse.move(f.x, f.y, { steps: 2 });
+  await hoverIs({ face: false, profile: true }, 'a profile in front of the face shows on a plain hover');
+  await page.keyboard.down('Shift');
+  await hoverIs({ face: true, profile: false }, 'Shift shows the face behind it');
+  await page.keyboard.up('Shift');
+  await hoverIs({ face: false, profile: true }, 'Shift let go: the profile again');
+  await page.mouse.click(f.x, f.y);
+  await pickIs(page, 'mixed');
+  await waitChip(page, '1 sketch profile, 1 face');
+  assert.equal((await draft(page)).sketch, front, 'a plain click took the profile in front of the face');
+  // (Its prism, Joined, touches no body: the preview says so, and the next click still picks.)
+  await page.waitForFunction(() => !document.querySelector('#status').dataset.previewPending, null, { timeout: 30000 });
+  await page.mouse.click(f.x, f.y);
+  await pickIs(page, 'faces');
+  await waitChip(page, '1 face');
+  await ready(page);
+  await hoverIs({ face: false, profile: true }, 'the profile off again: still the profile in front');
+  await page.keyboard.down('Shift');
+  await page.mouse.click(f.x, f.y);
+  await page.keyboard.up('Shift');
+  await waitChip(page, '2 faces');
+  assert.equal((await draft(page)).sketch, undefined, 'Shift took the face behind the profile');
+  await ready(page);
+  // The later sketch's profile is drawn on the box's top: the face takes the plain hover (and click) there.
+  await profileSketchIs(onLate, late, 'the profile drawn on the top takes the pointer');
+  const o = await at(page, onLate);
+  await page.mouse.move(o.x - 3, o.y - 3);
+  await page.mouse.move(o.x, o.y, { steps: 2 });
+  await hoverIs({ face: true, profile: false }, 'a profile drawn on a face: the face on a plain hover');
+  await shot('12-profile-in-front-of-face');
+  await page.keyboard.press('Escape');
+  await panel(page).waitFor({ state: 'hidden' });
+  assert.deepEqual(await features(page), floated, 'Esc leaves the model as it was');
+  console.log(`PASS ${mode}: a profile in front of a face takes the plain click in a face Extrude, Shift the face; one drawn on a face lets the face take it`);
 }
 
 // What a sketch-profile Extrude costs on the page (opened with ?timing, frame-counters.js): the model before the step is made

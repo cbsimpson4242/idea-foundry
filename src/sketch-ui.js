@@ -871,7 +871,9 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  // change with the pointer at rest: the hover is looked up again then (draw, `mixShown`).
  let hoverProfile=null,shiftHeld=false,mixShown='null';
  const profileOf=node=>node instanceof Element&&node.matches('g[data-gpu] > .sk-profile')?{sketch:node.parentNode.dataset.sketch,key:node.dataset.profile}:null;
- const hoverAt=(node,x,y)=>{const next=profileOf(node);return next&&node.hasAttribute('data-mix')&&extrudeMix?.faceFirst?.({clientX:x,clientY:y,shiftKey:shiftHeld})?null:next;};
+ // The sketch plane of each finished profile target (a face Extrude asks whether the profile lies in front of the face under it).
+ const profilePlanes=new WeakMap();
+ const hoverAt=(node,x,y)=>{const next=profileOf(node);return next&&node.hasAttribute('data-mix')&&extrudeMix?.faceFirst?.({clientX:x,clientY:y,shiftKey:shiftHeld},profilePlanes.get(node)??null)?null:next;};
  // (After the draw that changed the targets; a moving view settles its hover itself, settleHits.)
  const rehover=()=>{if(!pointerAt||layer.hasAttribute('data-view-moving'))return;const under=document.elementFromPoint(pointerAt.x,pointerAt.y);setHover(under?hoverAt(under,pointerAt.x,pointerAt.y):null);};
  const showHover=next=>{hoverProfile=next;const mark=next?`${next.sketch} ${next.key}`:'';if((layer.dataset.hoverProfile??'')!==mark)layer.dataset.hoverProfile=mark;};
@@ -958,7 +960,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
    const keyAt=event=>{if(!event.altKey||members.length<2)return key;const p=viewport.pointOnPlane(event.clientX,event.clientY,s.plane);return (p&&members.find(m=>m.contains(p))?.key)??key;};
    const path=el('path',{class:`sk-profile${selectedProfile?' selected':''}`,'fill-rule':'evenodd','data-profile':key});
    path.style.pointerEvents=mode.idle||mode.waiting||mode.extruding?'fill':'none';
-   if(mode.mixing)path.setAttribute('data-mix','');
+   if(mode.mixing){path.setAttribute('data-mix','');profilePlanes.set(path,s.plane);}
    if(mode.waiting)path.addEventListener('pointerdown',event=>{
     if(event.button!==0)return;
     event.preventDefault();event.stopPropagation();
@@ -967,7 +969,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
    else if(mode.extruding)path.addEventListener('pointerdown',event=>{
     if(event.button!==0)return;
     event.preventDefault();event.stopPropagation();
-    if(mode.mixing)extrudeMix.toggle(s.id,keyAt(event),event);else toggleExtrusionProfile(keyAt(event));
+    if(mode.mixing)extrudeMix.toggle(s.id,keyAt(event),event,s.plane);else toggleExtrusionProfile(keyAt(event));
    });
    else if(!mode.active)path.addEventListener('pointerdown',event=>{
     if(event.button!==0||!canStart())return;
@@ -1902,6 +1904,8 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   continueExtrusion(feature,index,carried){if(phase)return false;beginExtrusion(clone(feature),index,carried);return phase==='extrude';},get extrudeInputMesh(){return phase==='extrude'?extrudeInput:null;},
   // The model before the step as a pick target for faces, built only once the canvas is clicked (main.js asks with wantFacePick,
   // which says whether that is new), so pointer moves and an Extrude of profiles alone cost no pick mesh.
+  // The sketch plane of a profile target a face Extrude takes (`data-mix`), or null.
+  profilePlane(node){return node instanceof Element?profilePlanes.get(node)??null:null;},
   get extrudeFacePickMesh(){return phase==='extrude'&&facePick?extrudeInput:null;},
   wantFacePick(){if(phase!=='extrude'||facePick)return false;facePick=true;return true;},
   // The profile Extrude as its instant preview needs it (main.js): the candidate, the sketch plane and profiles, whether the

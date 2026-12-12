@@ -3825,7 +3825,7 @@ function extrudeFaceRecords(session) {
 function extrudeHoverAt(event) {
   const navigating = Boolean(event.buttons);
   const overProfile = event.target instanceof Element && event.target.hasAttribute('data-mix');
-  const face = navigating || !extrudeSession.inputMesh || editor.state.pending || (overProfile && !extrudeFaceFirst(event)) ? null : viewport.pickInputFace(event.clientX, event.clientY);
+  const face = navigating || !extrudeSession.inputMesh || editor.state.pending || (overProfile && !extrudeFaceFirst(event, sketchUI?.profilePlane(event.target))) ? null : viewport.pickInputFace(event.clientX, event.clientY);
   const hover = face?.plane ? { body: face.body, index: face.index } : null;
   if (JSON.stringify(hover) !== JSON.stringify(extrudeSession.hover)) { extrudeSession.hover = hover; render(editor.state); }
 }
@@ -3902,15 +3902,21 @@ function extrudeToggleProfile(sketchId, key) {
   rehoverExtrude();
 }
 // A closed profile lying over a flat face of the model before the step, in an open face Extrude: which one a click takes. While the
-// Extrude has faces and no profiles a plain click takes the face (a face Extrude picks faces; the profile would hide the face
-// otherwise), Shift takes the profile, as Shift puts the origin planes before a face elsewhere; once it has a profile, the profile (as
-// in a sketch-profile Extrude, and in the empty Extrude). A profile over no flat face is taken either way. Before the model before the
-// step has loaded, any face under the pointer counts (its click then says to click again in a moment). -> true: the face.
-function extrudeFaceFirst(event) {
+// Extrude has faces and no profiles a plain click takes the face when the profile lies on it or behind it as seen (a face Extrude
+// picks faces; the profile would hide the face otherwise), and the profile when it lies in front of the face (its sketch plane,
+// `plane`, met by the pointer's ray nearer the camera than the face); Shift takes the other one, as Shift puts the origin planes
+// before a face elsewhere. Once the Extrude has a profile, the profile (as in a sketch-profile Extrude, and in the empty Extrude).
+// A profile over no flat face is taken either way. Before the model before the step has loaded, any face under the pointer counts
+// (its click then says to click again in a moment). -> true: the face.
+const PROFILE_FRONT_TOLERANCE = 1e-3; // mm, and relative to the distance (a sketch drawn on the face lies on it)
+function extrudeFaceFirst(event, plane = null) {
   const session = extrudeSession;
-  if (!session || session.profiles.length || event.shiftKey) return false;
-  if (!session.inputMesh) return Boolean(viewport.pickFace(event.clientX, event.clientY));
-  return Boolean(viewport.pickInputFace(event.clientX, event.clientY)?.plane);
+  if (!session || session.profiles.length) return false;
+  const hit = viewport.faceHit(event.clientX, event.clientY, { input: Boolean(session.inputMesh) });
+  if (!hit || (session.inputMesh && !hit.face.plane)) return false;
+  const depth = plane ? viewport.planeDepth(event.clientX, event.clientY, plane) : null;
+  const behind = depth === null || hit.distance <= depth + Math.max(PROFILE_FRONT_TOLERANCE, depth * 1e-6);
+  return event.shiftKey ? !behind : behind;
 }
 // The sketch profiles of the open mixed Extrude as its instant preview needs them: { plane, profiles } of the sketch as the model
 // before the step has it, or null.
@@ -6052,8 +6058,9 @@ if (viewport) sketchUI = createSketchUI({
     // (`input`: the model before the step has come; with `profiles` it decides what a click on a profile over a face takes.)
     state: () => (extrudeSession && editor.state.draft?.type === 'extrude' && !extrudeObjectsPicking && !historicalEdit ? { sketch: extrudeSession.sketch, profiles: [...extrudeSession.profiles], sketches: profileSketchesBefore(editor.state), input: Boolean(extrudeSession.inputMesh) } : null),
     // A click on a profile lying over a flat face takes the face while the Extrude has faces and no profiles (extrudeFaceFirst).
-    toggle: (sketch, key, event) => { if (extrudeFaceFirst(event)) extrudePickFace(event); else extrudeToggleProfile(sketch, key); },
-    faceFirst: (event) => extrudeFaceFirst(event),
+    // (`plane`: the profile's sketch plane, which decides whether it lies in front of the face.)
+    toggle: (sketch, key, event, plane) => { if (extrudeFaceFirst(event, plane)) extrudePickFace(event); else extrudeToggleProfile(sketch, key); },
+    faceFirst: (event, plane) => extrudeFaceFirst(event, plane),
   },
   // Hidden bodies never take part in a new Extrude's default Objects (extrude-targets.js).
   hiddenBodies: () => { const ids = [...new Set([...(editor.state.mesh?.bodies ?? []), ...(sketchUI?.extrudeInputMesh?.bodies ?? [])].map(({ id }) => id))]; return [...hiddenBodySet(assemblyOf(editor.state.metadata), ids)]; },

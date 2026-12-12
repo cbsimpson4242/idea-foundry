@@ -1,6 +1,6 @@
 import { coordinates, entityOf, entityPointIds, curveOf, MIN_SIZE } from './sketch-model.js';
 import { distance, circumcircle, curveSamples, ellipseAxes } from './sketch-geometry.js';
-import { dragPoint, fixedPoints, solveSketch, validateSketch } from './sketch-solver.js';
+import { changesSide, constraintResidual, dragPoint, fixedPoints, solveSketch, validateSketch } from './sketch-solver.js';
 import { splineModel } from './sketch-curves.js';
 
 // Recover rectangular intent from the existing four-edge H/V loop; no new saved geometry.
@@ -19,9 +19,15 @@ export function rectangleOf(s,id) {
  return {edges,ids,min:[Math.min(...xy.map(p=>p[0])),Math.min(...xy.map(p=>p[1]))],max:[Math.max(...xy.map(p=>p[0])),Math.max(...xy.map(p=>p[1]))]};
 }
 
+const HELD_RADIUS='held-radius';
 // Handle edits deliberately preserve their geometric anchors. If other constraints would
 // require a different motion, refuse rather than silently moving the center/opposite corner.
-export function editHandle(sketch,id,action,value,{editDimension=false}={}) {
+// `drag`: the edit is a pointer drag, `sketch` being the sketch where the drag began (the sketch UI starts every pointer move
+// from there). A circle or arc Tangent to a line then keeps the side of it that it was on in `sketch`, as a point dragged
+// through dragPoint does: first with the handle's geometry where the pointer puts it, then (a circle or arc moved by its
+// centre) with the shape kept as it is but let give way, so that it slides along a line it cannot cross; where neither
+// can be solved, the edit is what it is without `drag`. Typed edits (editDimension) do not pass it.
+export function editHandle(sketch,id,action,value,{editDimension=false,drag=false}={}) {
  const s=structuredClone(sketch),e=entityOf(s,id),rect=rectangleOf(s,id);
  const fail=error=>({ok:false,error});
  if(!e)return fail('This sketch entity no longer exists.');
@@ -35,7 +41,7 @@ export function editHandle(sketch,id,action,value,{editDimension=false}={}) {
   // way: it goes where the pointer is and whatever is constrained to it follows.
   if(action.startsWith('point:')&&!rect&&!(e.kind==='arc'&&action.slice(6)!==e.c)){
    const p=action.slice(6);if(!entityPointIds(e).includes(p))return fail('Unknown endpoint.');
-   const r=dragPoint(s,p,value);if(!r.ok)return fail(r.error);
+   const r=dragPoint(s,p,value,{drag});if(!r.ok)return fail(r.error);
    validateSketch(r.sketch);return {ok:true,sketch:r.sketch};
   }
   if(action.startsWith('tangent:')&&e.kind==='spline'){
@@ -90,15 +96,41 @@ export function editHandle(sketch,id,action,value,{editDimension=false}={}) {
     if(['radius','diameter'].includes(c.type)&&action==='radius')c.value=value*(c.type==='diameter'?2:1);
    }
   }
-  try{validateSketch(s);return {ok:true,sketch:s};}catch{/* dependent geometry may need to follow: solve below */}
   // Hold everything the handle placed; only geometry that depends on it (a centre rectangle's centre,
   // say) may follow. If the solver would have to change the edited shape itself, refuse.
   const held=rect?rect.ids:entityPointIds(e);
-  const solved=solveSketch(s,{fixed:Object.fromEntries(held.map(id=>[id,pos(id)]))});
-  const same=solved.ok&&held.every(id=>distance(coordinates(solved.sketch,id),pos(id))<1e-7)&&(!('r' in e)||Math.abs(entityOf(solved.sketch,id).r-e.r)<1e-7);
-  if(!same)throw new Error('locked');
-  validateSketch(solved.sketch);
-  return {ok:true,sketch:solved.sketch};
+  const sameSize=t=>!('r' in e)||Math.abs(entityOf(t,id).r-e.r)<1e-7;
+  // `placed`: the sketch with the handle's geometry where it goes (`s`, or the shape moved on to where it can slide to).
+  const attempt=(placed,before)=>{
+   try{validateSketch(placed);if(!before||constraintResidual(placed,{before})<=1e-5)return placed;}catch{/* dependent geometry may need to follow: solve below */}
+   const at=id=>coordinates(placed,id);
+   // Keeping the side, a circle's size is held too: the solve would otherwise meet the side by shrinking the circle as well
+   // as pushing a free line ahead of it, which a move refuses.
+   const input=before&&e.kind==='circle'?{...placed,constraints:[...placed.constraints,{id:HELD_RADIUS,type:'radius',entity:id,value:e.r}]}:placed;
+   const solved=solveSketch(input,{fixed:Object.fromEntries(held.map(id=>[id,at(id)])),before});
+   if(solved.ok)solved.sketch.constraints=solved.sketch.constraints.filter(c=>c.id!==HELD_RADIUS);
+   return solved.ok&&held.every(id=>distance(coordinates(solved.sketch,id),at(id))<1e-7)&&sameSize(solved.sketch)?solved.sketch:null;
+  };
+  const settle=before=>{
+   const done=attempt(s,before);
+   if(done||!before||action!=='move')return done;
+   // Moved by its centre, a shape that cannot be where the pointer puts it slides as near as the side it keeps lets it: the
+   // shape is let give way (its size free, so that one whose size only the move holds still cannot press itself against a
+   // line it cannot keep its side of), and moved whole to where its centre came to rest.
+   const slid=solveSketch(s,{mobility:Object.fromEntries(held.map(id=>[id,1e-3])),before});
+   if(!slid.ok)return null;
+   const anchor=e.c??held[0],shift=coordinates(slid.sketch,anchor).map((v,i)=>v-pos(anchor)[i]),placed=structuredClone(s);
+   // Stored to 1e-9, as the solver stores coordinates.
+   for(const p of placed.points)if(held.includes(p.id)){p.u=Math.round((p.u+shift[0])*1e9)/1e9+0;p.v=Math.round((p.v+shift[1])*1e9)/1e9+0;}
+   return attempt(placed,before);
+  };
+  // Only where the handle's geometry would put a Tangent circle or arc on the other side of its line in space, or the edit
+  // without `drag` would: elsewhere the edit is what it was without `drag`, solve for solve.
+  const sides=drag&&changesSide(sketch,s),plain=sides?null:settle(null);
+  const done=sides?settle(sketch)||settle(null):plain&&drag&&changesSide(sketch,plain)?settle(sketch)||plain:plain;
+  if(!done)throw new Error('locked');
+  validateSketch(done);
+  return {ok:true,sketch:done};
  }catch {return fail('Locked by sketch constraints or dimensions. Edit the driving dimension, or remove the conflicting constraint. Nothing was changed.');}
 }
 

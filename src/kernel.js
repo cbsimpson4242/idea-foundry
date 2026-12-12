@@ -24,7 +24,7 @@ import { arcPastAxis, blendOverlap, roundCheck } from './round-check.js';
 import { SweepUnsupported, sweepRound, sweepSetbacks } from './round-sweep.js';
 import { unit as unit3 } from './round-section.js';
 import { faceEditNormal } from './face-edit.js';
-import { extrudeBodies, extrudeFaceList, isExtrude } from './extrude.js';
+import { extrudeBodies, extrudeFaceList, isExtrude, isMixedExtrude } from './extrude.js';
 import { distance, extrusionTools, openThinWall, resolveObject } from './extrude-kernel.js';
 import { participatesIn } from './extrude-targets.js';
 import { bodyMention } from './body-mention.js';
@@ -59,8 +59,8 @@ import { runSolidAnalysis } from './solid-analysis.js';
 import { readExactBodies, writeExactBodies } from './brep-transfer.js';
 import { extrudeNames, historyNames, namedBoolean, namedRecord, namesOf, primitiveNames, sameFaceNames } from './topology-names-kernel.js';
 import { builderNames, faceEditNaming, finishedNames, solidNames as namesOfSolid, startFaceEditNaming, unifyNames } from './face-ops-names-kernel.js';
-import { copyNames, edgeNames, priorEdgeNames, priorSets, publicNames, resolveEdge, timelineRank } from './topology-names.js';
-import { faceNameRecords, mergeFaceRefresh } from './face-names.js';
+import { copyNames, edgeNamesWithPrior, priorSets, publicNames, resolveEdge, sameEdgeName, storableEdgeNames, timelineRank } from './topology-names.js';
+import { faceNameIndex, faceNameRecords, mergeFaceRefresh, sameFaceName, storableFaceNames } from './face-names.js';
 import { nameFaceExtrudeSides, refreshStep, reresolveFrom } from './face-names-kernel.js';
 import { checkPatternSpeedup } from './pattern-speedup-kernel.js';
 import { writeStepFile } from './step-export-kernel.js';
@@ -874,13 +874,27 @@ function faceExtrusionTools(feature, bodies, history, named = null) {
 const extrudeSign = (feature) => (feature.extent?.type === 'all' ? (feature.extent.flip ? -1 : 1) : Math.sign(feature.distance || 1));
 // The tool is built on the body's own face and shares that face's edges, which its Boolean with the body may change in place: the
 // extrude works on independent copies of the bodies whose faces it extrudes (onCopies), and builds its tools on the copies' faces.
-function extrudeFace(feature, bodies, history = []) {
+// A mixed Extrude builds its faces' and its profiles' tools inside the same call, on the copies (extrudeFaceOf).
+function extrudeFace(feature, bodies, history = [], inference = null) {
   const sources = new Set(extrudeBodies(feature));
-  return onCopies(bodies, (body) => sources.has(body.id), (working) => extrudeFaceOf(feature, working, history));
+  return onCopies(bodies, (body) => sources.has(body.id), (working) => extrudeFaceOf(feature, working, history, inference));
 }
-function extrudeFaceOf(feature, bodies, history) {
+function extrudeFaceOf(feature, bodies, history, inference) {
   // Each tool's face names: its caps, and its side faces after the faces beside its source face (face-names-kernel.js).
   const named = [];
+  // A mixed Extrude: its faces' tools, then its sketch profiles' tools (each along its own normal), all built on the bodies before
+  // the step and applied together as one step, as several faces are: New Body keeps each, Join fuses each in turn with the bodies
+  // it reaches, Cut and Intersect act once with the union of every tool (so the order of the items never matters). A new step's
+  // default Objects are the faces' own bodies, then the shown bodies the tools reach.
+  if (isMixedExtrude(feature)) {
+    const tools = faceExtrusionTools(feature, bodies, history, named);
+    try {
+      const profiled = profileStepTools(feature, bodies, history);
+      tools.push(...profiled.tools);
+      named.push(...profiled.names);
+    } catch (error) { free(tools); throw error; }
+    return applyProfileTools(feature, tools, bodies, inference, named, extrudeBodies(feature));
+  }
   // Several faces act like several sketch profiles: one tool per face, then the profile Extrude operations.
   if (feature.extraFaces?.length) {
     const tools = faceExtrusionTools(feature, bodies, history, named);
@@ -1077,6 +1091,12 @@ function profileOperation(tools, bodies) {
   return 'new';
 }
 function extrudeProfiles(feature, bodies, inference = null, history = []) {
+  const { tools, names } = profileStepTools(feature, bodies, history);
+  return applyProfileTools(feature, tools, bodies, inference, names);
+}
+// The exact tool solids of a step's sketch profiles (a sketch-profile Extrude, or the profiles of a mixed Extrude), with the face
+// names of each: { tools, names }.
+function profileStepTools(feature, bodies, history) {
   let profiles = [];
   // A Thin Extrude of open curves alone needs no closed profile in its sketch.
   if (feature.profiles.length) try {
@@ -1095,9 +1115,12 @@ function extrudeProfiles(feature, bodies, inference = null, history = []) {
     throw failure(feature, `could not build the profile solid (${error instanceof Error ? error.message : error}).`);
   }
   // The profile pieces in plane coordinates, each with the sketch entity it is part of: the tools' side faces are named after them.
-  const segments = chosen.flatMap((profile) => (profile.parts ?? [profile]).flatMap((part) => [part.outer, ...part.holes]).flatMap((loop) => loop.segments));
-  const names = tools.map((tool) => extrudeNames(feature.id, tool, feature.source.plane, extrudeSign(feature), segments));
-  return applyProfileTools(feature, tools, bodies, inference, names);
+  // The tools are owned here until they are returned: a naming that throws frees them.
+  try {
+    const segments = chosen.flatMap((profile) => (profile.parts ?? [profile]).flatMap((part) => [part.outer, ...part.holes]).flatMap((loop) => loop.segments));
+    const names = tools.map((tool) => extrudeNames(feature.id, tool, feature.source.plane, extrudeSign(feature), segments));
+    return { tools, names };
+  } catch (error) { free(tools); throw error; }
 }
 // What a profile Extrude, Revolve, Sweep or Loft does with its exact tool solids (one per profile, owned here): New Body keeps
 // each, Join fuses each with the bodies it reaches, Cut and Intersect act once with their union. With `inference` the operation
@@ -1105,8 +1128,9 @@ function extrudeProfiles(feature, bodies, inference = null, history = []) {
 // `inference.targets` (a new Extrude whose participating bodies are still the default) only the bodies not in `inference.hidden`
 // are considered, and the ones the tools reach (Join: touch or overlap; Cut, Intersect: overlap) become the step's `targets`,
 // written back to `inference.targets` (none for New Body).
-// `names`: the face names of each tool (topology-names-kernel.js), or null.
-function applyProfileTools(feature, tools, bodies, inference = null, names = null) {
+// `names`: the face names of each tool (topology-names-kernel.js), or null. `first`: bodies the inferred targets list first whether
+// the tools reach them or not (a mixed Extrude's faces' own bodies, as a face Extrude lists them).
+function applyProfileTools(feature, tools, bodies, inference = null, names = null, first = []) {
   let current = bodies;
   const toolNames = names ? [...names] : tools.map(() => null);
   try {
@@ -1117,7 +1141,7 @@ function applyProfileTools(feature, tools, bodies, inference = null, names = nul
       feature = { ...feature, operation: inference.operation };
       if (inference.targets) {
         const reached = ['join', 'cut', 'intersect'].includes(feature.operation) ? reachedBodies(tools, shown, feature.operation !== 'join') : [];
-        inference.targets = reached.map((body) => body.id);
+        inference.targets = [...new Set([...(['join', 'cut', 'intersect'].includes(feature.operation) ? first : []), ...reached.map((body) => body.id)])];
         // No shown body reached: Join, Cut or Intersect is refused below (no body takes part), never applied to a hidden one.
         feature = { ...feature, targets: inference.targets };
       }
@@ -1496,9 +1520,8 @@ function ellipticRound(feature, target, picked) {
 function pickRoundEdges(feature, found, sets, frames, offset = 0, faceNames = null, setOffset = 0) {
   const groups = [];
   const edges = faceNames ? found.map((item) => ({ m: item.m, faces: item.faceIndices })) : null;
-  const names = faceNames ? edgeNames(edges, faceNames) : null;
-  // The names the version before the face edits gave them, where they differ (a face has names this version alone gives).
-  const prior = faceNames ? priorEdgeNames(edges, faceNames) : null;
+  // With the names the version before the face edits gave them, where they differ (a face has names this version alone gives).
+  const { names, prior } = faceNames ? edgeNamesWithPrior(edges, faceNames) : { names: null, prior: null };
   let index = offset;
   sets.forEach((set, setIndex) => {
     const picked = [], labels = [];
@@ -1817,6 +1840,16 @@ const DELTA_REPLAY = {
   'boundary-fill': (feature, bodies) => boundaryBodies(feature, bodies),
   web: (feature, bodies, history) => ribBodies(feature, bodies, history),
 };
+// The face edits among them: they find their faces by index and centre (or a primitive's face), and the names of their result are
+// all the copies' names are for. The replay keeps only the material a step adds and removes and its marks, so a face edit's copies
+// are handed on unnamed (naming them costs exact distances on every face; a step on an unnamed body names nothing). A Fillet's copies
+// keep their names: it finds its edges by them.
+const UNNAMED_REPLAY = new Set(['face', 'offset-face', 'delete-face', 'replace-face', 'move-face', 'draft']);
+// The copies of `bodies` a Features pattern replays `feature` on (each with its own shape and marks).
+export function deltaReplayInput(feature, bodies) {
+  const input = clonePatternBodies(bodies);
+  return UNNAMED_REPLAY.has(feature.type) ? input.map(({ names: _unused, ...body }) => body) : input;
+}
 const PATTERN_SOURCE_LABELS = { round: 'This fillet or chamfer', face: 'This face edit', 'offset-face': 'Offset Face', 'delete-face': 'Delete Face', 'replace-face': 'Replace Face', 'move-face': 'Move Face', draft: 'Draft', mirror: 'This Mirror', rib: 'This Rib', web: 'This Web', 'boundary-fill': 'This Boundary Fill' };
 const patternSourceLabel = (feature) => PATTERN_SOURCE_LABELS[feature.type] ?? feature.type;
 function featurePatternTools(feature, bodies, history = []) {
@@ -1833,6 +1866,10 @@ function featurePatternTools(feature, bodies, history = []) {
   }
   if (isExtrude(feature)) {
     const tools = faceExtrusionTools(feature, bodies, history);
+    // A mixed Extrude repeats its faces' and its profiles' tools together.
+    if (isMixedExtrude(feature)) {
+      try { tools.push(...profileStepTools(feature, bodies, history).tools); } catch (error) { free(tools); throw error; }
+    }
     if (tools.length > 1 && (feature.operation === 'cut' || feature.operation === 'intersect')) {
       // Several faces cut (or intersect) as one aggregate tool, like extrudeFace.
       let merged;
@@ -1922,7 +1959,7 @@ function featurePatternTools(feature, bodies, history = []) {
     // Dress-ups, the face steps and Mirror repeat their exact added and removed BRep material (Fusion's Identical compute): the
     // step runs once on a copy of the bodies before it, and each body's change is the exact Boolean difference of before and after.
     // Never an owning-body copy and never a triangulated approximation.
-    const input = clonePatternBodies(bodies);
+    const input = deltaReplayInput(feature, bodies);
     let output = input;
     const shapes = [];
     try {
@@ -2480,6 +2517,8 @@ function meshBodies(bodies, features) {
     vertexLength += mesh.vertices.length;
     normalLength += mesh.normals.length;
     triangleLength += mesh.triangles.length;
+    // The face and edge records with their names (the `meshRecords` phase of an evaluation's timing).
+    const recordsStarted = timing ? now() : 0;
     // Each face's persistent name (face-names.js), for a reference picked on it to store.
     const bodyFaceNames = namesOf(body);
     const fits = bodyFaceNames && display.faces?.[0]?.faceCount === bodyFaceNames.length;
@@ -2488,9 +2527,13 @@ function meshBodies(bodies, features) {
     // too, as `priorName` (null: that version gave it none), so the page finds a name that version stored as it did (thread.js).
     const givenSets = fits ? priorSets(bodyFaceNames) : null;
     const priorFaceNames = givenSets ? faceNameRecords(display.faces, givenSets.map(publicNames)) : null;
-    const differs = (list, at, name) => Boolean(list) && JSON.stringify(list[at] ?? null) !== JSON.stringify(name ?? null);
+    const differs = (list, at, name) => Boolean(list) && !sameFaceName(list[at] ?? null, name ?? null);
+    // What a pick on each face stores: its name, unless the two-way match would find another face by it (face-names.js
+    // storableFaceNames); a record whose stored name is not its name keeps that as `fullName`, for the page's own lookups (thread.js).
+    const faceStored = givenSets ? storableFaceNames(display.faces, faceNameList, priorFaceNames, faceNameIndex(bodyFaceNames)) : faceNameList;
     for (const [at, face] of structuredClone(display.faces).entries()) {
-      faces.push({ ...(faceNameList?.[at] ? { name: faceNameList[at] } : {}), ...(differs(priorFaceNames, at, faceNameList?.[at]) ? { priorName: priorFaceNames[at] ?? null } : {}),
+      const storedName = faceStored?.[at], fullName = faceNameList?.[at];
+      faces.push({ ...(storedName ? { name: storedName } : {}), ...(storedName !== fullName ? { fullName: fullName ?? null } : {}), ...(differs(priorFaceNames, at, fullName) ? { priorName: priorFaceNames[at] ?? null } : {}),
         body: body.id, start: triangleOffset + face.start, count: face.count, index: face.index,
         surface: face.surface, cylinder: face.cylinder, ...(face.axis ? { axis: face.axis } : {}), ...(face.collapse ? { collapse: face.collapse } : {}), plane: face.plane, normal: face.normal || null, bounds: face.bounds, center: face.center,
         ref: face.plane && !body.moved && !body.source && !body.fastener ? matchFaceRef(face, features) : null,
@@ -2500,15 +2543,24 @@ function meshBodies(bodies, features) {
     }
     // Each roundable edge's persistent name (topology-names.js), for a round picked on it to store: from this body's face names, which
     // are not part of the display record (that belongs to the exact shape alone).
-    const named = fits ? edgeNames(display.edges, bodyFaceNames) : null;
+    // With the names the version before the face edits gave the edges, where they differ (`priorName`, null: none), so a re-edited
+    // round finds a name that version stored as it did (topology-names.js refreshEdgeRefs): both in one pass.
+    const { names: named, prior: priorNamed } = fits ? edgeNamesWithPrior(display.edges, bodyFaceNames) : { names: null, prior: null };
     const nameOf = new Map(named ? display.edges.flatMap((edge, index) => (named[index] ? [[edge.key, named[index]]] : [])) : []);
-    // And the names the version before the face edits gave the edges, where they differ (`priorName`, null: none), so a re-edited
-    // round finds a name that version stored as it did (topology-names.js refreshEdgeRefs).
-    const priorNamed = fits ? priorEdgeNames(display.edges, bodyFaceNames) : null;
-    const priorOf = new Map(priorNamed ? display.edges.flatMap((edge, index) => (differs(priorNamed, index, named[index]) ? [[edge.key, priorNamed[index] ?? null]] : [])) : []);
-    const withName = (edge) => (nameOf.has(edge.key) || priorOf.has(edge.key) ? { ...edge, ...(nameOf.has(edge.key) ? { name: structuredClone(nameOf.get(edge.key)) } : {}), ...(priorOf.has(edge.key) ? { priorName: structuredClone(priorOf.get(edge.key)) } : {}) } : edge);
+    const priorOf = new Map(priorNamed ? display.edges.flatMap((edge, index) => (!sameEdgeName(priorNamed[index] ?? null, named[index] ?? null) ? [[edge.key, priorNamed[index] ?? null]] : [])) : []);
+    // What a pick on each edge stores: its name, unless the two-way match would find another edge by it (topology-names.js
+    // storableEdgeNames); a record whose stored name is not its name keeps that as `fullName`, which refreshEdgeRefs matches.
+    const storable = priorNamed ? storableEdgeNames(display.edges, named, priorNamed, edgeMatches) : named;
+    const fullOf = new Map(storable !== named ? display.edges.flatMap((edge, index) => (storable[index] !== named[index] ? [[edge.key, { stored: storable[index], full: named[index] }]] : [])) : []);
+    const withName = (edge) => {
+      if (!nameOf.has(edge.key) && !priorOf.has(edge.key)) return edge;
+      const held = fullOf.get(edge.key);
+      const name = held ? held.stored : nameOf.get(edge.key);
+      return { ...edge, ...(name ? { name: structuredClone(name) } : {}), ...(held ? { fullName: structuredClone(held.full) } : {}), ...(priorOf.has(edge.key) ? { priorName: structuredClone(priorOf.get(edge.key)) } : {}) };
+    };
     edges.push(...structuredClone(display.edges).map(withName));
     selectionEdges.push(...structuredClone(display.selectionEdges ?? display.edges).map(withName));
+    if (timing) timing.phases.meshRecords = (timing.phases.meshRecords ?? 0) + now() - recordsStarted;
     summary.push({ id: body.id, volume: bodyVolume, ...(body.kind?{kind:body.kind}:{}), ...(body.name?{name:body.name}:{}), ...(body.conversion?{conversion:structuredClone(body.conversion)}:{}), ...(body.fastener?{fastener:body.fastener}:{}), ...(body.source?{source:body.source}:{}), ...(body.link?{link:body.link}:{}), ...(body.grouping?{grouping:{groupCount:body.grouping.groupCount,angle:body.grouping.angle,boundaryEdges:body.grouping.boundaryEdges,nonManifoldEdges:body.grouping.nonManifoldEdges,inconsistentEdges:body.grouping.inconsistentEdges}}:{}) });
     volume += bodyVolume??0;
   }
@@ -3184,7 +3236,7 @@ export function createDocumentEvaluator(limits = {}) {
       // The evaluation's own list: steps whose named face references this replay brings up to date are replaced in it, and their keys
       // with them (refreshNamedFaces), so the checkpoints are those of the brought-up-to-date document the interface then holds.
       const features = [...input];
-      const inferIndex = options.inferProfileOperation ? features.findIndex(f => f.id === options.inferProfileOperation && (isProfileExtrude(f) || isForm(f) || isPipe(f))) : -1;
+      const inferIndex = options.inferProfileOperation ? features.findIndex(f => f.id === options.inferProfileOperation && (isProfileExtrude(f) || isMixedExtrude(f) || isForm(f) || isPipe(f))) : -1;
       if (options.inferProfileOperation && inferIndex < 0) throw new Error('Missing profile extrusion to classify.');
       // `inferTargets: { hidden }` also finds a new Extrude's default participating bodies (applyProfileTools) among the bodies
       // that are not hidden; `keepOperation` keeps the step's own operation (one the user chose) instead of inferring it.
@@ -3255,7 +3307,7 @@ export function createDocumentEvaluator(limits = {}) {
             // Steps from `staleFrom` on were resolved again: each is keyed once, as the replay reaches it.
             if (index >= staleFrom) keys[index] = keysOf([features[index]], true)[0];
             const history = historyBefore(features, index);
-            if (index === inferIndex) bodies = replayStep(features, index, bodies, history, (step, given) => (isForm(step) ? formBodies : isPipe(step) ? pipeBodies : extrudeProfiles)(step, given, inference, history), false);
+            if (index === inferIndex) bodies = replayStep(features, index, bodies, history, (step, given) => (isMixedExtrude(step) ? extrudeFace(step, given, history, inference) : (isForm(step) ? formBodies : isPipe(step) ? pipeBodies : extrudeProfiles)(step, given, inference, history)), false);
             else if (reusing) {
               // The step's recorded result when its own inputs are unchanged; otherwise it runs (and is recorded).
               const stepInput = bodies;

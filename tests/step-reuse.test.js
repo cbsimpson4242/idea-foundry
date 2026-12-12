@@ -801,3 +801,45 @@ test('a Boolean step leaves the held bodies it starts from exactly as they were'
   }
   assert.deepEqual(changed, [], 'the held bodies are unchanged');
 });
+
+// An Extrude of sketch profiles and a face together (extrude.js isMixedExtrude): its faces' and its profiles' tools are both built
+// inside one onCopies call, on the copies, so the face's tool shares no edge with the held body. Join (each tool in turn, the
+// profile's reaching another body), Cut (the union of its tools), New Body and a Join refused half way (the face's tool fused, the
+// profile's touching no body in Objects) each free every copy, and leave the bodies the checkpoint holds exactly as they were.
+test('a mixed Extrude frees its copies and leaves the held bodies it starts from exactly as they were', () => {
+  const alive = (shape) => { try { return Boolean(shape.wrapped); } catch { return false; } };
+  const top = { axis: 'z', sign: 1, offset: 10 };
+  // A block with a hole (its top face extruded), a second block beside it, and a sketch on XY with a rectangle across that block's edge.
+  const sketch = rectangle(10, 10, { id: 'g', u: 55, v: 5 });
+  const held = [box('b', 0, 0, 40, 40, 10), cylinder('c', 'cut', 11, 8, 6, 12), box('d', 60, 0, 20, 20, 10), sketch];
+  const profiles = analyzeSketch(sketch).profiles.map((profile) => profile.key);
+  const mixed = (rest) => ({ id: 'y', type: 'extrude', body: 'b', plane: top, pivot: [20, 20, 10], sketch: 'g', profiles, distance: 6, operation: 'join', ...rest });
+  const cases = [
+    [mixed({}), 'mixed Join'],
+    [mixed({ operation: 'cut', distance: -3 }), 'mixed Cut'],
+    [mixed({ operation: 'new' }), 'mixed New Body'],
+    [mixed({ targets: ['b'] }), 'mixed Join refused (its profile touches no body in Objects)', true],
+  ];
+  const problems = [];
+  for (const [step, what, refused = false] of cases) {
+    const copies = [];
+    const evaluator = kernel.createDocumentEvaluator();
+    try {
+      check(evaluator, held, `${what}: before it`);
+      const before = evaluator.exactBodies(resolveFeatures(held));
+      assert.ok(before, `${what}: its input is held`);
+      kernel.watchCopies((copy) => copies.push(copy));
+      let after;
+      try { after = check(evaluator, [...held, step], what); } finally { kernel.watchCopies(null); }
+      assert.equal(Boolean(after.error), refused, `${what}: ${after.error?.message ?? 'built'}`);
+      if (refused) assert.match(after.error.message, /Join needs the new shape to touch or overlap one of the bodies in Objects/);
+      else assert.equal(after.cached, held.length, `${what}: resumed from the held input`);
+      assert.ok(copies.length > 0, `${what}: the step worked on copies`);
+      if (copies.some(alive)) problems.push(`${what}: ${copies.filter(alive).length} of ${copies.length} copies left after the step`);
+      if (!isDeepStrictEqual(evaluator.exactBodies(resolveFeatures(held)), before)) problems.push(`${what}: the held bodies changed`);
+      // Resuming there again (the step edited) is the fresh rebuild.
+      check(evaluator, [...held, { ...step, distance: step.distance + 1 }], `${what}, edited`);
+    } finally { evaluator.dispose(); }
+  }
+  assert.deepEqual(problems, [], 'every copy is freed and the held bodies are unchanged');
+});

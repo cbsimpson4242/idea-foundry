@@ -250,6 +250,10 @@ canvas { display: block; touch-action: none; }
 #placement-chip, #move-selection, #extrude-profile, #combine-target, #combine-tools { padding: 1px 8px; height: 22px; border-color: var(--line-soft); background: #0f0f11; font-size: 12px; }
 #placement-chip[data-active="true"], #move-selection[data-active="true"], #extrude-profile[data-active="true"], #combine-target[data-active="true"], #combine-tools[data-active="true"] { border-color: var(--accent); background: #17314b; color: #bfe0ff; }
 #placement-clear, #move-selection-clear, #extrude-profile-clear, #combine-target-clear, #combine-tools-clear { width: 20px; height: 20px; padding: 0; border: 0; background: transparent; color: var(--muted); }
+/* The Extrude Profile chip grows to a second line for a long pick ("2 sketch profiles, 1 face"), × staying beside it. */
+[data-extrude-chip] .placement { min-width: 0; }
+#extrude-profile { min-width: 0; height: auto; min-height: 22px; line-height: 1.25; }
+#extrude-profile-clear { flex: none; }
 #panel-operation, #extrude-operation, #combine-operation { height: 22px; border: 1px solid #0c0c0d; border-radius: 2px; background: #0f0f11; color: var(--text); font: inherit; }
 #box-panel footer, #move-panel footer, #round-panel footer, #extrude-panel footer, #plane-panel footer, #combine-panel footer { display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 6px 8px 8px; }
 #box-panel .info, #move-panel .info, #round-panel .info, #extrude-panel .info, #plane-panel .info, #combine-panel .info { display: grid; place-items: center; width: 16px; height: 16px; margin-right: auto; border: 1px solid var(--muted); border-radius: 50%; color: var(--muted); font-size: 10px; }

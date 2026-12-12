@@ -53,6 +53,8 @@ export function validFaceName(name, { body } = {}) {
 }
 // The name a reference stores for a face record of the mesh (the record's `name`), with `body` where the reference does not name
 // its body itself; undefined for an unnamed face.
+// Two face name records (or nulls) the same: the same names and the same order among faces of them.
+export const sameFaceName = (x, y) => x === y || (Boolean(x) && Boolean(y) && x.index === y.index && x.of === y.of && x.axis === y.axis && x.faces.length === y.faces.length && x.faces.every((name, at) => name === y.faces[at]));
 export const storedFaceName = (name, body = undefined) => (name ? { faces: [...name.faces], ...(name.of ? { index: name.index, of: name.of, axis: name.axis } : {}), ...(body ? { body } : {}) } : undefined);
 export function checkFaceName(name, what = 'face', options = {}) {
   if (name !== undefined && !validFaceName(name, options)) throw new Error(`The ${what} name is not valid.`);
@@ -132,6 +134,45 @@ export function faceCandidates(name, index, centreOf) {
   const now = candidatesIn(name, built, centreOf);
   if (now?.exact) return now;
   return name.faces.some((value) => built.byName.has(value) && !built.prior.byName.has(value)) ? now : then;
+}
+// The names a pick on each of a body's face records stores (docs/TOPOLOGY_NAMING.md, "The pick-time check"): never one that
+// faceCandidates, on this body, finds on another face, or finds only by the guard (a face held at its stored centre, which a plane
+// reference does not take). Only where the body has names the version before the face edits did not give (`index.prior`) can that
+// be: when a record's name is exactly another face's names among those (the match there decides), or this face's alone while the
+// name holds an order among several faces of the names as they are (that count is not met there). For such a record (looked up in
+// the index, so only those records are looked at) the name is kept when it finds the face alone; else the name that version gave it
+// (`given`) when that one does; else the name still when the face is the one the guard or its stored centre takes among several;
+// else none (a pick stores what it stored before names). `records`: [{ index, center }], `names` / `given`: faceNameRecords of the
+// public names and of the names that version gave, `index`: faceNameIndex of the body's sets. -> a list parallel to `records`, or
+// `names` itself where nothing differs.
+export function storableFaceNames(records, names, given, index) {
+  if (!index?.prior) return names;
+  const { prior } = index;
+  const centre = new Map(records.map((record) => [record.index, record.center]));
+  const candidates = (name) => faceCandidates(name, index, (at) => centre.get(at) ?? [0, 0, 0]);
+  const alone = (name, at) => { const found = candidates(name); return Boolean(found) && !found.guarded && found.faces.length === 1 && found.faces[0] === at; };
+  const taken = (name, record) => {
+    const found = candidates(name);
+    const items = found ? found.faces.map((face) => ({ index: face, center: centre.get(face) })) : [];
+    return pickCandidate(items, { index: record.index, center: record.center }, { guarded: Boolean(found?.guarded) })?.index === record.index;
+  };
+  let out = names;
+  names.forEach((name, at) => {
+    const record = records[at];
+    if (!name || !Number.isInteger(record.index)) return;
+    // Those names exactly among that version's: on another face, or on this one alone while the name holds an order among several
+    // (the face is then found only by the guard).
+    const same = (face) => (face !== record.index || name.of !== undefined) && ((prior.sets[face] && sameSet(prior.sets[face], name.faces)) || Boolean(prior.earlier?.[face] && sameSet(prior.earlier[face], name.faces)));
+    if (!(prior.byName.get(name.faces[0]) ?? []).some(same)) return;
+    const stored = storedFaceName(name);
+    if (alone(stored, record.index)) return;
+    const then = given?.[at] ? storedFaceName(given[at]) : null;
+    const keep = then && alone(then, record.index) ? given[at] : taken(stored, record) ? name : null;
+    if (keep === name) return;
+    if (out === names) out = [...names];
+    out[at] = keep;
+  });
+  return out;
 }
 function candidatesIn(name, { sets, earlier, byName }, centreOf) {
   const touched = new Set();

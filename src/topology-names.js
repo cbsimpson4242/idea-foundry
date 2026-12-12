@@ -204,6 +204,22 @@ export function priorEdgeNames(edges, sets) {
   const prior = priorSets(sets);
   return prior ? edgeNames(edges, prior) : null;
 }
+// edgeNames and priorEdgeNames of one body together (kernel.js meshBodies, a round's edges): the earlier view's names are the same in
+// both (a JOINED_ONLY name is of the public view alone, so the earlier view never has it), so they are made once, and the public view
+// of the prior sets only where some face has such a name. -> { names, prior } (prior null where it is `names`).
+export function edgeNamesWithPrior(edges, sets) {
+  if (!sets) return { names: edges.map(() => null), prior: null };
+  if (!sets.some(hasMarks)) return { names: viewEdgeNames(edges, sets), prior: null };
+  const then = viewEdgeNames(edges, sets.map(earlierNames));
+  const now = viewEdgeNames(edges, sets.map(publicNames));
+  const names = then.map((name, index) => name ?? now[index]);
+  const given = priorSets(sets);
+  if (!given) return { names, prior: null };
+  const shown = viewEdgeNames(edges, given.map(publicNames));
+  return { names, prior: then.map((name, index) => name ?? shown[index]) };
+}
+// Two edge names (or nulls) the same, as stored.
+export const sameEdgeName = (x, y) => x === y || (Boolean(x) && Boolean(y) && x.index === y.index && x.of === y.of && x.axis === y.axis && samePair(x.faces, y.faces) && sameSet(x.faces[0], y.faces[0]));
 function viewEdgeNames(edges, sets) {
   // An edge is named by its faces' own names: a face Extrude side's name is left out of a face that has a name of its own (a side
   // merged into a wall of the body is that wall), so every edge earlier versions named has the name they gave it, and a pick stores
@@ -267,6 +283,32 @@ export function resolveEdge(ref, candidates, names, matches, prior = null) {
   }
   return chosen.found ?? coordinatesOf(ref, candidates, matches);
 }
+// The names a pick on each of a body's roundable edges stores (docs/TOPOLOGY_NAMING.md, "The pick-time check"): never one that
+// resolveEdge, on this body, finds on another edge. Only where the body has names the version before the face edits did not give
+// (`prior`, priorEdgeNames, not null) can an edge's name be found elsewhere: when it is exactly another edge's name among those (the
+// match there decides). For such an edge (the prior names indexed once, so only those edges are looked at) the name is kept when
+// resolveEdge finds the edge by it, else the name that version gave the edge when that one does, else none: a pick then stores the
+// edge's coordinates alone, as on an unnamed edge. `edges`: [{ a, m, b }], `names`: edgeNames, `matches`: as in resolveEdge.
+// -> a list parallel to `edges` (null: no name to store), or `names` itself where nothing differs.
+export function storableEdgeNames(edges, names, prior, matches) {
+  if (!prior) return names;
+  // The prior names by their pair as resolveEdge compares a plain stored name (byName: names as the versions before stage 2 gave
+  // them) and as it compares any other.
+  const raw = new Map(), plain = new Map();
+  const add = (map, pair, index) => { if (pair) { const key = pairKey(pair); (map.get(key) ?? map.set(key, []).get(key)).push(index); } };
+  prior.forEach((name, index) => { if (name) { add(raw, name.faces, index); add(plain, earlierPair(name.faces), index); } });
+  let out = names;
+  names.forEach((name, index) => {
+    if (!name) return;
+    const wanted = edgePair(name.faces[0], name.faces[1]);
+    if (!((plainPair(wanted) ? plain : raw).get(pairKey(wanted)) ?? []).some((other) => other !== index)) return;
+    const finds = (stored) => resolveEdge({ ...edges[index], name: stored }, edges, names, matches, prior)?.index === index;
+    if (finds(name)) return;
+    if (out === names) out = [...names];
+    out[index] = prior[index] && finds(prior[index]) ? prior[index] : null;
+  });
+  return out;
+}
 // Does a stored edge name hold a name that is on some edge's faces in `names` and on none in `prior`?
 function storesNewName(name, names, prior) {
   const given = new Set(prior.flatMap((item) => item?.faces.flat() ?? []));
@@ -324,9 +366,11 @@ function nearest(pool, candidates, point) {
 // resolveEdge. Pure.
 export function refreshEdgeRefs(refs, records, matches) {
   if (!records?.length) return refs;
-  const names = records.map((record) => record.name ?? null);
+  // The edges' names as they are: a record's `name` (what a pick stores), or `fullName` where a pick stores another name or none
+  // (kernel.js meshBodies, storableEdgeNames), so a stored name is matched as the kernel matches it.
+  const names = records.map((record) => (record.fullName !== undefined ? record.fullName : record.name ?? null));
   // The names the version before the face edits gave the edges, where a record says they differ (`priorName`, kernel.js meshBodies).
-  const prior = records.some((record) => record.priorName !== undefined) ? records.map((record) => (record.priorName !== undefined ? record.priorName : record.name ?? null)) : null;
+  const prior = records.some((record) => record.priorName !== undefined) ? records.map((record, index) => (record.priorName !== undefined ? record.priorName : names[index])) : null;
   return refs.map((ref) => {
     const found = ref.name ? resolveEdge(ref, records, names, matches, prior) : null;
     if (!found) return ref;
@@ -335,7 +379,7 @@ export function refreshEdgeRefs(refs, records, matches) {
     // moved). Otherwise it takes the edge's place and its name now, as a pick on it would store.
     const same = (p, q) => p.length === q.length && p.every((value, axis) => value === q[axis]);
     const named = (value) => Boolean(value) && JSON.stringify(ref.name) === JSON.stringify(value);
-    if (same(ref.a, record.a) && same(ref.m, record.m) && same(ref.b, record.b) && (!record.name || named(record.name) || named(record.priorName))) return ref;
+    if (same(ref.a, record.a) && same(ref.m, record.m) && same(ref.b, record.b) && (!record.name || named(record.name) || named(record.priorName) || named(record.fullName))) return ref;
     return { ...ref, a: [...record.a], m: [...record.m], b: [...record.b], ...(record.d ? { d: [...record.d] } : {}), ...(record.name ? { name: structuredClone(record.name) } : {}) };
   });
 }

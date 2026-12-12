@@ -20,6 +20,7 @@ Thread; then the face edits: Press Pull, Offset Face, Move Face, Draft, Delete F
 | Cylinder | `top` (the cap it grows toward), `bottom`, `side` |
 | Extrude (profile) | `start`, `end` (the caps, by whether they face back or along the extrusion), `side:<sketch entity id>` for each side face |
 | Extrude (face) | `start`, `end`, `beside:<root>` for each side face, after the face across the source face's edge it was swept from: `<root>` is the root of that face's names (copy prefixes, earlier `beside:` names and Shell prefixes taken off them) of the step that made the face first in the timeline (`topology-names.js stableRoot`; among roots of one step, the first in sorted order), so a later step that merges a face of another name into it (a Join of a coplanar face) does not rename the side (`f5:beside:f2:side:e2`; a push of the top of `f5` again gives `f6:beside:f2:side:e2`), and names keep one length however often a face is pushed. Versions before stage 2 left these sides unnamed; the first group's version took the first root in sorted order, which an added earlier-sorting name changed: where that version chose otherwise, its choice is kept in the earlier view (*Two views* below). |
+| Extrude (profiles and faces) | each face's tool as a face Extrude's, each profile's tool as a profile Extrude's; its face references are stored and followed as a face Extrude's, by the same code (`face-names.js` `namedReferences` takes every `extrude` step), so a face a Shell or a Thread named is followed too (`tests/step-reuse-mixed.test.js`) |
 | Shell | `inner:<root>` / `outer:<root>` for a wall offset inside / outside from a kept face, after that face's root (several roots joined by `&`, sorted, for a face offset from where faces meet: a Rounded corner, `f3:outer:f2:side:e2&f2:start`); `rim:<root>` for the face a removed face leaves round the opening, after the removed face. A face of the result lying on a face the Shell kept keeps that face's names. Versions before left the shelled body unnamed. |
 | Fillet / Chamfer | `blend:<set>.<edge>`: each blend face, after the stored edge reference (set index, edge index) it rounds |
 | Offset Face, Move Face, Replace Face | `wall:<root>&<root>` for a wall built along an edge between a changed face and a coplanar neighbour it leaves (the other half of a split face), after both faces' roots (`f4:wall:f2:end`, the two roots the same there). A changed face keeps its own names on its new place (an offset face on its offset surface, a moved face where it moved, each piece of a Replace Face's target takes the names of the faces it replaces that it covers: those its cell of the divided space lies against, by a point of each moved just off it, exact); a neighbour that is extended or trimmed keeps its names. Versions before left a face-edited body unnamed. |
@@ -362,24 +363,80 @@ contains):
 - **(i)** against all of each face's names (the names shown and stored now), by the same rules: how a name this version stored is
   found.
 
-(ii) decides when some edge (face) has exactly the stored names there: the stored name is then one that version can have stored,
-and its result is the contract. Otherwise (i) decides when some edge (face) has exactly the stored names there: those names are all
-of that face's names now, including one that version does not give it, which is what a pick here stores now. (The one case where
-this departs from that version: a name it stored that is now exactly all of a face's names, one of them given only by this version,
-and the names it gave no face; it would fall back to the faces sharing a name, then the coordinates, where this version takes that
-face.) Otherwise (no exact match either way), (i) decides when a stored name is one only this version gives on the body (it is on a
-face, and on none without its mark: that version cannot have stored it), else (ii).
+(ii) decides when some edge (face) has exactly the stored names there: that is the rule that version applied to the names it gave,
+so a name it stored resolves exactly as it did then, and its result is the contract. Otherwise (i) decides when some edge (face) has
+exactly the stored names there: those names are all of that face's names now, including one that version does not give it, which
+is what a pick here stores now. Otherwise (no exact match either way), (i) decides when a stored name is one only this version gives
+on the body (it is on a face, and on none without its mark: that version cannot have stored it), else (ii).
 Where no face of the body has a marked name the two are the same, so a document with no Shell over several faces and no face edit
-resolves exactly as that version resolves it. `resolveEdge` and `faceCandidates` do this; the kernel hands the page each edge and face
-record's `name` (all its names) and, only where they differ, `priorName` (the names that version gave, `null` for none, unmarked),
-which the Round re-edit's refresh (`refreshEdgeRefs`) and a Thread face's lookup (`thread.js threadSupportFaces`) use the same way. A
-re-edited round's reference found where it was stored under either name is kept as it is; one that moved takes the edge's place and
-its names now, as a pick on it would store (never the prior names).
+resolves exactly as that version resolves it. `resolveEdge` and `faceCandidates` do this.
+
+That (ii) decides does not by itself make a name this version stores safe: a name picked here can be exactly another item's names
+in that version's view, and (ii) then takes the other item. Two blocks of one box (a slot cut through it), one block's top pushed
+up (every face of it then has names this version alone gives) and a block joined under both, making them one body: the pushed
+block's top-front edge is, as the names are, the first of two edges of the names `f1:+n` and `f1:-v`, while that version named the
+other block's edge alone so, and (ii) takes it. So the kernel checks what it hands the page to pick (*The pick-time check* below).
+
+Departures from that version, all of one kind (that version fails or falls back to coordinates where this one follows the name; no
+case has been found where that version finds one item and this version another):
+
+- A name it stored that is now exactly all of a face's names, one of them given only by this version, and the names it gave no
+  face: it would fall back to the faces sharing a name, then the coordinates, where this version takes that face.
+- A name it saved on a body that it later leaves unnamed because a face edit was inserted before the step (it left a face-edited body
+  unnamed): it finds the reference by its stored coordinates alone (a face reference: today's guard); this version keeps the body's
+  names (marked) and finds it by name, through (i) or the step for names only it gives. At the moment of the edit that is the item the
+  coordinates give; after a further edit upstream that moves it, this version follows it, where that version gives the repairable
+  error (`tests/pick-names.test.js`: a Fillet on a box's top-front edge, an Offset Face of the back inserted before it, then the
+  box made taller).
+
+These are accepted: a reference that version could not follow any more is followed.
+
+**The pick-time check.** Where a body has marked names (`priorSets` is not null), `kernel.js meshBodies` checks each edge and face
+record whose name is exactly another item's names in that version's view (the prior names are indexed once per body, so only those
+records are looked at, never every pair), and for a face also a record whose name holds an order while that version's view has it on
+this face alone (found only by the guard there):
+
+- **Edges** (`topology-names.js storableEdgeNames`): `resolveEdge` is run on the name a pick would store, with the record's own
+  coordinates; if it finds another edge, the record carries the name that version gave the edge (its `priorName`) when that one finds
+  it, else no name, and a pick stores its coordinates alone, as on an unnamed edge.
+- **Faces** (`face-names.js storableFaceNames`): `faceCandidates` must give this face alone, unguarded; else the name that version gave
+  it when that one does; else the name if the face is the one the guard or its stored centre takes; else no name (a pick stores what
+  it stored before names: index, centre, plane).
+
+So a name this version stores is never one that resolves, on the model it was picked on, to another edge or face, and a face name it
+stores is found by name alone, never only by the guard; where it stores the name that version gave, that is a name that version can
+itself have stored, resolved exactly as there. `tests/pick-names.test.js` checks this over every face and edge record of the two
+blocks, the Shell notch models (each step), the face-edit models (each step) and a pattern of a face-edited body, with the
+kernel's own name index and edge names recomputed from the body's face name sets. In the two blocks: the pushed block's top edge
+and top carry no name (a Fillet picked there rounds that edge, and an upstream edit that moves it gives the repairable error, never
+the other block's edge: the same as that version, which leaves those faces unnamed); the other block's top carries the name that
+version gave it (`f1:+n`, no order) and follows it. The file this version saves for the two blocks, opened by that version (ac712ae),
+builds the same model wherever it builds: the Fillet on the pushed block's edge is stored by coordinates in both and fails in both
+when the push is made higher; the Fillet and a face Extrude on the other block follow it by name in both when the box is made longer
+(an edit of the slot or of the box's height that version refuses earlier, at the Press Pull, whose face it does not follow).
+
+What remains: an edge name a pick stores without an order can still be one that (ii) finds on several edges (in the notch models, G's
+top edge stores `[['f2:end'], ['f2:side:e5']]`, which that version gives F's and G's top edges), and is then told apart by the stored
+coordinates, then the clearly nearest, as that version tells a name of several edges apart; if G alone moves far, the nearest can be
+F's. Storing the order there (the name that version gives G's edge) would make it robust, but changes the name a pick on G's edge
+stores, which an existing test fixes, so it is left. For faces the check above already does that: a pick on G stores the name that
+version gives G (`f2:side:e5`, second of two), found by its order.
+
+The kernel hands the page each edge and face record's `name` (what a pick stores), `fullName` only where that is not all its names
+(the names as they are, or `null`), and `priorName` only where the names that version gave differ from all its names (`null` for
+none, unmarked). The Round re-edit's refresh (`refreshEdgeRefs`) runs `resolveEdge` with the records' names as they are (`fullName`
+where present, else `name`) and `priorName`, so it finds a stored name as the kernel does. A re-edited round's reference found where
+it was stored under any of those names is kept as it is; one that moved takes the edge's place and the name a pick on it would store
+(`name`; where the record has none, the reference keeps its own). A Thread face's lookup (`thread.js threadSupportFaces`) is narrower:
+among the faces of the Thread's gender at the stored centre, the one whose names that version gave are exactly the stored ones, else
+the one whose names as they are are, else the first. That is the two-way match's order for an exact match; it has no partial match
+and no order (neither had that version), so it needs none of the other steps.
 
 A pick now stores all of the face's names (`[['f2:end'], ['f2:side:e1', 'f2:side:e5']]` on F's top edge, no order needed): no face
 has exactly those names in that version's view, so (i) finds F, also after an upstream edit that moves F's middle point onto e1 or
-cuts G again. A Fillet that version stored on F follows that version's result in every case
-(`tests/shell-notch-main.test.js`): after a second notch across G it stays on F (three faces of the name against two stored: the
+cuts G again. A Fillet that version stored on F follows that version's result in each of the edits tested
+(`tests/shell-notch-main.test.js`; the second notch, e1 made longer, both, and the upstream edit of `shell-notch-main-values.json`):
+after a second notch across G it stays on F (three faces of the name against two stored: the
 stored coordinates), the Fillet on G is refused, and a sketch, a face Extrude and an Offset Face stored on F stay on F; after e1 is
 made longer (that version then names F `side:e1`) every Fillet stored on F or G rounds G's edge, as that version rounds it; and where
 both happen, the count matches by coincidence (G1 and G2) and the stored order picks G1 and G2, as there. A document without a
@@ -514,6 +571,22 @@ distances per replaced face and piece, whatever the number of points a face is s
 found by its first point there in every case measured (twelve replaced faces apart, or one face's twelve strips under one piece:
 twelve distances each), and one not found by then gives the piece none of its names (fewer names, never another face's). If that
 naming fails, the pieces are left unnamed and the failure counted, as for the other naming of the face edits.
+
+A Features pattern that repeats a face edit runs the step once on copies of the bodies before it, to take its exact material change;
+only that material and the step's marks are read from the copies, so they are handed to the step unnamed (`kernel.js
+deltaReplayInput`; a Fillet's copies keep their names, which it finds its edges by), and the face-edit naming runs once, for the step
+itself. On the 500-face plate, an Offset Face of one hole's wall patterned three times along X ran the face-edit naming twice before
+(about 100 to 110 ms in the naming functions each time) and once now, with the same volume; the pattern step's own time (1.3 to
+1.5 s on that machine under load) moves within its spread.
+
+Meshing gives each face and edge record its names (`meshBodies`; the `meshRecords` phase of an evaluation's timing). The edge names
+and the names the version before the face edits gave the edges are made in one pass (`topology-names.js edgeNamesWithPrior`: the
+earlier view's names are the same in both, so only the public view of the prior sets is added), and records are compared without
+JSON. Measured on the 500-face plate with its side offset (every name marked, so the prior view is empty): all of the naming, 3.7 ms
+before and 3.8 ms after (the least of 40 runs); with an unedited box joined on (both views on one body), 4.7 ms before and 4.1 ms
+after; the mesh phase of that plate is about 11.5 s either way. The pick-time check (under *File format* above) looks only at the
+records whose name is another item's in the prior view, through an index of the prior names made once per body: none on a body
+whose names are all a face edit's.
 
 ## Stage 2: the other references
 

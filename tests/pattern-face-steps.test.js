@@ -83,3 +83,18 @@ test('Split Face, Scale and Remove are refused with a reason', () => {
   const scale = { id: 'sc', type: 'scale', bodies: ['stock'], point: [0, 0, 0], kind: 'uniform', factor: 1.1 };
   assert.throws(() => run([...prefix, scale, along(['sc'])]), /Scale resizes whole bodies/);
 });
+
+test('the step a Features pattern replays on copies of the bodies names nothing for a face edit, whose copies\' names are not used', async () => {
+  // The replay keeps only the material the step adds and removes (and its marks); a face edit's copies need no names, so naming them
+  // (exact distances on every face) is skipped. A Fillet finds its edges by name, so its copies keep them.
+  const { deltaReplayInput } = await import('../src/kernel.js');
+  const shape = { cloned: 0, clone() { this.cloned++; return this; } };
+  const body = { id: 'stock', shape, names: { hash: 1, faces: [['stock:+n']] }, marks: [{ type: 'x' }] };
+  for (const type of ['face', 'offset-face', 'delete-face', 'replace-face', 'move-face', 'draft']) {
+    const [copy] = deltaReplayInput({ type }, [body]);
+    assert.equal(copy.names, undefined, type);
+    assert.deepEqual(copy.marks, body.marks, `${type}: its marks`);
+  }
+  for (const type of ['round', 'rib', 'web', 'boundary-fill', 'mirror']) assert.deepEqual(deltaReplayInput({ type }, [body])[0].names, body.names, type);
+  assert.equal(shape.cloned, 11, 'a copy of the shape each');
+});

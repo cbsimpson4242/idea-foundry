@@ -174,7 +174,21 @@ async function keptApart(browser, base) {
 }
 
 // `?stepReuse=off`: an early preview replays everything. `?stepReuseCheck` (development): incremental results are checked in full.
-async function flags(page, mode, base) {
+// In a browser profile of its own: a production build keeps the shapes of an open whose steps took WORTH_MS (geometry-cache.js) or
+// more, which the earlier opens of this project reach on a loaded machine, and an open answered from kept shapes has recorded no
+// step, so its first edit replays every step before it can reuse any (docs/STEP_REUSE.md). Here every open builds its steps.
+async function flags(browser, mode, base, errors) {
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  page.on('pageerror', (error) => { errors.push(error.message); console.error(error.stack); });
+  try {
+    await checkFlags(page, mode, base);
+  } catch (error) {
+    console.error('STATUS (flags)', await page.locator('#status').evaluate((element) => ({ text: element.textContent, data: { ...element.dataset } })).catch(() => null));
+    await page.screenshot({ path: `.cache/step-reuse-${mode}-flags-failure.png` }).catch(() => {});
+    throw error;
+  } finally { await page.close(); }
+}
+async function checkFlags(page, mode, base) {
   await page.goto(`${base}/?timing&stepReuse=off`);
   await page.waitForSelector('#status[data-state="ready"]', { timeout: 60000 });
   await open(page);
@@ -188,11 +202,13 @@ async function flags(page, mode, base) {
   await page.goto(`${base}/?timing&stepReuseCheck`);
   await page.waitForSelector('#status[data-state="ready"]', { timeout: 60000 });
   await open(page);
+  const opened = await page.evaluate(() => { const timing = (globalThis.__kernelTimings ?? []).at(-1); return { ran: Object.keys(timing?.steps ?? {}).length, kept: timing?.kept ?? null }; });
+  assert.ok(opened.ran === features.length && !opened.kept, `the open built every step (none kept by the reuse-off engine is read): ${JSON.stringify(opened)}`);
   from = await mark(page);
   await tile(page, 'c0a').dblclick();
   await page.getByLabel('Diameter', { exact: true }).fill('7');
   await shows(page, expected.edited, true);
-  assert.ok((await timings(page, from)).some((timing) => timing.reused > 0));
+  assert.ok((await timings(page, from)).some((timing) => timing.reused > 0), `the preview reused steps: ${JSON.stringify(await timings(page, from))}`);
   if (mode === 'development') {
     await page.waitForFunction(() => (globalThis.__stepReuseChecks ?? []).length > 0, null, { timeout: 180000 });
     const checks = await page.evaluate(() => globalThis.__stepReuseChecks);
@@ -217,7 +233,7 @@ try {
       await page.waitForSelector('#status[data-state="ready"]', { timeout: 60000 });
       const base = `http://127.0.0.1:${server.httpServer.address().port}`;
       await exercise(page);
-      await flags(page, mode, base);
+      await flags(browser, mode, base, errors);
       await tabs(page, base);
       // The development server keeps no shapes (geometry-cache.js engineKey needs a built worker).
       if (mode === 'production') await keptApart(browser, base);

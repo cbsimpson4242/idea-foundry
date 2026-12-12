@@ -1141,6 +1141,7 @@ export function createViewport(container, onViewChange = () => {}) {
     release(bodyPickGeometry);
     bodyPickMesh = mesh;
     bodyPickGeometry = mesh ? geometryFromMesh(mesh) : null;
+    if (bodyPickGeometry) tally('bodyPickBuilds');
     bodyPickModel.geometry = bodyPickGeometry || emptyGeometry;
     bodyPickModel.updateMatrixWorld(true);
   };
@@ -1409,6 +1410,16 @@ export function createViewport(container, onViewChange = () => {}) {
       if (!geometry) return null;
       const hit = surfaceHitAt(clientX, clientY);
       return hit && !hit.object.userData.cap ? recordAtHit(hit) : null;
+    },
+    // pickFace (`input`: pickInputFace) with how far along the pointer's ray the face is met (from the display mesh: for a face with
+    // no plane, profile-face-depth.js).
+    // -> { face, distance } | null
+    faceHit(clientX, clientY, { input = false } = {}) {
+      if (input ? !bodyPickGeometry : !geometry) return null;
+      const hit = surfaceHitAt(clientX, clientY, input ? bodyPickModel : model);
+      if (!hit || hit.object.userData.cap || (input && hit.analysisFace)) return null;
+      const face = input ? sourceFace(bodyPickMesh.faces.find((record) => hit.faceIndex >= record.start && hit.faceIndex < record.start + record.count) ?? null) : recordAtHit(hit);
+      return face ? { face, distance: hit.distance } : null;
     },
     // The roundable edge nearest the pointer within `radius` screen pixels that is not hidden
     // behind the model, or null. -> edge record from the mesh | null

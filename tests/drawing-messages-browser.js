@@ -19,18 +19,39 @@ export const messagesProject = () => JSON.stringify({
   ] }] } } },
 });
 const status = (page) => page.locator('#status');
+// The window resized, and laid out at its new size.
+async function resize(page, size) {
+  await page.setViewportSize(size);
+  await page.waitForFunction(({ width, height }) => window.innerWidth === width && window.innerHeight === height, size, { timeout: 10000 });
+}
+// Where `selector` is on screen once it has stopped moving: the same box, in a canvas of the same size, in two frames in a row. A
+// sheet that was fitted is fitted again to a resized window one frame after the canvas takes its new size (a ResizeObserver), so a
+// box read at once can be where the view was, and a press there finds paper.
+const settledBox = (page, selector) => page.evaluate((target) => new Promise((resolve, reject) => {
+  const began = performance.now();
+  let last = '';
+  const look = () => {
+    const box = document.querySelector(target)?.getBoundingClientRect(), canvas = document.querySelector('#drawing-canvas').getBoundingClientRect();
+    const key = box?.width > 0 ? JSON.stringify([box.x, box.y, box.width, box.height, canvas.width, canvas.height]) : '';
+    if (key && key === last) { resolve({ x: box.x, y: box.y, width: box.width, height: box.height }); return; }
+    if (performance.now() - began > 10000) { reject(new Error(`${target} did not settle on screen`)); return; }
+    last = key;
+    requestAnimationFrame(look);
+  };
+  requestAnimationFrame(look);
+}), selector);
 // A press on a command button that is disabled (a click would wait for it to be enabled): the mouse, at its middle.
 async function pressDisabled(page, menu, id) {
   await page.locator(`#drawing-${menu}-menu-button`).click();
   const button = page.locator(`#drawing-${id}`);
   await button.waitFor({ state: 'visible' });
   assert.equal(await button.isDisabled(), true, `${id} is not available now`);
-  const where = await button.boundingBox();
+  const where = await settledBox(page, `#drawing-${id}`);
   await page.mouse.click(where.x + where.width / 2, where.y + where.height / 2);
 }
 // Opens Edit View of v1 by double-clicking it.
 async function editView(page) {
-  const view = await page.locator('#drawing-canvas .dw-view[data-view="v1"] .dw-hit').boundingBox();
+  const view = await settledBox(page, '#drawing-canvas .dw-view[data-view="v1"] .dw-hit');
   await page.mouse.dblclick(view.x + view.width / 2, view.y + view.height / 2);
   await page.locator('#drawing-panel[aria-label="Edit View"]').waitFor({ state: 'visible' });
 }
@@ -100,7 +121,7 @@ async function drawingHook(page, mode, error = '') {
 }
 // An empty part of the paper, away from the view and the notice.
 async function pressPaper(page) {
-  const paper = await page.locator('#drawing-canvas .dw-paper').boundingBox();
+  const paper = await settledBox(page, '#drawing-canvas .dw-paper');
   await page.mouse.click(paper.x + paper.width * 0.85, paper.y + paper.height * 0.2);
 }
 
@@ -173,9 +194,9 @@ export async function exerciseDrawingMessages(page, directory) {
   await editView(page);
   await clearOfPanel(page);
   const size = page.viewportSize();
-  await page.setViewportSize({ width: 640, height: 800 });
+  await resize(page, { width: 640, height: 800 });
   await clearOfPanel(page);
-  await page.setViewportSize(size);
+  await resize(page, size);
   await clearOfPanel(page);
   await page.locator('#drawing-cancel').click();
   await page.locator('#drawing-panel').waitFor({ state: 'hidden' });
@@ -241,7 +262,7 @@ export async function exerciseDrawingMessages(page, directory) {
   // wide one, where the panel at the side reaches down to them, OK and Cancel can be pressed while both bars show.
   const wide = page.viewportSize();
   for (const [width, height, what] of [[640, 800, 'a narrow window'], [1200, 460, 'a low wide window']]) {
-    await page.setViewportSize({ width, height });
+    await resize(page, { width, height });
     await editView(page);
     await showBars(page, true);
     await panelButtonsFree(page, what);
@@ -255,7 +276,7 @@ export async function exerciseDrawingMessages(page, directory) {
     await page.locator('#drawing-panel').waitFor({ state: 'hidden' });
     await showBars(page, false);
   }
-  await page.setViewportSize(wide);
+  await resize(page, wide);
   await palette(page, 'Finish Drawing');
   await page.waitForFunction(() => !document.body.classList.contains('drawing-mode'));
 }

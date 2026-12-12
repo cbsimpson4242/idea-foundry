@@ -294,9 +294,10 @@ handled as for the shown one and reported when you return to it. The selection, 
 temporary analyses (Section Analysis, Measure, Interference…) belong to the session: switching tabs first accepts the open
 command or sketch, as starting another command does (an input that cannot be applied keeps you on the tab and the status line
 says why), then clears the selection and closes the analyses. Each document keeps its own file failures: they show over its
-own tab, and one that happens while another tab is shown is named there until the next tab switch; switching tabs, an edit or an
-Undo does not clear them; a failed save lasts
-until a save of that document works, Dismiss, or its tab closing, and a closed tab's failures go with it (docs/MESSAGES.md). Each
+own tab, and one that happens while another tab is shown is named there until the next tab switch (after that tab's own failure,
+if it shows one; Dismiss there ends only the announcement); switching tabs, an edit or an Undo does not clear them; a failed save
+lasts until a save of that document works, a file is opened into its untouched tab, Dismiss over its own tab, or its tab closing,
+and a closed tab's failures go with it; a save that fails after its tab closed is said once, naming the file (docs/MESSAGES.md). Each
 open tab costs the memory of one geometry engine.
 
 ## Inspect > Measure
@@ -2200,6 +2201,8 @@ Design choices, line work rules and file formats are in [DRAWINGS.md](DRAWINGS.m
 - **Messages** (docs/MESSAGES.md, docs/DRAWINGS.md): the status line is information only. A problem with a drawing panel's input
   shows in that panel's own line; a command that cannot run now says why when pressed (the open panel's line, else the status line,
   until the next action); a refused action with no panel open, views of the open sheet that failed, and a failed step are the canvas
-  notice, shown above the sheet. An export or print that writes nothing is a file failure of its document (*Could not export the
+  notice, shown above the sheet and clear of an open drawing panel; the store's and linked parts' bars also show above the sheet, and
+  keep clear of an open drawing panel too.
+  OK in a drawing panel with nothing to change closes it with no message. An export or print that writes nothing is a file failure of its document (*Could not export the
   drawing as PDF: … Nothing was exported.*), kept until one of its exports works, Dismiss or its tab closing. The notes on a sheet
   are its content: the status line only counts views with a note, and the message after an export how many notes it carries.

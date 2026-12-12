@@ -241,11 +241,19 @@ export function createDrawingUI({
   // ---- Commits ----------------------------------------------------------------------------------------------------------------------
   function commit(drawings, note = '') {
     const state = editor.state;
-    if (!editor.setMetadata(withDrawings(state.metadata, drawings))) {
-      // The editor's own error is routed by main.js (the open panel's line, else the canvas notice); only a refusal without one is said.
-      if (editor.state.error && session) { session.editorError = editor.state.error; panelError = ''; showPanelLine(); changed(); }
-      else if (editor.state.error) changed();
-      else fail('The drawing could not be changed now; try again when the model has finished updating.');
+    const next = withDrawings(state.metadata, drawings);
+    // The sheets are as they would be (edits that cancel each other out): nothing to change, no failure and no Undo step.
+    if (JSON.stringify(next.drawings ?? null) === JSON.stringify(state.metadata?.drawings ?? null)) { message = ''; return true; }
+    const busy = Boolean(state.pending || state.draft);
+    if (!editor.setMetadata(next)) {
+      if (busy) { fail('The drawing could not be changed now; try again when the model has finished updating.'); return false; }
+      // Idle and refused: the editor could not take these sheets and says why in its error (set by this call). main.js routes it: the
+      // open panel's line, else the canvas notice. An error the editor had before is not taken for this refusal, and a refusal with no
+      // error of its own still says it failed: a refusal is never silent.
+      const raised = editor.state.error && editor.state.error !== state.error ? editor.state.error : '';
+      if (!raised) { fail('The drawing could not be changed; nothing was changed. Try again.'); return false; }
+      if (session) { session.editorError = raised; panelError = ''; showPanelLine(); }
+      changed();
       return false;
     }
     message = note;

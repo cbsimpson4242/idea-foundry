@@ -151,6 +151,7 @@ import { curveSamples } from './sketch-geometry.js';
 import { tally } from './frame-counters.js';
 import { axialFacesJson, bodyBounds, bodyBoundsJson, bodyVolumesJson, modelFocus } from './mesh-bounds.js';
 import { plainFailure } from './kernel-failure.js';
+import { createBarLayout } from './bar-layout.js';
 import { createCanvasNotice, failedSteps, fieldOf, routeMessages, showPanelMessage } from './messages.js';
 import { createFileFailures } from './file-failures.js';
 import { VIEW_PREFERENCES_KEY, committedTexts, createRemembered } from './remembered.js';
@@ -2524,7 +2525,9 @@ function loadingText() {
 // panel owns, and steps that fail when the timeline is rebuilt) or the status line (information and progress only). render()
 // routes them after the panels have drawn themselves; nothing else writes an error into the status line.
 let statusWritten = { text: '', state: '' }; // what render() last put in the status line
-const canvasNotice = createCanvasNotice($('#canvas-notice'), { above: ['store-notice', 'parts-notice', 'pattern-speedup-note'] }); // stacked above their bars
+const canvasNotice = createCanvasNotice($('#canvas-notice'), { above: ['store-notice', 'parts-notice', 'pattern-speedup-note'], avoid: ['drawing-panel'] }); // stacked above their bars, clear of a drawing panel
+// The store's and the linked parts' bars keep clear of an open drawing panel too (bar-layout.js); the notice then stacks above them.
+createBarLayout(container, { bars: ['store-notice', 'parts-notice'], avoid: ['drawing-panel'], after: () => canvasNotice.place?.() });
 // Keys of the notices the user dismissed, per document tab: a dismissal lasts while that failure lasts unchanged (routeMessages
 // keys), through commands, edits and tab switches.
 const dismissedNotices = new WeakMap();
@@ -2533,7 +2536,7 @@ function noticeDismissed() {
   return dismissedNotices.get(activeDoc ?? dismissedNotices);
 }
 // The input a failure of `command` concerns, when its text tells it (messages.js fieldOf) and the field is on screen.
-const MESSAGE_FIELDS = { round: { size: roundSize, size2: roundSize2, end: roundEnd, angle: roundAngle }, shell: { inside: shellInside, outside: shellOutside }, extrude: { distance: extrudeDistance, taper: () => $('#extrude-taper') } };
+const MESSAGE_FIELDS = { round: { size: roundSize, size2: roundSize2, end: roundEnd, angle: roundAngle }, shell: { inside: shellInside, outside: shellOutside, thickness: () => (shellInside.closest('[hidden]') ? shellOutside : shellInside) }, extrude: { distance: extrudeDistance, taper: () => $('#extrude-taper') } };
 function messageField(command, text) {
   const field = MESSAGE_FIELDS[command]?.[fieldOf(command, text)];
   const element = typeof field === 'function' ? field() : field;
@@ -3501,6 +3504,7 @@ function render(state, { drag: dragging = false } = {}) {
   // A dismissal is forgotten once its failure went away or changed; not mid-rebuild, while the step states are not settled yet.
   if (!state.pending) for (const key of dismissed) if (!routed.keys.includes(key)) dismissed.delete(key);
   canvasNotice.show(routed.notice, { edit: repairStep, dismiss: dismissNotice });
+  if (routed.notice?.kind === 'project') fileFailures.announce(shownFileFailure); // said: news ends with the next tab switch
   status.textContent = routed.status + hint;
   // The pending operation's text (and the hint after it), which drawProgress() keeps up to date between renders.
   const pendingShown = routed.status === infoText && !state.exporting && state.pending && !state.draft;
@@ -6037,7 +6041,8 @@ function applyView(view) {
 // another source's failure or a failure about another document (docs/MESSAGES.md).
 function fileNotify(owner) {
   return (text, kind = false, doc = activeDoc, { save = false, saved = false } = {}) => {
-    fileFailures.report(owner, doc ? doc.id : null, { text, failed: kind === true, save, saved, shownId: activeDoc?.id ?? null });
+    // A document whose tab has closed keeps no entry (nothing would release it): its failure is about no document, said once.
+    fileFailures.report(owner, doc && !doc.closed ? doc.id : null, { text, failed: kind === true, save, saved, shownId: activeDoc?.id ?? null });
     if (kind === 'note' && text) { projectNote = text; projectNoteOwner = owner; } else if (projectNoteOwner === owner) projectNote = '';
     if (!kind && text) { notice = text; noticeFrom = { owner, text, doc }; } else if (noticeFrom?.owner === owner && noticeFrom.doc === doc && notice === noticeFrom.text) notice = '';
     render(editor.state);
@@ -6146,6 +6151,7 @@ async function closeDocumentTab(doc) {
   documentList.remove(doc);
   doc.closed = true;
   fileFailures.release(doc.id); // its failures go with it; none becomes the shown tab's own
+  if (activeDoc) render(editor.state); // a failure of it named over the shown tab goes now
   drawingUI?.release(doc.editor.state.historyId);
   for (const resolve of doc.readyWaiters.splice(0)) resolve(false);
   doc.kernel.dispose();

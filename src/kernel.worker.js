@@ -5,7 +5,7 @@ import { checkAgainstReplay } from './step-reuse-setting.js';
 import { fetchFonts, fontsMissing, receiveFont } from './sketch-text-font-worker.js';
 import { brokenInstance, failureMessage, instanceHealthy } from './kernel-failure.js';
 import { readExactBodies, transferList, writeExactBodies } from './brep-transfer.js';
-import { createGeometryCache, createIndexedGeometryStore, engineKey } from './geometry-cache.js';
+import { createGeometryCache, createIndexedGeometryStore, engineKey, keptFailure } from './geometry-cache.js';
 import { createGeometryShare, dropLocalEntries } from './geometry-share.js';
 import { createIndexedShareMarks, createMemoryShareMarks } from './geometry-share-marks.js';
 import { createStoreClient } from './store-client.js';
@@ -250,7 +250,8 @@ try {
         if (broken) return undefined;
         // The document's rebuild fails there; with a round being edited the stricter checks may refuse an earlier step instead.
         // The request is answered: a font that arrives (or fails) later says nothing more about it.
-        if (found?.failure && !options.edited) { self.postMessage({ id, featureId: found.failure.featureId, error: found.failure.error }); return undefined; }
+        const failure = keptFailure(found, options);
+        if (failure) { self.postMessage({ id, featureId: failure.featureId, error: failure.error }); return undefined; }
         // Whether the evaluation touches the text's outlines (steps after the kept ones, a profile of a sketch with text) cannot be
         // told before it runs: it waits for the fonts.
         const failed = await fonts;

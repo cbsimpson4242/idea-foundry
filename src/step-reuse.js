@@ -139,10 +139,12 @@ const INTERNED = 200000;
 let evaluators = 0;
 
 // `access`: what the kernel lends (kernel.js stepReuseAccess). `limits`: { stepCount, bytesOf(body) } (the evaluator's estimate of
-// what one body retains, kernel.js retainedParts; without it recordings count as nothing).
+// what one body retains, kernel.js retainedParts; without it recordings count as nothing), `internedKeys` (tests: the bound on
+// interned keys).
 export function createStepReuse(access, limits = {}) {
   const prefix = `e${++evaluators}.`;
   const countLimit = limits.stepCount ?? STEP_COUNT;
+  const internedLimit = limits.internedKeys ?? INTERNED;
   const bytesOf = limits.bytesOf ?? (() => 0);
   // The estimated bytes every recording holds (each counted on its own: an over-estimate where two share a shape).
   let bytes = 0;
@@ -501,7 +503,7 @@ export function createStepReuse(access, limits = {}) {
       drop(all().filter((entry) => entry.origin === 'preview' && entry.used !== stamp));
       if (size > countLimit) drop(oldestFirst(all()).slice(0, size - countLimit));
       // Base keys are made of interned numbers, so interned keys live as long as the recordings; past the bound both start again.
-      if (interned.size > INTERNED) { drop(all()); interned.clear(); }
+      if (interned.size > internedLimit) { drop(all()); interned.clear(); }
     },
     // One step of a replay: the recorded result when its inputs are unchanged, otherwise `run()` (kernel.js replayStep), recorded.
     // `historyIds`: the ids of every feature before the step. -> { bodies, reused }
@@ -542,7 +544,8 @@ export function createStepReuse(access, limits = {}) {
         drop(pool.slice(0, Math.max(1, Math.ceil(pool.length / 16))));
       }
     },
-    stats() { return { ...stats, size, bytes }; },
+    // `interned`: how many keys are interned now (bounded by `internedKeys`).
+    stats() { return { ...stats, size, bytes, interned: interned.size }; },
     dispose() { all().forEach(release); memo.clear(); size = 0; bytes = 0; interned.clear(); },
   };
 }

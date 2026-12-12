@@ -623,10 +623,11 @@ test('a face Extrude beside a merged Shell face names its side as main did, so a
   const sides = mesh.faces.filter((face) => face.body === 'f4' && face.normal === '-y').sort((a, b) => a.bounds.min[0] - b.bounds.min[0]);
   assert.deepEqual(sides.map((face) => face.name.faces), [['f4:beside:f2:side:e5'], ['f4:beside:f2:side:e8'], ['f4:beside:f2:side:e5']]);
   // And the root a face is named after ignores the names it covers beyond main's (one of the view marks, kept in the kernel only).
-  assert.equal(stableRoot([`f2:side:e1${JOINED_ONLY}`, `f2:side:e5${NEW_ONLY}`]), 'f2:side:e5');
-  assert.equal(stableRoot([`f2:side:e1${JOINED_ONLY}`]), 'f2:side:e1');
-  assert.deepEqual(publicNames([`f2:side:e1${JOINED_ONLY}`, `f2:side:e5${NEW_ONLY}`]), ['f2:side:e1', 'f2:side:e5']);
-  assert.equal(earlierNames([`f2:side:e1${JOINED_ONLY}`, `f2:side:e5${NEW_ONLY}`]), null);
+  const joined = `f2:side:e1${JOINED_ONLY}${NEW_ONLY}`;
+  assert.equal(stableRoot([joined, `f2:side:e5${NEW_ONLY}`]), 'f2:side:e5');
+  assert.equal(stableRoot([joined]), 'f2:side:e1');
+  assert.deepEqual(publicNames([joined, `f2:side:e5${NEW_ONLY}`]), ['f2:side:e1', 'f2:side:e5']);
+  assert.equal(earlierNames([joined, `f2:side:e5${NEW_ONLY}`]), null);
 });
 
 test('a file main saved with Fillets on a Shell face a face-edited box was joined into rebuilds as main built it', async () => {
@@ -654,4 +655,28 @@ test('a file main saved with Fillets on a Shell face a face-edited box was joine
   assert.deepEqual(model, mainModel);
   assert.deepEqual(refresh.f7, mainRefresh.f7, 'the boss\'s sketch follows the front as in main');
   assert.deepEqual(Object.keys(refresh).sort(), ['f2', 'f7']);
+});
+
+test('a face Extrude beside a Shell face a face-edited box was joined into names its side as main did', async () => {
+  // Saved by main (tests/fixtures/shell-notch-main-faceedit-push.foundry.json): the joined and shelled model above, its top pushed out
+  // 5 mm as a new body (f6), and a Fillet (f7) on the top edge of the side beside the first front face, which main named
+  // `f6:beside:f4:side:e5`, as the side beside the second, so it stored its order among them. This version names the first front
+  // face after the box's front too (`f1:-v`, the box made first), but a name a face edit leaves chooses no root beside a name main
+  // gave: the side is named as main named it, and the Fillet stays on it, at every step as main gives it and after the upstream edit.
+  const want = JSON.parse(await readFile(new URL('./fixtures/shell-notch-main-values.json', import.meta.url), 'utf8'))['faceedit-push'];
+  const { text, project } = await notchFixture('faceedit-push');
+  const { features } = project;
+  assert.deepEqual(features[6].edges[0].name, { faces: [['f6:beside:f4:side:e5'], ['f6:end']], index: 0, of: 2, axis: 0 });
+  for (let at = 1; at <= features.length; at++) assert.deepEqual(notchValues(features.slice(0, at)), want.steps[features[at - 1].id], `the model after ${features[at - 1].id}`);
+  assert.deepEqual(want.steps.f7.blends.map((blend) => [blend.min[0], blend.max[0]]), [[0, 25]], 'main rounds the side beside the first front face');
+  const again = serializeProject({ name: project.name, features, metadata: project.metadata, timelinePosition: project.timelinePosition }, { now: new Date(project.savedAt), app: JSON.parse(text).app });
+  assert.equal(again, text, 'saved byte for byte the same');
+  const sides = run(features.slice(0, 6)).faces.filter((face) => face.body === 'f6' && face.normal === '-y').sort((a, b) => a.bounds.min[0] - b.bounds.min[0]);
+  assert.deepEqual(sides.map((face) => face.name.faces), [['f6:beside:f4:side:e5'], ['f6:beside:f4:side:e8'], ['f6:beside:f4:side:e5']]);
+  const edit = (steps) => steps.map((step) => (step.id === 'f4' ? { ...step, distance: 18 } : step.id === 'f1' ? { ...step, v: -4 } : step.id === 'f3' ? { ...step, points: step.points.map((point) => (point.v <= 3 ? { ...point, v: point.v - 4 } : point)) } : step));
+  const { refresh, ...model } = notchValues(edit(features));
+  const { refresh: mainRefresh, ...mainModel } = want.edited;
+  assert.deepEqual(model, mainModel, 'after the upstream edit, the model main gives');
+  assert.deepEqual(refresh.f6, mainRefresh.f6, 'the push follows the top as in main');
+  assert.deepEqual(Object.keys(refresh).sort(), ['f2', 'f6'], 'and the Offset Face its face (main did not name it)');
 });

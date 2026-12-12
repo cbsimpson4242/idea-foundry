@@ -16,12 +16,14 @@
 // What a splitting tool stands for is said by the step (the tool's names): an extended neighbour is that neighbour (its names), a
 // changed face's new surface (an offset face, a moved copy, a Replace Face target) is the face it changes, a wall built between a
 // changed face and a coplanar neighbour it leaves is new (`<id>:wall:<root>&<root>`). A face that cannot be matched with certainty
-// stays unnamed; nothing is guessed. Every name of the result is of the public view alone (topology-names.js newOnly): the version
-// before left the body unnamed, so edge names and face names it stored are read exactly as before.
+// stays unnamed; nothing is guessed. Every name of the result is of the public view alone and chooses no root while a face has a name
+// that version gave (topology-names.js joinedNames, JOINED_ONLY): the version before left the body unnamed, so edge names and face
+// names it stored are read exactly as before, and a face it named that a face-edited face is later joined into is named after as it
+// named it.
 import { getOC } from 'replicad';
 import { shapeFaces } from './edge-table-kernel.js';
 import { faceIdentity, historyNames, sameFaceNames } from './topology-names-kernel.js';
-import { faceEditName, nameSet, newOnly, stableRoot } from './topology-names.js';
+import { faceEditName, joinedNames, nameSet, stableRoot } from './topology-names.js';
 import { analyticSurface, boxDistance, exactBox, innerPoints, surfaceDistance } from './face-sample-kernel.js';
 
 const free = (items) => items.forEach((item) => { try { item?.delete(); } catch { /* already freed */ } });
@@ -278,8 +280,9 @@ export const faceSide = timed(function faceSide(piece, tool) {
   } catch { return null; } finally { free(own); }
 });
 
-// The names a face edit's result carries: every name of the public view alone (the version before left the body unnamed).
+// The names a face edit's result carries: every name of the public view alone (the version before left the body unnamed), choosing
+// no root beside a name that version gave (joinedNames).
 export const finishedNames = (names) => {
-  const out = names ? names.map(newOnly) : null;
+  const out = names ? names.map(joinedNames) : null;
   return out?.some(Boolean) ? out : null;
 };

@@ -38,24 +38,32 @@ const isCopyName = (name) => COPY_PREFIX.test(name);
 // the B-rep hand-over) exactly as the names do, and a face merged from a marked and an unmarked face keeps both.
 export const NEW_ONLY = '\u001d';
 export const EARLIER_ONLY = '\u001e';
-// A third mark, for a name of the public view alone that the version before the face edits did not give the face either, where that
-// version gave it other names: a Shell face covering several kept faces of one surface carries the names of all of them, where that
-// version named it after the one face under a point inside it (shell-kernel.js coveredAlso). Such a name is shown, stored and found
-// as any public name, but it does not choose the root a later step names a face after (stableRoot), so a face Extrude's side, a
-// later Shell's wall or rim beside that face is named as that version named it, and a name it stored there finds the same face.
+// A third mark, before NEW_ONLY (a name of the public view alone, then), for a name the version before the face edits did not give
+// the face: every name a face edit leaves (that version left a face-edited body unnamed) and the names a Shell face covering several
+// kept faces of one surface takes beyond those of the face under a point inside it (that version named it after that face alone,
+// shell-kernel.js coveredAlso). Such a name is shown, stored and found as any public name, but it does not choose the root a later
+// step names a face after (stableRoot) while the face has a name without it: so where such names join a face that version named
+// (a face-edited face merged into it by a Join, or the Shell face), a face Extrude's side, a Shell's wall or rim or a face edit's
+// wall beside it is named as that version named it, and a name it stored there finds the same face.
 export const JOINED_ONLY = '\u001c';
-const isMarked = (name) => name.endsWith(NEW_ONLY) || name.endsWith(EARLIER_ONLY) || name.endsWith(JOINED_ONLY);
-const unmarked = (name) => (isMarked(name) ? name.slice(0, -1) : name);
+const JOINED = `${JOINED_ONLY}${NEW_ONLY}`;
+const isMark = (character) => character === NEW_ONLY || character === EARLIER_ONLY || character === JOINED_ONLY;
+const isMarked = (name) => isMark(name.at(-1));
+// A name without its marks (one or two at its end).
+const unmarked = (name) => { let end = name.length; while (end > 0 && isMark(name[end - 1])) end--; return name.slice(0, end); };
+const isJoined = (name) => name.endsWith(JOINED);
 export const hasMarks = (set) => Boolean(set) && set.some(isMarked);
 // The public view of one face's names (null: none).
 export const publicNames = (set) => (!set ? null : hasMarks(set) ? nameSet(set.filter((name) => !name.endsWith(EARLIER_ONLY)).map(unmarked)) : set);
 // The earlier view of one face's names (null: none).
-export const earlierNames = (set) => (!set ? null : hasMarks(set) ? nameSet(set.filter((name) => !name.endsWith(NEW_ONLY) && !name.endsWith(JOINED_ONLY)).map(unmarked)) : set);
+export const earlierNames = (set) => (!set ? null : hasMarks(set) ? nameSet(set.filter((name) => !name.endsWith(NEW_ONLY)).map(unmarked)) : set);
 // The names of a face that a step the earlier version did not name through (a Shell, a modeled Thread) carries on: every name of
 // the public view, now of that view alone (that version left the face unnamed). A JOINED_ONLY name keeps its mark.
-export const newOnly = (set) => (set ? nameSet(set.filter((name) => !name.endsWith(EARLIER_ONLY)).map((name) => (name.endsWith(JOINED_ONLY) ? name : `${unmarked(name)}${NEW_ONLY}`))) : null);
-// Names of the public view alone that do not choose a root (JOINED_ONLY), as a set; the names `given` already has are left out.
-export const joinedOnly = (names, given = []) => { const have = new Set((given ?? []).map(unmarked)); return nameSet((names ?? []).map(unmarked).filter((name) => !have.has(name)).map((name) => `${name}${JOINED_ONLY}`)); };
+export const newOnly = (set) => (set ? nameSet(set.filter((name) => !name.endsWith(EARLIER_ONLY)).map((name) => (isJoined(name) ? name : `${unmarked(name)}${NEW_ONLY}`))) : null);
+// Names of the public view alone that choose no root (JOINED_ONLY), as a set; the names `given` already has are left out.
+export const joinedOnly = (names, given = []) => { const have = new Set((given ?? []).map(unmarked)); return nameSet((names ?? []).map(unmarked).filter((name) => !have.has(name)).map((name) => `${name}${JOINED}`)); };
+// Every name of the public view of a face, of that view alone and choosing no root (a face edit's result).
+export const joinedNames = (set) => (set ? nameSet(set.filter((name) => !name.endsWith(EARLIER_ONLY)).map((name) => `${unmarked(name)}${JOINED}`)) : null);
 
 // A face Extrude's side face: `<face Extrude id>:beside:<root>`, after the face beside the edge of the source face it was swept
 // from. `root` is one name of that face once copy prefixes, earlier side names (`<id>:beside:`) and Shell prefixes (`<id>:inner:`,
@@ -85,7 +93,7 @@ export function besideName(featureId, set) {
 // in sorted order would. -> the root, or null.
 export function stableRoot(set, rank = () => undefined) {
   // A JOINED_ONLY name chooses no root while the face has another name (that version chose among those).
-  const own = set?.some((name) => !name.endsWith(JOINED_ONLY) && !name.endsWith(EARLIER_ONLY)) ? set.filter((name) => !name.endsWith(JOINED_ONLY)) : set;
+  const own = set?.some((name) => !isJoined(name) && !name.endsWith(EARLIER_ONLY)) ? set.filter((name) => !isJoined(name)) : set;
   const roots = nameSet((publicNames(own) ?? []).map(rootOf));
   if (!roots) return null;
   const order = (root) => { const at = rank(root.slice(0, root.indexOf(':') < 0 ? root.length : root.indexOf(':'))); return Number.isInteger(at) ? at : Infinity; };

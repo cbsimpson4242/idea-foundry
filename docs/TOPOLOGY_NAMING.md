@@ -91,7 +91,8 @@ stored before face Extrude sides were named (`[['b:+u'], ['x:end']]`) still find
   splitting plane (a Split Face's plane, a two-sided Draft's neutral plane) is read from its outline (the piece lies wholly on one
   side: the outline point farthest from the plane, against the plane's own normal); of a splitting face, from a point inside it
   straight along the face's normal at the nearest point. A face that cannot be matched with certainty stays unnamed. Every name of the result is
-  of the public view alone (`newOnly`): versions before left a face-edited body unnamed. A step on a body without names names nothing
+  of the public view alone and chooses no root beside a name that version gave (`joinedNames`, *File format* below): versions before
+  left a face-edited body unnamed. A step on a body without names names nothing
   and computes nothing more.
 - Combine records only its target in the result's lineage and keeps no face names: its results are unnamed until a later stage
   (see the table at the end).
@@ -119,7 +120,8 @@ and reads nothing in them) and the geometry cache's entries (kept shapes, read b
 exactly. `tests/naming-marks.test.js` walks everything the page receives for a shelled, pushed and threaded model, and every
 reference a pick stores, for strings with a mark (and the same for two face-edited models, which have every face edit between them:
 Delete Face, Replace Face, a Move Face of two bodies and a two-sided Draft among them). A Shell, a modeled Thread and every face
-edit mark every name of their result new-only (`newOnly`: that version left the body unnamed); a side whose name differs between the
+edit mark every name of their result new-only (`newOnly`: that version left the body unnamed; a face edit's names also choose no
+root beside a name that version gave, `joinedNames`, *File format* below); a side whose name differs between the
 views gets one name of each.
 
 - **Edges.** An edge the earlier view names gets exactly the name, and the order among edges of its names, that version gave it
@@ -348,8 +350,8 @@ G's. Three rules keep every name that version stored meaning what it meant:
   the clearly nearest, else coordinates over all edges: rule 4). A face name stored with an order is found the same way (*Face
   references*, rule 2). Each face of such an edge now carries the names that version gave it and perhaps more, never fewer, so where
   as many edges contain the stored pair as had it, they are the edges that version counted.
-- The names a face takes beyond those of the face under its point are marked inside the kernel (`JOINED_ONLY`, a third mark of the
-  public view, never shown or stored, as the other two): they are shown and stored as any public name, but choose no root
+- The names a face takes beyond those of the face under its point are marked inside the kernel (`JOINED_ONLY`, a third mark, put
+  before `NEW_ONLY`, never shown or stored, as the other two): they are shown and stored as any public name, but choose no root
   (`stableRoot`), so a face Extrude's side, a later Shell's wall or rim, or a face edit's wall beside F is named after the name that
   version gave F (`f4:beside:f2:side:e5` beside F and G both), and a name it stored there finds the same face.
 - An edge or face name picked now on F stores F's names (`[['f2:end'], ['f2:side:e1', 'f2:side:e5']]`, no order needed), which do
@@ -358,11 +360,17 @@ G's. Three rules keep every name that version stored meaning what it meant:
 
 The same holds where a face-edited body is joined into a face of a shelled body: that version left the face-edited body unnamed,
 so the merged face had only the shelled body's names, and now carries the face-edited face's too (`f1:-v` beside `f4:side:e5`); its
-edge and face names stored with an order are found as above. Files that version saved
+edge and face names stored with an order are found as above. Every name a face edit leaves carries the same mark (`joinedNames`),
+so where it joins a face that version named, it chooses no root either: without it, a face Extrude's side beside that face would be
+named after the face-edited box when the box was made first in the timeline (`f6:beside:f1:-v`, where that version named it
+`f6:beside:f4:side:e5`, as the side beside G), and a Fillet that version stored there by its order would round the side beside G.
+On a face-edited body alone every name has the mark, so its roots are chosen as before. (Without a Shell the earlier view already
+keeps these names as that version gave them; a Shell makes every name of its result one of the public view, where only the mark
+tells them apart.) Files that version saved
 (`tests/fixtures/shell-merged-main.foundry.json`: a closed Shell of a block whose front is two faces of one plane, a fillet on two
 edges of the merged front and a boss sketched on it; `tests/fixtures/shell-notch-main-*.foundry.json`: the notched front with a
 Fillet on F's top edge, on G's and on both, a boss sketched on F, the top pushed out as a new body with a Fillet on the side beside
-F, and the face-edited box joined into F) rebuild value for value as that version gives them (each Fillet's blend faces where it
+F, and the face-edited box joined into F, with a Fillet on its front's top edge and with the top pushed out beside it) rebuild value for value as that version gives them (each Fillet's blend faces where it
 put them), nothing is brought up to date, they save the same bytes, and after an upstream edit the Fillets and the sketches follow
 as they do in that version (`tests/shell-thread-naming.test.js`).
 

@@ -326,14 +326,20 @@ against 150–200 ms for the rebuild itself (the same document without names: 0.
 
 Shell names are read from the finished Shell (`shell-kernel.js shellNames`), on every Shell. The version that introduced them
 asked, for each face of the result, several points inside it (four checks), whether one lies on any nearby input face, the distance
-to the whole input solid (which side), and distances from three points to every nearby kept face. Now, without changing what is
-decided: a face OpenCascade handed through unchanged is the input face itself (no distance); a point is looked for on an input
-face only when the face's surface (an analytic plane, cylinder or sphere; any other surface is always looked at) passes through it
-and its box holds it; a flat input face with several holes is asked in pieces (its outer outline, and only the holes whose box
-holds the point), since one distance to the whole face classifies the point against every hole's edges; a wall is settled at once
-when it lies on the offset of the surface of exactly the input face nearest its point, at the thickness, with no other face as
-near and the side read from that face's normal at the nearest point; only a face this does not settle (a rounded corner) goes
-through the full rule, with the distance to the input solid. One distance tool is kept per face for all its points.
+to the whole input solid (which side), and distances from three points to every nearby kept face. Now: a face OpenCascade handed
+through unchanged is the input face itself (no distance); a point is looked for on an input face only when the face's surface (an
+analytic plane, cylinder or sphere; any other surface is always looked at) passes through it and its box holds it; a flat input
+face with several holes is asked in pieces (its outer outline, and only the holes whose box holds the point), since one distance to
+the whole face classifies the point against every hole's edges (these only skip work). A face lying on a kept face takes the names
+of every kept face of that surface it covers: kept faces of the same analytic surface whose box meets it are each asked whether a
+point inside them lies on it (none for an ordinary face), so a face a simplified fuse or the directly built walls made over two
+kept faces is named after both, as the earlier vote named it. A wall is settled at once when it lies on the offset of the surface
+of exactly the input face nearest its point, at the thickness, with no other face as near and the side read from that face's
+normal at the nearest point. That decides from one point where the full rule takes a vote over up to three, so it is not the same
+rule: a face whose points agree is named as the vote names it, but a face whose other points would find another face at the
+thickness first is named after the face at its first point. Only a face this does not settle (a rounded corner) goes through the
+full rule, with the distance to the input solid. One distance tool is kept per input face for all the points asked of it; a result
+face's own tool is released as soon as that face is named.
 `npm run bench:shell-naming` (`tests/shell-naming-benchmark.js`: a plate with a grid of through holes shelled 0.5 mm Inside, its top removed; the Shell step's
 time, and the naming inside it, which is what turning names off saves; Node, one machine shared with other work and without a GPU,
 so the times are indicative):

@@ -357,8 +357,13 @@ function fallbackShell(target, faces, removedIndices, inside, outside, kind, own
 // whose surface passes through its point (an analytic plane, cylinder or sphere; any other surface is always looked at) and whose
 // box holds it; a wall is checked first against the input faces whose surface it is the offset of, with one distance tool per face
 // kept for all of its points, and the side it lies on read from the nearest point's normal, so the distance to the whole input solid
-// is asked only for a face that this does not settle (a rounded corner). Each of these only skips work: what it accepts is exactly
-// what the full rule accepts, and anything it cannot settle goes through the full rule.
+// is asked only for a face that this does not settle (a rounded corner). The surface and box filters only skip work. The wall
+// shortcut decides from one point where the full rule takes a vote over up to three: it accepts only a face whose surface is the
+// offset of that one input face's surface at the thickness and whose point has that face, and no other, at the thickness, so it
+// names such a face as the vote does wherever the face's points agree; a face whose other points would find another face at the
+// thickness first (the vote naming it otherwise, or as a corner) is named after the face at its first point. Anything the shortcut
+// cannot settle goes through the full rule. A result face lying on kept faces takes the names of every kept face of that surface
+// it covers (coveredAlso), not only of the face its first point lies on.
 // What the last naming cost (tests and tests/shell-naming-benchmark.js): exact distance computations and milliseconds.
 let namingCost = { distances: 0, ms: 0 };
 export const shellNamingCost = () => ({ ...namingCost });

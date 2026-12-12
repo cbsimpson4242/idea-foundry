@@ -222,7 +222,7 @@ default, so a sheet without them is written byte for byte as stage 1 wrote it (`
 written by the stage 1 code and is written again identically).
 
 ```
-annotation: { id: 'a<n>', kind, view: view id, refs: [ref], at: [x, y], orient? (distance), text? (note) }
+annotation: { id: 'a<n>', kind, view: view id, refs: [ref], at: [x, y], orient? (distance), sector? (angle), text? (note) }
 ref:        { b: body id, e: edge index | f: face index, n?: persistent name, p?: 'a' | 'b' | 'c', u?: 0..1, g: geometry }
 dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; only changed settings are stored)
 ```
@@ -264,7 +264,7 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
 | Distance between parallel edges | two straight edges parallel in the view | their distance in the view's plane |
 | Diameter (Ø) | a full circle seen along its axis, or a silhouette of a full cylinder seen from the side (the pair's distance); full counts all of the body's arcs of the circle (the same centre, axis and radius), or faces of the cylinder (the same axis line and radius), together, connected or not: a hole made of two half faces (as some STEP files and Booleans give one) is full from either half or either semicircle | 2 r of the exact circle or cylinder |
 | Radius (R) | an arc seen along its axis, or a silhouette of a part of a cylinder under a full turn (a fillet's face) seen from the side, counted as for Ø (two coaxial quarter faces of one radius are half a turn: R) | r (from the axis to the silhouette on the face's side) |
-| Angle | two straight edges not parallel in the view | the angle between the drawn lines, in the sector of the two lines the label is in (the arc, its extension lines and the value all in that sector) |
+| Angle | two straight edges not parallel in the view, meeting within 100 widths of the paper from the view (nearly parallel edges that meet further away are refused: *These edges are so nearly parallel that they meet too far off the sheet to show their angle.*) | the angle between the drawn lines, in the sector of the two lines the label is in (the arc, its extension lines and the value all in that sector). The sector is stored with the angle when it is placed or dragged (`sector`: its half-lines' signs along the stored edges' directions), and decides while the label is on the vertex, where it has no direction: so an edge rebuilt the other way round never turns the angle into its supplement |
 | Note | an optional leader target (a line or a point), then where the text goes | one line of text, at most 500 characters |
 
 ### Measuring rules
@@ -329,7 +329,8 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
 - When the user drags a dimension, its references are brought up to date with where they are found now (index, name, geometry), in
   the same Undo step, as a round's edge references are when the round is edited.
 - **Lost geometry** (its edge or face gone, its body not drawn in the view any more, or the dimension no longer measurable in that view:
-  edges no longer parallel, a circle now at a slant): the dimension is kept, drawn where it was from its stored geometry, in the
+  edges no longer parallel, a circle now at a slant, an angle's edges now so nearly parallel that they meet more than 100 widths of
+  the paper from the view, *its lines meet too far off the sheet*, where it is not drawn at all if its stored geometry does too): the dimension is kept, drawn where it was from its stored geometry, in the
   warning colour with its last value struck through (the number it measured last in this session, written with the sheet's precision
   and units as they are now, else the value of its stored geometry), and listed in one canvas notice: *Dims: 1 dimension lost its geometry (radius R5 on the top view: its edge is gone from
   the model). Select it to re-attach or delete it.* (with several, how many and the first). Its tooltip says the same. **Re-attach

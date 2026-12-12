@@ -27,6 +27,7 @@ import { edgeResolver, resolveEdgeIn } from './topology-names.js';
 import { faceCandidates, faceRecordIndex, pickCandidate, storedFaceName } from './face-names.js';
 import { EDGE_MATCH, edgeMatches } from './round.js';
 import { sheetFrames, viewScale } from './drawing-views.js';
+import { paperSize } from './drawing-sheet.js';
 import { annotationsOf, styleOf, valueText } from './drawing-annotations.js';
 
 const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -281,12 +282,16 @@ export function measureAnnotation(annotation, geometries, frame, at) {
       // The sector the label is in (`at`, sheet mm from the vertex: the sheet's axes are the view's) chooses the angle measured: of the
       // four sectors the two lines make, the one between the half-lines ±d1 and ±d2 whose positive combination is the label's direction
       // (toward = a d1 + b d2; the signs of a and b). The arc, its extension lines and the text are all drawn in that sector.
-      const toward = at && length(at) > 0 ? at : add(d1, d2);
-      const a = cross(toward, d2) / den, b = cross(d1, toward) / den;
-      const s1 = a >= 0 ? 1 : -1, s2 = b >= 0 ? 1 : -1;
+      // A label on the vertex has no direction: the sector stored when the angle was placed or last dragged (`sector`, the signs along
+      // the stored edges' directions, so an edge rebuilt the other way round keeps it) decides; without one, d1 + d2.
+      const f1 = turned(r1, g1), f2 = turned(r2, g2);
+      let s1, s2;
+      if (at && length(at) > ON_VERTEX) [s1, s2] = sectorSigns(at, d1, d2, den);
+      else if (validSector(annotation.sector)) [s1, s2] = [annotation.sector[0] * f1, annotation.sector[1] * f2];
+      else [s1, s2] = sectorSigns(add(d1, d2), d1, d2, den);
       const v1 = scale(d1, s1), v2 = scale(d2, s2);
       const value = Math.acos(Math.max(-1, Math.min(1, dot(v1, v2)))) * 180 / Math.PI;
-      return { value, shape: { type: 'angle', v, d: [v1, v2], segments: [L1, L2] }, anchor: v };
+      return { value, sector: [s1 * f1, s2 * f2], shape: { type: 'angle', v, d: [v1, v2], segments: [L1, L2] }, anchor: v };
     }
     case 'note': {
       if (!r1) return { value: NaN, shape: { type: 'note', target: null }, anchor: null };
@@ -294,6 +299,37 @@ export function measureAnnotation(annotation, geometries, frame, at) {
     }
     default: return fail('it is of an unknown kind');
   }
+}
+// A label closer to an angle's vertex than this (sheet mm) has no direction of its own.
+export const ON_VERTEX = 1e-6;
+const sectorSigns = (toward, d1, d2, den) => [cross(toward, d2) / den >= 0 ? 1 : -1, cross(d1, toward) / den >= 0 ? 1 : -1];
+const validSector = (sector) => Array.isArray(sector) && sector.length === 2 && sector.every((sign) => sign === 1 || sign === -1);
+// -1 where an edge now runs the other way round from the geometry its reference stored, else 1.
+const turned = (ref, g) => {
+  if (!ref?.g || !g || ref.g === g) return 1;
+  return dot3(sub3(ref.g.b, ref.g.a), sub3(g.b, g.a)) < 0 ? -1 : 1;
+};
+// The sector an angle annotation stores (drawing-annotations.js `sector`): the one its label is in, measured on its stored geometry in
+// its view of `sheet`, or the one it stores already when its label is on the vertex. null for any other annotation, or where it cannot
+// be measured.
+export function angleSector(sheet, annotation) {
+  if (annotation?.kind !== 'angle') return null;
+  let frame;
+  try { frame = sheetFrames(sheet).get(annotation.view); } catch { return null; }
+  if (!frame) return null;
+  try {
+    const measured = measureAnnotation(annotation, annotation.refs.map((ref) => ref.g), frame, annotation.at);
+    return measured.problem ? null : measured.sector;
+  } catch { return null; }
+}
+// An angle of two nearly parallel lines meets far away: its vertex (and its label, placed from it) further from its view than this many
+// widths of the paper is not drawn, as no sheet or export can show it.
+export const FAR_SHEETS = 100;
+export const VERTEX_FAR = 'its lines meet too far off the sheet';
+export function vertexTooFar(sheet, view, point) {
+  let width;
+  try { width = paperSize(sheet)[0]; } catch { return false; }
+  return Number.isFinite(width) && Math.hypot(point[0] - view.at[0], point[1] - view.at[1]) > FAR_SHEETS * width;
 }
 function noteTarget(ref, g, frame) {
   const P = projector(frame);
@@ -381,11 +417,15 @@ export function measureSheet(sheet, results, { last = null, memo = null } = {}) 
         const measured = measureAnnotation(annotation, geometries, frame, annotation.at);
         let state = 'ok', reason = '';
         if (lostRef) { state = 'lost'; reason = lostRef.lost; } else if (measured.problem) { state = 'lost'; reason = measured.problem; }
+        // An angle whose lines now meet too far off the sheet to be drawn (nearly parallel).
+        const tooFar = (item) => item?.shape?.type === 'angle' && finitePoint(item.shape.v) && vertexTooFar(sheet, view, place(item.shape.v));
+        if (state === 'ok' && tooFar(measured)) { state = 'lost'; reason = VERTEX_FAR; }
         let shape = measured.shape, anchorPoint = measured.anchor, value = measured.value, trueLength = measured.trueLength;
         if (state === 'lost') {
-          // Drawn where it was, from the geometry it stored, with its last value.
+          // Drawn where it was, from the geometry it stored, with its last value (not drawn where that too meets too far away).
           const stored = measureAnnotation(annotation, annotation.refs.map((ref) => ref.g), frame, annotation.at);
           shape = stored.shape; anchorPoint = stored.anchor; value = stored.value; trueLength = stored.trueLength;
+          if (tooFar(stored)) { shape = null; anchorPoint = null; }
         }
         if (!drawable(shape) || (anchorPoint !== null && !finitePoint(anchorPoint))) {
           // Nothing that can be drawn (degenerate or non-finite numbers): kept and listed, not drawn.

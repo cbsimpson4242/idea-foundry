@@ -23,7 +23,7 @@ import {
   withDrawings,
 } from './drawing-sheet.js';
 import { DIM_UNITS, KIND_LABELS, NOTE_LIMIT, STYLE_LIMITS, annotationsOf, styleOf } from './drawing-annotations.js';
-import { measureSheet, refreshedRef } from './drawing-measure.js';
+import { angleSector, measureSheet, refreshedRef } from './drawing-measure.js';
 import { annotationGraphics, graphicsOf } from './drawing-dimensions.js';
 import { dimensionFor, leaderFor, pickAt } from './drawing-dimension-tool.js';
 import { multiply, scaling, transformCurve, translation } from './drawing.js';
@@ -560,7 +560,7 @@ export function createDrawingUI({
       pointer.moved = true;
       const at = sheetPoint(event);
       pointer.target = [pointer.start[0] + at[0] - pointer.at[0], pointer.start[1] + at[1] - pointer.at[1]];
-      try { pointer.drawings = updateAnnotation(committed(), sheetId, pointer.annotation, { at: pointer.target }); } catch { /* it went away */ }
+      try { pointer.drawings = updateAnnotation(committed(), sheetId, pointer.annotation, { at: pointer.target, ...sectorPatch(pointer.annotation, { at: pointer.target }) }); } catch { /* it went away */ }
       redraw();
     } else if (pointer.kind === 'tool') {
       if (!far && !pointer.moved) { queueHover(sheetPoint(event)); return; }
@@ -582,7 +582,7 @@ export function createDrawingUI({
       // are found now (as a round's edges are when it is edited).
       if (done.moved && done.target) {
         const refs = refreshedRefs(done.annotation);
-        const moved = attempt(() => updateAnnotation(committed(), sheetId, done.annotation, { at: done.target, ...(refs ? { refs } : {}) }));
+        const moved = attempt(() => updateAnnotation(committed(), sheetId, done.annotation, { at: done.target, ...(refs ? { refs } : {}), ...sectorPatch(done.annotation, { at: done.target, ...(refs ? { refs } : {}) }) }));
         if (moved) commit(moved);
       }
       redraw();
@@ -716,6 +716,13 @@ export function createDrawingUI({
     for (const [id, item] of annotationsDrawn) if (!keep.has(id)) { item.group.remove(); annotationsDrawn.delete(id); }
     order.forEach((node, index) => { if (annotationsGroup.children[index] !== node) annotationsGroup.insertBefore(node, annotationsGroup.children[index] ?? null); });
     canvas.dataset.annotations = JSON.stringify([...measured.values()].map((item) => ({ id: item.annotation.id, kind: item.annotation.kind, view: item.view, state: item.state, text: item.text, ...(item.reason ? { reason: item.reason } : {}) })));
+  }
+  // A dragged angle stores the sector its label is in now (drawing-measure.js angleSector): { sector } or nothing.
+  function sectorPatch(id, patch) {
+    const sheet = sheetOf(committed());
+    const annotation = annotationById(id, sheet);
+    const sector = annotation ? angleSector(sheet, { ...annotation, ...patch }) : null;
+    return sector ? { sector } : {};
   }
   // An annotation's references brought up to date with what they resolve to now (null when nothing changed or one is lost).
   function refreshedRefs(id) {
@@ -866,8 +873,8 @@ export function createDrawingUI({
   function placeDimension(sheet, annotation) {
     const at = annotation.at.map((value) => round(value));
     if (session.reattach) {
-      const { kind, refs, orient, view } = annotation;
-      const next = attempt(() => updateAnnotation(committed(), sheet.id, session.reattach, { kind, refs, view, at, ...(orient ? { orient } : {}) }));
+      const { kind, refs, orient, view, sector } = annotation;
+      const next = attempt(() => updateAnnotation(committed(), sheet.id, session.reattach, { kind, refs, view, at, ...(orient ? { orient } : {}), ...(sector ? { sector } : {}) }));
       if (!next) return;
       const id = session.reattach;
       if (!commit(next)) return;

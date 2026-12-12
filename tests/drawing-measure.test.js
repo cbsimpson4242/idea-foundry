@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EMPTY_DRAWINGS, addAnnotation, addSheet, addView, validateDrawings } from '../src/drawing-sheet.js';
+import { sheetFrames } from '../src/drawing-views.js';
 import { NO_BODIES, VIEW_FAILED, measureSheet, refreshedRef, resolveRef } from '../src/drawing-measure.js';
 import { annotationGraphics } from '../src/drawing-dimensions.js';
 import { styleOf } from '../src/drawing-annotations.js';
@@ -269,4 +270,78 @@ test('a face reference stored without its kind (before kinds were stored) is fou
   result.model.f1.faces = [{ c: [0, 0, 5], k: 'cylinder', s: [10, 10, 10], y: { x: [0, 0, 1], p: [0, 0, 0], r: 5, w: 2 * Math.PI } }, { c: [0, 0, 5], k: 'cylinder', s: [20, 20, 10], y: { x: [0, 0, 1], p: [0, 0, 0], r: 10, w: 2 * Math.PI } }];
   assert.equal(resolveRef(result, { b: 'f1', f: 0, g: { c: [0, 0, 5], y: { x: [0, 0, -1], p: [0, 0, 7], r: 10 } } }).index, 1, 'the cylinder of its radius and axis');
   assert.equal(resolveRef(result, { b: 'f1', f: 0, g: { c: [0, 0, 5] } }).lost, 'its face is gone from the model', 'no face that is not a cylinder');
+});
+
+test('an angle whose label is on its vertex keeps the sector stored when it was placed, also when an edge comes back reversed', async () => {
+  const { dimensionFor } = await import('../src/drawing-dimension-tool.js');
+  const { angleSector } = await import('../src/drawing-measure.js');
+  const { updateAnnotation } = await import('../src/drawing-sheet.js');
+  const result = twoLines(120);
+  const { drawings, id } = sheetOf();
+  const sheet = drawings.sheets[0], v1 = sheet.views[0];
+  const picks = [0, 1].map((e) => ({ kind: 'curve', view: 'v1', source: { b: 'f1', e } }));
+  // Placed with its label in the sector between +d1 and -d2 (the 60° one): the sector is stored with it.
+  const label = [v1.at[0] + 20 * Math.cos(rad(-30)), v1.at[1] + 20 * Math.sin(rad(-30))];
+  const made = dimensionFor(sheet, v1, result, sheetFrames(sheet).get('v1'), picks, label).annotation;
+  assert.deepEqual([made.kind, made.sector], ['angle', [1, -1]]);
+  // Its label dragged onto the vertex: the stored sector decides (60°), where d1 + d2 alone would give the 120° one.
+  let placed = addAnnotation(drawings, id, { ...made, at: [0, 0] }).drawings;
+  const value = (drawn, table) => measureSheet(drawn.sheets[0], new Map([['v1', { result: table, state: 'current' }]])).get('a1');
+  assert.deepEqual([value(placed, result).state, value(placed, result).text], ['ok', '60°']);
+  assert.deepEqual(angleSector(placed.sheets[0], placed.sheets[0].annotations[0]), [1, -1], 'kept while the label is on the vertex');
+  // The model rebuilt with the second edge the other way round: the same sector, the same 60°.
+  const reversed = structuredClone(result);
+  const edge = reversed.model.f1.edges[1];
+  [edge.a, edge.b] = [edge.b, edge.a];
+  assert.deepEqual([value(placed, reversed).state, value(placed, reversed).text], ['ok', '60°']);
+  // Without a stored sector the same label gives the sector d1 + d2 points into: 120° before the edge turned, 60° after.
+  const bare = structuredClone(placed);
+  delete bare.sheets[0].annotations[0].sector;
+  assert.deepEqual([value(bare, result).text, value(bare, reversed).text], ['120°', '60°']);
+  // Dragged off the vertex into another sector (between -d1 and -d2): that sector is stored; new references without one drop it.
+  const dragged = { at: [0, -20] };
+  const sector = angleSector(placed.sheets[0], { ...placed.sheets[0].annotations[0], ...dragged });
+  placed = updateAnnotation(placed, id, 'a1', { ...dragged, sector });
+  assert.deepEqual(placed.sheets[0].annotations[0].sector, [-1, -1]);
+  assert.equal(value(placed, result).text, '120°');
+  assert.equal(updateAnnotation(placed, id, 'a1', { refs: placed.sheets[0].annotations[0].refs }).sheets[0].annotations[0].sector, undefined);
+  assert.equal(updateAnnotation(placed, id, 'a1', { at: [3, 3] }).sheets[0].annotations[0].sector.length, 2, 'a move alone keeps it');
+  // Only an angle stores one, and only signs.
+  assert.throws(() => addAnnotation(drawings, id, { ...made, sector: [1, 0] }), /invalid sector/);
+  assert.throws(() => addAnnotation(drawings, id, { kind: 'length', view: 'v1', refs: [refOf(result, 0)], at: [0, -5], sector: [1, 1] }), /unknown setting sector/);
+});
+
+test('an angle of nearly parallel lines meeting far off the sheet is refused when placed, and lost, not drawn far away, after an edit', async () => {
+  const { dimensionFor } = await import('../src/drawing-dimension-tool.js');
+  const { VERTEX_FAR } = await import('../src/drawing-measure.js');
+  // Two edges 10 apart, the second tilted by 1e-6 rad: they meet about 1e7 mm away (the A3 sheet is 420 wide: 100 widths are 42000).
+  const nearly = (tilt) => {
+    // (Named, so they are found again after the edit moves the second one.)
+    const edges = [{ ...lineEdge([0, 0, 0], [10, 0, 0]), name: { faces: [['f1:-v'], ['f1:+n']] } }, { ...lineEdge([0, 10, 0], [10, 10 + 10 * Math.tan(tilt), 0]), name: { faces: [['f1:+n'], ['f1:+v']] } }];
+    return { curves: [], centres: [], model: { f1: { edges, faces: [] } }, anchor: [5, 5], extent: { min: [0, 0], max: [10, 10] }, skipped: [], missing: [], stats: {} };
+  };
+  const { drawings, id } = sheetOf();
+  const sheet = drawings.sheets[0], v1 = sheet.views[0];
+  const picks = [0, 1].map((e) => ({ kind: 'curve', view: 'v1', source: { b: 'f1', e } }));
+  const far = nearly(1e-6);
+  assert.match(dimensionFor(sheet, v1, far, sheetFrames(sheet).get('v1'), picks, [v1.at[0] + 5, v1.at[1] + 5]).error, /meet too far off the sheet/);
+  // 0.2 rad: the vertex is about 50 mm away, placed as usual.
+  const open = nearly(0.2);
+  const made = dimensionFor(sheet, v1, open, sheetFrames(sheet).get('v1'), picks, [v1.at[0] + 20, v1.at[1] + 5]).annotation;
+  assert.equal(made.kind, 'angle');
+  const placed = addAnnotation(drawings, id, made).drawings.sheets[0];
+  assert.equal(measureSheet(placed, new Map([['v1', { result: open, state: 'current' }]])).get('a1').state, 'ok');
+  // The model edited to nearly parallel: lost for that reason, drawn where it was from its stored geometry, nothing far off in a file.
+  const results = new Map([['v1', { result: far, state: 'current' }]]);
+  const item = measureSheet(placed, results).get('a1');
+  assert.deepEqual([item.state, item.reason], ['lost', VERTEX_FAR]);
+  assert.ok(item.shape && Math.hypot(...item.place(item.anchor).map((value, i) => value - v1.at[i])) < 200, 'drawn from its stored geometry, near its view');
+  const plot = plotSheet(placed, results, { index: 0, count: 1 });
+  const { svg, pdf, dxf } = writers(plot);
+  for (const [format, text] of [['SVG', svg], ['PDF', pdf], ['DXF', dxf]]) assert.doesNotMatch(text, /NaN|Infinity|e\+/, format);
+  // Stored itself on nearly parallel edges (as a file could hold it): lost and listed, not drawn.
+  const stored = { ...placed, annotations: [{ ...placed.annotations[0], refs: [refOf(far, 0), refOf(far, 1)] }] };
+  const kept = measureSheet(stored, results).get('a1');
+  assert.deepEqual([kept.state, kept.reason, kept.shape], ['lost', VERTEX_FAR, null]);
+  assert.deepEqual(plotSheet(stored, results, { index: 0, count: 1 }).annotations.map((entry) => entry.state), ['lost']);
 });

@@ -9,7 +9,9 @@
 //        'parallel'  refs: [a straight edge, another]        the distance between two edges parallel in the view
 //        'diameter'  refs: [a circle edge | a cylinder face]  Ø: a circle seen along its axis, or a cylinder's silhouettes
 //        'radius'    refs: [a circular edge | a cylinder face] R: an arc (or a circle) seen along its axis, or a part of a cylinder's silhouette
-//        'angle'     refs: [a straight edge, another]        the angle between them in the view, in the sector of the two lines `at` is in
+//        'angle'     refs: [a straight edge, another], sector? the angle between them in the view, in the sector of the two lines `at` is in;
+//                                                             `sector`: [±1, ±1], that sector's half-lines along the stored edges' directions,
+//                                                             stored when it is placed or dragged and used while `at` is on the vertex
 //        'note'      text, refs: [] | [leader target]        free text, with an optional leader arrow to a curve or a point
 //   at: where the label is, in sheet millimetres: for a dimension, from the point the dimension is placed about (the middle of what it
 //       measures, a circle's centre, the vertex of an angle; drawing-measure.js), so moving or rescaling the view, or the model
@@ -147,7 +149,8 @@ export function validateAnnotation(annotation, views, what = 'An annotation') {
     if (annotation.refs.length > 1) throw new Error(`${label} has more than one leader.`);
     return annotation;
   }
-  only(annotation, ['id', 'kind', 'view', 'refs', 'at', ...(annotation.kind === 'distance' ? ['orient'] : [])], label);
+  only(annotation, ['id', 'kind', 'view', 'refs', 'at', ...(annotation.kind === 'distance' ? ['orient'] : []), ...(annotation.kind === 'angle' ? ['sector'] : [])], label);
+  if (annotation.sector !== undefined && !(Array.isArray(annotation.sector) && annotation.sector.length === 2 && annotation.sector.every((sign) => sign === 1 || sign === -1))) throw new Error(`${label} has an invalid sector.`);
   if (annotation.refs.length !== REF_COUNT[annotation.kind]) throw new Error(`${label} has the wrong number of references.`);
   const [first, second] = annotation.refs;
   const isEdge = (ref, k) => ref.e !== undefined && ref.p === undefined && ref.u === undefined && (!k || ref.g.k === k);
@@ -191,13 +194,15 @@ export function addAnnotationTo(sheet, annotation, id) {
   if (made.kind === 'note' && !made.text) throw new Error('A note needs some text.');
   return withAnnotations(sheet, [...annotationsOf(sheet), made]);
 }
-// `patch`: any of at, text, orient, refs, kind, view (a re-attached dimension takes new references, and with them maybe another kind
-// and view).
+// `patch`: any of at, text, orient, refs, kind, view, sector (a re-attached dimension takes new references, and with them maybe another
+// kind and view). An angle's stored sector belongs to its references: new references without a sector drop it.
 export function updateAnnotationOn(sheet, id, patch) {
   const found = annotationsOf(sheet).find((item) => item.id === id);
   if (!found) throw new Error('That dimension or note no longer exists.');
   const next = { ...found };
-  for (const key of ['at', 'text', 'orient', 'refs', 'kind', 'view']) if (patch[key] !== undefined) next[key] = structuredClone(patch[key]);
+  if ((patch.refs !== undefined || patch.kind !== undefined) && patch.sector === undefined) delete next.sector;
+  for (const key of ['at', 'text', 'orient', 'refs', 'kind', 'view', 'sector']) if (patch[key] !== undefined) next[key] = structuredClone(patch[key]);
+  if (next.kind !== 'angle') delete next.sector;
   if (next.kind !== 'distance') delete next.orient;
   if (next.kind !== 'note') delete next.text;
   if (next.kind === 'note') { next.text = cleanNote(next.text); if (!next.text) throw new Error('A note needs some text.'); }

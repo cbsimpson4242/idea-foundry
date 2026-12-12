@@ -6,7 +6,7 @@
 // circles and arcs) a distance, Horizontal, Vertical or Aligned by where the label is; two parallel edges their distance; two other
 // straight edges the angle between them, in the sector of the label. No DOM.
 import { orientFor } from './sketch-dimension.js';
-import { ALONG_AXIS, PARALLEL, measureAnnotation, refFromSource, sourceGeometry } from './drawing-measure.js';
+import { ALONG_AXIS, PARALLEL, angleSector, measureAnnotation, refFromSource, sourceGeometry, vertexTooFar } from './drawing-measure.js';
 import { conicAt } from './drawing.js';
 import { viewScale } from './drawing-views.js';
 
@@ -92,8 +92,12 @@ export function dimensionFor(sheet, view, result, frame, picks, label) {
     const measured = measureAnnotation({ ...annotation, at: [0, 0] }, refs.map((ref) => ref.g), frame, null);
     if (measured.problem) return { error: `This dimension cannot be shown here: ${measured.problem}.` };
     const anchor = toSheet(measured.anchor);
+    if (annotation.kind === 'angle' && vertexTooFar(sheet, view, anchor)) return { error: 'These edges are so nearly parallel that they meet too far off the sheet to show their angle.' };
     const at = [label[0] - anchor[0], label[1] - anchor[1]];
-    return { annotation: { ...annotation, view: view.id, at } };
+    const made = { ...annotation, view: view.id, at };
+    // An angle stores the sector its label is in, which decides it while the label is on the vertex.
+    const sector = angleSector(sheet, made);
+    return { annotation: sector ? { ...made, sector } : made };
   };
   // A circle or an arc stands for its centre when it is measured to something else.
   const asPoint = (pick) => {

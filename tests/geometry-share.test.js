@@ -186,8 +186,8 @@ function computer({ client, project, save = 1, share: options = {}, config: extr
   const write = async () => { while (due) { const run = due; due = null; await run(); } };
   return {
     evaluator, store, cache, share, notes, progress,
-    // An accepted evaluation as the worker runs it: shared shapes first, then the cache, then the evaluation (the fetched shapes'
-    // mark comes down after it); then the page says the document is the saved one (`saveAs`, null: it has unsaved changes), and the
+    // An accepted evaluation as the worker runs it: shared shapes first, then the cache (the fetched shapes' mark comes down once
+    // it has read them), then the evaluation; then the page says the document is the saved one (`saveAs`, null: it has unsaved changes), and the
     // cache writes its entry. `opening`: the page opens the project into the tab (the first call, unless it says otherwise: the
     // store is asked only then); a later call is an edit, unless `opening`.
     async open(features, { saveAs = save, release = true, opening = !opened } = {}) {
@@ -201,9 +201,11 @@ function computer({ client, project, save = 1, share: options = {}, config: extr
       // A fetched entry the cache could not use is said with the opening, as the worker does.
       const unused = await share.settle(fetched, found, rejected);
       if (unused) progress.push({ phase: 'shared', unused: unused.why, suspect: unused.suspect });
+      // The mark comes down as soon as the cache's read is over, before the evaluation (`release: false`: the engine went while
+      // it read the shapes).
+      if (release) await share.release(fetched);
       if (opening) this.configure({ opening: false });
       const result = timed(evaluator, features);
-      if (release) await share.release(fetched);
       cache.noteResult(resolved);
       this.configure({ save: saveAs });
       cache.idle();
@@ -509,7 +511,19 @@ test('an engine that goes while it reads fetched shapes is no evidence for the s
   next.dispose();
   await usable('closed');
 
-  // Stop by the user (the page says so): once is no evidence, and the entry is fetched again; a read of the same entry stopped
+  // Stopped after the read was over (while it replayed the remaining steps, meshed, or waited for its fonts; the page names no
+  // read then, kernel-client.js): nothing is held against the entry, even said twice.
+  marks = createMemoryShareMarks();
+  for (let round = 0; round < 2; round++) {
+    const done = computer({ client, project: id, share: { marks }, config: { stopped: [kept.sha256] } });
+    const read = await done.open(DOCUMENT, { saveAs: null });
+    assert.equal(read.replayed, 0, `round ${round}: fetched and used`);
+    assert.deepEqual(await states(marks), [], `round ${round}: no mark is left once the shapes are read`);
+    assert.deepEqual([...shared(done.notes, 'interrupted'), ...shared(done.notes, 'crashed')], []);
+    done.dispose();
+  }
+
+  // Stop by the user while the shapes are being read (the page says so): once is no evidence, and the entry is fetched again; a read of the same entry stopped
   // twice in a row (one that hangs every time) makes this browser skip it, and the opening says so. A close in between does not
   // count either way.
   marks = createMemoryShareMarks();

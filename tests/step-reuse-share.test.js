@@ -66,8 +66,8 @@ function computer({ client, project: id, engine, stepReuse = true }) {
       let rejected = null;
       const found = await cache.restore(resolved, { onRejected: (what) => { rejected = what; } });
       await share.settle(fetched, found, rejected);
-      const result = evaluate(features);
       await share.release(fetched);
+      const result = evaluate(features);
       cache.noteResult(resolved);
       config = { ...config, save: 1 };
       share.configure(config);

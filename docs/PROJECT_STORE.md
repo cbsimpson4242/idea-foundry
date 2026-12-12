@@ -313,9 +313,11 @@ without a store):
   5 s, stalls for 15 s, or the fetch would not be worth it (below).
 - *Asked once per opening, never from an edit:* the store is asked for a project's entries only while
   the document is being opened into a tab (from the store, or brought back by a reload), once per
-  opening, never by an edit, commit, Undo, marker move or a replacement engine.
-  A store that did not answer, or a transfer that failed, is asked again at the next opening of the
-  document, so a store that hangs costs an opening at most 5 s and never holds up an edit. With a
+  opening, never by an edit, commit, Undo, marker move or a replacement engine. An engine that
+  replaces one in the middle of a session (after a crash, a Stop, Restart or a cancel it did not
+  answer in time) does not ask the store either: it rebuilds, or reads the shapes kept on this
+  computer, until the document is next opened. A store that did not answer, or a transfer that
+  failed, is asked again at the next opening of the document, so a store that hangs costs an opening at most 5 s and never holds up an edit. With a
   store that never answers, editing a long document is as fast as with no store, also long after the
   30 s and 10 minutes after which earlier versions asked again (tested).
 - *Said once when not used:* when the store had shapes for the document that the opening did not
@@ -329,27 +331,41 @@ without a store):
   cache's keys depend on the recipe only and reading shapes needs no font. The evaluation itself waits
   for the fonts, because whether it touches the letters' outlines (a step after the kept ones, a
   profile of a sketch with text) cannot be told before it runs. Tested in the browser with the font
-  files held back: the shapes are fetched before the fonts arrive.
+  files held back until the shapes were fetched and read. Every other request waits for its fonts in
+  turn, and holds the engine's queue while it does: a request sent behind Rebuild From Scratch of a
+  document with text, on a fresh engine that must fetch its fonts again, is answered only after the
+  rebuild (tested in the browser).
 - *Nothing a browser finds is told to the store.* A transfer that fails, is cut short or arrives
   damaged, and memory the browser could not get, say nothing about the entry: the document is rebuilt
   and the entry tried again later. Whole bytes that match the store's sha256 and then do not decode,
   fail a check, or whose shapes the cache refuses to read are skipped **by that browser only** (its
   own IndexedDB database, for that engine build: a new release starts afresh, and two releases open
   in one browser keep their own marks side by side, a release's marks untouched for 30 days being
-  dropped); every other computer still uses the entry. An entry another tab's cache evicted before it
+  dropped); every other computer still uses the entry. That database is at version 2 (marks keyed by
+  engine build and sha256): opening it upgrades a version 1 database of the first release with shared
+  geometry, and **drops its marks** (they only ever cost a fetch: an entry skipped there is fetched
+  and checked once more). While another tab holds the database at an older version and does not give
+  way, or once a newer release has upgraded it, the marks of that engine live in memory instead,
+  quietly, and a connection that opens only later is closed at once; a tab still running the first
+  release gets a VersionError on each use of the marks, which that build catches (its engine then
+  keeps no marks; nothing is shown). Tested in the browser with real IndexedDB. An entry another tab's cache evicted before it
   was read is a plain miss.
 - *An engine that goes while reading fetched shapes:* the read is marked in the browser (with a Web
-  Lock held while it reads) before the shapes go to OCCT's reader, until the evaluation using them has
-  finished, and the page knows which entry its engine is reading. When the engine goes with the mark
-  up, the next engine is told why: one the page closed (Rebuild From Scratch, closing the document) is
-  no evidence against the entry; one the user stopped (Stop, the engine replaced after a cancel it did
-  not answer in time, Restart) is not either the first time, but a read of the same entry stopped twice
-  in a row (one that hangs every time) makes that browser skip it; one that crashed or became unusable
+  Lock held while it reads) before the shapes go to OCCT's reader, until the cache has read them (or
+  refused them), and the page knows which entry its engine is reading. The mark comes down before the
+  evaluation goes on: an engine that goes later (replaying the remaining steps, meshing, waiting for
+  fonts) is not held against the entry, a crash there included. When the engine goes with the mark
+  up, the next engine is told why: one the page closed or replaced on its own account (Rebuild From
+  Scratch, closing the document, the step reuse switch, the replacement of an engine that did not
+  answer a cancel within the grace period or before a newer request) is no evidence against the entry;
+  one the user stopped (Stop, Restart) is not either the first time, but a read of the same entry
+  stopped twice in a row (one that hangs every time) makes that browser skip it; one that crashed or became unusable
   (out of memory, say) makes that browser skip the entry at once; one nobody knows of (the tab was
   reloaded or closed, or crashed whole) counts as an interruption, and two in a row make that browser
   skip it. A read that finishes starts the counts again. Either way that page fetches nothing more for
   the project, and the store keeps the entry for everyone else (tested: closing, Stop once and twice,
-  reload and out of memory during the read, each leaving the entry usable by another computer).
+  reload and out of memory during the read, each leaving the entry usable by another computer; Stop
+  after the read, twice, and the grace replacement after a cancel during the read, counting nothing).
 - *Rebuild From Scratch* (Engine menu): every step of the open document is built again on a fresh
   engine, reading neither the shapes kept on this computer nor shared ones; this computer's entries of
   the document are deleted, nothing more is fetched for the project in that page, and when the saved

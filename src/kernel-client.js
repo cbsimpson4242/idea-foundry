@@ -42,9 +42,10 @@ export const REPLACED = 'The geometry engine was replaced while it was busy.';
 // geometry-share.js), asked before every evaluation and by `shareChanged()`, and told to the worker when it changes (and to every new
 // worker). A project whose fetched shapes stopped an engine ({ shared: { crashed } }), or that was rebuilt from scratch, is fetched
 // for no more in this page (`fetch: false`, for every document's engine).
-// An engine reading shapes it fetched ({ shared: { reading } } until { shared: { read } }) that the user stops (Stop, a cancel the
-// engine did not answer within the grace period, Restart) is named in `stopped`, one the page closes (Rebuild from scratch, closing
-// the document) in `closed`, one that crashed or became unusable in `crashed`, to every later engine: geometry-share.js then knows
+// An engine reading shapes it fetched ({ shared: { reading } } until { shared: { read } }) that the user stops (Stop, Restart) is
+// named in `stopped`, one the page closes or replaces on its own account (Rebuild from scratch, closing the document, the step
+// reuse switch, the replacement after a cancel the engine did not answer within the grace period or before the next request) in
+// `closed`, one that crashed or became unusable in `crashed`, to every later engine: geometry-share.js then knows
 // why its mark is still up (a read stopped twice is one that hangs: that browser skips the entry). None is ever told to the store.
 // Either way this page fetches that project's shapes no more (a hang the user stopped would only come back).
 const noFetch = new Set();
@@ -121,11 +122,12 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
     if (!abandoned.size) { overdue = false; if (graceTimer !== null) { clearTimeout(graceTimer); graceTimer = null; } }
   };
   // Replace the worker on purpose. The requests still wanted are sent again to the new one (in order) once it is ready, except one
-  // with a signal of its own that this worker had already been given.
-  const replace = () => {
+  // with a signal of its own that this worker had already been given. `how`: 'stopped' by the user (Stop), else the page's own
+  // replacement of an engine still busy with an abandoned request ('closed': a cancel or a newer request is not a stop).
+  const replace = (how = 'closed') => {
     for (const [id, request] of requests) if (request.own && request.on === generation) { requests.delete(id); reject(request, REPLACED, { replaced: true }); }
     const waiting = [...requests.entries()].sort(([a], [b]) => a - b).map(([, request]) => request.message);
-    terminate('stopped');
+    terminate(how);
     queueing = true;
     outbox = waiting;
     start();
@@ -363,7 +365,7 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
     stop() {
       if (disposed || (!ready && !queueing)) return;
       rejectRequests(CANCELLED, { cancelled: true });
-      replace();
+      replace('stopped');
     },
     // Start a fresh engine (the Restart geometry engine command), from any state. The shapes kept on this computer go too
     // (geometry-cache.js): if one of them ever misled the engine, a restart is what the user reaches for. The new engine opens the

@@ -7,8 +7,9 @@
 //   nothing is uploaded back;
 // - a project the store keeps no shapes for is rebuilt as before;
 // - a document with sketch text opens from the store's shapes in a fresh browser whose engine has no font yet: the shapes are
-//   fetched while its font files are held back on the way (reading them needs no font), and the evaluation waits for the fonts
-//   only before it evaluates: no step replayed, the same model;
+//   fetched and read (the read's mark taken down) while its font files are held back (reading them needs no font), and the
+//   evaluation waits for the fonts only before it evaluates: no step replayed, the same model; Rebuild From Scratch of it on a
+//   fresh engine that must fetch its fonts again answers a request sent right behind it only after the rebuild;
 // - a computer whose download of the shapes arrives damaged rebuilds the document, and the status line says once that the store's
 //   shapes were not used, with the way to replace them (Engine ▸ Rebuild From Scratch);
 // - an upload held back on the way to the store delays neither Save nor closing the document, and keeps nothing in the store;
@@ -145,11 +146,17 @@ export async function exerciseStoreShare(browser, { origin, storeOrigin, track, 
     const fonts = [];
     reader.page.on('request', (request) => { if (isFont(request.url())) fonts.push(request.url()); });
     assert.deepEqual(fonts, [], 'no font is loaded before the document is opened');
-    // The font files are held back for a while: the store's shapes are fetched meanwhile.
-    let entryAsked = null, fontsSent = null;
+    // The font files are held back until the engine has fetched and read the store's shapes (and taken down the mark of that read,
+    // { shared: { read } }): neither waits for the fonts; only the evaluation does.
+    let entryAsked = null, fontsSent = null, releaseFonts;
+    const fontsHeld = new Promise((done) => { releaseFonts = done; });
     reader.page.on('request', (request) => { if (request.method() === 'GET' && /\/geometry-cache\/[^/?]+$/.test(new URL(request.url()).pathname)) entryAsked ??= Date.now(); });
-    await reader.context.route((url) => isFont(url.href), async (route) => { await new Promise((done) => setTimeout(done, 2000)); fontsSent ??= Date.now(); await route.continue(); });
-    await openFromPanel(reader.page, 'Engraved plate');
+    await reader.context.route((url) => isFont(url.href), async (route) => { await fontsHeld; fontsSent ??= Date.now(); await route.continue(); });
+    await startOpen(reader.page, 'Engraved plate');
+    await waitNote(reader.page, (note) => Boolean(note.shared?.read), 'the shapes were read, and the read\'s mark taken down, while the fonts were held back', 60000);
+    const heldMs = Date.now() - entryAsked;
+    releaseFonts();
+    await reader.page.locator('#projects-panel').waitFor({ state: 'hidden', timeout: 60000 }).catch(() => {});
     await idle(reader.page, TEXT.length);
     seen = await take(reader.page);
     assert.ok(fonts.length >= 1, 'the engine waited for its font files');
@@ -158,7 +165,26 @@ export async function exerciseStoreShare(browser, { origin, storeOrigin, track, 
     assert.ok(seen.timings.length >= 1 && seen.timings.every((timing) => timing.replayed === 0), `no step was replayed: ${JSON.stringify(seen.timings)}`);
     assert.deepEqual(await model(reader.page), engravedModel, 'the engraved plate the first computer built');
     assert.match(await reader.page.locator('#status').textContent(), /shapes from First PC \(save 1\)/);
-    log(`a document with sketch text opens from the store's shapes in a browser that had no font yet: fetched ${fontsSent - entryAsked} ms before its ${fonts.length} font file(s) arrived, no step replayed`);
+    log(`a document with sketch text opens from the store's shapes in a browser that had no font yet: fetched and read (the read's mark down) while its ${fonts.length} font file(s) were held back (${heldMs} ms after the entry was asked for), no step replayed`);
+
+    // ---- Rebuild From Scratch of the document with text: a request sent right behind it is answered after it ---------------------
+    // The fresh engine has no font: the rebuild waits for them, then deletes this computer's entries before it builds. A second
+    // request to the same engine waits for all of it (the worker's queue holds), so it can never run, or read kept shapes, between.
+    await reader.page.evaluate(() => { window.__replies = []; window.__probeRebuild = true; });
+    await reader.page.evaluate(() => document.querySelector('#rebuild-from-scratch').click());
+    await reader.page.waitForFunction(() => /Rebuilt from scratch/.test(document.querySelector('#status').textContent), null, { timeout: 120000 });
+    await reader.page.waitForFunction(() => (window.__replies ?? []).some((reply) => reply.id === -1 && reply.type !== 'progress'), null, { timeout: 60000 });
+    const order = await reader.page.evaluate(() => ({ probe: window.__probe, answers: window.__replies.filter((reply) => reply.id !== null && reply.type !== 'progress').map((reply) => [reply.id, reply.type]) }));
+    assert.ok(order.probe, 'the second request was sent behind the rebuild');
+    const at = (wanted) => order.answers.findIndex(([answered]) => answered === wanted);
+    assert.ok(at(order.probe.rebuild) >= 0 && at(order.probe.rebuild) < at(-1), `the rebuild is answered first: ${JSON.stringify(order)}`);
+    assert.deepEqual(order.answers[at(order.probe.rebuild)][1], 'mesh', 'the rebuild built the document');
+    await idle(reader.page, TEXT.length);
+    assert.deepEqual(await model(reader.page), engravedModel, 'the same engraved plate');
+    // Its build replaces the store's entry (before the next computer opens the document).
+    await waitNote(reader.page, (note) => note.shared?.uploaded?.steps === 4, 'the rebuilt engraved plate replaces the store\'s entry');
+    await take(reader.page);
+    log('Rebuild From Scratch of a document with text, its fonts to be fetched again: a request sent right behind it is answered after the rebuild');
 
     // ---- The download arrives damaged: rebuilt here, and the status says the store's shapes were not used ---------------------------
     const damaged = await computer('Damaged PC');

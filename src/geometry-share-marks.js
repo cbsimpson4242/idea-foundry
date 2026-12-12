@@ -44,40 +44,69 @@ export function createMemoryShareMarks() {
   };
 }
 
-export function createIndexedShareMarks({ indexedDB = globalThis.indexedDB, name = SHARE_DATABASE } = {}) {
+// Marks in IndexedDB. When the database cannot be used as this build's version (another tab's connection blocks the upgrade, a
+// newer build has upgraded it: VersionError, or the browser refuses it), the marks live in memory for this engine instead
+// (createMemoryShareMarks), quietly; an open that succeeds only after that is closed at once, so it holds no connection.
+export function createIndexedShareMarks({ indexedDB = globalThis.indexedDB, name = SHARE_DATABASE, version = VERSION } = {}) {
   if (!indexedDB) throw new Error('this browser keeps no records');
   let opening = null;
-  const database = () => (opening ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open(name, VERSION);
-    request.onupgradeneeded = () => {
-      // Version 1 kept one mark per sha256 for whichever build wrote it last: those marks are dropped (they only ever cost a fetch).
-      if (request.result.objectStoreNames.contains(MARKS)) request.result.deleteObjectStore(MARKS);
-      request.result.createObjectStore(MARKS, { keyPath: ['engine', 'sha256'] });
-    };
-    request.onsuccess = () => {
-      const db = request.result;
-      db.onversionchange = () => { db.close(); opening = null; };
-      resolve(db);
-    };
-    request.onerror = () => { opening = null; reject(request.error ?? new Error('the browser refused its records')); };
-    request.onblocked = () => { opening = null; reject(new Error('the records are being replaced')); };
-  }));
+  let memory = null;
+  // The open database, or null: use the marks in memory.
+  const database = () => {
+    if (opening) return opening;
+    const promise = new Promise((resolve) => {
+      let settled = false;
+      const settle = (db) => {
+        if (settled) { db?.close(); return; }
+        settled = true;
+        resolve(db);
+      };
+      let request;
+      try { request = indexedDB.open(name, version); } catch { settle(null); return; }
+      request.onupgradeneeded = () => {
+        // Version 1 kept one mark per sha256 for whichever build wrote it last: those marks are dropped (they only ever cost a fetch).
+        if (request.result.objectStoreNames.contains(MARKS)) request.result.deleteObjectStore(MARKS);
+        request.result.createObjectStore(MARKS, { keyPath: ['engine', 'sha256'] });
+      };
+      request.onsuccess = () => {
+        const db = request.result;
+        // A newer build upgrading the database: this connection gives way, and the next use opens it again (or falls back).
+        db.onversionchange = () => { db.close(); if (opening === promise) opening = null; };
+        settle(db);
+      };
+      request.onerror = (event) => { event?.preventDefault?.(); settle(null); };
+      request.onblocked = () => settle(null);
+    });
+    opening = promise;
+    return promise;
+  };
+  const open = database;
+  const fallback = () => (memory ??= createMemoryShareMarks());
   const run = async (mode, work) => {
-    const transaction = (await database()).transaction(MARKS, mode);
+    const db = await open();
+    if (!db) return null;
+    const transaction = db.transaction(MARKS, mode);
     const result = work(transaction.objectStore(MARKS));
     await finished(transaction);
-    return result;
+    return { result: await result };
   };
   return {
-    list() { return run('readonly', (store) => done(store.getAll())); },
+    async list() { return (await run('readonly', (store) => done(store.getAll())))?.result ?? fallback().list(); },
     async put(record) {
+      if (!(await open())) return fallback().put(record);
       const all = await this.list();
-      await run('readwrite', (store) => {
+      const ran = await run('readwrite', (store) => {
         store.put({ ...record, engine: record.engine ?? '' });
         for (const old of newest([...all.filter((item) => id(item) !== id(record)), record]).slice(MAX_MARKS)) store.delete([old.engine ?? '', old.sha256]);
       });
+      return ran ? undefined : fallback().put(record);
     },
-    async delete(which) { await run('readwrite', (store) => store.delete([which.engine ?? '', which.sha256])); },
-    close() { void opening?.then((db) => db.close(), () => {}); opening = null; },
+    async delete(which) {
+      const ran = await run('readwrite', (store) => store.delete([which.engine ?? '', which.sha256]));
+      return ran ? undefined : fallback().delete(which);
+    },
+    // Whether the marks are kept in IndexedDB (false: in memory, for this engine only).
+    async persistent() { return Boolean(await open()); },
+    close() { void opening?.then((db) => db?.close()); opening = null; },
   };
 }

@@ -105,10 +105,11 @@ local files exactly as follows:
   interrupted twice in a row by a reload or a closed tab, or stopped twice in a row with Stop), are
   skipped by this browser only, until the next release (two releases open in one browser keep their
   own record), and the project is rebuilt; every other computer still uses them. Stopping the engine
-  once while it reads them, or closing the document, is not held against them. Either way nothing
+  once while it reads them, or closing the document, is not held against them, and neither is
+  anything after they are read (replaying the remaining steps, meshing, waiting for fonts). Either way nothing
   more is fetched for that project in that page. A transfer that fails or arrives damaged changes
   nothing (it is tried again the next time the document is opened). The store is asked only while a
-  project is opened, never by an edit; a store that does not answer within 5 seconds, a download that
+  project is opened, never by an edit (nor by an engine that replaces a crashed or stopped one); a store that does not answer within 5 seconds, a download that
   stalls for 15 seconds, or one so slow that fetching would take longer than building the steps did,
   is given up quietly and the project is rebuilt, with no error, and the store is asked again at the
   next opening. When the store had shapes that the opening did not use, the status line says so once

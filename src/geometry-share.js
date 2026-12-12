@@ -26,16 +26,18 @@
 //     plain miss) are skipped by this browser. A transfer that fails, stalls or is cut short, bytes that do not match the sha256
 //     (damaged on the way, or on the store's disk: the store notices that itself), or memory this browser could not get, change
 //     nothing: the document is rebuilt and the entry tried again later.
-//   - The read is marked, with a Web Lock held, from before the shapes go to OCCT's reader until the evaluation that uses them has
-//     finished (`release`); the page is told ({ shared: { reading } }, then { read }). A mark still up while nobody holds its lock
-//     means the engine went while reading those shapes. Why, the page tells the next engine (kernel-client.js: config `stopped`,
-//     `closed` or `crashed`): one the page closed (Rebuild from scratch, closing the document) is not evidence against the entry;
-//     one the user stopped (Stop, or a cancel the engine did not answer in time) counts as a stop, and MAX_INTERRUPTED stops in a
-//     row make this browser skip the entry (a read that hangs every time); one that crashed or became unusable (out of memory, say)
-//     makes this browser skip it at once; one nobody knows of (the tab was reloaded or closed, or crashed with the page) counts as
-//     an interruption, and MAX_INTERRUPTED of those in a row make this browser skip it. A skipped entry's project is not fetched
-//     for again in this page (`{ shared: { crashed } }`).
-//   - The store is asked only while the page opens the document (config `opening`: from the project store, a file, or a reload),
+//   - The read is marked, with a Web Lock held, from before the shapes go to OCCT's reader until the cache's read of them is over
+//     (`release`, as soon as the cache has read or refused them: not after the evaluation, its remaining steps, its meshing or its
+//     wait for fonts); the page is told ({ shared: { reading } }, then { read }). A mark still up while nobody holds its lock means
+//     the engine went while reading those shapes. Why, the page tells the next engine (kernel-client.js: config `stopped`, `closed`
+//     or `crashed`): one the page closed (Rebuild from scratch, closing the document, the engine replaced after a cancel it did not
+//     answer in time, the step reuse switch) is not evidence against the entry; one the user stopped (Stop, Restart) counts as a
+//     stop, and MAX_INTERRUPTED stops in a row make this browser skip the entry (a read that hangs every time); one that crashed or
+//     became unusable (out of memory, say) makes this browser skip it at once; one nobody knows of (the tab was reloaded or closed,
+//     or crashed with the page) counts as an interruption, and MAX_INTERRUPTED of those in a row make this browser skip it. An
+//     engine that goes after the read (a crash while it meshes the shapes, say) is not held against the entry. A skipped entry's
+//     project is not fetched for again in this page (`{ shared: { crashed } }`).
+//   - The store is asked only while the page opens the document (config `opening`: from the project store, or a reload),
 //     once per opening, never from an edit's evaluation: a store that did not answer, or a transfer that failed, is asked again at
 //     the next opening of the document, so a store that hangs never holds up an edit. Uploads ask it only after a save.
 //   - Shapes the store had that were not used ({ phase: 'shared', unused, suspect } through the evaluation's progress: an entry this
@@ -240,7 +242,7 @@ export function createGeometryShare({
         done += value.byteLength;
         rearm();
         const elapsed = now() - started;
-        if (tooSlow({ done, total, elapsed, costMs: record.costMs, readMs: readMs(record.size), graceMs, floorMs })) stop('the store sends the entry more slowly than the steps would build', false);
+        if (tooSlow({ done, total, elapsed, costMs: record.costMs, readMs: readMs(record.size), graceMs, floorMs })) stop('the store sends the entry more slowly than the steps would build');
         if (elapsed - reported >= 100 || done === total) { reported = elapsed; onProgress?.({ phase: 'fetch', done, total, from }); }
       }
       if (signal.aborted) throw signal.reason ?? new Error('stopped');
@@ -321,7 +323,7 @@ export function createGeometryShare({
         : entrySeal(entry) === record.seal ? '' : 'the entry does not match its record');
       if (problem) { await skipHere(project, record, problem); unused(onProgress, problem, true); return null; }
       await keepLocally(summary, entry);
-      // Marked from before OCCT reads the shapes until the evaluation using them has finished (`release`).
+      // Marked from before OCCT reads the shapes until the cache's read of them is over (`release`).
       const release = await hold(lockName('reading', record.sha256));
       held.set(record.sha256, release);
       const { count, stops } = counts.get(record.sha256) ?? {};
@@ -351,8 +353,8 @@ export function createGeometryShare({
     return { why, suspect: true };
   }
 
-  // The evaluation that used the fetched entry has finished (or it was not used): its mark comes down (unless this engine has just
-  // put the entry down as skipped: `settle`).
+  // The cache's read of the fetched entry is over (it read it, refused it, or did not get to it): its mark comes down (unless this
+  // engine has just put the entry down as skipped: `settle`). Called before the evaluation that uses the shapes.
   async function release(fetched) {
     if (!fetched) return;
     if (!skippedHere.has(fetched.sha256)) {

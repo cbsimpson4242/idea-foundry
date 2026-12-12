@@ -1860,6 +1860,7 @@ export function createDrawingUI({
       if (shownDocument !== null && !switched) release(shownDocument);
       shownDocument = doc;
       switched = false;
+      finishNoteEditor(false);
       if (session) { session = null; panel.hidden = true; }
       forgetSheet();
     }

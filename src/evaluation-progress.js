@@ -10,6 +10,9 @@
 //                                                     `from`: { machine, save } when they were fetched from the project store
 //   { phase: 'fetch', done, total, from }             the shapes another computer built are downloading from the project store
 //                                                     (geometry-share.js): `done` of `total` bytes; `from` as above
+//   { phase: 'shared', unused, suspect }              the project store had shapes for the document that are not used, for
+//                                                     the reason `unused`; `suspect`: this browser skips them as wrong (the
+//                                                     editor's load reports it as `unused`; never shown as progress)
 // The worker posts every update of an evaluation that asks for progress (never a preview): one small message as each step starts,
 // because a step that turns out to be slow can only be named if its start was said (the worker cannot post while OCCT is inside a
 // step), and a message saved by skipping a start could name the wrong step. The page draws at most every REDRAW_MS.
@@ -21,7 +24,8 @@
 //   "preparing the display"          after the last step;
 //   "reading the shapes kept from last time";
 //   "fetching the shapes built on Workshop PC (1.2 of 3.1 MB)" (the label of the computer that sent them, as the store keeps it).
-// After the open: " · shapes from Workshop PC (save 12)" when they came from the store (keptWords).
+// After the open: " · shapes from Workshop PC (save 12)" when they came from the store (keptWords); " · the project store's shapes
+// were not used: … (Engine ▸ Rebuild From Scratch replaces them)" when it had some that were not.
 export const COUNT_DELAY_MS = 1000;
 export const NAME_AFTER_MS = 1500;
 export const REDRAW_MS = 250;
@@ -63,11 +67,23 @@ export function sourceName(from) {
 
 // After "Opened "Name" · 309 steps": what came from the shapes kept on this computer (geometry-cache.js), from the editor's load
 // result ({ kept, of }: steps read from the cache, of the steps built; `from`: they were fetched from the project store).
-export function keptWords({ kept = 0, of = 0, from = null } = {}) {
+export function keptWords({ kept = 0, of = 0, from = null, unused = null } = {}) {
+  return keptPart({ kept, of, from }) + unusedWords(unused);
+}
+function keptPart({ kept, of, from }) {
   if (!(kept > 0)) return '';
   if (from) {
     const save = Number.isSafeInteger(from.save) ? ` (save ${from.save})` : '';
     return kept >= of ? ` · shapes from ${sourceName(from)}${save}` : ` · ${count(kept)} of ${count(of)} steps from ${sourceName(from)}${save}`;
   }
   return kept >= of ? ' · shapes kept from last time' : ` · ${count(kept)} of ${count(of)} steps kept from last time`;
+}
+
+// The project store had shapes for the document that were not used (`unused`: { why, suspect }, geometry-share.js), said once with
+// the open: why, and where to replace them with this computer's build.
+export function unusedWords(unused) {
+  if (!unused) return '';
+  const why = String(unused.why ?? '').replace(/\s+/g, ' ').trim().replace(/\.$/, '').slice(0, 160);
+  const what = unused.suspect ? 'this browser skips the project store\'s shapes as suspect' : 'the project store\'s shapes were not used';
+  return ` · ${what}${why ? ` (${why})` : ''}; Engine ▸ Rebuild From Scratch replaces them with this computer's build`;
 }

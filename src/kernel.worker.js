@@ -131,12 +131,24 @@ try {
     cache = store ? createGeometryCache({ evaluator, store: share ? share.wrap(store) : store, engine, brep: { write: writeExactBodies, read: readExactBodies }, ...(Number.isFinite(worthMs) ? { worthMs } : {}), readOnly: Boolean(readOnly), busy: () => handling || queue.length > 0, report }) : null;
   };
   configure();
+  // Sketch text needs its fonts: the page sends each file once (sketch-text-font-worker.js), and a request that builds waits for
+  // them. null when none is missing; else a promise that never rejects: '' once they are here, or the page's message when one
+  // could not be loaded (the caller answers its request with it, unless it has answered already).
+  const withFonts = (features) => {
+    const fonts = Array.isArray(features) ? fontsMissing(features) : [];
+    if (!fonts.length) return null;
+    return fetchFonts(fonts, (ask) => self.postMessage(ask)).then(() => '', (error) => String(error?.message ?? error));
+  };
   const handle = (message) => {
     const { id, kind, features, options, request, session, bodies, config } = message;
     if (broken) return;
-    // Sketch text needs its fonts: the page sends each file once (sketch-text-font-worker.js), and this request waits for them.
-    const fonts = Array.isArray(features) ? fontsMissing(features) : [];
-    if (fonts.length) return fetchFonts(fonts, (ask) => self.postMessage(ask)).then(() => handle(message), (error) => { if (id !== undefined) self.postMessage({ id, error: error.message }); });
+    // An evaluation that may read kept or shared shapes asks for its fonts and reads those shapes meanwhile (neither the cache's
+    // keys nor the shapes it reads depend on fonts); it waits for the fonts only before it evaluates (below). Every other request
+    // that carries text waits for them first.
+    const reads = !kind && !(options?.fromScratch && cache) && cacheFor(options)?.wanted(features, options);
+    const fonts = reads ? null : withFonts(features);
+    // Handled once they are here; what it returns (a Rebuild from scratch, a cache read) holds the queue as before.
+    if (fonts) return fonts.then((failed) => { if (failed) { if (id !== undefined) self.postMessage({ id, error: failed }); return undefined; } return handle(message); });
     if (kind === 'cache-config') {
       configure(config);
       // Said back (kernel-client.js keeps it for tests): whether this engine's cache is on, and whether it only reads.
@@ -218,23 +230,37 @@ try {
       return dropLocalEntries({ store: cacheStore, evaluator, engine: cacheEngine, features }).catch(() => 0).then(() => { if (!broken) evaluate(id, features, options, progress, 0); });
     }
     // An evaluation with a long replay ahead looks for the document's shapes in the cache first (geometry-cache.js).
-    if (cacheFor(options)?.wanted(features, options)) {
+    if (reads) {
+      // The fonts the text needs are asked for now and arrive while the shapes are read.
+      const fonts = withFonts(features) ?? Promise.resolve('');
       // Shapes another computer built (the project store) come into this browser's cache first, when it has none as long.
       const fetched = share && !cache.off ? share.fill(features, { onProgress: progress }).catch(() => null) : Promise.resolve(null);
       let rejected = null;
       const restored = () => cache.restore(features, { onProgress: progress, onRejected: (what) => { rejected = what; } }).catch(() => null);
-      return fetched.then((got) => restored().then((found) => { if (got) void share?.settle(got, found, rejected); return { got, found }; })).then(({ got, found }) => {
+      return fetched.then((got) => restored().then(async (found) => {
+        // A fetched entry the cache could not use is said with the opening (geometry-share.js settle).
+        const unused = got ? await share?.settle(got, found, rejected).catch(() => null) : null;
+        if (unused && progress) progress({ phase: 'shared', unused: unused.why, suspect: unused.suspect });
+        // The fetched shapes' mark comes down as soon as the cache's read of them is over (read, or refused): an engine that goes
+        // later (replaying the remaining steps, meshing, waiting for fonts) went for reasons of its own. One that dies while it
+        // reads them leaves the mark up.
+        if (got && !broken) await share?.release(got).catch(() => {});
+        return { got, found };
+      })).then(async ({ got, found }) => {
         if (broken) return undefined;
         // The document's rebuild fails there; with a round being edited the stricter checks may refuse an earlier step instead.
-        if (found?.failure && !options.edited) self.postMessage({ id, featureId: found.failure.featureId, error: found.failure.error });
-        else {
-          // `from`: the shapes came from the store (the computer that sent them, and the save they were built from).
-          const from = got && found?.kept === got.steps ? { from: { machine: got.machine, save: got.save } } : {};
-          if (found?.kept && progress) progress({ phase: 'kept', steps: found.kept, of: features.length, ...from });
-          evaluate(id, features, options, progress, found?.kept ?? 0);
-        }
-        // The fetched shapes' mark comes down once the evaluation using them is over; an engine that dies first leaves it up.
-        return broken ? undefined : share?.release(got);
+        // The request is answered: a font that arrives (or fails) later says nothing more about it.
+        if (found?.failure && !options.edited) { self.postMessage({ id, featureId: found.failure.featureId, error: found.failure.error }); return undefined; }
+        // Whether the evaluation touches the text's outlines (steps after the kept ones, a profile of a sketch with text) cannot be
+        // told before it runs: it waits for the fonts.
+        const failed = await fonts;
+        if (broken) return undefined;
+        if (failed) { self.postMessage({ id, error: failed }); return undefined; }
+        // `from`: the shapes came from the store (the computer that sent them, and the save they were built from).
+        const from = got && found?.kept === got.steps ? { from: { machine: got.machine, save: got.save } } : {};
+        if (found?.kept && progress) progress({ phase: 'kept', steps: found.kept, of: features.length, ...from });
+        evaluate(id, features, options, progress, found?.kept ?? 0);
+        return undefined;
       });
     }
     evaluate(id, features, options, progress, 0);

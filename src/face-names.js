@@ -14,7 +14,9 @@
 //   - a face Extrude's faces: `faceRef: { index, center, name, bounds }` (and each extra face's; `bounds`, the box the face
 //     covered, tells the pieces of that face, split since, from other faces of the same name);
 //   - a face object reference (extrude-options.js faceObject: Extrude From / To Object faces, a Hole's face and To object):
-//     `{ kind: 'face', body, index, center, planar, source?, name }`.
+//     `{ kind: 'face', body, index, center, planar, source?, name }`;
+//   - a Shell's removed faces (shell.js shellFaceReference): `faces[i]: { index, center, plane?, source?, name }`;
+//   - a Thread's cylindrical faces (thread.js): `faces[i]: { body, center, name }`.
 //
 // The kernel finds the named face on the bodies the step sees (face-names-kernel.js). When it is found and it is no longer where the
 // reference's stored values say (its plane, or its index and centre), the step's stored values are brought up to date with the face
@@ -23,6 +25,7 @@
 // plane, the primitive face, the index and centre) then decides as it always did, and a face that was really removed still gives the
 // repairable error.
 import { frameOf, isValidPlane, planeFromNormal, samePlane } from './frames.js';
+import { earlierNames, hasMarks, publicNames } from './topology-names.js';
 
 const isId = (value) => typeof value === 'string' && value.length > 0;
 const isNameSet = (value) => Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === 'string' && item.length > 0 && item.length <= 200);
@@ -79,11 +82,19 @@ export function faceNameRecords(records, faceSets) {
 }
 
 // A body's face name sets indexed by name, built once per body shape (face-names-kernel.js keeps one per shape) so that a lookup
-// does not walk every face. `sets`: the body's face name sets by face index (null entries for unnamed faces).
+// does not walk every face. `sets`: the body's face name sets by face index (null entries for unnamed faces), as the kernel keeps
+// them: where they carry marks (topology-names.js, "Two views"), `sets` are their public view and `earlier` the earlier view of the
+// faces where it differs, so a name stored by the version before (a face of a shelled body, a side it named otherwise) is still
+// found on its face.
 export function faceNameIndex(sets) {
+  const marked = sets.some(hasMarks);
+  const shown = marked ? sets.map(publicNames) : sets;
+  const earlier = marked ? sets.map((set, index) => { const then = earlierNames(set); return then && !(shown[index] && sameSet(then, shown[index])) ? then : null; }) : null;
   const byName = new Map();
-  sets.forEach((set, index) => { for (const name of set ?? []) (byName.get(name) ?? byName.set(name, []).get(name)).push(index); });
-  return { sets, byName };
+  const add = (set, index) => { for (const name of set ?? []) { const list = byName.get(name) ?? byName.set(name, []).get(name); if (!list.includes(index)) list.push(index); } };
+  shown.forEach(add);
+  earlier?.forEach(add);
+  return { sets: shown, earlier, byName };
 }
 
 // Which faces of a body a stored name may be. `index`: the body's faceNameIndex (or its face name sets); `centreOf(index)`: a face's
@@ -98,11 +109,12 @@ export function faceNameIndex(sets) {
 //      when the name was stored with an order.
 export function faceCandidates(name, index, centreOf) {
   if (!name || !index) return null;
-  const { sets, byName } = Array.isArray(index) ? faceNameIndex(index) : index;
+  const { sets, earlier, byName } = Array.isArray(index) ? faceNameIndex(index) : index;
   const touched = new Set();
   for (const value of name.faces) for (const at of byName.get(value) ?? []) touched.add(at);
   const exact = [], meeting = [];
-  [...touched].sort((a, b) => a - b).forEach((at) => (sameSet(sets[at], name.faces) ? exact : meeting).push(at));
+  const same = (at) => (sets[at] && sameSet(sets[at], name.faces)) || Boolean(earlier?.[at] && sameSet(earlier[at], name.faces));
+  [...touched].sort((a, b) => a - b).forEach((at) => (same(at) ? exact : meeting).push(at));
   const ordered = name.of !== undefined;
   if (ordered && exact.length === name.of) {
     const sequence = along(exact.map((at) => ({ index: at, c: centreOf(at) })), name.axis);
@@ -191,6 +203,27 @@ export function namedReferences(feature) {
         } });
     });
   }
+  // A Shell's removed faces: `faces[i]: { index, center, plane?, source?, name }` on the Shell's own body. Each is found on that body
+  // only (the Shell names one body); a face found where another removed face already is (two merged since) is left to today's
+  // guard, which reports it, as is a reference whose stored values disagree (shellNameUsable).
+  if (feature.type === 'shell' && Array.isArray(feature.faces)) {
+    feature.faces.forEach((face, at) => {
+      if (!shellNameUsable(face) || typeof feature.body !== 'string') return;
+      out.push({ kind: 'face', body: feature.body, name: face.name, stored: { index: face.index, center: face.center },
+        patch: (step, found) => {
+          if (found.body !== step.body || step.faces.some((other, index) => index !== at && other.index === found.index)) return step;
+          return { ...step, faces: step.faces.map((item, index) => (index === at ? { ...item, index: found.index, center: [...found.center], ...(item.plane && found.plane ? { plane: found.plane } : {}) } : item)) };
+        } });
+    });
+  }
+  // A Thread's cylindrical faces: `faces[i]: { body, center, name }` (no index: a cylinder face is told by its exact centre).
+  if (feature.type === 'thread' && Array.isArray(feature.faces)) {
+    feature.faces.forEach((face, at) => {
+      if (!face?.name || typeof face.body !== 'string') return;
+      out.push({ kind: 'face', body: face.body, name: face.name, stored: { center: face.center },
+        patch: (step, found) => ({ ...step, faces: step.faces.map((item, index) => (index === at ? { ...item, body: found.body, center: [...found.center] } : item)) }) });
+    });
+  }
   // Face objects: Extrude's From / To Object faces, a Hole's face and To object.
   const objects = [];
   if (feature.type === 'extrude' || feature.type === 'profile-extrude') {
@@ -210,6 +243,22 @@ export function namedReferences(feature) {
       patch: (step, found) => setPath(step, path, { ...path.reduce((value, key) => value[key], step), body: found.body, index: found.index, center: [...found.center] }) });
   }
   return out;
+}
+// Is a Shell face reference's name to be looked for? A reference whose stored values contradict each other is treated as corrupt
+// and resolved by today's guard only. Its name, index, exact centre and (for a flat face) plane are all read from one face when it
+// is picked, so a flat face's centre lies in its plane, and the kernel brings them up to date together (namedReferences). A centre
+// off its plane was therefore not written by a pick nor by the kernel (an edited or damaged file): which of the values still means
+// the face cannot be known, so the name is not trusted to move the reference, and the guard decides on the stored index and centre,
+// which gives the repairable error where they no longer describe a face. Nothing else is decided here: a curved face (no plane) and
+// every reference written by a pick use their name. (tests/shell-thread-naming.test.js: a centre moved off its plane is refused; a
+// pick on a cylinder's side is found by name.)
+export function shellNameUsable(face) {
+  if (!face?.name || !isVector(face.center)) return false;
+  if (face.plane === undefined) return true;
+  if (!isValidPlane(face.plane)) return false;
+  const { normal, origin } = frameOf(face.plane);
+  const off = face.center.reduce((sum, value, axis) => sum + (value - origin[axis]) * normal[axis], 0);
+  return Math.abs(off) <= 1e-4 * Math.max(1, Math.hypot(...face.center));
 }
 // A face Extrude's faces of one name brought onto the faces that carry the name now. `assigned`: Map(position in [step,
 // ...extraFaces] -> the face found for it); positions of the group not in it are dropped (a piece merged back), and `added` faces
@@ -282,7 +331,8 @@ function setPath(value, path, leaf) {
 // Does a found face still match what a face reference stored (so the step stays as it is)? The same body, index and exact centre
 // (both OpenCascade's centre of the face: the same bits while the face has not changed), and the stored plane where there is one.
 // A face Extrude's face also stores its plane, which must still be the face's (a turn about the face's own centre keeps the centre).
-export const faceStillStored = (stored, found, body) => found.body === body && found.index === stored.index && closeTo(found.center, stored.center)
+// (A Thread's cylinder stores no index: its body and exact centre.)
+export const faceStillStored = (stored, found, body) => found.body === body && (stored.index === undefined || found.index === stored.index) && closeTo(found.center, stored.center)
   && (!stored.plane || !found.plane || planesAgree(stored.plane, found.plane));
 
 // Steps brought up to date by the kernel come back as patches (mesh.faceRefresh: step id -> the recipe fields to replace, and under

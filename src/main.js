@@ -2674,6 +2674,7 @@ function restartKernel() {
 function rebuildFromScratch() {
   if (editor.state.pending || editor.state.draft) { notice = 'Finish the current command before rebuilding from scratch.'; render(editor.state); return; }
   activeDoc.kernel.rebuild();
+  drawingUI?.rebuilt();
   notice = '';
   void editor.rebuildModel().then((ok) => { if (ok) { notice = 'Rebuilt from scratch: every step was built again here.'; render(editor.state); } });
   render(editor.state);

@@ -5,7 +5,8 @@
 // computer finds is told to the store: an entry found wrong here (whole bytes matching their sha256 whose content fails a check or
 // that the cache refuses, or shapes an engine crashed reading) is skipped by this browser only, and the document rebuilt; an engine
 // stopped, reloaded or out of memory while reading leaves the store's entry usable by every other computer; only Rebuild from
-// scratch replaces an entry; a store that is not there, slow or silent is asked once per opening, then after a backoff.
+// scratch replaces an entry; a store that is not there, slow or silent is asked once per opening, never from an edit; shapes the
+// store had that were not used are said once; marks of two engine builds live side by side.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { randomBytes } from 'node:crypto';
@@ -181,23 +182,30 @@ function computer({ client, project, save = 1, share: options = {}, config: extr
   share.configure(config);
   const cache = createGeometryCache({ evaluator, store: share.wrap(store), engine: ENGINE, brep, worthMs: 0, idleMs: 1, report, timers: { set: (callback) => { due = callback; return 1; }, clear: () => { due = null; } } });
   const progress = [];
+  let opened = false;
   const write = async () => { while (due) { const run = due; due = null; await run(); } };
   return {
     evaluator, store, cache, share, notes, progress,
-    // An accepted evaluation as the worker runs it: shared shapes first, then the cache, then the evaluation (the fetched shapes'
-    // mark comes down after it); then the page says the document is the saved one (`saveAs`, null: it has unsaved changes), and the
-    // cache writes its entry. `opening`: the page opens the project into the tab again (the store is asked again).
-    async open(features, { saveAs = save, release = true, opening = false } = {}) {
+    // An accepted evaluation as the worker runs it: shared shapes first, then the cache (the fetched shapes' mark comes down once
+    // it has read them), then the evaluation; then the page says the document is the saved one (`saveAs`, null: it has unsaved changes), and the
+    // cache writes its entry. `opening`: the page opens the project into the tab (the first call, unless it says otherwise: the
+    // store is asked only then); a later call is an edit, unless `opening`.
+    async open(features, { saveAs = save, release = true, opening = !opened } = {}) {
+      opened = true;
       const resolved = resolveFeatures(features);
       if (opening) this.configure({ opening: true });
       share.accepted(resolved);
       const fetched = await share.fill(resolved, { onProgress: (update) => progress.push(update) });
       let rejected = null;
       const found = await cache.restore(resolved, { onRejected: (what) => { rejected = what; } });
-      await share.settle(fetched, found, rejected);
+      // A fetched entry the cache could not use is said with the opening, as the worker does.
+      const unused = await share.settle(fetched, found, rejected);
+      if (unused) progress.push({ phase: 'shared', unused: unused.why, suspect: unused.suspect });
+      // The mark comes down as soon as the cache's read is over, before the evaluation (`release: false`: the engine went while
+      // it read the shapes).
+      if (release) await share.release(fetched);
       if (opening) this.configure({ opening: false });
       const result = timed(evaluator, features);
-      if (release) await share.release(fetched);
       cache.noteResult(resolved);
       this.configure({ save: saveAs });
       cache.idle();
@@ -211,6 +219,8 @@ function computer({ client, project, save = 1, share: options = {}, config: extr
   };
 }
 const shared = (notes, kind) => notes.filter((note) => note.shared?.[kind]).map((note) => note.shared[kind]);
+// What the opening says about shapes the store had and that were not used ({ phase: 'shared' } progress).
+const unusedOf = (computer) => computer.progress.filter((update) => update.phase === 'shared');
 
 test('one computer builds and uploads; another opens the same document from the store without replaying a step', { skip }, async () => {
   const { store, id, client } = await storeWithProject();
@@ -294,10 +304,22 @@ test('a doubtful entry is skipped here and the document rebuilt; the store keeps
   assert.deepEqual((await listed()).map((record) => record.sha256), [sha256(sealed)], 'the store keeps its entry');
   assert.ok(shared(other.notes, 'skipped').includes('the store keeps this entry already'), JSON.stringify(other.notes));
   assert.deepEqual((await marks.list()).map((mark) => [mark.sha256, mark.state, mark.engine]), [[sha256(sealed), 'bad', ENGINE]]);
-  // Opened again here: skipped without downloading it again.
+  assert.deepEqual(unusedOf(other).map((update) => [update.suspect, /does not match its record/.test(update.unused)]), [[true, true]], 'the opening says so once');
+  // Opened again here: its own build, kept by this computer, serves it, and nothing is said.
   const before = downloads;
   await other.open(DOCUMENT, { saveAs: null, opening: true });
+  assert.equal(unusedOf(other).length, 1);
+  other.dispose();
+  // Opened in a fresh engine with none kept (after Restart geometry engine, say): skipped without downloading it again, and the
+  // opening says so; an edit says nothing more.
+  other = computer({ client: counting, project: id, share: { marks } });
+  await other.open(DOCUMENT, { saveAs: null });
   assert.equal(downloads, before, 'not downloaded again by this browser');
+  assert.equal(unusedOf(other).length, 1);
+  assert.match(unusedOf(other)[0].unused, /^this browser skips the store's entry: the entry does not match its record/);
+  assert.equal(unusedOf(other)[0].suspect, true);
+  await other.open([...DOCUMENT, hole('f7', 30)], { saveAs: null });
+  assert.equal(unusedOf(other).length, 1, 'not said again by an edit');
   other.dispose();
 
   // Steps of another document under this document's address: refused by the cache's own key check.
@@ -320,6 +342,7 @@ test('a doubtful entry is skipped here and the document rebuilt; the store keeps
   assert.equal(opened.found, null, 'the cache could not use it');
   assert.equal(opened.replayed, DOCUMENT.length, 'rebuilt');
   assert.ok(shared(other.notes, 'rejected').some((text) => /could not use the fetched entry/.test(text)), JSON.stringify(other.notes));
+  assert.deepEqual(unusedOf(other).map((update) => [update.suspect, /could not use the fetched entry/.test(update.unused)]), [[true, true]]);
   assert.deepEqual((await marked.list()).map((mark) => [mark.sha256, mark.state]), [[sha256(bad), 'bad']]);
   assert.deepEqual((await listed()).map((record) => record.sha256), [sha256(bad)], 'the store keeps it: one computer\'s failed read is no evidence');
   other.dispose();
@@ -379,12 +402,13 @@ test('no project, no store, a silent or a slow store: nothing is shared and the 
     assert.equal(opened.replayed, DOCUMENT.length);
     assert.ok(shared(one.notes, 'failed').some((text) => words.test(text)), JSON.stringify(one.notes));
     assert.deepEqual(shared(one.notes, 'rejected'), [], 'a slow store is not a bad entry');
+    assert.deepEqual(unusedOf(one).map((update) => [update.suspect, words.test(update.unused) && /next opened/.test(update.unused)]), [[false, true]], 'shapes listed and not sent are said, not as suspect');
     assert.ok(Date.now() - started < 10000);
     one.dispose();
   }
 
   // A transfer of a project the document no longer belongs to stops at once.
-  const leaving = computer({ client: fake(silent), project: 'aaaaaaaaaaaaaaaaaaaa' });
+  const leaving = computer({ client: fake(silent), project: 'aaaaaaaaaaaaaaaaaaaa', config: { opening: true } });
   const pending = leaving.share.fill(resolveFeatures(DOCUMENT));
   await new Promise((done) => setTimeout(done, 50));
   leaving.share.configure(null);
@@ -450,7 +474,7 @@ test('only whole bytes that match the store\'s sha256 say anything about an entr
   fine.dispose();
 });
 
-test('an engine that goes while it reads fetched shapes is no evidence for the store: Stop, a reload, running out of memory', { skip }, async () => {
+test('an engine that goes while it reads fetched shapes is no evidence for the store: Stop, closing, a reload, running out of memory', { skip }, async () => {
   const { store, id, client } = await storeWithProject();
   const first = computer({ client, project: id });
   await first.open(DOCUMENT);
@@ -465,7 +489,7 @@ test('an engine that goes while it reads fetched shapes is no evidence for the s
     assert.equal(opened.replayed, 0, `${label}: another computer opens the document from it`);
     other.dispose();
   };
-  const states = async (marks) => (await marks.list()).map((mark) => [mark.state, mark.count ?? 0]);
+  const states = async (marks) => (await marks.list()).map((mark) => [mark.state, mark.count ?? 0, ...(mark.stops ? [mark.stops] : [])]);
   // An engine of this browser fetches the entry and goes while its mark is up (no release: the worker was terminated).
   const interrupted = async (marks, config = {}) => {
     const reader = computer({ client, project: id, share: { marks }, config });
@@ -474,17 +498,60 @@ test('an engine that goes while it reads fetched shapes is no evidence for the s
     return { opened, notes: reader.notes };
   };
 
-  // Stop (the page stopped that engine: it says so to the next one): no evidence at all. The next engine fetches and uses it.
+  // Closed by the page (Rebuild from scratch, the document closed: it says so to the next one): no evidence at all. The next
+  // engine fetches and uses it.
   let marks = createMemoryShareMarks();
   assert.equal((await interrupted(marks)).opened.fetched?.steps, DOCUMENT.length);
   assert.deepEqual(await states(marks), [['reading', 0]]);
-  let next = computer({ client, project: id, share: { marks }, config: { stopped: [kept.sha256] } });
+  let next = computer({ client, project: id, share: { marks }, config: { closed: [kept.sha256] } });
   let opened = await next.open(DOCUMENT, { saveAs: null });
   assert.equal(opened.replayed, 0, 'fetched again and used');
   assert.deepEqual(await states(marks), [], 'its read finished: no mark is left');
   assert.deepEqual(shared(next.notes, 'crashed'), []);
   next.dispose();
-  await usable('Stop');
+  await usable('closed');
+
+  // Stopped after the read was over (while it replayed the remaining steps, meshed, or waited for its fonts; the page names no
+  // read then, kernel-client.js): nothing is held against the entry, even said twice.
+  marks = createMemoryShareMarks();
+  for (let round = 0; round < 2; round++) {
+    const done = computer({ client, project: id, share: { marks }, config: { stopped: [kept.sha256] } });
+    const read = await done.open(DOCUMENT, { saveAs: null });
+    assert.equal(read.replayed, 0, `round ${round}: fetched and used`);
+    assert.deepEqual(await states(marks), [], `round ${round}: no mark is left once the shapes are read`);
+    assert.deepEqual([...shared(done.notes, 'interrupted'), ...shared(done.notes, 'crashed')], []);
+    done.dispose();
+  }
+
+  // Stop by the user while the shapes are being read (the page says so): once is no evidence, and the entry is fetched again; a read of the same entry stopped
+  // twice in a row (one that hangs every time) makes this browser skip it, and the opening says so. A close in between does not
+  // count either way.
+  marks = createMemoryShareMarks();
+  await interrupted(marks);
+  const stoppedOnce = await interrupted(marks, { stopped: [kept.sha256] });
+  assert.equal(stoppedOnce.opened.fetched?.steps, DOCUMENT.length, 'fetched again after one stop');
+  assert.deepEqual(shared(stoppedOnce.notes, 'interrupted'), [{ project: id, key: kept.key, count: 0, stops: 1 }]);
+  assert.deepEqual(await states(marks), [['reading', 0, 1]], 'the new read carries the stop');
+  const closedBetween = await interrupted(marks, { closed: [kept.sha256] });
+  assert.equal(closedBetween.opened.fetched?.steps, DOCUMENT.length);
+  assert.deepEqual(await states(marks), [['reading', 0, 1]], 'a close neither counts nor clears the stop');
+  next = computer({ client, project: id, share: { marks }, config: { stopped: [kept.sha256] } });
+  opened = await next.open(DOCUMENT, { saveAs: null });
+  assert.equal(opened.fetched, null);
+  assert.equal(opened.replayed, DOCUMENT.length, 'rebuilt here');
+  assert.deepEqual(shared(next.notes, 'crashed'), [{ project: id, key: kept.key }]);
+  assert.match(shared(next.notes, 'rejected')[0], /stopped again/);
+  assert.deepEqual(await states(marks), [['bad', 0]]);
+  assert.deepEqual(next.progress.filter((update) => update.phase === 'shared'), [{ phase: 'shared', unused: 'reading shapes fetched from the store was stopped again', suspect: true }], 'said once, with the opening');
+  next.dispose();
+  await usable('Stop twice');
+  // One good read after a stop starts the count again.
+  marks = createMemoryShareMarks();
+  await interrupted(marks, {});
+  next = computer({ client, project: id, share: { marks }, config: { stopped: [kept.sha256] } });
+  assert.equal((await next.open(DOCUMENT, { saveAs: null })).replayed, 0);
+  next.dispose();
+  assert.deepEqual(await states(marks), []);
 
   // A reload or a closed tab (nobody knew why the engine went): counted, and the entry is fetched again; a second interruption in
   // a row makes this browser skip it. The store keeps it all along.
@@ -523,15 +590,27 @@ test('an engine that goes while it reads fetched shapes is no evidence for the s
   next.dispose();
   await usable('out of memory');
 
-  // A new engine build: the marks of the old one have expired.
-  const later = computer({ client, project: id, share: { marks }, engine: `${ENGINE}|fonts:0123456789abcdef` });
-  await later.share.fill(resolveFeatures(DOCUMENT));
-  assert.deepEqual(await marks.list(), [], 'expired with the engine build');
-  later.dispose();
+  // Another engine build open in the same browser (an older and a newer release side by side) keeps its own marks: this build
+  // never judges or deletes them (a read of the other build's that looks abandoned is not an interruption here), nor they this
+  // build's. A mark another build has not touched for MARK_DAYS is dropped.
+  const other = `${ENGINE}|fonts:0123456789abcdef`;
+  await marks.put({ engine: other, sha256: kept.sha256, project: id, key: kept.key, state: 'reading', at: Date.now() });
+  await marks.put({ engine: other, sha256: 'e'.repeat(64), project: id, key: kept.key, state: 'bad', at: Date.now() });
+  const byBuild = async () => (await marks.list()).map((mark) => `${mark.engine === ENGINE ? 'this' : 'other'}:${mark.sha256.slice(0, 1)}:${mark.state}`).sort();
+  const own = computer({ client, project: id, share: { marks }, config: { opening: true } });
+  await own.share.fill(resolveFeatures(DOCUMENT));
+  assert.deepEqual(await byBuild(), [`other:${kept.sha256[0]}:reading`, 'other:e:bad', `this:${kept.sha256[0]}:bad`].sort(), 'side by side');
+  assert.deepEqual(shared(own.notes, 'interrupted'), [], 'the other build\'s read is not judged here');
+  own.dispose();
+  const month = 31 * 86400000;
+  const aged = computer({ client, project: id, share: { marks, clock: () => Date.now() + month }, config: { opening: true } });
+  await aged.share.fill(resolveFeatures(DOCUMENT));
+  assert.deepEqual(await byBuild(), [`this:${kept.sha256[0]}:bad`], 'dropped once untouched for MARK_DAYS');
+  aged.dispose();
 
   // The fetched entry evicted by another tab's cache before this engine read it: a plain miss, nothing is held against it.
   marks = createMemoryShareMarks();
-  const evicted = computer({ client, project: id, share: { marks } });
+  const evicted = computer({ client, project: id, share: { marks }, config: { opening: true } });
   const resolved = resolveFeatures(DOCUMENT);
   evicted.share.accepted(resolved);
   const got = await evicted.share.fill(resolved);
@@ -549,7 +628,7 @@ test('an engine that goes while it reads fetched shapes is no evidence for the s
   await usable('evicted');
 });
 
-test('a store that never answers is asked once per opening, then only after a growing wait: editing stays as fast as without one', async () => {
+test('a store that never answers is asked once per opening and never from an edit: editing stays as fast as without one, long after', async () => {
   let asked = 0;
   const silent = {
     geometryEntries: (project, { signal, ms }) => {
@@ -562,31 +641,40 @@ test('a store that never answers is asked once per opening, then only after a gr
     openGeometryEntry: async () => { throw new Error('not expected'); },
     putGeometryEntry: async () => ({}),
   };
-  const one = computer({ client: silent, project: 'aaaaaaaaaaaaaaaaaaaa', share: { lookupMs: 300, retryMs: 400 } });
+  // The share's clocks run `skew` ms ahead of real time: the test jumps them past the 30 s and 10 min waits after which the store
+  // used to be asked again.
+  let skew = 0;
+  const clocks = { now: () => performance.now() + skew, clock: () => Date.now() + skew };
+  const one = computer({ client: silent, project: 'aaaaaaaaaaaaaaaaaaaa', share: { lookupMs: 300, ...clocks }, config: { opening: true } });
   const none = computer({ client: silent, project: null });
   // Edits of a long document: each one's accepted evaluation would read the cache (the worker asks `fill` first).
   const edits = Array.from({ length: 20 }, (_, n) => resolveFeatures([...DOCUMENT, hole('f7', 30 + n)]));
-  const filling = async (computer) => { const started = performance.now(); for (const features of edits) await computer.share.fill(features); return performance.now() - started; };
+  const filling = async (computer) => { let slowest = 0; for (const features of edits) { const started = performance.now(); await computer.share.fill(features); slowest = Math.max(slowest, performance.now() - started); } return slowest; };
   const opened = performance.now();
   assert.equal(await one.share.fill(resolveFeatures(DOCUMENT)), null);
   assert.ok(performance.now() - opened >= 250, 'the opening waits for the store, at most LOOKUP_MS');
   assert.equal(asked, 1);
-  const withStore = await filling(one), without = await filling(none);
-  assert.equal(asked, 1, 'not asked again while editing');
-  assert.ok(withStore < without + 50, `20 edits took ${withStore.toFixed(1)} ms with a silent store, ${without.toFixed(1)} ms with none`);
-  // After the wait the store is asked once more; then the wait doubles.
+  one.configure({ opening: false });
+  const fast = async (label) => {
+    const before = asked;
+    const withStore = await filling(one), without = await filling(none);
+    assert.equal(asked, before, `${label}: not asked again while editing`);
+    assert.ok(withStore < without + 50, `${label}: the slowest of 20 edits took ${withStore.toFixed(1)} ms with a silent store, ${without.toFixed(1)} ms with none`);
+  };
+  await fast('at once');
+  // Past the lookup time in real time, and past the old first retry time (30 s) and its longest wait (10 min) on the share's clocks.
   await new Promise((done) => setTimeout(done, 450));
-  await one.share.fill(edits[0]);
-  assert.equal(asked, 2);
-  await new Promise((done) => setTimeout(done, 450));
-  await one.share.fill(edits[1]);
-  assert.equal(asked, 2, 'the second wait is twice as long');
-  await new Promise((done) => setTimeout(done, 400));
-  await one.share.fill(edits[2]);
-  assert.equal(asked, 3);
-  // Opening the project again into the tab asks at once.
+  await fast('after the lookup time');
+  skew += 31000;
+  await fast('31 s later');
+  skew += 11 * 60000;
+  await fast('11 min later');
+  // The next opening of the document asks once more (and waits at most LOOKUP_MS); editing after it does not.
   one.configure({ opening: true });
   await one.share.fill(edits[3]);
-  assert.equal(asked, 4);
+  await one.share.fill(edits[4]);
+  assert.equal(asked, 2, 'asked once in the new opening');
+  one.configure({ opening: false });
+  await fast('after the next opening');
   one.dispose(); none.dispose();
 });

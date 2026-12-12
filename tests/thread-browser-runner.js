@@ -8,10 +8,12 @@ import {pickPlane,pointerTo,expectTool} from './box-tool-browser.js';
 import {rightView,silhouette} from './thread-silhouette.js';
 import { browserModes } from './browser-modes.js';
 import { originPlane } from './origin-pick.js';
+import { exerciseThreadNaming, shellThreadNamingProjects } from './shell-thread-naming-browser.js';
 await mkdir('.cache',{recursive:true});
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',headless:true,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 // Development, then production (`npm run build` first); THREAD_BROWSER_DEV_ONLY=1 skips production.
 const modes=process.env.THREAD_BROWSER_DEV_ONLY?['development']:browserModes();
+const namingProjects=await shellThreadNamingProjects();
 try{for(const mode of modes){
  const server=mode==='development'?await createServer({server:{host:'127.0.0.1',port:0,hmr:false}}):await preview({preview:{host:'127.0.0.1',port:0}});
  if(mode==='development')await server.listen();
@@ -229,9 +231,12 @@ try{for(const mode of modes){
   await page.locator('#thread-ok').click();await accepted(2);
   assert.equal((await features())[1].modeled,true);assert.ok(Math.abs(await volume()-physical)<1e-6);
   assert.equal(await page.locator('canvas').getAttribute('data-thread-outline'),'0');assert.equal(await pref(),JSON.stringify({version:1,modeled:true}));
+  // A thread on a named cylinder face follows the cylinder made taller (shell-thread-naming-browser.js), in a fresh page.
+  await page.goto('http://127.0.0.1:'+server.httpServer.address().port);await ready();
+  await exerciseThreadNaming(page,namingProjects);
   assert.deepEqual(errors,[]);
-  console.log('PASS '+mode+': confirmed Ø10×25 XZ M10×1.5 — default Modeled '+physical.toFixed(3)+' mm³ (silhouette oscillates '+saw.rangeMm.toFixed(2)+' mm, no overlay); cosmetic '+smooth.toFixed(3)+' mm³ exactly unchanged (silhouette '+smoothSilhouette.rangeMm.toFixed(2)+' mm, overlay drawn); edit conversion, cancel, undo/redo');
+  console.log('PASS '+mode+': confirmed Ø10×25 XZ M10×1.5 — default Modeled '+physical.toFixed(3)+' mm³ (silhouette oscillates '+saw.rangeMm.toFixed(2)+' mm, no overlay); cosmetic '+smooth.toFixed(3)+' mm³ exactly unchanged (silhouette '+smoothSilhouette.rangeMm.toFixed(2)+' mm, overlay drawn); edit conversion, cancel, undo/redo; a thread picked on a named cylinder follows it made taller');
 
  }catch(e){console.error('STATUS',await page.locator('#status').textContent());await page.screenshot({path:'.cache/thread-'+mode+'-failure.png'}).catch(()=>{});throw e;}
  finally{await page.close();await server.close();}
-}}finally{await browser.close();}
+}}finally{await browser.close();await namingProjects.cleanup();}

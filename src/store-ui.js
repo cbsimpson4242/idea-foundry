@@ -1384,7 +1384,7 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
     if (!got.deleted) void checkLatest(target);
     // `steps`, `kept`/`of`: said as for any open (evaluation-progress.js keptWords): how many steps, and how many came back from the
     // shapes kept on this computer instead of being rebuilt.
-    return { ok: true, deleted: got.deleted, failed: result.failed ?? [], moved: target !== doc ? target : null, steps: project.features.length, ...(result.kept ? { kept: result.kept, of: result.of } : {}) };
+    return { ok: true, deleted: got.deleted, failed: result.failed ?? [], moved: target !== doc ? target : null, steps: project.features.length, ...(result.kept ? { kept: result.kept, of: result.of, ...(result.from ? { from: result.from } : {}) } : {}), ...(result.unused ? { unused: result.unused } : {}) };
   }
   // The store answers again: a tab that waited for its save loads it now.
   async function loadWaiting(doc) {

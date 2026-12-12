@@ -1,0 +1,465 @@
+// Persistent topological names for Shell and Thread (docs/TOPOLOGY_NAMING.md, stage 2), against the real OCCT kernel: a Shell's
+// removed faces and a Thread's cylinder, picked on the model they see, stay on the same logical faces when an earlier step resizes,
+// moves or turns the body; a face that is really gone still gives the repairable error; the faces a Shell makes are named, so faces
+// and edges picked on a shelled body follow upstream edits too; names stay short over repeated Shells; files saved before
+// (tests/fixtures/*-main.foundry.json) rebuild exactly as they did, and every edge name that version gave is given unchanged.
+// A face Extrude side keeps its name when a later step merges an earlier-sorting name into the face beside it, and a face picked on
+// such a side follows a reordered recipe and a second push inserted upstream.
+import assert from 'node:assert/strict';
+import { before, test } from 'node:test';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
+import { evaluateDocument, initializeKernel } from '../src/kernel.js';
+import { resolveFeatures, validateFeature } from '../src/document.js';
+import { analyzeSketch } from '../src/sketch-profiles.js';
+import { shellFaceReference } from '../src/shell.js';
+import { defaultThread, threadFaceReference, threadSupportFaces } from '../src/thread.js';
+import { shellNames, shellNamingCost } from '../src/shell-kernel.js';
+import { makeBox, makeCompound } from 'replicad';
+import { faceObject } from '../src/extrude-options.js';
+import { exactFaceReference } from '../src/face-reference.js';
+import { applyFaceRefresh, faceCandidates, storedFaceName, validFaceName } from '../src/face-names.js';
+import { EARLIER_ONLY, NEW_ONLY, besideName, besideNames, earlierNames, edgeNames, publicNames, shellName, stableRoot, timelineRank } from '../src/topology-names.js';
+import { dependencyGraph } from '../src/timeline.js';
+import { parseProject, projectVersionFor, serializeProject } from '../src/project.js';
+import { circleSketch, multi, rectangle } from './sketch-fixtures.js';
+
+before(async () => {
+  await initializeKernel({ wasmBinary: await readFile(fileURLToPath(import.meta.resolve('replicad-opencascadejs/wasm'))) });
+});
+
+const XY = { origin: 'XY' };
+const run = (features) => evaluateDocument(resolveFeatures(features));
+const profiles = (sketch) => analyzeSketch(sketch).profiles.map((profile) => profile.key);
+// A block: a `width` x `depth` rectangle (sketch f1: e1 front, e2 right, e3 back, e4 left) extruded `height` (f2: top `f2:end`).
+const block = ({ width = 30, depth = 20, height = 15 } = {}) => {
+  const sketch = rectangle(width, depth, { id: 'f1' });
+  return [sketch, { id: 'f2', type: 'profile-extrude', sketch: 'f1', profiles: profiles(sketch), operation: 'new', distance: height }];
+};
+const faceNamed = (mesh, name, body = null) => {
+  const found = mesh.faces.filter((face) => JSON.stringify(face.name?.faces) === JSON.stringify([name]) && (!body || face.body === body));
+  assert.equal(found.length, 1, `expected one face named ${name}, found ${found.length}`);
+  return found[0];
+};
+const edgeNamed = (mesh, a, b) => {
+  const found = mesh.edges.filter((edge) => { const faces = (edge.name?.faces ?? []).map((set) => JSON.stringify(set)); return faces.includes(JSON.stringify(a)) && faces.includes(JSON.stringify(b)); });
+  assert.equal(found.length, 1, `expected one edge between ${a} and ${b}, found ${found.length}`);
+  return found[0];
+};
+// A Shell of body f2 removing the faces of these names, picked on `mesh` as the interface picks them (shell-session.js).
+const shellOn = (mesh, names, rest = {}) => ({ id: 'f3', type: 'shell', body: 'f2', faces: names.map((name) => shellFaceReference(faceNamed(mesh, name, 'f2'))).sort((a, b) => a.index - b.index),
+  direction: 'inside', insideThickness: 2, outsideThickness: 0, kind: 'sharp', tangentChain: false, ...rest });
+const withoutNames = (value) => JSON.parse(JSON.stringify(value, (key, item) => (key === 'name' ? undefined : item)));
+const edgeRef = ({ a, m, b, d, name }) => ({ a, m, b, d, ...(name ? { name } : {}) });
+const placementOn = (face) => ({ frame: face.plane, ...(face.name ? { name: storedFaceName(face.name, face.body) } : {}) });
+// A model's values: volume, bodies, faces and display vertices (count and hash).
+const valuesOf = (features) => {
+  try {
+    const mesh = run(features);
+    return { volume: mesh.volume, bodies: mesh.bodies.map((body) => body.id), faces: mesh.faces.length, vertices: mesh.vertices.length,
+      hash: createHash('sha1').update(Buffer.from(new Float32Array(mesh.vertices).buffer)).digest('hex') };
+  } catch (error) { return { failed: error.featureId, message: error.message }; }
+};
+const sameModel = (stored, fresh, what) => {
+  assert.equal(stored.volume, fresh.volume, `${what}: the volume`);
+  assert.deepEqual([...stored.vertices], [...fresh.vertices], `${what}: the display vertices`);
+};
+const move = (r, t) => ({ id: 'f9', type: 'move', bodies: ['f2'], t, r, pivot: [0, 0, 0] });
+
+test('a Shell\'s removed faces are stored with their names and follow an upstream resize, a Move and a rotation of the body', () => {
+  const picked = shellOn(run(block()), ['f2:end', 'f2:side:e1']);
+  assert.deepEqual(picked.faces.map((face) => face.name), [{ faces: ['f2:side:e1'] }, { faces: ['f2:end'] }]);
+  validateFeature(picked);
+  const upstream = {
+    resized: block({ width: 40, height: 20 }),
+    deeper: block({ depth: 26 }),
+    moved: [...block(), move([0, 0, 0], [12, -7, 4])],
+    turned: [...block(), move([0, 0, 90], [5, 0, 0])],
+    tilted: [...block(), move([30, 0, 0], [0, 0, 2])],
+  };
+  for (const [what, before] of Object.entries(upstream)) {
+    const stored = run([...before, picked]);
+    // The same faces picked again on the edited model give the same Shell.
+    const fresh = shellOn(run(before), ['f2:end', 'f2:side:e1']);
+    sameModel(stored, run([...before, fresh]), what);
+    // The kernel brought the stored faces up to date: the recipe it reports holds the faces where they are now.
+    assert.ok(stored.faceRefresh?.f3?.faces, `${what}: the Shell's faces are brought up to date`);
+    const refreshed = applyFaceRefresh([...before, picked], stored.faceRefresh).at(-1);
+    assert.deepEqual(refreshed.faces.map(({ index, center }) => ({ index, center })), fresh.faces.map(({ index, center }) => ({ index, center })), what);
+    sameModel(run([...before, refreshed]), stored, `${what}, rebuilt from the brought-up-to-date recipe`);
+    // Without names (as saved before), the stored index and centre no longer match: the repairable error, as before.
+    assert.throws(() => run([...before, withoutNames(picked)]), (error) => error.featureId === 'f3' && /selected face no longer exists/.test(error.message), what);
+  }
+  // Nothing upstream changed: nothing is brought up to date, and the model is the one the unnamed reference gives.
+  const unchanged = run([...block(), picked]);
+  assert.equal(unchanged.faceRefresh, undefined);
+  sameModel(unchanged, run([...block(), withoutNames(picked)]), 'unchanged');
+});
+
+test('a removed face that is really gone gives the repairable error, and is never moved onto another face', () => {
+  const picked = shellOn(run(block()), ['f2:end', 'f2:side:e1']);
+  // A Cut that takes the whole top slab off: the top (f2:end) is gone, the cut's floor is the new top.
+  const slab = { id: 'f9', type: 'box', operation: 'cut', placement: XY, u: -5, v: -5, length: 40, width: 30, height: 0.5, lift: 14.5 };
+  assert.ok(run([...block(), slab]).faces.some((face) => face.name?.faces.includes('f9:-n')), 'the top is the cut floor');
+  assert.throws(() => run([...block(), slab, picked]), (error) => error.featureId === 'f3' && /selected face no longer exists/.test(error.message));
+  // A reference whose stored values disagree (its centre off its stored plane) describes no picked face: today's guard refuses it.
+  const garbled = { ...picked, faces: picked.faces.map((face, index) => (index ? { ...face, center: [999, 999, 999] } : face)) };
+  assert.throws(() => run([...block(), garbled]), /selected face no longer exists/);
+});
+
+test('the faces a Shell makes are named after the faces they come from, in every direction', () => {
+  const mesh = run(block());
+  const names = (rest) => run([...block(), shellOn(mesh, ['f2:end', 'f2:side:e1'], rest)]).faces.map((face) => face.name?.faces.join('+') ?? null).sort();
+  assert.deepEqual(names({}), ['f2:side:e2', 'f2:side:e3', 'f2:side:e4', 'f2:start', 'f3:inner:f2:side:e2', 'f3:inner:f2:side:e3', 'f3:inner:f2:side:e4', 'f3:inner:f2:start', 'f3:rim:f2:end', 'f3:rim:f2:side:e1']);
+  assert.deepEqual(names({ direction: 'outside', insideThickness: 0, outsideThickness: 1 }), ['f2:side:e2', 'f2:side:e3', 'f2:side:e4', 'f2:start', 'f3:outer:f2:side:e2', 'f3:outer:f2:side:e3', 'f3:outer:f2:side:e4', 'f3:outer:f2:start', 'f3:rim:f2:end', 'f3:rim:f2:side:e1']);
+  // Rounded, both ways: the rounded corners outside are named after the faces that meet there.
+  const both = names({ direction: 'both', outsideThickness: 1, kind: 'rounded' });
+  assert.ok(both.every(Boolean), 'every face is named');
+  assert.ok(both.includes('f3:outer:f2:side:e2&f2:start') && both.includes('f3:outer:f2:side:e2&f2:side:e3&f2:start') && both.includes('f3:inner:f2:start'));
+  // A closed body (no face removed): the cavity walls are named inside.
+  assert.deepEqual(run([...block(), { ...shellOn(mesh, []), faces: [] }]).faces.map((face) => face.name?.faces[0]).filter((name) => name.startsWith('f3:')).sort(),
+    ['f3:inner:f2:end', 'f3:inner:f2:side:e1', 'f3:inner:f2:side:e2', 'f3:inner:f2:side:e3', 'f3:inner:f2:side:e4', 'f3:inner:f2:start']);
+});
+
+test('a Hole, a fillet and a face Extrude picked on a shelled body follow an upstream resize', () => {
+  // Each step picked on the model it sees, as the interface does: a Shell of the top, a Hole on the inner floor, a fillet on the
+  // rim's outer back edge and a face Extrude of the rim.
+  const picks = (before) => {
+    const shell = shellOn(run(before), ['f2:end']);
+    const shelled = run([...before, shell]);
+    const floor = faceNamed(shelled, 'f3:inner:f2:start');
+    const hole = { id: 'f4', type: 'hole', placement: 'point', face: faceObject(floor), point: [10, 8, 2], holeType: 'simple', tap: 'simple', diameter: 4, extent: 'distance', depth: 1, drillPoint: 'flat' };
+    const fillet = { id: 'f5', type: 'round', body: 'f2', kind: 'fillet', size: 0.5, edges: [edgeRef(edgeNamed(run([...before, shell, hole]), ['f2:side:e3'], ['f3:rim:f2:end']))] };
+    const rim = faceNamed(run([...before, shell, hole, fillet]), 'f3:rim:f2:end');
+    const push = { id: 'f6', type: 'extrude', body: 'f2', plane: rim.plane, pivot: [...rim.center], faceRef: exactFaceReference(rim, { named: true }), distance: 3, operation: 'join' };
+    return [shell, hole, fillet, push];
+  };
+  const stored = picks(block());
+  assert.deepEqual(stored[1].face.name, { faces: ['f3:inner:f2:start'] });
+  assert.deepEqual(stored[2].edges[0].name, { faces: [['f2:side:e3'], ['f3:rim:f2:end']] });
+  assert.deepEqual(stored[3].faceRef.name, { faces: ['f3:rim:f2:end'] });
+  for (const change of [{ width: 40 }, { depth: 26, height: 20 }, { width: 24, height: 12 }]) {
+    const before = block(change);
+    const model = run([...before, ...stored]);
+    sameModel(model, run([...before, ...picks(before)]), JSON.stringify(change));
+    for (const id of ['f4', 'f5', 'f6']) assert.ok(id === 'f5' || model.faceRefresh?.[id], `${id} is brought up to date`);
+  }
+  // Without names (as saved before), the Hole's face is no longer where it was stored: the repairable error, as before.
+  assert.throws(() => run([...block({ width: 40 }), ...stored.slice(0, 1), withoutNames(stored[1])]), (error) => error.featureId === 'f4' && /no longer exists/.test(error.message));
+  assert.throws(() => run([...block({ width: 40 }), ...stored.slice(0, 2), withoutNames(stored[2])]), (error) => error.featureId === 'f5' && /no longer exists/.test(error.message));
+});
+
+test('ten successive Shells keep names of one length; a face picked after each is stored with a valid name', () => {
+  const features = block();
+  let mesh = run(features);
+  let longest = null;
+  for (let k = 0; k < 10; k++) {
+    // Shell the top, then fill the cavity flush (a Shell of a shelled cup's rim is refused by OpenCascade): each Shell opens a top
+    // whose names came through the Shells before it.
+    const top = mesh.faces.find((face) => face.plane?.axis === 'z' && face.plane.sign === 1 && Math.abs(face.center[2] - 15) < 1e-6);
+    const reference = shellFaceReference(top);
+    assert.ok(validFaceName(reference.name, { body: false }), `the top picked before Shell ${k} is stored with a valid name`);
+    assert.deepEqual(reference.name.faces, k ? [`b${k - 1}:+n`, `s${k - 1}:rim:f2:end`] : ['f2:end']);
+    features.push({ id: `s${k}`, type: 'shell', body: 'f2', faces: [reference], direction: 'inside', insideThickness: 2, outsideThickness: 0, kind: 'sharp', tangentChain: false });
+    mesh = run(features);
+    const names = mesh.faces.flatMap((face) => face.name?.faces ?? []);
+    assert.equal(mesh.faces.filter((face) => !face.name).length, 0, `every face is named after Shell ${k}`);
+    assert.ok(names.includes(`s${k}:inner:f2:start`) && names.includes(`s${k}:rim:f2:end`), `Shell ${k} names its floor and rim after the first faces`);
+    const length = Math.max(...names.map((name) => name.length));
+    longest ??= length;
+    assert.equal(length, longest, `names after Shell ${k} are as long as after the first`);
+    // A face and an edge picked now are stored with valid names.
+    const floor = faceNamed(mesh, `s${k}:inner:f2:start`);
+    assert.ok(validFaceName(storedFaceName(floor.name)));
+    assert.ok(mesh.edges.every((edge) => edge.name), 'every edge is named');
+    features.push({ id: `b${k}`, type: 'box', operation: 'join', placement: XY, u: 2, v: 2, length: 26, width: 16, height: 13, lift: 2 });
+    mesh = run(features);
+  }
+  // Ten Shells on: a Shell picked on the first model still follows the block resized under all of them.
+  const resized = [...block({ width: 34 }), ...features.slice(2)];
+  assert.equal(run(resized).faceRefresh?.s0 !== undefined, true);
+});
+
+const cylinder = (rest = {}) => ({ id: 'f1', type: 'cylinder', operation: 'new', placement: XY, u: 0, v: 0, diameter: 10, height: 20, ...rest });
+const threadOn = (mesh, rest = {}) => {
+  const wall = mesh.faces.find((face) => face.cylinder && !face.cylinder.internal);
+  return { ...defaultThread(wall.cylinder), id: 'f2', faces: [threadFaceReference(wall)], fullLength: false, offset: 2, length: 12, ...rest };
+};
+
+test('a Thread follows an upstream move of its cylinder, modeled or cosmetic', () => {
+  for (const modeled of [true, false]) {
+    const picked = threadOn(run([cylinder()]), { modeled });
+    assert.deepEqual(picked.faces[0].name, { faces: ['f1:side'] });
+    validateFeature(picked);
+    // (A modeled thread is a slow build: two of the edits for it, all four for a cosmetic one.)
+    const edits = [[cylinder({ u: 12, v: -4 })], [cylinder(), { ...move([90, 0, 0], [0, 8, 3]), bodies: ['f1'] }], [cylinder({ height: 26, u: 5 })], [cylinder(), { ...move([0, 0, 0], [0, 8, 3]), bodies: ['f1'] }]];
+    for (const before of modeled ? edits.slice(0, 2) : edits) {
+      const stored = run([...before, picked]);
+      const fresh = run([...before, threadOn(run(before), { modeled })]);
+      sameModel(stored, fresh, `${modeled ? 'modeled' : 'cosmetic'} after ${JSON.stringify(before.at(-1))}`);
+      assert.deepEqual(stored.cosmeticThreads.map((thread) => thread.segments.slice(0, 6)), fresh.cosmeticThreads.map((thread) => thread.segments.slice(0, 6)));
+      assert.ok(stored.faceRefresh?.f2?.faces, 'the thread face is brought up to date');
+      // Without a name (as saved before), the cylinder is no longer at the stored centre: the repairable error, as before.
+      assert.throws(() => run([...before, withoutNames(picked)]), (error) => error.featureId === 'f2' && /no longer exists or is ambiguous/.test(error.message));
+    }
+  }
+});
+
+test('a modeled Thread keeps the names of the faces it does not replace: a face Extrude of the cap follows an upstream edit', () => {
+  const picked = threadOn(run([cylinder()]), { modeled: true });
+  const threaded = run([cylinder(), picked]);
+  const top = faceNamed(threaded, 'f1:top');
+  assert.ok(faceNamed(threaded, 'f1:bottom'));
+  const push = { id: 'f3', type: 'extrude', body: 'f1', plane: top.plane, pivot: [...top.center], faceRef: exactFaceReference(top, { named: true }), distance: 4, operation: 'join' };
+  for (const height of [26]) {
+    const before = [cylinder({ height })];
+    const stored = run([...before, picked, push]);
+    const again = run([...before, picked]);
+    const fresh = run([...before, picked, { ...push, plane: faceNamed(again, 'f1:top').plane, faceRef: exactFaceReference(faceNamed(again, 'f1:top'), { named: true }) }]);
+    sameModel(stored, fresh, `cylinder ${height} high`);
+  }
+});
+
+test('files saved before Shell and Thread names rebuild exactly as they did, also after an upstream edit', async () => {
+  const read = async (name) => parseProject(await readFile(new URL(`./fixtures/${name}`, import.meta.url), 'utf8')).features;
+  // Saved by the version before this one, picked the way it picks (tests/fixtures/*-main.foundry.json): a block (f1, f2) shelled 2 mm
+  // with its top and front removed (f3), a fillet on the rim's outer back edge (f4) and a Hole on the inner floor (f5); a cylinder
+  // (f1) with a modeled M10 thread (f2). No reference in them has a name.
+  const shell = await read('shell-rim-hole-main.foundry.json');
+  const thread = await read('thread-modeled-main.foundry.json');
+  for (const features of [shell, thread]) assert.ok(!JSON.stringify(features).includes('"name"'), 'the fixture has no names');
+  // The values the untouched version gives for these files (computed by running it on them), bit for bit.
+  assert.deepEqual(valuesOf(shell), { volume: 2901.824115611121, bodies: ['f2'], faces: 13, vertices: 1104, hash: '9c03091ff427f2c4f7ea39789325082a9d5a9cba' });
+  assert.deepEqual(valuesOf(shell.slice(0, 3)), { volume: 2916, bodies: ['f2'], faces: 10, vertices: 144, hash: '760ce2091fb0f721f0a4f67b0f00dc50873617ee' });
+  assert.deepEqual(valuesOf(shell.slice(0, 4)), { volume: 2914.3904862254817, bodies: ['f2'], faces: 11, vertices: 342, hash: '11a53d51073db275f89ab563b8d6bfaee6433333' });
+  assert.deepEqual(valuesOf(thread), { volume: 1398.5730633666483, bodies: ['f1'], faces: 47, vertices: 71814, hash: '7af34cc830b7f4e895d149c876ab0cd7ae0f6792' });
+  assert.equal(run(shell).faceRefresh, undefined);
+  // And after an upstream edit, what that version gives: the references without names are found as before, so they fail as before.
+  const shellFailure = { failed: 'f3', message: 'OCCT shell failed: A selected face no longer exists. Re-select the faces to remove. Try a smaller thickness, a different selection, or another offset type.' };
+  assert.deepEqual(valuesOf(shell.map((feature) => (feature.id === 'f1' ? rectangle(40, 20, { id: 'f1' }) : feature))), shellFailure);
+  assert.deepEqual(valuesOf(shell.map((feature) => (feature.id === 'f2' ? { ...feature, distance: 20 } : feature))), shellFailure);
+  assert.deepEqual(valuesOf(thread.map((feature) => (feature.id === 'f1' ? { ...feature, u: 5 } : feature))), { failed: 'f2', message: 'OCCT thread failed: The cylindrical thread face no longer exists or is ambiguous. Reselect it.' });
+  // The same picks with the names this version stores give the same models, written with the same file version.
+  const shellMesh = run(shell.slice(0, 2));
+  const named = shell.map((feature) => (feature.id === 'f3' ? { ...feature, faces: feature.faces.map((face) => ({ ...face, name: storedFaceName(shellMesh.faces.find((item) => item.index === face.index).name) })) } : feature));
+  const withHole = named.map((feature) => (feature.id === 'f5' ? { ...feature, face: { ...feature.face, name: storedFaceName(run(named.slice(0, 4)).faces.find((item) => item.index === feature.face.index).name) } } : feature));
+  assert.deepEqual(withHole[4].face.name, { faces: ['f3:inner:f2:start'] });
+  assert.deepEqual(valuesOf(withHole), valuesOf(shell));
+  const namedThread = thread.map((feature) => (feature.id === 'f2' ? { ...feature, faces: feature.faces.map((face) => ({ ...face, name: { faces: ['f1:side'] } })) } : feature));
+  assert.deepEqual(valuesOf(namedThread), valuesOf(thread));
+  assert.equal(projectVersionFor(withHole), projectVersionFor(shell));
+  assert.equal(projectVersionFor(namedThread), projectVersionFor(thread));
+  const reopened = parseProject(serializeProject({ name: 'Named', features: withHole, metadata: {}, timelinePosition: withHole.length }));
+  assert.deepEqual(reopened.features, JSON.parse(JSON.stringify(withHole)));
+});
+
+// The edges the untouched version names on these models, with its names (computed by running it on them): `[midpoint, name]`.
+const BEFORE_EDGE_NAMES = {
+  // A block shelled (top removed, stored without a name) and closed by a lid Joined on top: the lid's sides merge into the walls.
+  lid: [[[0, 0, 9], 'f5:-u / f5:-v'], [[0, 20, 9], 'f5:+v / f5:-u'], [[0, 10, 18], 'f5:+n / f5:-u'], [[15, 20, 18], 'f5:+n / f5:+v'], [[30, 10, 18], 'f5:+n / f5:+u'], [[15, 0, 18], 'f5:+n / f5:-v'], [[30, 0, 9], 'f5:+u / f5:-v'], [[30, 20, 9], 'f5:+u / f5:+v']],
+  // The same shelled block with a tab Joined onto its right wall.
+  tab: [[[32.5, 15, 10], 'f5:+n / f5:+v'], [[35, 10, 10], 'f5:+n / f5:+u'], [[32.5, 5, 10], 'f5:+n / f5:-v'], [[32.5, 15, 5], 'f5:+v / f5:-n'], [[35, 15, 7.5], 'f5:+u / f5:+v'], [[35, 10, 5], 'f5:+u / f5:-n'], [[32.5, 5, 5], 'f5:-n / f5:-v'], [[35, 5, 7.5], 'f5:+u / f5:-v']],
+  // A cylinder with a modeled thread and a box Joined beside it.
+  thread: [[[7.29129, -2, 2], 'f3:+n / f3:-v'], [[10, 0, 2], 'f3:+n / f3:+u'], [[7.29129, 2, 2], 'f3:+n / f3:+v'], [[7.29129, -2, 0], 'f3:-n / f3:-v'], [[10, 0, 0], 'f3:+u / f3:-n'], [[7.29129, 2, 0], 'f3:+v / f3:-n'], [[10, 2, 1], 'f3:+u / f3:+v'], [[10, -2, 1], 'f3:+u / f3:-v']],
+};
+const shownEdgeName = (name) => name.faces.map((set) => set.join('|')).join(' / ') + (name.of ? ` #${name.index}/${name.of}@${name.axis}` : '');
+const rounded = (point) => point.map((value) => Math.round(value * 1e5) / 1e5 + 0);
+
+test('every edge the version before named keeps exactly that name; new names appear only where it had none', () => {
+  const top = { index: 5, center: [15, 10, 15], plane: { axis: 'z', sign: 1, offset: 15 } };
+  const shell = { id: 'f3', type: 'shell', body: 'f2', faces: [top], direction: 'inside', insideThickness: 2, outsideThickness: 0, kind: 'sharp', tangentChain: false };
+  const box = (id, rest) => ({ id, type: 'box', operation: 'join', placement: XY, ...rest });
+  const thread = { id: 'f2', type: 'thread', faces: [{ body: 'f1', center: [0, 0, 10] }], threadType: 'ISO Metric profile', size: '10 mm', designation: 'M10 × 1.5', class: '6g', direction: 'right', modeled: true, fullLength: false, reversed: false, offset: 2, length: 12 };
+  const models = {
+    lid: { features: [...block(), shell, box('f5', { u: 0, v: 0, length: 30, width: 20, height: 3, lift: 15 })], volume: 5392.000000000001 },
+    tab: { features: [...block(), shell, box('f5', { u: 30, v: 5, length: 5, width: 10, height: 5, lift: 5 })], volume: 3842.0000000000027 },
+    thread: { features: [cylinder(), thread, box('f3', { u: 4, v: -2, length: 6, width: 4, height: 2 })], volume: 1439.6671579829106 },
+  };
+  for (const [what, { features, volume }] of Object.entries(models)) {
+    const mesh = run(features);
+    assert.equal(mesh.volume, volume, `${what}: the volume that version gives`);
+    const named = new Map(BEFORE_EDGE_NAMES[what].map(([m, name]) => [JSON.stringify(m), name]));
+    const now = new Map(mesh.edges.map((edge) => [JSON.stringify(rounded(edge.m)), edge.name]));
+    for (const [m, name] of named) assert.equal(now.get(m) && shownEdgeName(now.get(m)), name, `${what}: the edge at ${m}`);
+    // The edges it left unnamed (on the shelled or threaded body) are named now.
+    assert.ok(mesh.edges.filter((edge) => !named.has(JSON.stringify(rounded(edge.m)))).some((edge) => edge.name), `${what}: new names`);
+  }
+});
+
+test('a face Extrude side keeps its name when an earlier-sorting name merges into the face beside it, and edges keep theirs', () => {
+  // Pure: the side is named after the root of the step that made the face first in the timeline; where the version before chose
+  // otherwise (the first in sorted order), the earlier view keeps its choice.
+  const rank = timelineRank([{ id: 'f1' }, { id: 'f2' }, { id: 'f10' }]);
+  assert.deepEqual(besideNames('x', ['f2:side:e2'], rank), ['x:beside:f2:side:e2']);
+  const merged = besideNames('x', ['f10:+u', 'f2:side:e2'], rank);
+  assert.deepEqual(publicNames(merged), ['x:beside:f2:side:e2']);
+  assert.deepEqual(earlierNames(merged), [besideName('x', ['f10:+u', 'f2:side:e2'])]);
+  assert.deepEqual(earlierNames(merged), ['x:beside:f10:+u']);
+  assert.equal(stableRoot(['f6:beside:f2:side:e2', 'f9:copy#f2:side:e2'], rank), 'f2:side:e2');
+  // Through a Shell and a face Extrude of its rim the root stays one name: names do not grow.
+  assert.equal(stableRoot(['s3:rim:f2:end', 'b2:+n'], timelineRank([{ id: 'f2' }, { id: 'b2' }, { id: 's3' }])), 'f2:end');
+  assert.equal(shellName('s', 'inner', ['f2:end', 'f2:end&f2:side:e1']), `s:inner:f2:end&f2:side:e1${NEW_ONLY}`);
+  // The marks never leave the kernel: views and edge names have none.
+  const sets = [[`a:+u${NEW_ONLY}`], ['b:+n'], merged];
+  assert.ok(edgeNames([{ m: [0, 0, 0], faces: [0, 1] }, { m: [1, 0, 0], faces: [1, 2] }], sets).every((name) => !JSON.stringify(name).includes(NEW_ONLY) && !JSON.stringify(name).includes(EARLIER_ONLY)));
+  // A name stored by the version before on such a side (its earlier view) still finds the face.
+  assert.deepEqual(faceCandidates({ faces: ['x:beside:f10:+u'] }, [['b:+n'], merged], () => [0, 0, 0]), { faces: [1], exact: true });
+
+  // In the kernel: a block (f1, f2) with a box (f10) Joined behind it, low, so its right side merges into the block's right wall
+  // (`f10:+u` sorts before `f2:side:e2`), and a New Body push of the block's top (f11).
+  const behind = { id: 'f10', type: 'box', operation: 'join', placement: XY, u: 10, v: 20, length: 20, width: 10, height: 5 };
+  const topOf = (features) => run(features).faces.find((face) => face.body === 'f2' && face.plane?.axis === 'z' && face.plane.sign === 1 && Math.abs(face.center[2] - 15) < 1e-6);
+  const push = (face) => ({ id: 'f11', type: 'extrude', body: 'f2', plane: face.plane, pivot: [...face.center], faceRef: exactFaceReference(face, { named: true }), distance: 5, operation: 'new' });
+  const without = run([...block(), push(topOf(block()))]);
+  const withBox = run([...block(), behind, push(topOf([...block(), behind]))]);
+  assert.ok(faceNamed(without, 'f11:beside:f2:side:e2', 'f11'));
+  assert.ok(faceNamed(withBox, 'f11:beside:f2:side:e2', 'f11'), 'the side keeps its name with the box joined upstream');
+  // Its edges keep the names the version before gave them (all 33 edges of the model are named, as then).
+  const named = withBox.edges.map((edge) => [rounded(edge.m), edge.name]);
+  assert.equal(named.length, 33);
+  assert.equal(createHash('sha1').update(JSON.stringify(named)).digest('hex'), '3761b3d56ad3f663fd63cc3999de5bd9c5f4c946');
+  assert.equal(withBox.volume, 13000);
+});
+
+test('a face picked on the side of a face Extrude follows a reordered recipe and a second push inserted upstream of it', () => {
+  // A block (f1, f2), a New Body push of its top (f11), a sketch on the push's right side (f12) and a boss Joined there (f13), and a
+  // box (f10) Joined behind the block at the end. Picked on the model each step sees.
+  const behind = { id: 'f10', type: 'box', operation: 'join', placement: XY, u: 10, v: 20, length: 20, width: 10, height: 5 };
+  const topOf = (features) => run(features).faces.find((face) => face.body === 'f2' && face.plane?.axis === 'z' && face.plane.sign === 1 && Math.abs(face.center[2] - 15) < 1e-6);
+  const steps = (before) => {
+    const top = topOf(before);
+    const push = { id: 'f11', type: 'extrude', body: 'f2', plane: top.plane, pivot: [...top.center], faceRef: exactFaceReference(top, { named: true }), distance: 5, operation: 'new' };
+    const side = faceNamed(run([...before, push]), 'f11:beside:f2:side:e2', 'f11');
+    const sketch = { ...circleSketch(1.5, [10, 17.5], { id: 'f12' }), placement: placementOn(side) };
+    const boss = { id: 'f13', type: 'profile-extrude', sketch: 'f12', profiles: profiles(sketch), operation: 'join', distance: 2 };
+    return [push, sketch, boss];
+  };
+  const picked = steps(block());
+  assert.deepEqual(picked[1].placement.name, { body: 'f11', faces: ['f11:beside:f2:side:e2'] });
+  const original = run([...block(), ...picked, behind]);
+  assert.ok(original.bodies.find((body) => body.id === 'f11').volume > 30 * 20 * 5, 'the boss stands on the side');
+  // Reordered: the box moved before the push. Nothing the push or the sketch uses comes after its new place (the dependency graph),
+  // so the timeline allows it; the side now lies beside a wall that carries `f10:+u` too, and the block is wider.
+  for (const width of [30, 36]) {
+    const reordered = [...block({ width }), behind, ...picked];
+    const graph = dependencyGraph(reordered);
+    reordered.forEach((step, index) => { for (const id of graph.get(step.id)) assert.ok(reordered.slice(0, index).some((other) => other.id === id), `${step.id} needs ${id} before it`); });
+    const model = run(reordered);
+    sameModel(model, run([...block({ width }), behind, ...steps([...block({ width }), behind])]), `reordered, ${width} wide`);
+    assert.ok(model.bodies.find((body) => body.id === 'f11').volume > width * 20 * 5);
+  }
+  // A second push of the same face (the prism's top, Joined 3 mm) inserted after the first push, upstream of the pick: the side
+  // carries both pushes' names, and the sketch follows it as the block grows.
+  for (const width of [30, 36]) {
+    const before = block({ width });
+    const [push] = steps(before);
+    const prismTop = faceNamed(run([...before, push]), 'f11:end', 'f11');
+    const again = { id: 'f14', type: 'extrude', body: 'f11', plane: prismTop.plane, pivot: [...prismTop.center], faceRef: exactFaceReference(prismTop, { named: true }), distance: 3, operation: 'join' };
+    const model = run([...before, picked[0], again, picked[1], picked[2]]);
+    const side = model.faces.find((face) => face.body === 'f11' && face.name?.faces.includes('f11:beside:f2:side:e2'));
+    assert.deepEqual(side.name.faces, ['f11:beside:f2:side:e2', 'f14:beside:f2:side:e2']);
+    assert.ok(model.bodies.find((body) => body.id === 'f11').volume > width * 20 * 8, `the boss stands on the side at ${width}`);
+    if (width !== 30) assert.ok(model.faceRefresh?.f12, 'the sketch is brought up to date');
+  }
+});
+
+// ---- The cost of Shell names, the rim's extent, curved removed faces, two walls sharing a centre --------------------------------
+
+// A plate with a grid of through holes (pitch 6 mm, holes 2 mm), 4 mm thick (tests/shell-naming-benchmark.js measures larger ones).
+const holePlate = (columns, rows) => {
+  const shapes = [{ rect: [columns * 6, rows * 6, 0, 0] }];
+  for (let i = 0; i < columns; i++) for (let j = 0; j < rows; j++) shapes.push({ circle: [1, 3 + 6 * i, 3 + 6 * j] });
+  const sketch = multi(shapes, { id: 'f1' });
+  return [sketch, { id: 'f2', type: 'profile-extrude', sketch: 'f1', profiles: [analyzeSketch(sketch).profiles.find((profile) => profile.holes?.length === columns * rows).key], operation: 'new', distance: 4 }];
+};
+
+test('naming a Shell\'s faces makes a bounded number of exact distance computations', () => {
+  // A 2 x 7 plate (20 faces) shelled 0.5 mm Inside with its top removed: 53 faces. The faces OpenCascade kept as they were need no
+  // distance; a wall needs a point inside it and one distance to the face it is the offset of; a rim a point inside it and the
+  // removed face's pieces it may lie on. The version before this one made 345 here (several points per face, each against every
+  // nearby face, and a distance to the whole input solid per face).
+  const before = holePlate(2, 7);
+  const shelled = run([...before, shellOn(run(before), ['f2:end'], { insideThickness: 0.5 })]);
+  const cost = shellNamingCost();
+  assert.equal(shelled.faces.length, 53);
+  assert.ok(cost.distances <= 2 * shelled.faces.length, `${cost.distances} exact distances for ${shelled.faces.length} faces (bound: two per face)`);
+  // And the names are the full rule's: every face named, each hole's tube after its hole, each rim after the top.
+  const names = shelled.faces.map((face) => face.name?.faces.join('+'));
+  assert.ok(names.every(Boolean), 'every face is named');
+  for (let at = 1; at <= 14; at++) assert.ok(names.includes(`f3:inner:f2:side:s${at}e`), `the tube of hole ${at}`);
+  assert.equal(names.filter((name) => name === 'f3:rim:f2:end').length, 15, 'a rim round each hole and one round the plate');
+});
+
+test('a face on a removed face\'s plane is its rim only within the removed face\'s extent grown by the thickness', () => {
+  // The names of a constructed result read against a U-shaped block: two tops at z 15 (left, removed, x 0 to 12; right, kept, x 18
+  // to 30) either side of a slot. Outside 1 mm. The result holds a strip on the plane beside the opening (x 12.2 to 12.8), a plate
+  // far from it on the same plane (x 50 to 60) and a plate lying on the kept top.
+  const input = makeBox([0, 0, 0], [30, 20, 15]).cut(makeBox([12, -1, 10], [18, 21, 16]));
+  const result = makeCompound([makeBox([12.2, 0, 14], [12.8, 20, 15]), makeBox([50, 0, 14], [60, 20, 15]), makeBox([20, 2, 14], [28, 18, 15])]);
+  const centres = (shape) => { const faces = shape.faces; try { return faces.map((face) => { const point = face.center; try { return point.toTuple(); } finally { point.delete(); } }); } finally { faces.forEach((face) => face.delete()); } };
+  const inputCentres = centres(input), resultCentres = centres(result);
+  const at = (list, x) => list.findIndex((c) => Math.abs(c[0] - x) < 1e-6 && Math.abs(c[2] - 15) < 1e-6);
+  const left = at(inputCentres, 6), right = at(inputCentres, 24);
+  assert.ok(left >= 0 && right >= 0);
+  const sets = inputCentres.map((_, index) => [`u:face${index}`]);
+  try {
+    const names = shellNames('s', input, sets, [left], result, 0, 1, () => undefined);
+    assert.deepEqual(publicNames(names[at(resultCentres, 12.5)]), [`s:rim:u:face${left}`], 'the strip beside the opening is its rim');
+    assert.equal(names[at(resultCentres, 55)], null, 'a face on the plane far from the opening is not');
+    assert.deepEqual(publicNames(names[at(resultCentres, 24)]), [`u:face${right}`], 'a face on the kept top keeps its names');
+  } finally { input.delete(); result.delete(); }
+  // A real Outside Shell of such a block (the left top removed): the kept right top keeps its names, and every rim lies within the
+  // removed top's extent grown by the thickness.
+  const block = { id: 'f1', type: 'box', operation: 'new', placement: XY, u: 0, v: 0, length: 30, width: 20, height: 15 };
+  const slot = { id: 'f2', type: 'box', operation: 'cut', placement: XY, u: 12, v: -1, length: 6, width: 22, height: 6, lift: 10 };
+  const model = run([block, slot]);
+  const top = model.faces.find((face) => face.plane && Math.abs(face.center[0] - 6) < 1e-6 && Math.abs(face.center[2] - 15) < 1e-6);
+  const shelled = run([block, slot, { id: 'f3', type: 'shell', body: 'f1', faces: [shellFaceReference(top)], direction: 'outside', insideThickness: 0, outsideThickness: 1, kind: 'sharp', tangentChain: false }]);
+  const rims = shelled.faces.filter((face) => face.name?.faces.some((name) => name.startsWith('f3:rim:')));
+  assert.ok(rims.length > 0 && rims.every((face) => face.bounds ? face.bounds.max[0] <= 13 + 1e-6 : face.center[0] <= 13 + 1e-6), 'every rim is within the opening\'s extent');
+  assert.ok(shelled.faces.some((face) => face.plane && Math.abs(face.center[0] - 24) < 1e-6 && Math.abs(face.center[2] - 15) < 1e-6 && face.name?.faces.includes('f1:+n')), 'the kept right top keeps its name');
+});
+
+test('a Shell reference picked on a curved face (a cylinder\'s side) resolves by name after an upstream edit', () => {
+  // A block with a cylinder Joined on its right end (a rounded end): the Shell removes the rounded end, picked on the model.
+  const ends = (height) => [{ id: 'f1', type: 'box', operation: 'new', placement: XY, u: 0, v: 0, length: 30, width: 20, height },
+    { id: 'f2', type: 'cylinder', operation: 'join', placement: XY, u: 30, v: 10, diameter: 20, height }];
+  const pick = (before) => {
+    const side = faceNamed(run(before), 'f2:side', 'f1');
+    return { id: 'f3', type: 'shell', body: 'f1', faces: [shellFaceReference(side)], direction: 'inside', insideThickness: 2, outsideThickness: 0, kind: 'sharp', tangentChain: false };
+  };
+  const picked = pick(ends(10));
+  assert.equal(picked.faces[0].plane, undefined, 'a curved face stores no plane');
+  assert.deepEqual(picked.faces[0].name, { faces: ['f2:side'] });
+  const stored = run([...ends(13), picked]);
+  sameModel(stored, run([...ends(13), pick(ends(13))]), 'the ends 13 high');
+  assert.ok(stored.faceRefresh?.f3?.faces, 'the reference is brought up to date');
+  assert.throws(() => run([...ends(13), withoutNames(picked)]), (error) => error.featureId === 'f3' && /selected face no longer exists/.test(error.message), 'without the name: as before');
+});
+
+test('a tube\'s bore and its outside share a centre and each takes its own thread', () => {
+  // A 20 mm cylinder (f1) with a 10.2 mm bore cut through it (f2): both walls have their exact centre at the middle of the axis.
+  const tube = [cylinder({ diameter: 20 }), { id: 'f2', type: 'cylinder', operation: 'cut', placement: XY, u: 0, v: 0, diameter: 10.2, height: 20 }];
+  const mesh = run(tube);
+  const outer = mesh.faces.find((face) => face.body === 'f1' && face.cylinder && !face.cylinder.internal);
+  const bore = mesh.faces.find((face) => face.body === 'f1' && face.cylinder?.internal);
+  assert.deepEqual(outer.center.map((value) => Math.round(value * 1e9) / 1e9 + 0), bore.center.map((value) => Math.round(value * 1e9) / 1e9 + 0), 'the walls share their centre');
+  const threads = (modeled) => [
+    { ...defaultThread(outer.cylinder), id: 'f3', faces: [threadFaceReference(outer)], modeled },
+    { ...defaultThread(bore.cylinder), id: 'f4', faces: [threadFaceReference(bore)], modeled: false },
+  ];
+  for (const modeled of [false, true]) {
+    for (const [what, list] of [['by name', threads(modeled)], ['without names (by radius)', threads(modeled).map(withoutNames)]]) {
+      const model = run([...tube, ...list]);
+      const cosmetic = model.cosmeticThreads.map((thread) => thread.id).sort();
+      assert.deepEqual(cosmetic, modeled ? ['f4'] : ['f3', 'f4'], `${modeled ? 'modeled' : 'cosmetic'} outside, ${what}`);
+    }
+  }
+  // The same face twice is still refused.
+  const again = { ...threads(false)[0], id: 'f5' };
+  assert.throws(() => run([...tube, ...threads(false), again]), (error) => error.featureId === 'f5' && /already has a thread/.test(error.message));
+  assert.throws(() => run([...tube, ...threads(false), withoutNames(again)]), (error) => error.featureId === 'f5' && /already has a thread/.test(error.message));
+  // Re-editing the bore's thread finds the bore, not the outside.
+  assert.deepEqual(threadSupportFaces(threads(false)[1], mesh).map((face) => face.index), [bore.index]);
+});

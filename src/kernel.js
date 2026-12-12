@@ -58,7 +58,7 @@ import { checkJointOrigin, finalAssembly, solveJointStep, solveRigidGroup } from
 import { runSolidAnalysis } from './solid-analysis.js';
 import { readExactBodies, writeExactBodies } from './brep-transfer.js';
 import { extrudeNames, historyNames, namedBoolean, namedRecord, namesOf, primitiveNames, sameFaceNames } from './topology-names-kernel.js';
-import { copyNames, edgeNames, resolveEdge } from './topology-names.js';
+import { copyNames, edgeNames, publicNames, resolveEdge, timelineRank } from './topology-names.js';
 import { faceNameRecords, mergeFaceRefresh } from './face-names.js';
 import { nameFaceExtrudeSides, refreshStep, reresolveFrom } from './face-names-kernel.js';
 import { checkPatternSpeedup } from './pattern-speedup-kernel.js';
@@ -754,7 +754,7 @@ function faceExtrusionTool(feature, bodies, history, face = feature, named = nul
     const tool = extrusionTools(feature, [matches[0]], face.plane, { bodies, history, fail: (what) => failure(feature, what) })[0];
     if (named) {
       let names = extrudeNames(feature.id, tool, face.plane, extrudeSign(feature));
-      try { names = nameFaceExtrudeSides(feature.id, tool, names, matches[0], target, frameOf(face.plane).normal.map((value) => value * extrudeSign(feature))); } catch { /* sides unnamed */ }
+      try { names = nameFaceExtrudeSides(feature.id, tool, names, matches[0], target, frameOf(face.plane).normal.map((value) => value * extrudeSign(feature)), timelineRank(history)); } catch { /* sides unnamed */ }
       named.push(names);
     }
     return tool;
@@ -2369,7 +2369,7 @@ function meshBodies(bodies, features) {
     triangleLength += mesh.triangles.length;
     // Each face's persistent name (face-names.js), for a reference picked on it to store.
     const bodyFaceNames = namesOf(body);
-    const faceNameList = bodyFaceNames && display.faces?.[0]?.faceCount === bodyFaceNames.length ? faceNameRecords(display.faces, bodyFaceNames) : null;
+    const faceNameList = bodyFaceNames && display.faces?.[0]?.faceCount === bodyFaceNames.length ? faceNameRecords(display.faces, bodyFaceNames.map(publicNames)) : null;
     for (const [at, face] of structuredClone(display.faces).entries()) {
       faces.push({ ...(faceNameList?.[at] ? { name: faceNameList[at] } : {}),
         body: body.id, start: triangleOffset + face.start, count: face.count, index: face.index,

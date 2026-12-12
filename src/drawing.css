@@ -27,7 +27,6 @@
 #drawing-canvas .dw-note { font-family: system-ui, sans-serif; font-size: calc(10px / var(--k)); fill: #8a5a12; pointer-events: auto; }
 #drawing-canvas .dw-state { font-family: system-ui, sans-serif; font-size: calc(11px / var(--k)); fill: #b3661b; pointer-events: none; }
 #drawing-canvas .dw-state-failed { fill: #c9302c; }
-#drawing-canvas .dw-state-empty { fill: #666; }
 #drawing-canvas .dw-ghost { fill: #4da3ff14; stroke: #4da3ff; stroke-width: calc(1px / var(--k)); stroke-dasharray: calc(5px / var(--k)) calc(3px / var(--k)); pointer-events: none; }
 #drawing-workspace .drawing-empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; color: var(--muted); text-align: center; }
 #drawing-workspace .drawing-empty[hidden] { display: none; }

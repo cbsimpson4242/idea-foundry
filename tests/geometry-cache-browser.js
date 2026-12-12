@@ -55,10 +55,21 @@ export function cacheInitScript() {
       super(url, options);
       this.__name = options?.name ?? 'analysis';
       this.addEventListener('message', ({ data }) => {
-        if (this.__name !== 'analysis') window.__replies.push({ type: data?.type ?? (data?.progress ? 'progress' : data?.mesh !== undefined ? 'mesh' : data?.error ? 'error' : 'other'), phase: data?.progress?.phase ?? null });
+        if (this.__name !== 'analysis') window.__replies.push({ id: data?.id ?? null, type: data?.type ?? (data?.progress ? 'progress' : data?.mesh !== undefined ? 'mesh' : data?.error ? 'error' : 'other'), phase: data?.progress?.phase ?? null });
       });
     }
-    postMessage(message, transfer) { window.__posts.push({ worker: this.__name, kind: message?.kind ?? 'evaluate', bodies: Array.isArray(message?.bodies) }); return super.postMessage(message, transfer); }
+    postMessage(message, transfer) {
+      window.__posts.push({ worker: this.__name, kind: message?.kind ?? 'evaluate', bodies: Array.isArray(message?.bodies), id: message?.id ?? null, fromScratch: Boolean(message?.options?.fromScratch) });
+      const sent = super.postMessage(message, transfer);
+      // `__probeRebuild` (tests/store-share-browser.js): a second request right behind a Rebuild from scratch, to the same engine (a
+      // preview of the same document, under an id the page never uses: its answer is only recorded).
+      if (window.__probeRebuild && message?.options?.fromScratch) {
+        window.__probeRebuild = false;
+        window.__probe = { rebuild: message.id, probe: -1 };
+        super.postMessage({ id: -1, features: message.features, options: { preview: true } });
+      }
+      return sent;
+    }
   };
   const watch = () => {
     const status = document.querySelector('#status');

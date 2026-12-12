@@ -19,6 +19,9 @@
 // - history: the resolved features before the step that its feature names (and what those name, transitively), or all of them;
 //   a pattern also reads every Move before it (a Move carries the tools it repeats).
 // - reports: the re-projected sketches its feature names, the pattern records (kernel.js stepFacts) of the steps it repeats.
+// - timeline order: a Shell and a face Extrude name faces after the step that made a face first in the timeline (topology-names.js
+//   stableRoot, timelineRank(history)), so they read the order of the steps whose ids appear in the face names of the bodies they
+//   read, whether or not their feature names those steps.
 // Anything not declared reads everything (scope 'all'): it is reused only when every input is the same.
 //
 // A recording is refused (the step simply runs every time) when the step broke its declaration: a body it neither named nor reached
@@ -82,17 +85,22 @@ function runsToAll(value) {
 // The declared reach of one step (audited against the kernel code; see the header):
 //   scope: 'box' (named bodies, and the bodies its Booleans reach), 'ids' (named bodies only) or 'all' (every body and report);
 //   history: 'ids' (the features it names) or 'all'; moves: also every Move before it; facts: the pattern records of the steps it
-//   repeats; decorate: 'pattern' when the bodies it leaves alone come back as new records (kernel.js patternKept).
+//   repeats; decorate: 'pattern' when the bodies it leaves alone come back as new records (kernel.js patternKept); order: the
+//   timeline order of the steps named in the face names of the bodies it reads (orderSig).
 export function stepReach(feature) {
   const all = { scope: 'all', history: 'all', moves: false, facts: true, decorate: null };
   if (!feature || typeof feature !== 'object') return all;
   const named = (scope, extra = {}) => ({ scope, history: 'ids', moves: false, facts: false, decorate: null, ...extra });
   if (PRIMITIVES.has(feature.type)) return named(feature.operation === 'new' ? 'ids' : 'box');
-  if (isProfileExtrude(feature) || isExtrude(feature) || isForm(feature) || isPipe(feature)) return runsToAll(feature) ? all : named('box');
+  // A face Extrude names its sides after the earliest step among the names of the faces beside them: it also reads their order.
+  if (isExtrude(feature)) return runsToAll(feature) ? all : named('box', { order: true });
+  if (isProfileExtrude(feature) || isForm(feature) || isPipe(feature)) return runsToAll(feature) ? all : named('box');
   // A Hole Through All measures every body; a tapped hole looks for its bore wall in every body.
   if (isHole(feature)) return feature.extent === 'all' || feature.tap === 'tapped' || runsToAll(feature) ? all : named('box');
   if (isPattern(feature) && (feature.objectType === 'features' || feature.objectType === 'bodies')) return named('box', { moves: true, facts: feature.objectType === 'features', decorate: 'pattern' });
-  if (isRound(feature) || isCombine(feature) || isShell(feature) || isThread(feature) || feature.type === 'move') return named('ids');
+  // A Shell names its faces after the earliest step among a face's names (topology-names.js stableRoot): it also reads their order.
+  if (isShell(feature)) return named('ids', { order: true });
+  if (isRound(feature) || isCombine(feature) || isThread(feature) || feature.type === 'move') return named('ids');
   return all;
 }
 
@@ -206,6 +214,24 @@ export function createStepReuse(access, limits = {}) {
     return `P${sketches}|F${facts}|B${access.booleans() ?? ''}`;
   }
 
+  // The timeline order a step reads (reach.order): the ids of the steps before it that appear in the face names of the bodies it
+  // reads, in timeline order. Every part of a name between `:`, `#` and `&` is taken as a possible id, which covers every step a
+  // name's root can come from (more ids than are needed only make the key stricter).
+  const nameParts = new WeakMap();
+  const partsOf = (body) => {
+    let parts = nameParts.get(body);
+    if (!parts) {
+      parts = new Set();
+      for (const set of body?.names?.faces ?? []) for (const name of set ?? []) for (const part of name.split(/[:#&]/)) parts.add(part);
+      nameParts.set(body, parts);
+    }
+    return parts;
+  };
+  function orderSig(reach, bodies, declared, history) {
+    if (!reach.order) return '';
+    const parts = declared.map((at) => partsOf(bodies[at]));
+    return history.filter((item) => typeof item?.id === 'string' && parts.some((set) => set.has(item.id))).map((item) => item.id).join(',');
+  }
   // The base key of step `index`, and the positions of the bodies it reads whatever happens (named, or every body).
   function baseOf(features, index, bodies, history, key, reach) {
     const feature = features[index];
@@ -213,7 +239,7 @@ export function createStepReuse(access, limits = {}) {
     const declared = reach.scope === 'all' ? bodies.map((_, at) => at) : bodies.flatMap((body, at) => (names.has(body.id) ? [at] : []));
     const wants = { fact: access.wantsFact(feature), move: access.wantsMove(feature) };
     const shell = intern(bodies.map(skeleton).join('\u0002'));
-    const base = [intern(key), shell, intern(historySig(feature, reach, history)), intern(reportSig(feature, reach)), `${wants.fact ? 1 : 0}${wants.move ? 1 : 0}`].join('|');
+    const base = [intern(key), shell, intern(historySig(feature, reach, history)), intern(reportSig(feature, reach)), `${wants.fact ? 1 : 0}${wants.move ? 1 : 0}`, intern(orderSig(reach, bodies, declared, history))].join('|');
     return { base, declared, wants, shell };
   }
   // A body a pattern left alone is a function of that body, the pattern's layout and the layouts of every input body (kernel.js

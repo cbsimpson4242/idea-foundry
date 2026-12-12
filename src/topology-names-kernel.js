@@ -3,7 +3,7 @@
 // A body may carry `names: { hash, faces }`: `faces[i]` is the name set (topology-names.js nameSet) of face i of the body's exact
 // face list (edge-table-kernel.js shapeFaces: OpenCascade's explorer order), and `hash` the hash (TShape and location) of the very
 // shape they were made for. They are used only while the body's shape still has that hash (namesOf): a step that makes a new shape
-// without naming its faces (every step not converted yet: Shell, face edits, Combine, ...) leaves the old record behind on a shape it
+// without naming its faces (every step not converted yet: face edits, Combine, ...) leaves the old record behind on a shape it
 // does not fit, and the body is simply unnamed from there on, which is how every body was before names existed. A clone (checkpoints)
 // has the same hash, so it keeps them; a rigid Move changes the location, so movedBody re-keys them (the face order is unchanged).
 //
@@ -14,7 +14,10 @@
 //   it came from (Modified, or the face itself when unchanged), so a face cut in two keeps its name on both pieces and two coplanar
 //   faces merged into one carry both names;
 // - through a fillet or chamfer the same way, and its blend faces (Generated from each rounded edge) are named
-//   `<round id>:blend:<set>.<edge>` after the stored edge they round.
+//   `<round id>:blend:<set>.<edge>` after the stored edge they round;
+// - by a Shell for its walls and rims, and through it for the faces it keeps (shell-kernel.js shellNames), and through a modeled
+//   Thread's Booleans for the faces it does not replace (thread-kernel.js). The version before these left such a body unnamed: the
+//   names that reach a body only through one of them are of the public view alone (topology-names.js, "Two views").
 import { Compound, CompSolid, Shell, Solid, cast, getOC } from 'replicad';
 import { frameOf } from './frames.js';
 import { shapeFaces } from './edge-table-kernel.js';
@@ -105,15 +108,16 @@ export function sameFaceNames(from, names, to) {
 }
 
 // A Boolean exactly as replicad's fuse / cut / intersect make it (BRepAlgoAPI with its result simplified, OpenCascade's
-// SimplifyResult, whose merges are part of the history), with the names of the result's faces. -> { shape, names }
+// SimplifyResult, whose merges are part of the history; `simplify: false` as replicad's { simplify: false } leaves it out), with the
+// names of the result's faces. -> { shape, names }
 const BOOLEAN = { fuse: 'BRepAlgoAPI_Fuse', cut: 'BRepAlgoAPI_Cut', intersect: 'BRepAlgoAPI_Common' };
-export function namedBoolean(kind, left, leftNames, right, rightNames) {
-  if (!leftNames && !rightNames) return { shape: kind === 'fuse' ? left.fuse(right) : kind === 'cut' ? left.cut(right) : left.intersect(right), names: null };
+export function namedBoolean(kind, left, leftNames, right, rightNames, { simplify = true } = {}) {
+  if (!leftNames && !rightNames) return { shape: kind === 'fuse' ? left.fuse(right, { simplify }) : kind === 'cut' ? left.cut(right, { simplify }) : left.intersect(right, { simplify }), names: null };
   const oc = getOC();
   const builder = new oc[BOOLEAN[kind]](left.wrapped, right.wrapped);
   try {
     builder.Build();
-    builder.SimplifyResult(true, true, 0.001);
+    if (simplify) builder.SimplifyResult(true, true, 0.001);
     const shape = cast(builder.Shape());
     if (!(shape instanceof Shell || shape instanceof Solid || shape instanceof CompSolid || shape instanceof Compound)) {
       shape.delete();

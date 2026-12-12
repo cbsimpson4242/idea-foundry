@@ -191,6 +191,9 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
   // `retry()`: whether a failed later step may be left out and the build run again (a superseded preview does not).
   async function rebuild(document, position, { requiredId = null, options, request = revision, current = () => request === revision, retry = () => true, failures: seed = null } = {}) {
     const failures = new Map(seed ?? []);
+    // `unused`: { why, suspect } when the project store had shapes for the document that were not used (geometry-share.js); said
+    // once, by the first evaluation of an opening, so it is kept across the evaluations of this rebuild.
+    let unused = null;
     for (;;) {
       if (!current()) return null;
       const plan = timelinePlan(document, position, failures);
@@ -204,10 +207,15 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         // `keptFrom`: { machine, save } when they were fetched from the project store (geometry-share.js).
         let kept = 0, keptFrom = null;
         const progress = onProgress && pending && options?.preview !== true
-          ? { onProgress: (update) => { if (!current()) return; if (update.phase === 'kept') { kept = update.steps; keptFrom = update.from ?? null; } onProgress(update.featureId ? { ...update, label: stepLabel(document, update.featureId) } : update); } } : undefined;
+          ? { onProgress: (update) => {
+            if (!current()) return;
+            if (update.phase === 'shared') { unused = { why: String(update.unused ?? ''), suspect: Boolean(update.suspect) }; return; }
+            if (update.phase === 'kept') { kept = update.steps; keptFrom = update.from ?? null; }
+            onProgress(update.featureId ? { ...update, label: stepLabel(document, update.featureId) } : update);
+          } } : undefined;
         const result = plan.active.length ? await kernel.evaluate(plan.resolved, options, progress) : null;
         if (!current()) return null;
-        return { ...plan, result, mesh: options?.inferProfileOperation ? result?.mesh ?? null : result, kept, keptFrom };
+        return { ...plan, result, mesh: options?.inferProfileOperation ? result?.mesh ?? null : result, kept, keptFrom, unused };
       } catch (cause) {
         if (!current()) return null;
         const id = cause?.featureId;
@@ -389,8 +397,9 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         draft = null;
         clearPreview();
         // `kept`/`of` (only when there were any): the steps whose shapes came from this computer's geometry cache, of those built.
-        // `from`: they were fetched from the project store ({ machine, save }).
-        return { ok: true, failed: failedSteps(document, built.states), ...(built.kept ? { kept: built.kept, of: built.resolved.length, ...(built.keptFrom ? { from: built.keptFrom } : {}) } : {}) };
+        // `from`: they were fetched from the project store ({ machine, save }). `unused`: { why, suspect } when the store had shapes
+        // for the document that were not used.
+        return { ok: true, failed: failedSteps(document, built.states), ...(built.kept ? { kept: built.kept, of: built.resolved.length, ...(built.keptFrom ? { from: built.keptFrom } : {}) } : {}), ...(built.unused ? { unused: built.unused } : {}) };
       } catch (cause) {
         // Stopped (abort): nothing was opened, and that is not an error of the project.
         if (request !== revision) return { ok: false, error: 'Opening was stopped. Nothing was changed.', cancelled: true };

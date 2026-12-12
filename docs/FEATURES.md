@@ -101,16 +101,21 @@ local files exactly as follows:
   whole and must match the store's checksum, then go into this browser's own kept shapes and are
   checked exactly like them before they are used (format, engine build, every step, counts, a
   fingerprint of their parts, shapes that read back). Nothing a computer finds is sent to the store:
-  shapes that fail a check here, or that crash the engine while it reads them (or are interrupted
-  twice in a row by a reload or a closed tab), are skipped by this browser only, until the next
-  release, and the project is rebuilt; every other computer still uses them. Stopping the engine
-  while it reads them is not held against them. Either way nothing more is fetched for that project
-  in that page. A transfer that fails or arrives damaged changes nothing (it is tried again later).
-  The store is asked when a project is opened, not on every edit; a store that does not answer
-  within 5 seconds, a download that stalls for 15 seconds, or one so slow that fetching would take
-  longer than building the steps did, is given up quietly and the project is rebuilt, with no
-  error, and a store that did not answer is asked again only after 30 seconds, then longer each
-  time. A save sends at most one set of shapes (the saved state's, 256 MB at most, a seventh of its
+  shapes that fail a check here, or that crash the engine while it reads them (or whose read is
+  interrupted twice in a row by a reload or a closed tab, or stopped twice in a row with Stop), are
+  skipped by this browser only, until the next release (two releases open in one browser keep their
+  own record), and the project is rebuilt; every other computer still uses them. Stopping the engine
+  once while it reads them, or closing the document, is not held against them, and neither is
+  anything after they are read (replaying the remaining steps, meshing, waiting for fonts). Either way nothing
+  more is fetched for that project in that page. A transfer that fails or arrives damaged changes
+  nothing (it is tried again the next time the document is opened). The store is asked only while a
+  project is opened, never by an edit (nor by an engine that replaces a crashed or stopped one); a store that does not answer within 5 seconds, a download that
+  stalls for 15 seconds, or one so slow that fetching would take longer than building the steps did,
+  is given up quietly and the project is rebuilt, with no error, and the store is asked again at the
+  next opening. When the store had shapes that the opening did not use, the status line says so once
+  with the opened document's step count, and why, and that Engine ▸ Rebuild From Scratch replaces
+  them with this computer's build. A document with sketch text reads kept or shared shapes while
+  its fonts load, and is built once they are there. A save sends at most one set of shapes (the saved state's, 256 MB at most, a seventh of its
   size typically), in the background after the save: it never delays Save or closing the tab. Shapes are only shared between computers on the same
   release of the app (the engine build is part of their key): after an update, the first computer
   to open a project builds it once and shares it again. Closing the tab stops its transfers. The
@@ -124,7 +129,9 @@ local files exactly as follows:
   history is unchanged. This computer's kept shapes of the document are replaced by the new build,
   nothing more is fetched from the store for that project in this page, and the new build replaces
   the store's shapes when the saved document's are sent (the only way shapes in the store are
-  replaced from a computer). Use it when you doubt the shapes on screen.
+  replaced from a computer). Drawing views are computed again from the rebuilt model (the drawing
+  worker's copy of the bodies and the document's view results are let go). Use it when you doubt the
+  shapes on screen.
 - **Export 3MF…** writes every solid body in millimetres; **Export STL…** writes a binary STL
   of the selected bodies or the whole model, in a chosen unit. Both export the complete model
   (every step, whatever the timeline marker shows), reached from the File menu or the command
@@ -1704,6 +1711,8 @@ OpenCascade only makes circular fillets, so a fillet with two different sizes is
 
 **Modify ▸ Shell** hollows one solid: faces picked are removed as openings (none: a closed hollow body), **Inside**, **Outside** or **Both** with their own thicknesses, **Sharp** or **Rounded** offset corners, **Tangent Chain** (details, selection and the session in [SHELL.md](SHELL.md)). The walls are made by OpenCascade's thick-solid offset (`BRepOffsetAPI_MakeThickSolid`, or two `BRepOffsetAPI_MakeOffsetShape` offsets for a closed body). Where that refuses or returns something that fails the checks, exact fallbacks are tried in turn (`src/shell-kernel.js`, `src/shell-skin.js`):
 
+The opening faces are stored with their persistent names and found by them first, so a Shell follows an upstream resize, Move or rotation of its body; the shelled body's faces are named too (`<shell>:inner:` / `outer:` walls, `rim:` faces, kept faces keep their names), so what is picked on it afterwards follows upstream edits ([TOPOLOGY_NAMING.md](TOPOLOGY_NAMING.md)). A face that is really gone gives the repairable error; a file saved before names resolves exactly as before.
+
 1. the same offset with OpenCascade's face-intersection pass on;
 2. Sharp Inside: the Rounded offset with the region between each sharp inside corner's two flat faces and their offsets added, which turns the round inside corners into the sharp ones exactly;
 3. blends no larger than the thickness taken off first (Delete's defeaturing): convex ones for Inside, concave ones for Outside. An offset by t of a sharp corner and of a blend of radius ≤ t round it coincide, so the offset of the defeatured body is used for the original one and the original's blends stay on the outside. This is what lets a body with 3–5 mm corner and pad-rim fillets be shelled 5 mm inward;
@@ -2128,7 +2137,8 @@ Design choices, line work rules and file formats are in [DRAWINGS.md](DRAWINGS.m
   progress in the status line (Esc or Stop Updating stops; Update Views resumes or retries) and cached per document and model state
   (each document tab keeps its own results; they are let go when the tab closes); a view the model has changed under is shown faded
   and marked *Out of date* until it is recomputed, automatically while its sheet is open. Mesh bodies are left out with a note under
-  the view naming them (as are chosen bodies no longer in the model); fitted curves are counted in the same note. Every drawn line
+  the view naming them (as are chosen bodies no longer in the model); fitted curves are counted in the same note. A view with no
+  body to draw says *No bodies to draw* in its note, on screen and in exports alike. Every drawn line
   keeps a link to its model edge or face (topology names where available).
 - **Which model**: views draw the model as the timeline shows it (as the canvas does). When that is not the complete model, a note
   at the sheet's top left says so: *Drawn with the timeline rolled back to <step>: …* with the marker rolled back, *<step> failed

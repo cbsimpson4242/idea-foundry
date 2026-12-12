@@ -118,7 +118,47 @@ export async function exerciseDrawingNotes(page, directory) {
   await drawn(page, 3);
   assert.deepEqual(await sheetNotes(page), ['Broken Extrude failed and is not shown.']);
   assert.ok(Math.abs((await views(page)).v1.lines.width - 80) < 0.01);
+
+  // Engine > Rebuild From Scratch: the drawing worker's bodies are let go (a new drawing worker starts) and the views, whose result
+  // keys a rebuild does not change, are computed again from the rebuilt model instead of drawn from their earlier results.
   await finish(page);
+  await page.evaluate(() => {
+    const Original = window.Worker;
+    window.__workersMade = 0;
+    window.Worker = class extends Original { constructor(...args) { super(...args); window.__workersMade++; } };
+    window.__rebuildStates = [];
+    window.__rebuildWatch = new MutationObserver(() => window.__rebuildStates.push(document.querySelector('#drawing-canvas').dataset.states));
+    window.__rebuildWatch.observe(document.querySelector('#drawing-canvas'), { attributes: true, attributeFilter: ['data-states'] });
+  });
+  await page.evaluate(() => document.querySelector('#rebuild-from-scratch').click());
+  await page.waitForFunction(() => /Rebuilt from scratch/.test(document.querySelector('#status').textContent), null, { timeout: 240000 });
+  await page.waitForFunction(() => document.querySelector('#status').dataset.state === 'ready');
+  await openSheet(page, 'Notes');
+  await page.waitForFunction(() => window.__rebuildStates.some((states) => JSON.parse(states).v1 !== 'current'), null, { timeout: 60000 });
+  await drawn(page, 3);
+  const rebuilt = await page.evaluate(() => { window.__rebuildWatch.disconnect(); return { made: window.__workersMade, states: window.__rebuildStates }; });
+  assert.ok(rebuilt.states.some((states) => JSON.parse(states).v1 !== 'current' && JSON.parse(states).v2 !== 'current'), `the views were computed again: ${rebuilt.states.slice(0, 4)}`);
+  assert.ok(rebuilt.made >= 2, `a new engine and a new drawing worker (${rebuilt.made} workers made)`);
+  assert.ok(Math.abs((await views(page)).v1.lines.width - 80) < 0.01, 'the same model, drawn again');
+
+  // The timeline at the start: the front view of the visible bodies has none to draw. The screen and the export say the same.
+  await finish(page);
+  await page.locator('#timeline-start').click();
+  await page.waitForFunction(() => document.querySelector('#status').dataset.state === 'ready');
+  await openSheet(page, 'Notes');
+  await page.waitForFunction(() => document.querySelector('#drawing-canvas .dw-view[data-view="v1"]')?.dataset.state === 'empty');
+  const empty = await page.evaluate(() => {
+    const group = document.querySelector('#drawing-canvas .dw-view[data-view="v1"]');
+    return { note: group.dataset.note, text: group.querySelector('.dw-note')?.firstChild?.textContent, label: group.querySelector('.dw-state')?.textContent ?? null };
+  });
+  assert.deepEqual(empty, { note: 'No bodies to draw', text: 'No bodies to draw', label: null }, 'on screen: the note under the view, no second label');
+  out = await exports(page);
+  assert.ok(out.pdf.includes('(No bodies to draw) Tj'), 'PDF: the same words');
+  assert.ok(svgNotes(out.svg).includes('No bodies to draw'), 'SVG: the same words');
+  assert.ok(dxfNotes(out.dxf).includes('No bodies to draw'), 'DXF: the same words');
+  await finish(page);
+  await page.locator('#timeline-end').click();
+  await page.waitForFunction(() => document.querySelector('#status').dataset.state === 'ready');
 }
 
 // Two sheets of four views each (eight different results) of two boxes, exported while the cache keeps only two (`page` was opened with

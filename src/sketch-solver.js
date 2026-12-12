@@ -750,20 +750,39 @@ export const solveCount = () => solves;
 export function changesSide(before, written, { solved = false } = {}) {
   let at = written;
   if (written.patterns?.length) { at = clone(written); try { synchronizeSketchPatterns(at); } catch { return false; } }
-  return before.constraints.some((c) => {
-    if (c.type !== 'tangent' || c.side !== undefined || tangentPoint(before, c) !== undefined) return false;
-    const found = c.entities?.map((id) => lookup(before, id));
-    if (!found?.every(Boolean)) return false;
-    const kinds = found.map((f) => f.kind), round = found.find((f) => f.kind === 'circle' || f.kind === 'arc');
-    if (!kinds.includes('line') || !round) return false;
-    const lineId = c.entities[kinds.indexOf('line')], dir = (s) => { const [a, b] = lineCoords(s, lineId); return [b[0] - a[0], b[1] - a[1]]; };
+  return sidedTangents(before).some(({ lineId, round }) => {
+    const dir = (s) => { const [a, b] = lineCoords(s, lineId); return [b[0] - a[0], b[1] - a[1]]; };
     const d0 = dir(at), framed = dragStarts.has(before);
-    const kept = keptSide(dir(before), sideOfLine(before, lineId, round.entity.c), framed ? turnedLine(before, at, lineId, solved) : d0, d0, framed);
+    const kept = keptSide(dir(before), sideOfLine(before, lineId, round.c), framed ? turnedLine(before, at, lineId, solved) : d0, d0, framed);
     if (!kept) return false;
     if (!kept.read) return true;
     // The side at the target, named against `ref` as the solve reads it there.
     const named = d0[0] * kept.ref[0] + d0[1] * kept.ref[1] < 0 ? -1 : 1;
-    return (sideOfLine(at, lineId, round.entity.c) >= 0 ? 1 : -1) * named !== kept.side;
+    return (sideOfLine(at, lineId, round.c) >= 0 ? 1 : -1) * named !== kept.side;
+  });
+}
+// The Tangent constraints of `sketch` that can keep a side of a line through a drag (changesSide), as `{ lineId, round }`
+// (`round` the circle or arc entity): a circle or arc Tangent to a line, the Tangent not held at a point (an end shared, or
+// held On the other curve) and not storing its side.
+function sidedTangents(sketch) {
+  const out = [];
+  for (const c of sketch.constraints) {
+    if (c.type !== 'tangent' || c.side !== undefined || tangentPoint(sketch, c) !== undefined) continue;
+    const found = c.entities?.map((id) => lookup(sketch, id));
+    if (!found?.every(Boolean)) continue;
+    const kinds = found.map((f) => f.kind), round = found.find((f) => f.kind === 'circle' || f.kind === 'arc');
+    if (kinds.includes('line') && round) out.push({ lineId: c.entities[kinds.indexOf('line')], round: round.entity });
+  }
+  return out;
+}
+// Whether the circle or arc `entityId` has a side of a line to keep through a pointer drag: it is Tangent to a line of some
+// length (sidedTangents; one of no length has no side, keptSide). Anything else (an ellipse, a circle with no Tangent, one
+// Tangent to another circle, Concentric) has none, and a drag of it is what it is without `drag`.
+export function keepsLineSide(sketch, entityId) {
+  return sidedTangents(sketch).some(({ lineId, round }) => {
+    if (round.id !== entityId) return false;
+    const [a, b] = lineCoords(sketch, lineId);
+    return hypot(b[0] - a[0], b[1] - a[1]) > MIN_SIZE;
   });
 }
 

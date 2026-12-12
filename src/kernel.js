@@ -2941,8 +2941,8 @@ export function createDocumentEvaluator(limits = {}) {
   const exact = (keys) => [...entries, ...(session ? [session] : [])].find((checkpoint) => sameKeys(checkpoint.keys, keys)) ?? null;
   // The longest retained prefix of `keys` (at most `limit` steps) that holds what the document's later patterns need. One that
   // holds a round being edited (`edited`) must have built it with the stricter checks (`strict`, the positions that did).
-  const strictFor = (checkpoint, features, edited) => !edited.size || features.slice(0, checkpoint.keys.length).every((feature, index) => !edited.has(feature.id) || checkpoint.strict?.has(index));
-  const resumable = (keys, limit, features, edited) => {
+  const strictFor = (checkpoint, features, edited) => !edited?.size || features.slice(0, checkpoint.keys.length).every((feature, index) => !edited.has(feature.id) || checkpoint.strict?.has(index));
+  const resumable = (keys, limit, features, edited = null) => {
     let best = null;
     for (const checkpoint of [...entries, ...(session ? [session] : [])]) {
       if (best && checkpoint.keys.length <= best.keys.length) continue;

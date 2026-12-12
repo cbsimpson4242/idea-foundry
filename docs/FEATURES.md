@@ -849,7 +849,11 @@ gain items of the other kind. (A selection made before Extrude starts it as befo
 then picked in the open command.) One feature, one timeline tile, one Undo step. The rules:
 - A profile lying over a flat face of the model before the step, as seen: while the Extrude has faces and no profiles, a plain
   click takes the face when the profile lies on it (drawn on it) or behind it, and the profile when it floats in front of it
-  (where the pointer's ray meets the profile's sketch plane nearer the camera than the face, beyond a small tolerance);
+  (where the pointer's ray meets the profile's sketch plane nearer the camera than the face, beyond a small tolerance). This is
+  decided from the planes, never from the display mesh's depth: the sketch plane coplanar with the face's plane (taken through
+  the exact face's centre) means on the face, otherwise the two planes' depths along the ray are compared exactly; the
+  tolerance (0.001 mm, more on a model far from the origin, where the mesh's 32-bit coordinates round more) is measured across
+  the planes, so it holds however steeply the face is seen and in either camera. Only a face with no plane falls back to the mesh;
   **Shift**+click takes the other one (as Shift puts the origin planes before a face elsewhere). Once the Extrude has a
   profile, as in a sketch-profile Extrude and the empty Extrude, a click takes the profile. A profile over no flat face is
   taken either way. Touch and pen have no Shift (and the app has no other way to ask for the other pick), so there a profile
@@ -907,11 +911,11 @@ then picked in the open command.) One feature, one timeline tile, one Undo step.
   extraFaces?, sketch, profiles, distance, operation, targets?, …options }` (`src/extrude.js` `isMixedExtrude`). Projects
   with one are file version 21, with drawing sheets (version 20) or without; others keep their version, and an older app
   refuses version 21 as newer. Tests: `tests/extrude-mixed.test.js` (each rule against two steps, exact volumes, face counts
-  and boxes), `tests/extrude-mixed-ui.test.js` (chip, instant preview, the sketches offered), `tests/extrude-infer.test.js` (OK waiting for the Objects), `tests/step-reuse-mixed.test.js` (step reuse, faces
+  and boxes), `tests/extrude-mixed-ui.test.js` (chip, instant preview, the sketches offered), `tests/extrude-infer.test.js` (OK waiting for the Objects), `tests/profile-face-depth.test.js` (a profile on, behind or in front of a face), `tests/step-reuse-mixed.test.js` (step reuse, faces
   on shelled and threaded bodies, the names it gives), `tests/drawing-mixed.test.js` (file versions beside drawing sheets, a
   drawing view) and `npm run test:browser:extrude-mixed` (also the inferred Objects of a new mix, × clearing it, where
   its messages show, stored steps of either kind gaining the other, Enter right after a pick, the field at the arrow, and a
-  negative Join taken down to one kind, a reopened step offering only the sketches before it, a face under a profile and a profile floating in front of one, the hover after a toggle and when the model arrives, the note on a face clicked before the model has loaded, and the pick work a profile Extrude does).
+  negative Join taken down to one kind, a reopened step offering only the sketches before it, a face under a profile and a profile floating in front of one, a profile drawn on a face about 10 m from the origin seen steeply, the hover after a toggle and when the model arrives, the note on a face clicked before the model has loaded, and the pick work a profile Extrude does).
 
 Objects are picked on the model as it was before the extrude, and are stored as references
 (origin/construction planes by id, faces as guarded exact references like Split's), so they

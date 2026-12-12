@@ -11,6 +11,7 @@ import { planePoint } from '../src/frames.js';
 import { originPlane } from './origin-pick.js';
 import { nowhere, onlyIn } from './message-places.js';
 import { startToEdit } from './box-tool-browser.js';
+import { armFileChooser } from './file-chooser.js';
 
 // The page's kernel workers hold their evaluation replies (meshes) while `window.__holdMeshes` is set, in arrival order, until the
 // test lets them through (releaseMeshes): an Extrude then waits for the model before its step. Install with page.addInitScript.
@@ -1115,4 +1116,111 @@ export async function exerciseExtrudeMixedCost(page, mode) {
   await panel(page).waitFor({ state: 'hidden' });
   await waitVolume(page, 6000, 'the model as it was');
   console.log(`PASS ${mode}: To Object and Objects opened again in a sketch-profile Extrude reuse its body pick mesh`);
+}
+
+// A profile drawn on a face of a model about 10 m from the origin, seen steeply: in a face Extrude with faces and no profiles a plain
+// hover and click there take the face, as they do near the origin (exerciseExtrudeMixedOrder 7). The display mesh's 32-bit vertices
+// put that face's surface about 0.0004 mm off its exact plane, which seen at this angle is more than the old depth tolerance: the
+// decision compares the exact planes (src/profile-face-depth.js). Runs on a fresh page.
+export async function exerciseExtrudeMixedFar(page, mode) {
+  const shot = (name) => page.screenshot({ path: `.cache/extrude-mixed-${mode}-${name}.png` });
+  // A box whose +X face lies at x = 10000.0004 (its 32-bit vertices at x = 10000), and a sketch on that face with one rectangle.
+  const X = 10000.0004;
+  const doc = { features: [
+    { id: 'f1', type: 'box', operation: 'new', placement: { origin: 'XY' }, u: X - 40, v: 5000, length: 40, width: 30, height: 20 },
+    { id: 'f2', type: 'sketch', placement: { face: { feature: 'f1', normal: '+x' } },
+      points: [{ id: 'p1', u: 5008, v: 5 }, { id: 'p2', u: 5022, v: 5 }, { id: 'p3', u: 5022, v: 15 }, { id: 'p4', u: 5008, v: 15 }],
+      entities: [{ id: 'e1', kind: 'line', a: 'p1', b: 'p2', construction: false }, { id: 'e2', kind: 'line', a: 'p2', b: 'p3', construction: false },
+        { id: 'e3', kind: 'line', a: 'p3', b: 'p4', construction: false }, { id: 'e4', kind: 'line', a: 'p4', b: 'p1', construction: false }],
+      constraints: [], next: 100 },
+  ], metadata: {}, timelinePosition: 2 };
+  const project = { format: 'idea-foundry-project', version: 18, app: 'test', name: 'Far', savedAt: new Date(0).toISOString(), summary: { steps: 2 }, document: doc };
+  // (Through the plain file input, as in browsers without the File System Access pickers.)
+  await page.evaluate(() => { delete window.showSaveFilePicker; delete window.showOpenFilePicker; });
+  await armFileChooser(page);
+  const chooser = page.waitForEvent('filechooser');
+  await page.locator('#file-menu-button').click();
+  await page.locator('#file-open').click();
+  await (await chooser).setFiles({ name: 'far.foundry.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(project)) });
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#status').dataset.features || '[]').length === 2, null, { timeout: 60000 });
+  await waitVolume(page, 40 * 30 * 20, 'the far box');
+  await page.getByRole('button', { name: 'Fit view' }).click().catch(() => {});
+  await page.mouse.move(8, 8);
+
+  // ---- 1. A face Extrude of the box's top, then the view turned so the +X face is seen about 78 degrees off square-on ----------------
+  await clickAt(page, [X - 20, 5015, 20]);
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#viewport').dataset.selection || '[]').length === 1, null, { timeout: 10000 });
+  await page.mouse.move(8, 8);
+  await page.keyboard.press('e');
+  await pickIs(page, 'faces');
+  await waitChip(page, '1 face');
+  await ready(page);
+  const onFace = [X, 5015, 10];
+  // Degrees between the +X face's normal and the line from the profile's centre to the eye.
+  const offSquare = async () => {
+    const [eye] = JSON.parse(await page.locator('canvas').getAttribute('data-camera'));
+    const d = eye.map((value, axis) => value - onFace[axis]);
+    return Math.acos(d[0] / Math.hypot(...d)) * 180 / Math.PI;
+  };
+  const orbit = async (dx) => {
+    const rect = await page.locator('canvas').boundingBox();
+    const from = { x: Math.round(rect.x + rect.width * 0.15), y: Math.round(rect.y + rect.height * 0.86) };
+    await page.mouse.move(from.x, from.y);
+    await page.keyboard.down('Shift');
+    await page.mouse.down({ button: 'middle' });
+    await page.mouse.move(from.x + dx, from.y - 6, { steps: 6 });
+    await page.mouse.up({ button: 'middle' });
+    await page.keyboard.up('Shift');
+    await page.mouse.move(8, 8);
+    await frames(page, 3);
+  };
+  // From the Front view (seen from -Y, the +X face edge-on), orbit towards +X until the face is seen 72 to 84 degrees off square-on.
+  await page.locator('.viewcube-face[data-face="Front"] [data-key="0,-1,0"]').click();
+  await page.waitForFunction(() => document.querySelector('#view-cube').dataset.direction === '0.00,-1.00,0.00', null, { timeout: 10000 });
+  await page.waitForTimeout(450);
+  let angle = await offSquare();
+  await orbit(20);
+  let next = await offSquare();
+  const perPixel = (next - angle) / 20;
+  assert.ok(Math.abs(perPixel) > 0.05, `the orbit turned the view (${angle} -> ${next} degrees)`);
+  for (let tries = 0; tries < 4 && (next < 72 || next > 84); tries++) {
+    await orbit(Math.max(-200, Math.min(200, Math.round((78 - next) / perPixel))));
+    next = await offSquare();
+  }
+  angle = next;
+  assert.ok(angle >= 72 && angle <= 84, `the +X face is seen steeply (${angle.toFixed(1)} degrees off square-on)`);
+  assert.equal(await page.locator('canvas').getAttribute('data-projection') ?? 'perspective', 'perspective');
+
+  // ---- 2. The profile on the face takes the pointer; a plain hover shows the face, a plain click takes it --------------------------
+  const project3 = await createProjector(page);
+  let q, under;
+  for (const end = Date.now() + 15000; ;) {
+    q = project3(onFace);
+    await page.mouse.move(q.x - 3, q.y - 3);
+    await page.mouse.move(q.x, q.y, { steps: 2 });
+    under = await page.evaluate(({ x, y }) => { const node = document.elementFromPoint(x, y); return node?.dataset?.profile ? node.closest('[data-sketch]')?.dataset.sketch ?? null : null; }, q);
+    if (under === 'f2' || Date.now() > end) break;
+    await frames(page, 2);
+  }
+  assert.equal(under, 'f2', 'the profile drawn on the far face takes the pointer');
+  await page.waitForFunction(() => Boolean(document.querySelector('#viewport').dataset.extrudeHover) && !document.querySelector('#sketch-layer').dataset.hoverProfile, null, { timeout: 10000 })
+    .catch(async (error) => { throw new Error(`a profile drawn on a far face seen steeply: the face on a plain hover (${await page.evaluate(() => JSON.stringify({ face: document.querySelector('#viewport').dataset.extrudeHover ?? '', profile: document.querySelector('#sketch-layer').dataset.hoverProfile ?? '' }))}): ${error.message}`); });
+  await page.mouse.click(q.x, q.y);
+  await waitChip(page, '2 faces');
+  assert.equal((await draft(page)).sketch, undefined, 'the plain click took the face, not the profile');
+  await ready(page);
+  await shot('13-far-profile-on-face');
+  // Shift still takes the profile.
+  await page.mouse.click(q.x, q.y);
+  await waitChip(page, '1 face');
+  await ready(page);
+  await page.keyboard.down('Shift');
+  await page.mouse.click(q.x, q.y);
+  await page.keyboard.up('Shift');
+  await pickIs(page, 'mixed');
+  assert.equal((await draft(page)).sketch, 'f2', 'Shift took the profile');
+  await ready(page);
+  await page.keyboard.press('Escape');
+  await panel(page).waitFor({ state: 'hidden' });
+  console.log(`PASS ${mode}: a profile drawn on a face 10 m from the origin, seen ${angle.toFixed(0)} degrees off square-on, lets the face take the plain click`);
 }

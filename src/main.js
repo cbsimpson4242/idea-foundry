@@ -36,6 +36,7 @@ import { createExtrudeOptions } from './extrude-panel.js';
 import { createProfileExtrudeGizmo, taperFromDrag } from './profile-extrude-gizmo.js';
 import { extrudePickOf, profileSketchesBefore } from './extrude-pick.js';
 import { commitOnce, recordInference, settleInference } from './extrude-infer.js';
+import { profileBehindFace } from './profile-face-depth.js';
 import { dragPivot, gizmoCenter, identityMove, isIdentityMove, isMoveValid, moveEqual, rotateAbout, translateBy } from './move-math.js';
 import { draggedMesh } from './move-drag-view.js';
 import { PRIMITIVES, PRIMITIVE_TYPES, normalizePrimitive, primitiveHasHeight } from './primitives.js';
@@ -3909,15 +3910,15 @@ function extrudeToggleProfile(sketchId, key) {
 // `plane`, met by the pointer's ray nearer the camera than the face); Shift takes the other one, as Shift puts the origin planes
 // before a face elsewhere. Once the Extrude has a profile, the profile (as in a sketch-profile Extrude, and in the empty Extrude).
 // A profile over no flat face is taken either way. Before the model before the step has loaded, any face under the pointer counts
-// (its click then says to click again in a moment). -> true: the face.
-const PROFILE_FRONT_TOLERANCE = 1e-3; // mm, and relative to the distance (a sketch drawn on the face lies on it)
+// (its click then says to click again in a moment). "On or behind" compares planes (the sketch plane coplanar with the face's, taken
+// through the face's exact centre, or met further along the ray), never the display mesh's depth, whose 32-bit rounding on a large
+// model seen steeply exceeds any tolerance; only a face with no plane falls back to the mesh (profile-face-depth.js). -> true: the face.
 function extrudeFaceFirst(event, plane = null) {
   const session = extrudeSession;
   if (!session || session.profiles.length) return false;
   const hit = viewport.faceHit(event.clientX, event.clientY, { input: Boolean(session.inputMesh) });
   if (!hit || (session.inputMesh && !hit.face.plane)) return false;
-  const depth = plane ? viewport.planeDepth(event.clientX, event.clientY, plane) : null;
-  const behind = depth === null || hit.distance <= depth + Math.max(PROFILE_FRONT_TOLERANCE, depth * 1e-6);
+  const behind = profileBehindFace({ ray: viewport.ray(event.clientX, event.clientY), facePlane: hit.face.plane ?? null, faceCenter: hit.face.center ?? null, faceDistance: hit.distance, sketchPlane: plane });
   return event.shiftKey ? !behind : behind;
 }
 // The sketch profiles of the open mixed Extrude as its instant preview needs them: { plane, profiles } of the sketch as the model

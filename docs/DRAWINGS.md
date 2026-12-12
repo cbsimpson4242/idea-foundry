@@ -54,9 +54,11 @@ and the links every drawn line keeps to the model are already shaped for them (s
   machine the ten views take about 1.6 s, frames while computing have a median of 16.6 ms (p95 about 21 ms) against 16.7 ms idle,
   and no task over 50 ms; on a CI runner (software rendering) 7.3 s, a median frame of 154 ms while computing against 148 ms idle,
   and no task over 50 ms. The check compares with the same machine's idle frames rather than a fixed time: a median frame while
-  computing of at most 1.5 times the idle median (or 25 ms), and no task of 500 ms or more. It takes three samples of each (the
-  computation in three fresh tabs of the project, the idle zoom three times) and compares the best of three against the best of
-  three, so one slow moment of a shared runner does not fail it; the TIMING line lists every sample.
+  computing of at most 1.5 times the idle median (or 25 ms), and no task of 500 ms or more. It takes three samples (the
+  computation in three fresh tabs of the project), each with its own idle zoom in the same tab right after the views are done, since
+  a shared runner's frame time drifts by several times from one moment to the next; the frame check passes when the best of the
+  three samples holds against its own idle median, and the stall check takes the sample with the shortest longest task, so one slow
+  moment of a shared runner does not fail them. The TIMING line lists every sample.
 - **Out of date until recomputed.** A view whose model state has no result yet keeps showing its last line work, faded, with an
   orange dashed frame and *Out of date*; while its sheet is open it is recomputed automatically. Stop leaves the views out of date
   until Update Views (or the next model change). An export always waits for every view it writes and refuses to write a view that is

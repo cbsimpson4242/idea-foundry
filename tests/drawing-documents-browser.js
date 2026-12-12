@@ -203,9 +203,11 @@ export async function exerciseDrawingTiming(page, directory, { report = () => {}
   await openFile(page, file, 40);
   assert.deepEqual(await sheetNames(page), ['Assembly']);
 
-  // Open the sheet, then zoom (wheel, every other frame) and pan (middle button) while the ten views compute. Three samples, each in a
-  // fresh tab of the same project (a new document: nothing computed yet), the tab before it closed; and three of the same zoom with
-  // nothing computing. The checks compare the best of each three, so one slow moment of a shared runner cannot fail them.
+  // Open the sheet, then zoom (wheel, every other frame) and pan (middle button) while the ten views compute; right after, the same zoom
+  // in the same tab with nothing computing (this machine's own frame time for the sheet at that moment: software rendering in CI is much
+  // slower, and a shared runner's speed drifts from one moment to the next). Three samples, each in a fresh tab of the same project (a
+  // new document: nothing computed yet), the tab before it closed. The checks take the best of the three, so one slow moment of a
+  // shared runner cannot fail them.
   const measure = async () => {
     const began = Date.now();
     await openSheet(page, 'Assembly');
@@ -229,7 +231,8 @@ export async function exerciseDrawingTiming(page, directory, { report = () => {}
     await allCurrent(page, 10, 600000);
     const computeMs = Date.now() - began;
     const long = await page.evaluate(() => { window.__drawingLongObserver.disconnect(); return window.__drawingLong; });
-    return { computeMs, frames: stats(during), panMovesMs: panMs, longTasks: { count: long.length, totalMs: Math.round(long.reduce((sum, value) => sum + value, 0)), maxMs: Math.round(Math.max(0, ...long)) } };
+    const idle = stats(await zoomFrames(page, false, 60));
+    return { computeMs, frames: stats(during), idle, panMovesMs: panMs, longTasks: { count: long.length, totalMs: Math.round(long.reduce((sum, value) => sum + value, 0)), maxMs: Math.round(Math.max(0, ...long)) } };
   };
   const samples = [];
   for (let i = 0; i < 3; i++) {
@@ -243,22 +246,19 @@ export async function exerciseDrawingTiming(page, directory, { report = () => {}
     samples.push(await measure());
   }
   const segments = await page.evaluate(() => [...document.querySelectorAll('#drawing-canvas .dw-view path')].reduce((n, path) => n + (path.getAttribute('d').match(/[LCA]/g) ?? []).length, 0));
-  // The same zoom with nothing computing: this machine's own frame time for the sheet (software rendering in CI is much slower).
-  const idle = [];
-  for (let i = 0; i < 3; i++) idle.push(stats(await zoomFrames(page, false, 60)));
   const best = (list, value) => list.reduce((a, b) => (value(b) < value(a) ? b : a));
-  const bestDuring = best(samples, (sample) => sample.frames.median);
+  // The sample whose frames while computing came closest to its own idle frames.
+  const bestPair = best(samples, (sample) => sample.frames.median / Math.max(25, 1.5 * sample.idle.median));
   const timing = {
-    views: 10, bodies: 40, computeMs: bestDuring.computeMs, segments, framesWhileComputing: bestDuring.frames, framesIdle: best(idle, (item) => item.median),
-    panMovesMs: bestDuring.panMovesMs, longTasks: best(samples, (sample) => sample.longTasks.maxMs).longTasks,
-    samples: samples.map((sample) => ({ computeMs: sample.computeMs, median: sample.frames.median, p95: sample.frames.p95, longMaxMs: sample.longTasks.maxMs })),
-    idleMedians: idle.map((item) => item.median),
+    views: 10, bodies: 40, computeMs: bestPair.computeMs, segments, framesWhileComputing: bestPair.frames, framesIdle: bestPair.idle,
+    panMovesMs: bestPair.panMovesMs, longTasks: best(samples, (sample) => sample.longTasks.maxMs).longTasks,
+    samples: samples.map((sample) => ({ computeMs: sample.computeMs, median: sample.frames.median, idleMedian: sample.idle.median, p95: sample.frames.p95, longMaxMs: sample.longTasks.maxMs })),
   };
   report(timing);
   assert.ok(segments > 500, `the views have their line work (${segments} segments)`);
   // Pan and zoom stay smooth while the views compute: the work is in the worker and the page only draws results as they come, so
-  // frames are about as quick as the same zoom with nothing computing, and the page's own work comes in short pieces. Best of three
-  // against best of three.
+  // frames are about as quick as the same zoom with nothing computing, and the page's own work comes in short pieces. The best of the
+  // three samples, each against its own idle frames.
   assert.ok(timing.framesWhileComputing.median <= Math.max(25, 1.5 * timing.framesIdle.median), `frames while computing against idle: ${JSON.stringify(timing)}`);
   assert.ok(timing.longTasks.maxMs < 500, `no long stall of the page while computing: ${JSON.stringify(timing.samples)}`);
 

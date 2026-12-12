@@ -2,7 +2,7 @@
 // resolved (name first, coordinates second, otherwise not at all), and how round.js validates and compares the stored name.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { JOINED_ONLY, NEW_ONLY, edgeNames, edgePair, nameSet, priorEdgeNames, priorSets, refreshEdgeRefs, resolveEdge, validEdgeName, withoutJoined } from '../src/topology-names.js';
+import { JOINED_ONLY, NEW_ONLY, besideNames, edgeNames, edgePair, nameSet, priorEdgeNames, priorSets, refreshEdgeRefs, resolveEdge, validEdgeName, withoutJoined } from '../src/topology-names.js';
 import { edgeMatches, roundEqual, validateRound } from '../src/round.js';
 
 const edge = (m, faces, extra = {}) => ({ a: m.map((value) => value - 1), m, b: m.map((value) => value + 1), faces, ...extra });
@@ -136,6 +136,9 @@ test('the prior view: a face\'s names without those only this version gives', ()
   const { names, prior } = front([34.5]);
   assert.deepEqual(names.map((name) => name.faces), [[['f2:end'], ['f2:side:e1', 'f2:side:e5']], [['f2:end'], ['f2:side:e5']]]);
   assert.deepEqual(prior, [0, 1].map((index) => ({ faces: [['f2:end'], ['f2:side:e5']], index, of: 2, axis: 0 })), 'that version\'s names and order');
+  // A face Extrude's side beside a face that version left unnamed is this version's alone; beside F, as that version named it.
+  assert.deepEqual(besideNames('f9', [J('f1:-v')]), [J('f9:beside:f1:-v')]);
+  assert.deepEqual(besideNames('f9', [J('f2:side:e1'), N('f2:side:e5')]), [N('f9:beside:f2:side:e5')]);
 });
 
 test('a stored edge name is matched against the names that version gave, then against the names as they are', () => {

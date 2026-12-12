@@ -101,3 +101,31 @@ test('a Fillet picked now on F stores F\'s names and stays on F after the second
     assert.deepEqual(spans(notchValues(edit([...shelled, fillet]))), [[0, 25]], what);
   }
 });
+
+test('names built from a face-edited face (a face Extrude\'s sides, a Shell\'s walls) are this version\'s alone, as that release left them unnamed', async () => {
+  // A box (f1) whose back is offset 2 mm (f2: that release left the face-edited box unnamed), its top pushed out as a new body (f3: the
+  // sides beside the face-edited faces) and the box shelled closed (f4: walls offset from them). The names are shown as any, but
+  // inside the kernel they carry JOINED_ONLY, so the names that release gave (none here) are read back without them.
+  const { createDocumentEvaluator } = await import('../src/kernel.js');
+  const { exactFaceReference } = await import('../src/face-reference.js');
+  const { JOINED_ONLY, NEW_ONLY } = await import('../src/topology-names.js');
+  const steps = [{ id: 'f1', type: 'box', operation: 'new', placement: { origin: 'XY' }, u: 0, v: 0, length: 20, width: 10, height: 10 }];
+  const back = run(steps).faces.find((face) => JSON.stringify(face.name?.faces) === JSON.stringify(['f1:+v']));
+  steps.push({ id: 'f2', type: 'offset-face', body: 'f1', faces: [{ index: back.index, center: back.center, plane: back.plane, name: { faces: ['f1:+v'] } }], distance: 2 });
+  const top = run(steps).faces.find((face) => JSON.stringify(face.name?.faces) === JSON.stringify(['f1:+n']));
+  steps.push({ id: 'f3', type: 'extrude', body: 'f1', plane: top.plane, pivot: [...top.center], faceRef: exactFaceReference(top, { named: true }), distance: 3, operation: 'new' });
+  steps.push({ id: 'f4', type: 'shell', body: 'f1', faces: [], direction: 'inside', insideThickness: 1, outsideThickness: 0, kind: 'sharp', tangentChain: true });
+  const evaluator = createDocumentEvaluator();
+  try {
+    const resolved = resolveFeatures(steps);
+    const mesh = evaluator.evaluate(resolved);
+    const shown = new Set(mesh.faces.flatMap((face) => face.name?.faces ?? []));
+    assert.ok(shown.has('f3:beside:f1:+v') && shown.has('f4:inner:f1:+v'), [...shown].join(', '));
+    const kept = evaluator.exactBodies(resolved).bodies.flatMap((item) => item.body.names?.faces ?? []).flat().filter(Boolean);
+    const role = kept.filter((name) => /:(beside|inner|outer|rim):/.test(name));
+    assert.ok(role.length >= 8, `${role.length} side and wall names`);
+    assert.deepEqual(role.filter((name) => !name.endsWith(`${JOINED_ONLY}${NEW_ONLY}`)), [], 'every side and wall name is this version\'s alone');
+    // The records say that release gave none of these faces a name.
+    assert.ok(mesh.faces.filter((face) => face.name).every((face) => face.priorName === null || face.name.faces.every((name) => name === 'f3:end' || name === 'f3:start')), 'no face but the push\'s own caps had a name in that release');
+  } finally { evaluator.dispose(); }
+});

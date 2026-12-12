@@ -176,8 +176,11 @@ larger model, one process per seed, prints its own replay command and writes a f
   replays, as before.
 - **`all` steps** run again after any change before them. Bodies they hand back as they are keep their tokens; bodies they make
   get new ones, so the steps that read those run again too.
-- **The first edit after an open from kept shapes** (`src/geometry-cache.js`): nothing was recorded yet, so it replays from the
-  edited step once, as before; from then on edits reuse.
+- **The first edit after an open from kept shapes** (`src/geometry-cache.js`): nothing was recorded yet, and kept shapes hold
+  only the complete document's checkpoint, so it replays once from the start, as before; from then on edits reuse. A production
+  build keeps the shapes of an open whose steps took `WORTH_MS` (3 s) or more, so whether a later open of the same document
+  starts like this depends on how long the earlier one took (`tests/step-reuse-browser-runner.js` checks its `?stepReuseCheck`
+  preview in a browser profile of its own for that reason).
 - **The step a preview infers its operation for** (`inferProfileOperation`) is never recorded.
 - **A Fillet / Chamfer being edited** (`edited`, editor.js) always runs: it gets stricter checks than one rebuilt from the
   document and may be refused where a recording made without them was kept. It is recorded as usual, and that recording may

@@ -1,8 +1,10 @@
 // Shared geometry (geometry-share.js, geometry-share-codec.js): an entry of the geometry cache travels through the project store as
 // bytes and comes back as exactly the value it was; with the real kernel and a real deploy/store.py, one "computer" (an evaluator,
-// its own cache store in memory) builds a document and uploads its entry, and another one opens the same document from the store
-// without replaying a step, exactly as a rebuild gives it; a doubtful entry is refused, deleted from the store and the document
-// rebuilt; a store that is not there, slow or silent, or a document of no store project, changes nothing.
+// its own cache store in memory) builds and saves a document and uploads its entry, and another one opens the same document from the
+// store without replaying a step, exactly as a rebuild gives it; only saved states are uploaded, never during a command; an entry
+// proved bad (whole bytes matching their sha256 whose content fails a check, or shapes that stopped the engine) is deleted from the
+// store, refused there from then on, and the document rebuilt, while a transfer that fails or arrives damaged changes nothing in the
+// store; a store that is not there, slow or silent, or a document of no store project, changes nothing.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { randomBytes } from 'node:crypto';
@@ -12,10 +14,11 @@ import * as kernel from '../src/kernel.js';
 import { resolveFeatures } from '../src/document.js';
 import { readExactBodies, writeExactBodies } from '../src/brep-transfer.js';
 import { CACHE_FORMAT, approxBytes, checkpointOf, createGeometryCache, createMemoryGeometryStore, entryOf, entryProblem, entrySeal, prefixHashes } from '../src/geometry-cache.js';
-import { ENTRY_CODEC, decodeEntry, encodeEntry, packEntry, unpackEntry } from '../src/geometry-share-codec.js';
-import { createGeometryShare, remoteSummary, tooSlow } from '../src/geometry-share.js';
+import { ENTRY_CODEC, MAX_DEPTH, decodeEntry, encodeEntry, isDamaged, packEntry, unpackEntry } from '../src/geometry-share-codec.js';
+import { createGeometryShare, dropLocalEntries, remoteSummary, tooSlow } from '../src/geometry-share.js';
+import { createMemoryShareMarks } from '../src/geometry-share-marks.js';
 import { createStoreClient } from '../src/store-client.js';
-import { call, noPython, project, removeTempDirs, startStore, tempDir } from './store-helpers.js';
+import { call, noPython, project, removeTempDirs, sha256, startStore, tempDir } from './store-helpers.js';
 
 before(async () => kernel.initializeKernel({ wasmBinary: await readFile(new URL(import.meta.resolve('replicad-opencascadejs/wasm'))) }));
 const running = [];
@@ -95,7 +98,26 @@ test('the codec carries any value the cache keeps exactly, and refuses what it c
   await assert.rejects(unpackEntry(blob, { size: size - 1 }), /larger than its record/);
   await assert.rejects(unpackEntry(blob, { size: size + 1 }), /smaller than its record/);
   await assert.rejects(unpackEntry(new Blob([gzipSync(Buffer.alloc(1 << 20))]), { size: 4096 }), /larger than its record/, 'a stream that grows is stopped at the size');
-  await assert.rejects(unpackEntry(new Blob([bytes]), { size }), 'bytes that are not gzip');
+  await assert.rejects(unpackEntry(new Blob([bytes]), { size }), (error) => isDamaged(error), 'whole bytes that are not gzip are damaged');
+  await assert.rejects(unpackEntry(new Blob([bytes]).stream(), { size }), (error) => !isDamaged(error), 'from a stream it may be the transfer');
+  assert.throws(() => decodeEntry(new Uint8Array(4)), (error) => isDamaged(error), 'a refusal of what the bytes hold proves them bad');
+
+  // Bounded by the bytes themselves: each range once, in increasing order, never overlapping; nesting and numbers bounded.
+  const withData = (tree, binary) => { const head = forged(tree); const out = new Uint8Array(head.length + binary); out.set(head); return out; };
+  assert.deepStrictEqual(decodeEntry(withData({ a: { $a: ['Uint8Array', 0, 8] }, b: { $a: ['Uint8Array', 8, 8] } }, 16)), { a: new Uint8Array(8), b: new Uint8Array(8) });
+  for (const [tree, words] of [
+    [{ a: { $a: ['Uint8Array', 0, 8] }, b: { $a: ['Uint8Array', 0, 8] } }, /uses its data twice/],
+    [{ a: { $a: ['Uint8Array', 0, 16] }, b: { $a: ['Uint8Array', 8, 8] } }, /uses its data twice/],
+    [{ a: { $a: ['Uint8Array', 8, 8] }, b: { $B: [0, 8] } }, /uses its data twice/],
+    [{ a: { $b: '9'.repeat(5000) } }, /damaged number/],
+    [JSON.parse('['.repeat(MAX_DEPTH + 2) + ']'.repeat(MAX_DEPTH + 2)), /nested too deeply/],
+  ]) assert.throws(() => decodeEntry(withData(tree, 16)), (error) => isDamaged(error) && words.test(error.message), String(words));
+  // A small upload that claims to expand without bound: 100000 references to one 1 MB range are refused at the second, before
+  // anything near their sum is allocated.
+  const bomb = withData({ many: Array.from({ length: 100000 }, () => ({ $a: ['Uint8Array', 0, 1 << 20] })) }, 1 << 20);
+  const packedBomb = gzipSync(bomb);
+  assert.ok(packedBomb.length < 200 * 1024, `${packedBomb.length} bytes sent`);
+  await assert.rejects(unpackEntry(new Uint8Array(packedBomb), { size: bomb.length }), /uses its data twice/);
 });
 
 test('a real entry comes back from its bytes exactly: the same seal, the same checks, the same model without a rebuild', async () => {
@@ -120,15 +142,21 @@ test('the rules: which store records serve this engine, and when a download is t
   const keys = keysOf(DOCUMENT);
   const hash = prefixHashes(ENGINE, keys, [6]).get(6);
   const record = { key: `${hash}.6`, engine: ENGINE, cacheFormat: CACHE_FORMAT, codec: ENTRY_CODEC, kind: 'result', steps: 6, seal: '0123456789abcdef', size: 100, bytes: 50 };
+  record.sha256 = 'c'.repeat(64);
   assert.deepEqual(remoteSummary(record, { engine: ENGINE }), { id: `${hash}.6`, engine: ENGINE, hash, length: 6, kind: 'result', record });
-  for (const change of [{ engine: 'another build' }, { cacheFormat: CACHE_FORMAT + 1 }, { codec: ENTRY_CODEC + 1 }, { steps: 5 }, { key: 'x.6' }, { kind: 'other' }, { seal: 'x' }, { size: '100' }]) {
+  for (const change of [{ engine: 'another build' }, { cacheFormat: CACHE_FORMAT + 1 }, { codec: ENTRY_CODEC + 1 }, { steps: 5 }, { key: 'x.6' }, { kind: 'other' }, { seal: 'x' }, { size: '100' }, { sha256: 'x' }]) {
     assert.equal(remoteSummary({ ...record, ...change }, { engine: ENGINE }), null, JSON.stringify(change));
   }
-  assert.equal(tooSlow({ done: 10, total: 100, elapsed: 1000, costMs: 2000 }), false, 'never judged in the first seconds');
+  assert.equal(tooSlow({ done: 10, total: 100, elapsed: 1000, costMs: 2000 }), false, 'never judged in the first moments');
   assert.equal(tooSlow({ done: 10, total: 100, elapsed: 4000, costMs: 60000 }), false, '40 s to fetch what took 60 s to build: worth it');
   assert.equal(tooSlow({ done: 10, total: 100, elapsed: 8000, costMs: 60000 }), true, '80 s to fetch what took 60 s to build: not');
-  assert.equal(tooSlow({ done: 90, total: 100, elapsed: 4000, costMs: 100 }), false, 'a quick fetch of a quick build is never refused under the floor');
+  assert.equal(tooSlow({ done: 10, total: 100, elapsed: 4000, costMs: 60000, readMs: 25000 }), true, 'reading the shapes counts too');
+  assert.equal(tooSlow({ done: 90, total: 100, elapsed: 1600, costMs: 100 }), false, 'a quick fetch of a quick build is never refused under the floor');
   assert.equal(tooSlow({ done: 0, total: 100, elapsed: 9000, costMs: 1 }), false, 'nothing yet: the idle timeout decides');
+  // Before it starts, from the link speed measured last (bytes per ms): 3 MB at 20 Mbit/s (2500 bytes/ms) is 1.2 s.
+  assert.equal(tooSlow({ total: 3e6, rate: 2500, costMs: 11000, readMs: 1400 }), false);
+  assert.equal(tooSlow({ total: 3e6, rate: 250, costMs: 11000, readMs: 1400 }), true, 'at 2 Mbit/s it would take 12 s: rebuilding is quicker');
+  assert.equal(tooSlow({ total: 3e6, rate: 0, costMs: 11000 }), false, 'no measurement yet: tried');
 });
 
 // ---- Two computers and a real store --------------------------------------------------------------------------------------------
@@ -139,32 +167,42 @@ async function storeWithProject() {
   const made = await call(store.port, 'POST', '/api/store/projects', { headers: { 'X-Foundry-Name': 'Shared' }, body: project('Shared') });
   return { store, id: made.json().id, client: createStoreClient({ base: `http://127.0.0.1:${store.port}/api/store/` }) };
 }
-// One computer: its evaluator, its own cache store, the cache and the share as kernel.worker.js wires them.
-function computer({ client, project, share: options = {} }) {
+// One computer: its evaluator, its own cache store, the cache and the share as kernel.worker.js wires them, and the page's share
+// configuration (`save`: the store save the document is unchanged from, or null; `command`).
+function computer({ client, project, save = 1, share: options = {} }) {
   const evaluator = kernel.createDocumentEvaluator();
   const store = createMemoryGeometryStore();
   const notes = [];
   let due = null;
   const report = (note) => notes.push(note);
-  const share = createGeometryShare({ client, store, evaluator, engine: ENGINE, report, ...options });
-  share.configure(project ? { project, machine: 'Test PC' } : null);
+  const share = createGeometryShare({ client, store, evaluator, engine: ENGINE, report, locks: null, ...options });
+  let config = project ? { project, machine: 'Test PC', save: null, command: false } : null;
+  share.configure(config);
   const cache = createGeometryCache({ evaluator, store: share.wrap(store), engine: ENGINE, brep, worthMs: 0, idleMs: 1, report, timers: { set: (callback) => { due = callback; return 1; }, clear: () => { due = null; } } });
   const progress = [];
+  const write = async () => { while (due) { const run = due; due = null; await run(); } };
   return {
     evaluator, store, cache, share, notes, progress,
-    // An accepted evaluation as the worker runs it: shared shapes first, then the cache, then the evaluation; then the write.
-    async open(features) {
+    // An accepted evaluation as the worker runs it: shared shapes first, then the cache, then the evaluation (the fetched shapes'
+    // mark comes down after it); then the page says the document is the saved one (`saveAs`, null: it has unsaved changes), and the
+    // cache writes its entry.
+    async open(features, { saveAs = save, release = true } = {}) {
       const resolved = resolveFeatures(features);
+      share.accepted(resolved);
       const fetched = await share.fill(resolved, { onProgress: (update) => progress.push(update) });
       const found = await cache.restore(resolved);
       await share.settle(fetched, found);
       const result = timed(evaluator, features);
+      if (release) await share.release(fetched);
       cache.noteResult(resolved);
+      this.configure({ save: saveAs });
       cache.idle();
-      while (due) { const run = due; due = null; await run(); }
+      await write();
       await share.whenIdle();
       return { fetched, found, ...result };
     },
+    configure(change) { if (config) { config = { ...config, ...change }; share.configure(config); } },
+    write,
     dispose() { share.close(); evaluator.dispose(); },
   };
 }
@@ -181,6 +219,7 @@ test('one computer builds and uploads; another opens the same document from the 
   const listed = (await call(store.port, 'GET', `/api/store/projects/${id}/geometry-cache`)).json().entries;
   assert.equal(listed.length, 1);
   assert.equal(listed[0].machine, 'Test PC');
+  assert.equal(listed[0].save, 1, 'the save it was built from');
   assert.equal(listed[0].bytes, uploaded.bytes);
 
   const second = computer({ client, project: id });
@@ -191,20 +230,30 @@ test('one computer builds and uploads; another opens the same document from the 
   assert.deepStrictEqual(opened.mesh, built.mesh, 'exactly the model the first computer built');
   const fetchedNote = shared(second.notes, 'fetched')[0];
   assert.equal(fetchedNote.bytes, uploaded.bytes);
-  assert.ok(second.progress.some((update) => update.phase === 'fetch' && update.done === update.total && update.total === uploaded.bytes), JSON.stringify(second.progress));
+  assert.deepEqual([opened.fetched.machine, opened.fetched.save], ['Test PC', 1], 'where the shapes came from');
+  assert.ok(second.progress.some((update) => update.phase === 'fetch' && update.done === update.total && update.total === uploaded.bytes && update.from?.machine === 'Test PC'), JSON.stringify(second.progress));
   assert.deepEqual(shared(second.notes, 'uploaded'), [], 'nothing is sent back: the entry came from the store');
 
   // A third opens it with the entry in its own cache already: the store is not asked to send it again.
   const again = await second.open(DOCUMENT);
   assert.equal(again.fetched, null);
 
-  // A later edit is written and uploaded as its own entry; the store then keeps both.
+  // A later edit, not saved: written to this computer's cache, never uploaded.
   const longer = [...DOCUMENT, hole('f7', 30)];
-  await second.open(longer);
+  await second.open(longer, { saveAs: null });
+  assert.deepEqual(shared(second.notes, 'uploaded'), [], 'an unsaved state is not uploaded');
+  // Saved while the user is in a command: the upload waits for the command to end.
+  second.configure({ command: true });
+  second.configure({ save: 2 });
+  await new Promise((done) => setTimeout(done, 400));
+  assert.deepEqual(shared(second.notes, 'uploaded'), [], 'never during a command');
+  second.configure({ command: false });
+  await second.share.whenIdle();
   assert.equal(shared(second.notes, 'uploaded').at(-1)?.steps, longer.length);
+  assert.equal(shared(second.notes, 'uploaded').at(-1)?.save, 2);
   assert.equal((await call(store.port, 'GET', `/api/store/projects/${id}/geometry-cache`)).json().entries.length, 2);
   // The first computer, holding the shorter entry locally, fetches the longer one for the longer document.
-  const resumed = await first.open(longer);
+  const resumed = await first.open(longer, { saveAs: 2 });
   assert.equal(resumed.fetched?.steps, longer.length);
   assert.equal(resumed.replayed, 0);
   first.dispose(); second.dispose();
@@ -218,14 +267,16 @@ test('a doubtful entry is refused, deleted from the store, and the document rebu
   const entry = await writtenEntry(DOCUMENT);
   const put = async (value, meta = {}) => {
     const { blob, size } = await packEntry(value);
-    const record = { engine: ENGINE, cacheFormat: CACHE_FORMAT, codec: ENTRY_CODEC, kind: 'result', steps: keys.length, seal: entrySeal(value), size, costMs: 1000, ...meta };
-    const res = await call(store.port, 'PUT', `/api/store/projects/${id}/geometry-cache/${key}`, { headers: { 'X-Foundry-Entry': encodeURIComponent(JSON.stringify(record)), 'X-Foundry-Replace-Entry': '1' }, body: Buffer.from(await blob.arrayBuffer()) });
+    const body = Buffer.from(await blob.arrayBuffer());
+    const record = { engine: ENGINE, cacheFormat: CACHE_FORMAT, codec: ENTRY_CODEC, kind: 'result', steps: keys.length, seal: entrySeal(value), size, costMs: 1000, save: 1, sha256: sha256(body), ...meta };
+    const res = await call(store.port, 'PUT', `/api/store/projects/${id}/geometry-cache/${key}`, { headers: { 'X-Foundry-Entry': encodeURIComponent(JSON.stringify(record)), 'X-Foundry-Replace-Entry': '1' }, body });
     assert.ok(res.status === 201 || res.status === 200, res.body.toString());
+    return body;
   };
   const listed = async () => (await call(store.port, 'GET', `/api/store/projects/${id}/geometry-cache`)).json().entries;
 
-  // A seal that is not the entry's: refused before it is kept here.
-  await put(entry, { seal: '0123456789abcdef' });
+  // A seal that is not the entry's: refused before it is kept here, and those bytes are refused by the store from then on.
+  const sealed = await put(entry, { seal: '0123456789abcdef' });
   let other = computer({ client, project: id });
   let opened = await other.open(DOCUMENT);
   assert.equal(opened.fetched, null);
@@ -236,6 +287,8 @@ test('a doubtful entry is refused, deleted from the store, and the document rebu
   assert.equal((await listed()).length, 1);
   assert.equal((await listed())[0].seal, entrySeal(entry));
   other.dispose();
+  const again = await call(store.port, 'PUT', `/api/store/projects/${id}/geometry-cache/${key}`, { headers: { 'X-Foundry-Entry': encodeURIComponent(JSON.stringify({ engine: ENGINE, cacheFormat: CACHE_FORMAT, codec: ENTRY_CODEC, kind: 'result', steps: keys.length, seal: '0123456789abcdef', size: 1, costMs: 1, save: 1, sha256: sha256(sealed) })), 'X-Foundry-Replace-Entry': '1' }, body: sealed });
+  assert.equal(again.json().refused, true, 'the bad bytes are refused by the store from then on');
 
   // Steps of another document under this document's address: refused by the cache's own key check.
   const foreign = await writtenEntry([plate('f1'), hole('f2', 12), hole('f3', 20), pattern('f4', ['f3']), plate('f5', 80), hole('f6', 90)]);
@@ -311,4 +364,110 @@ test('no project, no store, a silent or a slow store: nothing is shared and the 
   assert.equal(await pending, null);
   assert.ok(shared(leaving.notes, 'failed').some((text) => /no longer that project/.test(text)), JSON.stringify(leaving.notes));
   leaving.dispose();
+});
+
+test('only whole bytes that match the store\'s sha256 can prove an entry bad: a dropped, cut or damaged transfer deletes nothing', { skip }, async () => {
+  const keys = keysOf(DOCUMENT);
+  const hash = prefixHashes(ENGINE, keys, [keys.length]).get(keys.length);
+  const entry = await writtenEntry(DOCUMENT);
+  const { blob, size } = await packEntry(entry);
+  const good = new Uint8Array(await blob.arrayBuffer());
+  const record = { key: `${hash}.${keys.length}`, engine: ENGINE, cacheFormat: CACHE_FORMAT, codec: ENTRY_CODEC, kind: 'result', steps: keys.length, seal: entrySeal(entry), size, bytes: good.length, costMs: 60000, save: 3, machine: 'Workshop PC', sha256: sha256(good) };
+  let dropped = 0;
+  const fake = (body, { sent = record } = {}) => ({
+    geometryEntries: async () => ({ entries: [sent] }),
+    openGeometryEntry: async () => ({ body: body(), bytes: sent.bytes, sha256: sent.sha256, record: sent }),
+    dropGeometryEntry: async () => { dropped++; return { deleted: true }; },
+    putGeometryEntry: async () => ({}),
+  });
+  const stream = (bytes, { failAt = Infinity } = {}) => () => new ReadableStream({
+    start(controller) {
+      for (let at = 0; at < bytes.length; at += 1024) {
+        if (at >= failAt) { controller.error(new TypeError('network error')); return; }
+        controller.enqueue(bytes.slice(at, at + 1024));
+      }
+      controller.close();
+    },
+  });
+  const flipped = good.slice(); flipped[Math.floor(flipped.length / 2)] ^= 0xff;
+  for (const [label, body, words] of [
+    ['the connection drops', stream(good, { failAt: good.length / 2 }), /transfer failed/],
+    ['the body is cut short', stream(good.subarray(0, good.length - 100)), /less than the entry holds/],
+    ['a byte is damaged on the way', stream(flipped), /arrived damaged/],
+  ]) {
+    const one = computer({ client: fake(body), project: 'aaaaaaaaaaaaaaaaaaaa' });
+    const opened = await one.open(DOCUMENT, { saveAs: null });
+    assert.equal(opened.replayed, DOCUMENT.length, `${label}: rebuilt`);
+    assert.ok(shared(one.notes, 'failed').some((text) => words.test(text)), `${label}: ${JSON.stringify(one.notes)}`);
+    assert.equal(dropped, 0, `${label}: nothing is deleted from the store`);
+    one.dispose();
+  }
+  // Whole bytes matching their sha256 whose content is not an entry: proved bad, deleted and remembered as bad here.
+  const garbage = gzipSync(randomBytes(5000));
+  const marks = createMemoryShareMarks();
+  const bad = { ...record, bytes: garbage.length, sha256: sha256(garbage), size: 6000 };
+  const one = computer({ client: fake(stream(new Uint8Array(garbage)), { sent: bad }), project: 'aaaaaaaaaaaaaaaaaaaa', share: { marks } });
+  await one.open(DOCUMENT, { saveAs: null });
+  assert.equal(dropped, 1, JSON.stringify(one.notes));
+  assert.deepEqual((await marks.list()).map((mark) => [mark.sha256, mark.state]), [[bad.sha256, 'bad']]);
+  one.dispose();
+  // This browser never fetches those bytes again, even when the store could not be told.
+  let asked = 0;
+  const again = computer({ client: { ...fake(stream(new Uint8Array(garbage)), { sent: bad }), openGeometryEntry: async () => { asked++; return null; } }, project: 'aaaaaaaaaaaaaaaaaaaa', share: { marks } });
+  await again.open(DOCUMENT, { saveAs: null });
+  assert.equal(asked, 0);
+  again.dispose();
+  // The good bytes from the fake store: fetched, and the shapes say where they came from.
+  const fine = computer({ client: fake(stream(good)), project: 'aaaaaaaaaaaaaaaaaaaa' });
+  const opened = await fine.open(DOCUMENT, { saveAs: null });
+  assert.equal(opened.replayed, 0);
+  assert.deepEqual([opened.fetched.machine, opened.fetched.save], ['Workshop PC', 3]);
+  fine.dispose();
+});
+
+test('shapes that stop the engine while it reads them: reported bad to the store and never fetched again; Rebuild from scratch', { skip }, async () => {
+  const { store, id, client } = await storeWithProject();
+  const first = computer({ client, project: id });
+  await first.open(DOCUMENT);
+  first.dispose();
+  const listed = async () => (await call(store.port, 'GET', `/api/store/projects/${id}/geometry-cache`)).json().entries;
+  const [kept] = await listed();
+  // The second computer fetches the entry, and its engine stops while the mark is up (no release: the worker was terminated).
+  const marks = createMemoryShareMarks();
+  const crashed = computer({ client, project: id, share: { marks } });
+  const opened = await crashed.open(DOCUMENT, { saveAs: null, release: false });
+  assert.equal(opened.fetched?.steps, DOCUMENT.length);
+  assert.deepEqual((await marks.list()).map((mark) => mark.state), ['reading']);
+  crashed.dispose();
+  // Its next engine: the mark is still up and nobody reads: the entry is reported, the store deletes and refuses it, nothing is
+  // fetched for the project again, and the page is told.
+  const next = computer({ client, project: id, share: { marks } });
+  const rebuilt = await next.open(DOCUMENT, { saveAs: null });
+  assert.equal(rebuilt.fetched, null);
+  assert.equal(rebuilt.replayed, DOCUMENT.length);
+  assert.deepEqual(shared(next.notes, 'crashed'), [{ project: id, key: kept.key }]);
+  assert.deepEqual(await listed(), []);
+  assert.deepEqual((await marks.list()).map((mark) => mark.state), ['bad']);
+  // Uploading those same bytes again is refused by the store.
+  const sent = (await call(store.port, 'GET', `/api/store/projects/${id}/geometry-cache`)).json().entries;
+  assert.deepEqual(sent, []);
+  next.dispose();
+
+  // Rebuild from scratch: this browser's entries of the document go, and its own build (a fresh engine) replaces the store's entry.
+  const other = computer({ client, project: id });
+  await other.open(DOCUMENT);
+  assert.equal((await listed()).length, 1, 'a new build of the saved document was uploaded (other bytes than the refused ones)');
+  const before = (await listed())[0];
+  assert.equal(await dropLocalEntries({ store: other.store, evaluator: other.evaluator, engine: ENGINE, features: resolveFeatures(DOCUMENT) }), 1);
+  assert.deepEqual(await other.store.list(), []);
+  other.dispose();
+  const scratch = computer({ client, project: id });
+  scratch.share.distrust();
+  const again = await scratch.open(DOCUMENT);
+  assert.equal(again.fetched, null, 'nothing is fetched for the project any more');
+  assert.equal(again.replayed, DOCUMENT.length);
+  const after = (await listed())[0];
+  assert.notEqual(after.sha256, before.sha256, 'this computer\'s own build replaced the store\'s entry');
+  assert.equal(shared(scratch.notes, 'uploaded').length, 1);
+  scratch.dispose();
 });

@@ -187,13 +187,14 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
       }
       try {
         // Not copied here: posting the message to the kernel worker copies it (kernel-client.js copies one that has to wait).
-        // `kept`: how many of the steps came from the shapes kept on this computer (geometry-cache.js), as the engine reports.
-        let kept = 0;
+        // `kept`: how many of the steps came from the shapes kept on this computer (geometry-cache.js), as the engine reports;
+        // `keptFrom`: { machine, save } when they were fetched from the project store (geometry-share.js).
+        let kept = 0, keptFrom = null;
         const progress = onProgress && pending && options?.preview !== true
-          ? { onProgress: (update) => { if (!current()) return; if (update.phase === 'kept') kept = update.steps; onProgress(update.featureId ? { ...update, label: stepLabel(document, update.featureId) } : update); } } : undefined;
+          ? { onProgress: (update) => { if (!current()) return; if (update.phase === 'kept') { kept = update.steps; keptFrom = update.from ?? null; } onProgress(update.featureId ? { ...update, label: stepLabel(document, update.featureId) } : update); } } : undefined;
         const result = plan.active.length ? await kernel.evaluate(plan.resolved, options, progress) : null;
         if (!current()) return null;
-        return { ...plan, result, mesh: options?.inferProfileOperation ? result?.mesh ?? null : result, kept };
+        return { ...plan, result, mesh: options?.inferProfileOperation ? result?.mesh ?? null : result, kept, keptFrom };
       } catch (cause) {
         if (!current()) return null;
         const id = cause?.featureId;
@@ -361,7 +362,8 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         draft = null;
         clearPreview();
         // `kept`/`of` (only when there were any): the steps whose shapes came from this computer's geometry cache, of those built.
-        return { ok: true, failed: failedSteps(document, built.states), ...(built.kept ? { kept: built.kept, of: built.resolved.length } : {}) };
+        // `from`: they were fetched from the project store ({ machine, save }).
+        return { ok: true, failed: failedSteps(document, built.states), ...(built.kept ? { kept: built.kept, of: built.resolved.length, ...(built.keptFrom ? { from: built.keptFrom } : {}) } : {}) };
       } catch (cause) {
         // Stopped (abort): nothing was opened, and that is not an error of the project.
         if (request !== revision) return { ok: false, error: 'Opening was stopped. Nothing was changed.', cancelled: true };
@@ -615,6 +617,12 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
       if (!idle() || !Number.isInteger(position) || position < 0 || position > features().length) return Promise.resolve(false);
       if (position === timelinePosition) return Promise.resolve(true);
       return evaluate(features(), 'view', position, null, metadataHistory[cursor], { operation: 'marker' });
+    },
+    // Rebuild from scratch: the accepted document built again as it is (no history change). The kernel client's rebuild() makes
+    // the next accepted evaluation read no kept or shared shapes.
+    rebuildModel() {
+      if (!idle()) return Promise.resolve(false);
+      return evaluate(features(), 'view', timelinePosition, null, metadataHistory[cursor], { operation: 'rebuild' });
     },
     stepTimeline(delta) {
       if (!Number.isInteger(delta)) return Promise.resolve(false);

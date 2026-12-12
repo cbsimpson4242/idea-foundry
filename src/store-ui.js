@@ -1175,6 +1175,7 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
 
   // Called on every change of a document (cheap): tells its scheduler what it is now.
   function observe(doc, state = doc.editor.state) {
+    if (!doc.closed) host.shareChanged?.(doc);
     if (!available || doc.closed || doc.restoring) return;
     const p = record(doc);
     const entry = stateOf(doc);
@@ -1480,11 +1481,17 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
     // 'detecting', 'none', 'store' or 'expected'.
     get mode() { return mode; },
     // The store project whose shared geometry `doc`'s engine reads and adds to (kernel-client.js `share`, geometry-share.js): the
-    // project the tab is bound to or is being opened from, while a store answers here; else null (nothing is shared).
+    // project the tab is bound to or is being opened from, while a store answers here; else null (nothing is shared). `save`: the
+    // store save the tab is unchanged from (only that document's shapes are uploaded), null while it has unsaved changes or is
+    // opening; `command`: the user is in a command (nothing is uploaded meanwhile).
     geometryShare(doc) {
       if (mode !== 'store' || !doc || doc.closed) return null;
-      const project = bound(doc)?.id ?? per.get(doc)?.sharing ?? null;
-      return project ? { project, machine } : null;
+      const binding = bound(doc);
+      const project = binding?.id ?? per.get(doc)?.sharing ?? null;
+      if (!project) return null;
+      const state = doc.editor?.state;
+      const save = binding && !doc.restoring && !record(doc).incoming && !host.isDirty(doc) && Number.isSafeInteger(binding.save) ? binding.save : null;
+      return { project, machine, save, command: Boolean(state?.draft) };
     },
     // A project chosen in the Projects panel without opening it (for a later linked-parts command), or null.
     pickProject: (options) => panel?.pick(options) ?? Promise.resolve(null),

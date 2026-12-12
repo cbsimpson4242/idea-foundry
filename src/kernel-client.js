@@ -34,8 +34,11 @@ export const REPLACED = 'The geometry engine was replaced while it was busy.';
 
 // `cacheWrites: false`: this engine reads the shapes kept on this computer but never writes or evicts any (geometry-cache.js): the
 // engines of hidden documents (main.js createHiddenDocument) that build linked parts in the background.
-// `share()`: the store project whose shared geometry this engine reads and adds to ({ project, machine } or null; geometry-share.js),
-// asked before every evaluation and told to the worker when it changes (and to every new worker).
+// `share()`: the store project whose shared geometry this engine reads and adds to ({ project, machine, save, command } or null;
+// geometry-share.js), asked before every evaluation and by `shareChanged()`, and told to the worker when it changes (and to every new
+// worker). A project whose fetched shapes stopped an engine ({ shared: { crashed } }), or that was rebuilt from scratch, is fetched
+// for no more in this page (`fetch: false`, for every document's engine).
+const noFetch = new Set();
 export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = true, share = null } = {}) {
   const analysis = createAnalysisClient();
   const timed = typeof location !== 'undefined' && new URLSearchParams(location.search).has('timing');
@@ -56,6 +59,7 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
   let overdue = false;
   let nextId = 0;
   let generation = 0;
+  let scratch = false; // Rebuild from scratch: the next accepted evaluation reads no kept or shared shapes
   let shared; // the share configuration this worker was last told (JSON), undefined for none yet
   const requests = new Map();
   const abandoned = new Set();
@@ -165,7 +169,11 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
       }
       if (data.type === 'fatal') return lost(current, data.error.replace(/^The geometry engine failed: /, ''));
       // What the geometry cache did (geometry-cache.js), kept for benchmarks and tests only.
-      if (data.type === 'cache') { if (timed || cacheOptions) (globalThis.__geometryCacheLog ??= []).push({ at: performance.now(), ...data.note }); return; }
+      if (data.type === 'cache') {
+        if (data.note?.shared?.crashed?.project) { noFetch.add(data.note.shared.crashed.project); tellShare(); }
+        if (timed || cacheOptions) (globalThis.__geometryCacheLog ??= []).push({ at: performance.now(), ...data.note });
+        return;
+      }
       // How far a running evaluation is: it has not finished (an abandoned one is still running), so this answers nothing.
       if (data.progress) { requests.get(data.id)?.onProgress?.(data.progress); return; }
       answered(data.id);
@@ -202,7 +210,10 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
   const tellShare = () => {
     if (!share || (!ready && !queueing)) return;
     let text = 'null';
-    try { text = JSON.stringify(share() ?? null); } catch { text = 'null'; }
+    try {
+      const config = share() ?? null;
+      text = JSON.stringify(config?.project && noFetch.has(config.project) ? { ...config, fetch: false } : config);
+    } catch { text = 'null'; }
     if (text === shared) return;
     shared = text;
     post({ kind: 'geometry-share', config: JSON.parse(text) });
@@ -243,6 +254,7 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
       // `?timing` in the page address (benchmarks only) asks the kernel where each evaluation's time went (kernel.js timing).
       if (timed && (ready || queueing)) { options = { ...options, timing: true }; globalThis.__kernelRequests = (globalThis.__kernelRequests ?? 0) + 1; (globalThis.__kernelRequestLog ??= []).push({ at: performance.now(), stack: new Error().stack }); }
       if (onProgress) options = { ...options, progress: true };
+      if (scratch && options?.accepted && options.preview !== true && !options.inferProfileOperation && !options.export) { options = { ...options, fromScratch: true }; scratch = false; }
       tellShare();
       return send({ features, options }, onProgress ? { onProgress } : {});
     },
@@ -310,6 +322,23 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
       analysis.reset();
       onState('loading', '', { restarting: true });
       start();
+    },
+    // The page's share configuration may have changed (a save, a command started or ended): told to the worker when it did.
+    shareChanged() { tellShare(); },
+    // Rebuild from scratch: a fresh engine (no checkpoints), whose next accepted evaluation reads neither the shapes kept on this
+    // computer nor shared ones, deletes this computer's kept entries of the document, and whose build replaces the store's entry
+    // when the saved document's entry is uploaded (geometry-share.js distrust). Shared shapes of the project are not fetched again
+    // in this page. Requests waiting are answered "cancelled".
+    rebuild() {
+      if (disposed) return;
+      try { const project = share?.()?.project; if (project) noFetch.add(project); } catch { /* no project */ }
+      rejectRequests(CANCELLED, { cancelled: true });
+      terminate();
+      queueing = true;
+      outbox = [];
+      crashRestarts = 0;
+      start();
+      scratch = true;
     },
     dispose() { disposed = true; terminate(); rejectRequests(CANCELLED, { cancelled: true }); analysis.dispose(); },
   };

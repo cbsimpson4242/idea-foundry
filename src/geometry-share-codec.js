@@ -10,8 +10,15 @@
 // that JSON cannot hold is a one-member object whose name is a tag: {"$a": [type, offset, length]} a typed array, {"$B": [offset,
 // bytes]} an ArrayBuffer, {"$m": [[key, value] ...]} a Map, {"$s": [...]} a Set, {"$u": 0} undefined, {"$h": 0} an array hole,
 // {"$n": "NaN" | "Infinity" | "-Infinity" | "-0"} a number, {"$d": time} a Date, {"$b": "digits"} a BigInt. An object's own member
-// whose name starts with '$' is written with one more '$' in front, so no data can pass for a tag.
+// whose name starts with '$' is written with one more '$' in front, so no data can pass for a tag. The encoder places the binary
+// data in the order the values are written, so a decoder walking the JSON in the same order meets the ranges in increasing order.
 // Transfer form: those bytes gzip-compressed (CompressionStream); the store keeps them as they are.
+//
+// Decoding is bounded by the bytes themselves, whatever they claim: the decoded size is the one the record says (and at most what
+// arrives), each range of the binary section may be used once, in increasing order and without overlapping another (so all the
+// arrays together never hold more than the section), nesting is at most MAX_DEPTH deep and a BigInt at most MAX_DIGITS digits. A
+// refusal because of what the bytes hold is a `damaged` error (isDamaged): only those prove an entry bad; any other failure (the
+// browser could not allocate the memory, the transfer stopped) says nothing about the entry.
 
 export const ENTRY_CODEC = 1;
 const MAGIC = [0x49, 0x46, 0x47, 0x45]; // 'IFGE'
@@ -19,6 +26,12 @@ const HEAD = 12;
 const TYPES = { Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array, BigInt64Array, BigUint64Array };
 const TAGS = new Set(['$a', '$B', '$m', '$s', '$u', '$h', '$n', '$d', '$b']);
 const littleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+export const MAX_DEPTH = 256;
+const MAX_DIGITS = 4096;
+const FIRST_CHUNK = 16 * 1024 * 1024; // the decoded bytes are allocated as they arrive, never all at once on the record's word
+const damaged = (message) => Object.assign(new Error(message), { damaged: true });
+// Whether `error` proves the bytes are not a whole entry (as opposed to a failure of this browser or of the transfer).
+export const isDamaged = (error) => error?.damaged === true;
 const align = (offset) => Math.ceil(offset / 8) * 8;
 
 // `entry` as bytes: { parts, size } (parts: Uint8Arrays to put in a Blob in order; `size` their total). Throws when the value holds
@@ -81,30 +94,38 @@ export function encodeEntry(entry) {
 // gets its own buffer (one shared buffer would be stored whole with each of them).
 export function decodeEntry(bytes) {
   if (!littleEndian) throw new Error('this computer stores numbers big-endian; shared geometry cannot be read on it');
-  if (!(bytes instanceof Uint8Array) || bytes.byteLength < HEAD || MAGIC.some((byte, index) => bytes[index] !== byte)) throw new Error('these are not the bytes of a geometry entry');
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength < HEAD || MAGIC.some((byte, index) => bytes[index] !== byte)) throw damaged('these are not the bytes of a geometry entry');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (view.getUint32(4, true) !== ENTRY_CODEC) throw new Error('the geometry entry is written in another version');
+  if (view.getUint32(4, true) !== ENTRY_CODEC) throw damaged('the geometry entry is written in another version');
   const length = view.getUint32(8, true);
   const start = align(HEAD + length);
-  if (start > bytes.byteLength) throw new Error('the geometry entry is cut short');
-  const tree = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(HEAD, HEAD + length)));
+  if (start > bytes.byteLength) throw damaged('the geometry entry is cut short');
+  let tree;
+  try { tree = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(HEAD, HEAD + length))); }
+  catch (error) { if (error instanceof RangeError) throw error; throw damaged('the geometry entry has a damaged index'); }
   const binary = bytes.byteLength - start;
+  // Each range once, in increasing order, none overlapping another: the arrays together hold at most the binary section.
+  let next = 0;
   const slice = (offset, size) => {
-    if (!(Number.isSafeInteger(offset) && Number.isSafeInteger(size) && offset >= 0 && size >= 0 && offset % 8 === 0 && offset + size <= binary)) throw new Error('the geometry entry has data out of range');
+    if (!(Number.isSafeInteger(offset) && Number.isSafeInteger(size) && offset >= 0 && size >= 0 && offset % 8 === 0 && offset + size <= binary)) throw damaged('the geometry entry has data out of range');
+    if (offset < next) throw damaged('the geometry entry uses its data twice');
+    next = offset + size;
     return bytes.buffer.slice(bytes.byteOffset + start + offset, bytes.byteOffset + start + offset + size);
   };
   const numbers = { NaN, Infinity, '-Infinity': -Infinity, '-0': -0 };
   const number = (value) => {
     if (typeof value === 'number') return value;
     if (value && typeof value === 'object' && Object.keys(value).length === 1 && Object.hasOwn(numbers, value.$n)) return numbers[value.$n];
-    throw new Error('the geometry entry has a damaged number');
+    throw damaged('the geometry entry has a damaged number');
   };
   const set = (out, key, value) => Object.defineProperty(out, key, { value, writable: true, enumerable: true, configurable: true });
-  const walk = (value) => {
+  const walk = (value, depth) => {
     if (value === null || typeof value !== 'object') return value;
+    if (depth > MAX_DEPTH) throw damaged('the geometry entry is nested too deeply');
+    const inner = (item) => walk(item, depth + 1);
     if (Array.isArray(value)) {
       const out = new Array(value.length);
-      value.forEach((item, index) => { if (!(item && typeof item === 'object' && !Array.isArray(item) && Object.keys(item).length === 1 && Object.hasOwn(item, '$h'))) out[index] = walk(item); });
+      value.forEach((item, index) => { if (!(item && typeof item === 'object' && !Array.isArray(item) && Object.keys(item).length === 1 && Object.hasOwn(item, '$h'))) out[index] = inner(item); });
       return out;
     }
     const keys = Object.keys(value);
@@ -113,25 +134,25 @@ export function decodeEntry(bytes) {
       if (tag === '$u') return undefined;
       if (tag === '$n') return number(value);
       if (tag === '$d') return new Date(number(data));
-      if (tag === '$b') { if (typeof data !== 'string' || !/^-?[0-9]+$/.test(data)) throw new Error('the geometry entry has a damaged number'); return BigInt(data); }
-      if (tag === '$m' && Array.isArray(data)) return new Map(data.map((pair) => { if (!Array.isArray(pair) || pair.length !== 2) throw new Error('the geometry entry has a damaged map'); return [walk(pair[0]), walk(pair[1])]; }));
-      if (tag === '$s' && Array.isArray(data)) return new Set(data.map(walk));
+      if (tag === '$b') { if (typeof data !== 'string' || data.length > MAX_DIGITS || !/^-?[0-9]+$/.test(data)) throw damaged('the geometry entry has a damaged number'); return BigInt(data); }
+      if (tag === '$m' && Array.isArray(data)) return new Map(data.map((pair) => { if (!Array.isArray(pair) || pair.length !== 2) throw damaged('the geometry entry has a damaged map'); return [inner(pair[0]), inner(pair[1])]; }));
+      if (tag === '$s' && Array.isArray(data)) return new Set(data.map(inner));
       if (tag === '$B' && Array.isArray(data) && data.length === 2) return slice(data[0], data[1]);
       if (tag === '$a' && Array.isArray(data) && data.length === 3 && Object.hasOwn(TYPES, data[0])) {
         const Type = TYPES[data[0]];
-        if (!Number.isSafeInteger(data[2]) || data[2] < 0) throw new Error('the geometry entry has a damaged array');
+        if (!Number.isSafeInteger(data[2]) || data[2] < 0) throw damaged('the geometry entry has a damaged array');
         return new Type(slice(data[1], data[2] * Type.BYTES_PER_ELEMENT));
       }
-      throw new Error('the geometry entry has a damaged value');
+      throw damaged('the geometry entry has a damaged value');
     }
     const out = {};
     for (const key of keys) {
-      if (key.startsWith('$') && !key.startsWith('$$')) throw new Error('the geometry entry has a damaged value');
-      set(out, key.startsWith('$') ? key.slice(1) : key, walk(value[key]));
+      if (key.startsWith('$') && !key.startsWith('$$')) throw damaged('the geometry entry has a damaged value');
+      set(out, key.startsWith('$') ? key.slice(1) : key, inner(value[key]));
     }
     return out;
   };
-  return walk(tree);
+  return walk(tree, 0);
 }
 
 // The transfer form: `entry` encoded and gzip-compressed, as a Blob (`size`: its encoded, uncompressed size).
@@ -141,23 +162,34 @@ export async function packEntry(entry, { signal } = {}) {
   return { blob: await new Response(packed).blob(), size };
 }
 
-// The entry in a gzip-compressed `source` (a ReadableStream of bytes or a Blob) that decodes to exactly `size` bytes: more or fewer
-// is refused (a stream that would grow without bound stops at `size`).
+// The entry in a gzip-compressed `source` (a Uint8Array, a Blob or a ReadableStream of bytes) that decodes to exactly `size` bytes:
+// more or fewer is refused (a stream that would grow without bound stops at `size`). The memory grows with what arrives. When the
+// source is whole (bytes or a Blob, whose sha256 the caller checked), compressed data that does not decompress is `damaged`; from
+// a stream it may be the transfer that failed, so it is not.
 export async function unpackEntry(source, { size, signal } = {}) {
-  if (!(Number.isSafeInteger(size) && size >= HEAD)) throw new Error('the geometry entry has no proper size');
-  const stream = (typeof Blob !== 'undefined' && source instanceof Blob ? source.stream() : source).pipeThrough(new DecompressionStream('gzip'), signal ? { signal } : undefined);
-  const reader = stream.getReader();
-  const bytes = new Uint8Array(size);
+  if (!(Number.isSafeInteger(size) && size >= HEAD)) throw damaged('the geometry entry has no proper size');
+  const whole = source instanceof Uint8Array || (typeof Blob !== 'undefined' && source instanceof Blob);
+  const input = source instanceof Uint8Array ? new Blob([source]).stream() : whole ? source.stream() : source;
+  const reader = input.pipeThrough(new DecompressionStream('gzip'), signal ? { signal } : undefined).getReader();
+  let bytes = new Uint8Array(Math.min(size, FIRST_CHUNK));
   let at = 0;
   try {
     for (;;) {
-      const { done, value } = await reader.read();
+      let step;
+      try { step = await reader.read(); }
+      catch (error) { if (whole && !signal?.aborted && !(error instanceof RangeError)) throw damaged('the geometry entry\'s compressed bytes are damaged'); throw error; }
+      const { done, value } = step;
       if (done) break;
-      if (at + value.byteLength > size) throw new Error('the geometry entry is larger than its record says');
+      if (at + value.byteLength > size) throw damaged('the geometry entry is larger than its record says');
+      if (at + value.byteLength > bytes.byteLength) {
+        const grown = new Uint8Array(Math.min(size, Math.max(bytes.byteLength * 2, at + value.byteLength)));
+        grown.set(bytes.subarray(0, at));
+        bytes = grown;
+      }
       bytes.set(value, at);
       at += value.byteLength;
     }
   } catch (error) { void reader.cancel().catch(() => {}); throw error; }
-  if (at !== size) throw new Error('the geometry entry is smaller than its record says');
+  if (at !== size) throw damaged('the geometry entry is smaller than its record says');
   return decodeEntry(bytes);
 }

@@ -116,7 +116,8 @@ face by its public names, `drawing-kernel.js`), Inspect's answers, the refresh p
 the kernel's own body records keep them: the exact bodies one engine hands another (`brep-transfer.js`: the page passes them on
 and reads nothing in them) and the geometry cache's entries (kept shapes, read back only by an engine), so both views read back
 exactly. `tests/naming-marks.test.js` walks everything the page receives for a shelled, pushed and threaded model, and every
-reference a pick stores, for strings with a mark (and the same for a face-edited model). A Shell, a modeled Thread and every face
+reference a pick stores, for strings with a mark (and the same for two face-edited models, which have every face edit between them:
+Delete Face, Replace Face, a Move Face of two bodies and a two-sided Draft among them). A Shell, a modeled Thread and every face
 edit mark every name of their result new-only (`newOnly`: that version left the body unnamed); a side whose name differs between the
 views gets one name of each.
 

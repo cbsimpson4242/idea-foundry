@@ -553,10 +553,11 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
     if (typed === null || doc.closed) { host.notify('Save cancelled.'); return false; }
     return createFrom(doc, snap, typed, { as });
   }
-  // The store cannot be reached: nothing is sent, and the work is kept in this browser.
+  // The store cannot be reached: nothing is sent, and the work is kept in this browser. The dialog is the one place that says so
+  // (it offers a choice: a copy to a file now, or not), not the canvas notice as well (docs/MESSAGES.md); the save state line
+  // keeps saying "Store unreachable" after it is answered.
   async function cannotSave(doc) {
     const p = record(doc);
-    host.notify(`"${p.name}" was not saved: the project store cannot be reached · your work is kept in this browser`, true);
     const choice = await choose(unreachableDialog, {
       title: `"${p.name}" cannot be saved to the store right now`,
       text: 'The project store cannot be reached. Your work is kept in this browser (in its recovery copy) and stays unsaved; save again once the store is back. To keep a copy on this computer now, save a copy to a file.',
@@ -1057,9 +1058,8 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
     if (!await confirmDiscard(summary, draft)) return false;
     try { await client.deleteDraft(summary.id, draft.session); noteSuccess(); host.notify(`The unsaved work of "${summary.name}" was discarded`); return true; } catch (error) { noteFailure(error); fail(`Could not discard the unsaved work: ${storeFailure(error)}`); return false; }
   }
-  // Ctrl+O while the store is not answering: said plainly, with the way to open a file now.
+  // Ctrl+O while the store is not answering: said plainly, with the way to open a file now, by the dialog alone (docs/MESSAGES.md).
   async function cannotOpen() {
-    host.notify('The project store cannot be reached · open a project file instead, or try again once the store is back', true);
     const choice = await choose(unreachableDialog, {
       title: 'The project store cannot be reached',
       text: 'The list of projects cannot be shown until the store answers again. You can open a project file from this computer now; it is not in the store until you save it there.',

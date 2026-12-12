@@ -11,6 +11,7 @@ import { createProjector } from './projection.js';
 import { boxFeature, rectangle } from './sketch-fixtures.js';
 import { parseProject } from '../src/project.js';
 import { handleBox } from './handle-box.js';
+import { onlyIn } from './message-places.js';
 
 const PI = Math.PI;
 const FILLET = 1 - PI / 4;
@@ -242,6 +243,8 @@ export async function exerciseParameters(page) {
   // ---- Refusals: a value that breaks a downstream feature, a circular reference, deleting a parameter in use --------------------------
   await setExpression(page, 'n', '0');
   await noteSays(page, /Pattern 1: .*quantity must be 1–100.*Nothing was changed/);
+  // In the panel's note only: not the canvas notice or the status line as well (docs/MESSAGES.md).
+  await onlyIn(page, '#parameters-note', /quantity must be 1–100/, { timeout: 10000 });
   // A longer box moves the edge the fillet was made on: the fillet finds it again by name (docs/TOPOLOGY_NAMING.md) and follows it,
   // so the change is accepted: the box 60 × 40 × 20, the extrude 30 × 10 × 6, the two holes and the R2.4 fillet now 60 long. Undo
   // puts the accepted state back. (No parameter of this model removes that edge, so there is no refusal for the fillet.)

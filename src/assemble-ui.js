@@ -352,7 +352,8 @@ export function createAssembleUI({
       return next;
     });
     const ok = await editor.replaceDocument(document, metadata);
-    if (!ok) notify(state().error || `${componentName(component)} could not be grounded.`, true);
+    // One message: the refusal says what was refused; the editor's copy of the same error is dropped (docs/MESSAGES.md).
+    if (!ok) { const why = state().error; editor.dismissError?.(); notify(why || `${componentName(component)} could not be grounded.`, true); }
     return ok;
   }
   const isGrounded = (component) => Boolean(assembly().components.find((item) => item.id === component)?.grounded);

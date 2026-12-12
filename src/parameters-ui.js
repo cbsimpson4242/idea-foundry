@@ -44,7 +44,12 @@ export function createParametersUI({ editor, changed, canStart = () => true, sel
   async function commit(change, success, options = {}) {
     if (state().pending || state().draft) { say('Finish the current command before changing parameters.', 'error'); return false; }
     const ok = await editor.changeParameters(change, options);
-    if (ok) say(success, 'ok'); else say(state().error || 'The change was refused.', 'error');
+    if (ok) { say(success, 'ok'); return ok; }
+    // The panel's note is the one place for the refusal (docs/MESSAGES.md): the editor's copy is dropped, so the canvas notice does
+    // not say it as well, now or after the panel closes.
+    const why = state().error;
+    editor.dismissError?.();
+    say(why || 'The change was refused.', 'error');
     return ok;
   }
   async function editUser(action, success) {

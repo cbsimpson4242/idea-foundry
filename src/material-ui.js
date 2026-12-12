@@ -210,6 +210,8 @@ export function createMaterialUI({ editor, viewport, container, changed, canStar
   }
   return {
     get active() { return open; },
+    // The note line, which also says a refused change in the editor's words (main.js routes messages by it: docs/MESSAGES.md).
+    panelMessage() { return open ? note : ''; },
     get armed() { return open ? armed : null; },
     open: openDialog, close, pickAt, pickBodyRow, pickComponent, render, attachListeners, choose,
     key(event) { if (open && event.key === 'Escape') { if (armed) { armed = null; note = ''; changed(); } else close(); event.preventDefault(); return true; } return false; },

@@ -637,7 +637,8 @@ export async function exerciseProjectStore({ a, b, app, mode, evidence, dialogs 
   await a.locator('#store-unreachable-dialog').waitFor({ state: 'visible' });
   assert.equal(await a.locator('#store-unreachable-dialog h2').innerText(), '"Housing v2" cannot be saved to the store right now');
   assert.match(await a.locator('#store-unreachable-dialog').innerText(), /The project store cannot be reached\. Your work is kept in this browser/);
-  await waitCanvasNotice(a, /"Housing v2" was not saved: the project store cannot be reached · your work is kept in this browser/);
+  // The dialog offers a choice, so it is the one place that says it (docs/MESSAGES.md): not the canvas notice or the status line too.
+  await onlyIn(a, '#store-unreachable-dialog', /project store cannot be reached/i, { timeout: 5000 });
   const [download] = await Promise.all([a.waitForEvent('download'), (async () => {
     await a.locator('#store-unreachable-dialog [data-choice="copy"]').click();
     await nameDialog(a, 'Housing v2 backup');
@@ -1088,6 +1089,7 @@ export async function exerciseStoreRobustness({ app, mode, open, evidence }) {
   await c.locator('#store-unreachable-dialog').waitFor({ state: 'visible' });
   assert.equal(await c.locator('#store-unreachable-dialog h2').innerText(), 'The project store cannot be reached');
   assert.equal(await c.locator('#store-unreachable-dialog [data-choice="file"]').innerText(), 'Open from File…');
+  await onlyIn(c, '#store-unreachable-dialog', /project store cannot be reached/i, { timeout: 5000 });
   await c.keyboard.press('Escape');
   await save(c);
   await c.locator('#store-unreachable-dialog').waitFor({ state: 'visible' });

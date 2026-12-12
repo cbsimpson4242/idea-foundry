@@ -579,7 +579,10 @@ export function createPartsUI(host) {
     if (!still || doc.closed) { host.notify('That part is no longer in this project: nothing was changed.', true); return false; }
     const next = breakLink(st.features, still);
     const done = await doc.editor.replaceDocument(next, st.metadata);
-    host.notify(done ? `${insertion.state.componentName} is no longer linked to "${name}" · it keeps its solid` : `Could not break the link: ${doc.editor.state.error || 'the editor is busy'}`, !done);
+    // One message: "Could not break the link: …" carries the editor's error, whose own copy is then dropped (docs/MESSAGES.md).
+    const why = done ? '' : doc.editor.state.error;
+    if (why) doc.editor.dismissError?.();
+    host.notify(done ? `${insertion.state.componentName} is no longer linked to "${name}" · it keeps its solid` : `Could not break the link: ${why || 'the editor is busy'}`, !done);
     renderDialog();
     return done;
   }

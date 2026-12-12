@@ -216,6 +216,8 @@ export function createAppearanceUI({ editor, viewport, container, changed, canSt
   }
   return {
     get active() { return open; },
+    // The note line, which also says a refused change in the editor's words (main.js routes messages by it: docs/MESSAGES.md).
+    panelMessage() { return open ? note : ''; },
     get armed() { return open ? armed : null; },
     get applyTo() { return applyTo; },
     open: openDialog, close, pickAt, pickBodyRow, pickComponent, render, attachListeners, choose,

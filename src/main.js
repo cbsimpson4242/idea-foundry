@@ -2504,7 +2504,8 @@ const moveLineText = (state) => (faceSession ? faceSession.notice || (state.draf
 const combineLineText = (state) => (combineSession ? combineSession.notice || (state.draft?.type === 'combine' && isCombine(state.draft) ? state.error : '') : '');
 const planeLineText = (state) => (planeSession && isConstruction(state.draft) ? state.error : '');
 const MODULE_LINES = { sketch: () => sketchUI, 'profile-extrude': () => sketchUI, split: () => splitUI, modify: () => modifyUI, form: () => formUI, create: () => createUI,
-  align: () => alignUI, assemble: () => assembleUI, pattern: () => patternUI, thread: () => threadUI, insert: () => insertUI };
+  align: () => alignUI, assemble: () => assembleUI, pattern: () => patternUI, thread: () => threadUI, insert: () => insertUI,
+  asset: () => assetUI, appearance: () => appearanceUI, material: () => materialUI };
 function panelLineText(open, state, { editing = false } = {}) {
   switch (open?.kind) {
     case 'tool': case 'edit': return editing ? state.error : '';
@@ -2544,12 +2545,27 @@ function moduleNotify(text, failed = false) {
   notice = text; refusal = null;
   render(editor.state);
 }
+// A refusal (a command's start or an action refused outside any panel) stays until the user does something next: a pointer press
+// (not on the notice itself, whose Dismiss and Edit must act on what they show), a key that is not only a modifier, or a change of
+// the commands that are open. An interaction that ends by itself (a joint drag ends on release) is not a command for this: a
+// refusal raised inside one outlives it, as the user has not done anything yet.
 function refuse(text) {
-  refusal = text ? { text, selection: selectionSignatureNow(), open: openCommand()?.id ?? null } : null;
+  refusal = text ? { text, commands: lastingCommands() } : null;
   if (text) notice = '';
   render(editor.state);
 }
-const selectionSignatureNow = () => JSON.stringify([selection, selectedKeys, selectedEdgeKeys, selectedVertexKeys, selectedPlaneId]);
+const TRANSIENT_COMMANDS = ['jointDrag'];
+const lastingCommands = () => runningCommands(TRANSIENT_COMMANDS).join(',');
+function userActed(event) {
+  if (!refusal) return;
+  if (event.type === 'keydown' && ['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock'].includes(event.key)) return;
+  if (event.type === 'pointerdown' && event.target instanceof Element && event.target.closest('#canvas-notice')) return;
+  refusal = null;
+  render(editor.state);
+}
+// Capture phase: seen before the press or key does anything, so a refusal it raises is the next one, not cleared by it.
+window.addEventListener('pointerdown', userActed, true);
+window.addEventListener('keydown', userActed, true);
 function noteInPanel(kind, text) {
   commandNote = text ? { kind, text } : null;
   render(editor.state);
@@ -2742,7 +2758,8 @@ function setBodiesHidden(ids, hidden) {
   let metadata;
   try { metadata = applyComponentAction(state.metadata, { type: 'bodyVisibility', bodies, hidden }, bodyIds); }
   catch (error) { refuse(error.message); return false; }
-  if (!editor.setMetadata(metadata)) { if (editor.state.error) refuse(editor.state.error); return false; }
+  // Refused by the editor: its error is the message (the canvas notice, routed with the others), not a second copy as a refusal.
+  if (!editor.setMetadata(metadata)) return false;
   return true;
 }
 function showAllBodies() {
@@ -3310,8 +3327,8 @@ function render(state, { drag: dragging = false } = {}) {
 
   // Kernel and editor failures in plain words (kernel-failure.js); the raw text stays in data-raw-error and the tooltip.
   // After an update the advice depends on whether Ctrl+R would bring the unsaved work back (reload.js).
-  // A refusal lasts while what it refused does (the selection, the open command); a panel note while its command is open.
-  if (refusal && (refusal.selection !== selectionSignatureNow() || refusal.open !== (openCommand(state)?.id ?? null))) refusal = null;
+  // A refusal lasts until the next press or key (userActed) or until the open commands change; a panel note while its command is open.
+  if (refusal && refusal.commands !== lastingCommands()) refusal = null;
   if (commandNote?.kind === 'round' && !roundSession) commandNote = null;
   // Each message has one place (messages.js): the failures of the app, most important first, go to the canvas notice.
   const appFailures = [

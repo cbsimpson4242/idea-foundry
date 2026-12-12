@@ -471,7 +471,7 @@ test('a worker waiting for a font the page is still fetching is not hung: the gr
   } finally { setFontSource(null); }
 });
 
-test('a fetched entry whose engine the page stopped, or saw crash, while reading it is named to every later engine; nothing else is', async () => {
+test('a fetched entry whose engine the user stopped, the page closed, or the page saw crash, while reading it is named to every later engine; nothing else is', async () => {
   const project = 'kcreadkcreadkcread01';
   const client = createKernelClient(() => {}, { share: () => ({ project, machine: 'Test PC', save: 1, command: false }) });
   const configs = (worker) => worker.sent.filter((message) => message.kind === 'geometry-share').map((message) => message.config);
@@ -489,5 +489,12 @@ test('a fetched entry whose engine the page stopped, or saw crash, while reading
   FakeWorker.all[1].onerror({ message: 'out of memory' });
   FakeWorker.all[2].reply({ type: 'ready', execution: 'parallel-cpu' });
   assert.deepEqual(configs(FakeWorker.all[2]).at(-1), { project, machine: 'Test PC', save: 1, command: false, fetch: false, stopped: [a], crashed: [b] });
+  // Rebuild from scratch closes the engine on the page's own account: not a stop by the user (a stop counts towards skipping the
+  // entry, geometry-share.js).
+  const d = 'd'.repeat(64);
+  FakeWorker.all[2].reply({ type: 'cache', note: { shared: { reading: { sha256: d, project } } } });
+  client.rebuild();
+  FakeWorker.all[3].reply({ type: 'ready', execution: 'parallel-cpu' });
+  assert.deepEqual(configs(FakeWorker.all[3]).at(-1), { project, machine: 'Test PC', save: 1, command: false, fetch: false, stopped: [a], closed: [d], crashed: [b] });
   client.dispose();
 });

@@ -2,17 +2,23 @@
 // entry an engine is reading right now, which reads were interrupted, and which entries this browser skips. Kept in its own small
 // IndexedDB database, so Restart geometry engine (which deletes the cache's database) does not forget them. Never told to the store.
 //
-// A record per entry, by the sha256 of its bytes as the store keeps them: { sha256, project, key, engine, state, count?, why?, at }.
-// `engine`: the engine build that wrote it; a mark of another build has expired (geometry-share.js deletes it). `state`:
+// A record per entry and engine build, by the build and the sha256 of its bytes as the store keeps them: { engine, sha256, project,
+// key, state, count?, stops?, why?, at }. `engine`: the engine build that wrote it, so two builds of the app open in one browser keep
+// their own marks side by side; a build never judges or deletes another's, and a mark of another build untouched for MARK_DAYS is
+// dropped (geometry-share.js). `state`:
 //   'reading'      an engine is reading the entry's shapes, or one went while reading them (geometry-share.js tells the two apart
-//                  with a Web Lock held while it reads, as the cache does for its own mark); `count`: interruptions before this read;
-//   'interrupted'  reads of it were interrupted `count` times in a row, for a reason nobody knew (a reload, a closed tab);
-//   'bad'          this browser skips the entry (an engine crashed reading it, it was interrupted too often, or its content failed a
-//                  check here).
+//                  with a Web Lock held while it reads, as the cache does for its own mark); `count`, `stops`: as below, before this read;
+//   'interrupted'  reads of it were interrupted `count` times in a row for a reason nobody knew (a reload, a closed tab), or stopped
+//                  `stops` times in a row by the user (Stop, a cancel that replaced the engine);
+//   'bad'          this browser skips the entry (an engine crashed reading it, it was interrupted or stopped too often, or its
+//                  content failed a check here).
 // At most MAX_MARKS are kept, the newest. Without IndexedDB the marks live as long as the engine (createMemoryShareMarks).
 export const SHARE_DATABASE = 'idea-foundry-geometry-share';
 export const MAX_MARKS = 64;
+export const MARK_DAYS = 30;
 const MARKS = 'marks';
+const VERSION = 2; // 1 keyed marks by sha256 alone
+const id = (record) => `${record.engine ?? ''}\n${record.sha256}`;
 
 const done = (request) => new Promise((resolve, reject) => {
   request.onsuccess = () => resolve(request.result);
@@ -29,10 +35,11 @@ export function createMemoryShareMarks() {
   return {
     async list() { return [...records.values()].map((record) => ({ ...record })); },
     async put(record) {
-      records.set(record.sha256, { ...record });
-      for (const old of newest(records.values()).slice(MAX_MARKS)) records.delete(old.sha256);
+      records.set(id(record), { ...record });
+      for (const old of newest(records.values()).slice(MAX_MARKS)) records.delete(id(old));
     },
-    async delete(sha256) { records.delete(sha256); },
+    // `which`: { engine, sha256 } of the mark.
+    async delete(which) { records.delete(id(which)); },
     close() {},
   };
 }
@@ -41,8 +48,12 @@ export function createIndexedShareMarks({ indexedDB = globalThis.indexedDB, name
   if (!indexedDB) throw new Error('this browser keeps no records');
   let opening = null;
   const database = () => (opening ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open(name, 1);
-    request.onupgradeneeded = () => { if (!request.result.objectStoreNames.contains(MARKS)) request.result.createObjectStore(MARKS, { keyPath: 'sha256' }); };
+    const request = indexedDB.open(name, VERSION);
+    request.onupgradeneeded = () => {
+      // Version 1 kept one mark per sha256 for whichever build wrote it last: those marks are dropped (they only ever cost a fetch).
+      if (request.result.objectStoreNames.contains(MARKS)) request.result.deleteObjectStore(MARKS);
+      request.result.createObjectStore(MARKS, { keyPath: ['engine', 'sha256'] });
+    };
     request.onsuccess = () => {
       const db = request.result;
       db.onversionchange = () => { db.close(); opening = null; };
@@ -62,11 +73,11 @@ export function createIndexedShareMarks({ indexedDB = globalThis.indexedDB, name
     async put(record) {
       const all = await this.list();
       await run('readwrite', (store) => {
-        store.put({ ...record });
-        for (const old of newest([...all.filter((item) => item.sha256 !== record.sha256), record]).slice(MAX_MARKS)) store.delete(old.sha256);
+        store.put({ ...record, engine: record.engine ?? '' });
+        for (const old of newest([...all.filter((item) => id(item) !== id(record)), record]).slice(MAX_MARKS)) store.delete([old.engine ?? '', old.sha256]);
       });
     },
-    async delete(sha256) { await run('readwrite', (store) => store.delete(sha256)); },
+    async delete(which) { await run('readwrite', (store) => store.delete([which.engine ?? '', which.sha256])); },
     close() { void opening?.then((db) => db.close(), () => {}); opening = null; },
   };
 }

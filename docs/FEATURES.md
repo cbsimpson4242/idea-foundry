@@ -101,16 +101,20 @@ local files exactly as follows:
   whole and must match the store's checksum, then go into this browser's own kept shapes and are
   checked exactly like them before they are used (format, engine build, every step, counts, a
   fingerprint of their parts, shapes that read back). Nothing a computer finds is sent to the store:
-  shapes that fail a check here, or that crash the engine while it reads them (or are interrupted
-  twice in a row by a reload or a closed tab), are skipped by this browser only, until the next
-  release, and the project is rebuilt; every other computer still uses them. Stopping the engine
-  while it reads them is not held against them. Either way nothing more is fetched for that project
-  in that page. A transfer that fails or arrives damaged changes nothing (it is tried again later).
-  The store is asked when a project is opened, not on every edit; a store that does not answer
-  within 5 seconds, a download that stalls for 15 seconds, or one so slow that fetching would take
-  longer than building the steps did, is given up quietly and the project is rebuilt, with no
-  error, and a store that did not answer is asked again only after 30 seconds, then longer each
-  time. A save sends at most one set of shapes (the saved state's, 256 MB at most, a seventh of its
+  shapes that fail a check here, or that crash the engine while it reads them (or whose read is
+  interrupted twice in a row by a reload or a closed tab, or stopped twice in a row with Stop), are
+  skipped by this browser only, until the next release (two releases open in one browser keep their
+  own record), and the project is rebuilt; every other computer still uses them. Stopping the engine
+  once while it reads them, or closing the document, is not held against them. Either way nothing
+  more is fetched for that project in that page. A transfer that fails or arrives damaged changes
+  nothing (it is tried again the next time the document is opened). The store is asked only while a
+  project is opened, never by an edit; a store that does not answer within 5 seconds, a download that
+  stalls for 15 seconds, or one so slow that fetching would take longer than building the steps did,
+  is given up quietly and the project is rebuilt, with no error, and the store is asked again at the
+  next opening. When the store had shapes that the opening did not use, the status line says so once
+  with the opened document's step count, and why, and that Engine ▸ Rebuild From Scratch replaces
+  them with this computer's build. A document with sketch text reads kept or shared shapes while
+  its fonts load, and is built once they are there. A save sends at most one set of shapes (the saved state's, 256 MB at most, a seventh of its
   size typically), in the background after the save: it never delays Save or closing the tab. Shapes are only shared between computers on the same
   release of the app (the engine build is part of their key): after an update, the first computer
   to open a project builds it once and shares it again. Closing the tab stops its transfers. The

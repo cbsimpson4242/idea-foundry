@@ -149,9 +149,11 @@ export const faceEditName = shellName;
 // left a face-edited body unnamed).
 const isRoleName = (name) => BESIDE.test(name) || SHELL.test(name) || FACE_EDIT.test(name);
 const isNewName = (name) => isCopyName(name) || isRoleName(name);
-// A face's names as those versions gave them: copy prefixes taken off, side, Shell and face edit names left out (null: the face had
-// none).
-const earlier = (set) => nameSet(set.map(withoutCopyPrefix).filter((name) => !isRoleName(name)));
+// One face name as those versions gave it: its copy prefix taken off; null for a side, Shell or face edit name (they gave none). The
+// one clean-up of a name compared with a plain stored name: byName compares through it, and lookupOf indexes the edges by it.
+const earlierName = (name) => { const plain = withoutCopyPrefix(name); return isRoleName(plain) ? null : plain; };
+// A face's names as those versions gave them (null: the face had none).
+const earlier = (set) => nameSet(set.map(earlierName).filter(Boolean));
 const earlierPair = (pair) => { const [a, b] = pair.map(earlier); return a && b ? edgePair(a, b) : null; };
 // A face's names as its edges are named by (edgeNames): its side names left out when it has a name of its own.
 const edgeFaceNames = (set) => { if (!set) return null; const own = set.filter((name) => !BESIDE.test(withoutCopyPrefix(name))); return own.length ? own : set; };
@@ -310,15 +312,16 @@ export function edgeResolver(records) {
 }
 // Which edge of the resolver's records a stored edge reference `ref` ({ a, m, b, name? }) is: resolveEdge on them.
 export const resolveEdgeIn = (ref, resolver, matches) => resolveEdge(ref, resolver.records, resolver.names, matches, resolver.prior, resolver);
-// One list of edge names indexed by each face name in it, as it is and without a copy prefix (a plain stored name is compared with
-// the names copy prefixes off: byName), built once per list.
+// One list of edge names indexed by each face name in it, as it is and as a plain stored name is compared with it (earlierName, the
+// clean-up byName compares through), built once per list.
 function lookupOf(resolver, list) {
   let lookup = resolver.lookups.get(list);
   if (lookup) return lookup;
   lookup = new Map();
   list.forEach((name, index) => {
     if (!name) return;
-    for (const set of name.faces) for (const value of set) for (const key of [value, withoutCopyPrefix(value)]) {
+    for (const set of name.faces) for (const value of set) for (const key of [value, earlierName(value)]) {
+      if (key === null) continue;
       const indices = lookup.get(key) ?? lookup.set(key, []).get(key);
       if (indices.at(-1) !== index) indices.push(index);
     }

@@ -105,7 +105,8 @@ export async function exerciseFaceEditNaming(page, project) {
   await accepted(page, 4);
   const offset = await features(page);
   assert.equal(offset[3].type, 'offset-face');
-  assert.deepEqual(offset[3].faces[0].name, { faces: ['f2:side:e2'] }, 'the Offset Face stores the name of a face of the pushed body');
+  // (Marked: the version before the face edits leaves the pushed body unnamed, docs/TOPOLOGY_NAMING.md.)
+  assert.deepEqual(offset[3].faces[0].name, { faces: ['f2:side:e2'], full: true }, 'the Offset Face stores the name of a face of the pushed body');
   await volume(page, run(offset).volume);
   // 3. Draft from the Modify menu: the pushed top clicked as the pull direction (a fixed plane, stored with its name), the front
   // clicked as the face, 3°, OK.
@@ -115,15 +116,15 @@ export async function exerciseFaceEditNaming(page, project) {
   await modifying(page, 'draft');
   await clickFace(page, [[16, 12, 19], [12, 8, 19], [20, 14, 19]], 'the pushed top as the pull direction', () => page.waitForFunction(() => document.querySelector('#status').dataset.modifyField === 'faces', null, { timeout: 5000 }));
   await clickFace(page, [[10, 0, 8], [14, 0, 6], [8, 0, 11]], 'the front', async () => { await page.waitForFunction(() => JSON.parse(document.querySelector('#status').dataset.modifyDraft || 'null')?.faces?.length === 1, null, { timeout: 5000 }); });
-  assert.deepEqual((await modifyDraft(page)).pullName, { faces: ['f2:end'], body: 'f2' }, 'the pull direction keeps the name of the face it was picked on');
+  assert.deepEqual((await modifyDraft(page)).pullName, { faces: ['f2:end'], body: 'f2', full: true }, 'the pull direction keeps the name of the face it was picked on');
   await page.locator('#modify-angle').fill('3');
   await settled(page);
   await page.locator('#modify-ok').click();
   await accepted(page, 5);
   const drafted = await features(page);
   assert.equal(drafted[4].type, 'draft');
-  assert.deepEqual(drafted[4].faces[0].name, { faces: ['f2:side:e1'] });
-  assert.deepEqual(drafted[4].pullName, { faces: ['f2:end'], body: 'f2' });
+  assert.deepEqual(drafted[4].faces[0].name, { faces: ['f2:side:e1'], full: true });
+  assert.deepEqual(drafted[4].pullName, { faces: ['f2:end'], body: 'f2', full: true });
   const before = run(drafted).volume;
   await volume(page, before);
   // 4. The block made 20 mm from its timeline tile: every face edit follows its faces by name, as the kernel does in Node for the
@@ -143,7 +144,7 @@ export async function exerciseFaceEditNaming(page, project) {
   assert.ok(Math.abs(after[2].faceRef.center[2] - 20) < 1e-9, `the pushed top is stored where it is now (${after[2].faceRef.center})`);
   assert.ok(Math.abs(after[3].faces[0].center[2] - 12) < 1e-6, `the offset side is stored where it is now (${after[3].faces[0].center})`);
   assert.equal(after[4].pull.frame.offset, 24, 'the pull direction is the pushed top where it is now');
-  assert.deepEqual(after[4].pullName, { faces: ['f2:end'], body: 'f2' });
+  assert.deepEqual(after[4].pullName, { faces: ['f2:end'], body: 'f2', full: true });
   // 5. One Undo puts back the block and the references as they were.
   await page.keyboard.press('Control+z');
   await volume(page, before);

@@ -523,7 +523,8 @@ test('a file main saved with a Shell face over two kept faces of one plane rebui
   assert.equal(mesh.faceRefresh, undefined, 'nothing is brought up to date');
   // This version names the merged front after both faces it covers; so do the edges on it, and every other edge keeps main's name.
   const front = mesh.faces.find((face) => face.body === 'f2' && face.normal === '-y' && face.bounds.min[1] < 1e-6);
-  assert.deepEqual(front.name, { faces: ['f2:side:e1', 'f2:side:e5'] });
+  // (A pick on it stores both names, marked: the release names it `f2:side:e5` alone.)
+  assert.deepEqual(front.name, { faces: ['f2:side:e1', 'f2:side:e5'], full: true });
   const renamed = (shown) => shown.split(' / ').map((set) => (set === 'f2:side:e5' ? 'f2:side:e1|f2:side:e5' : set)).sort().join(' / ');
   const now = new Map(mesh.edges.map((edge) => [JSON.stringify(rounded(edge.m)), edge.name]));
   for (const [m, name] of want.edges) assert.equal(shownEdgeName(now.get(JSON.stringify(m))), renamed(name), `the edge at ${m}`);
@@ -594,10 +595,12 @@ test('a merged Shell face carries both names, while names main stored on it and 
   const front = mesh.faces.filter((face) => face.body === 'f2' && face.normal === '-y' && Math.abs(face.bounds.min[1]) < 1e-9).sort((a, b) => a.bounds.min[0] - b.bounds.min[0]);
   assert.deepEqual(front.map((face) => face.name.faces), [['f2:side:e1', 'f2:side:e5'], ['f2:side:e5']], 'F carries both names, G its own');
   assert.ok(!JSON.stringify(mesh).includes(JOINED_ONLY), 'the mark never leaves the kernel');
-  // A pick on F's top edge now stores F's names, no order needed; on G's, G's.
+  // A pick on F's top edge now stores F's names, no order needed; on G's, G's. Both marked: the release names F's edge and G's alike,
+  // the first and second of two (G's by its order there; here it is alone).
   const topEdge = (model, x) => model.edges.find((edge) => edge.body === 'f2' && Math.abs(edge.m[2] - model.edges.reduce((z, other) => Math.max(z, other.m[2]), -Infinity)) < 1e-9 && Math.abs(edge.m[1] - front[0].bounds.min[1]) < 1e-9 && Math.min(edge.a[0], edge.b[0]) <= x && x <= Math.max(edge.a[0], edge.b[0]));
-  assert.deepEqual(topEdge(mesh, 12.5).name, { faces: [['f2:end'], ['f2:side:e1', 'f2:side:e5']] });
-  assert.deepEqual(topEdge(mesh, 34.5).name, { faces: [['f2:end'], ['f2:side:e5']] });
+  assert.deepEqual(topEdge(mesh, 12.5).name, { faces: [['f2:end'], ['f2:side:e1', 'f2:side:e5']], full: true });
+  assert.deepEqual(topEdge(mesh, 34.5).name, { faces: [['f2:end'], ['f2:side:e5']], full: true });
+  assert.deepEqual(topEdge(mesh, 34.5).priorName, { faces: [['f2:end'], ['f2:side:e5']], index: 1, of: 2, axis: 0 });
   // e1 made longer, so that F's middle point lies on e1: F still carries both names, and a Fillet picked now on F's top edge follows
   // F. Main then names F `f2:side:e1`, so G is the one face left with the name main stored on F and G by their order: main rounds G's
   // top edge for each of them. A name main stored resolves as main resolves it (the names main gives, with main's rules), so this

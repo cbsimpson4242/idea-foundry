@@ -56,6 +56,8 @@ test('every face of a named body has a name, and faces of the same names are tol
   assert.deepEqual(faceCandidates({ faces: ['b:y', 'c:z'] }, [['a:x'], ['b:y'], null], () => [0, 0, 0]), { faces: [1], exact: false });
   assert.equal(faceCandidates({ faces: ['d:w'] }, [['a:x'], ['b:y']], () => [0, 0, 0]), null);
   assert.ok(validFaceName({ faces: ['a:x'], body: 'f2' }, { body: true }));
+  assert.ok(validFaceName({ faces: ['a:x'], body: 'f2', full: true }, { body: true }), 'stored against all of the names');
+  assert.ok(!validFaceName({ faces: ['a:x'], full: false }) && !validFaceName({ faces: ['a:x'], full: 'yes' }), 'the mark is true or absent');
   assert.ok(!validFaceName({ faces: ['b', 'a'] }), 'a name set is sorted');
   assert.ok(!validFaceName({ faces: ['a:x'], index: 0 }), 'an order needs its count and axis');
   assert.throws(() => validateFeature({ ...rectangle(5, 5, { id: 'f9' }), placement: { frame: { axis: 'z', sign: 1, offset: 1 }, name: { faces: [] } } }), /name is not valid/);

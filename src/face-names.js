@@ -5,7 +5,9 @@
 // `faces` is the face's name set (topology-names.js nameSet). `index` / `of` / `axis` are there only when several faces of the body
 // carried the same set when it was picked (a face cut in two keeps its name on both pieces): it was the `index`-th of those `of`
 // faces ordered along world axis `axis` (by their exact centres). `body` is stored where the reference does not name its body
-// itself (a sketch placement, a construction plane's support).
+// itself (a sketch placement, a construction plane's support). `full: true` marks a name stored against all of the face's names where
+// they differ from the names the release (the version before the face edits) gives it (storedFaceNames); a name without it is the
+// release's, and is matched as the release matches it (faceCandidates).
 //
 // The references that carry one (namedReferences below):
 //   - a placement on a face (sketches and primitives): `placement: { face | frame, name }`;
@@ -49,13 +51,14 @@ export function validFaceName(name, { body } = {}) {
   const ordinal = ['index', 'of', 'axis'].filter((key) => name[key] !== undefined);
   if (ordinal.length && ordinal.length !== 3) return false;
   if (ordinal.length && !(Number.isInteger(name.of) && name.of >= 2 && Number.isInteger(name.index) && name.index >= 0 && name.index < name.of && [0, 1, 2].includes(name.axis))) return false;
-  return Object.keys(name).every((key) => ['faces', 'index', 'of', 'axis', 'body'].includes(key));
+  if (name.full !== undefined && name.full !== true) return false;
+  return Object.keys(name).every((key) => ['faces', 'index', 'of', 'axis', 'body', 'full'].includes(key));
 }
 // The name a reference stores for a face record of the mesh (the record's `name`), with `body` where the reference does not name
 // its body itself; undefined for an unnamed face.
 // Two face name records (or nulls) the same: the same names and the same order among faces of them.
 export const sameFaceName = (x, y) => x === y || (Boolean(x) && Boolean(y) && x.index === y.index && x.of === y.of && x.axis === y.axis && x.faces.length === y.faces.length && x.faces.every((name, at) => name === y.faces[at]));
-export const storedFaceName = (name, body = undefined) => (name ? { faces: [...name.faces], ...(name.of ? { index: name.index, of: name.of, axis: name.axis } : {}), ...(body ? { body } : {}) } : undefined);
+export const storedFaceName = (name, body = undefined) => (name ? { faces: [...name.faces], ...(name.of ? { index: name.index, of: name.of, axis: name.axis } : {}), ...(body ? { body } : {}), ...(name.full ? { full: true } : {}) } : undefined);
 export function checkFaceName(name, what = 'face', options = {}) {
   if (name !== undefined && !validFaceName(name, options)) throw new Error(`The ${what} name is not valid.`);
 }
@@ -120,63 +123,28 @@ function nameIndex(sets) {
 //      which the caller tells apart by the reference's stored point, or sees are one plane).
 //   2. Else the faces whose names meet the stored ones (a merged face split again, or two faces merged since), `guarded` as above
 //      when the name was stored with an order.
-// Where the body has names the version before the face edits did not give (`prior` in the index), the name is looked for in two ways,
-// each by these rules alone, as resolveEdge does (topology-names.js): (ii) among the names that version gave, which decides when a face
-// has exactly the stored names there (a name it stored resolves as it did then); otherwise (i) among all of each face's names, when a
-// face has exactly the stored names there (a name this version stored); otherwise (i) when a stored name is one this version alone
-// gives here (that version cannot have stored it), else (ii).
+// Where the body has names the version before the face edits (the release) did not give (`prior` in the index), the stored name says
+// which names it is matched against: one marked `full` against all of each face's names, any other against the names the release
+// gives (the release's own matching of a name it stored). Each by these rules alone.
 export function faceCandidates(name, index, centreOf) {
   if (!name || !index) return null;
   const built = Array.isArray(index) ? faceNameIndex(index) : index;
-  if (!built.prior) return candidatesIn(name, built, centreOf);
-  const then = candidatesIn(name, built.prior, centreOf);
-  if (then?.exact) return then;
-  const now = candidatesIn(name, built, centreOf);
-  if (now?.exact) return now;
-  return name.faces.some((value) => built.byName.has(value) && !built.prior.byName.has(value)) ? now : then;
+  // A marked name was made from the face records' names, which are the public view alone (faceNameRecords): it is matched against
+  // those only, never against a face's earlier view (kept for names stored before the Shell and Thread names, which are unmarked).
+  return name.full ? candidatesIn(name, { ...built, earlier: null }, centreOf) : candidatesIn(name, built.prior ?? built, centreOf);
 }
-// The names a pick on each of a body's face records stores (docs/TOPOLOGY_NAMING.md, "The pick-time check"): never one that
-// faceCandidates, on this body, finds on another face, or finds only by the guard (a face held at its stored centre, which a plane
-// reference does not take). Only where the body has names the version before the face edits did not give (`index.prior`) can that
-// be: when a record's name is exactly another face's names among those (the match there decides), or this face's alone while the
-// name holds an order among several faces of the names as they are (that count is not met there). For such a record (looked up in
-// the index, so only those records are looked at) the name is kept when it finds the face alone; else the name that version gave it
-// (`given`) when that one does; else the name still when the face is the one the guard or its stored centre takes among several;
-// else none (a pick stores what it stored before names). `records`: [{ index, center }], `names` / `given`: faceNameRecords of the
-// public names and of the names that version gave, `index`: faceNameIndex of the body's sets. -> a list parallel to `records`, or
-// `names` itself where nothing differs.
-export function storableFaceNames(records, names, given, index) {
-  if (!index?.prior) return names;
-  const { prior } = index;
-  const centre = new Map(records.map((record) => [record.index, record.center]));
-  const candidates = (name) => faceCandidates(name, index, (at) => centre.get(at) ?? [0, 0, 0]);
-  const alone = (name, at) => { const found = candidates(name); return Boolean(found) && !found.guarded && found.faces.length === 1 && found.faces[0] === at; };
-  const taken = (name, record) => {
-    const found = candidates(name);
-    const items = found ? found.faces.map((face) => ({ index: face, center: centre.get(face) })) : [];
-    return pickCandidate(items, { index: record.index, center: record.center }, { guarded: Boolean(found?.guarded) })?.index === record.index;
-  };
-  let out = names;
-  names.forEach((name, at) => {
-    const record = records[at];
-    if (!name || !Number.isInteger(record.index)) return;
-    // Those names exactly among that version's: on another face, or on this one alone while the name holds an order among several
-    // (the face is then found only by the guard).
-    const same = (face) => (face !== record.index || name.of !== undefined) && ((prior.sets[face] && sameSet(prior.sets[face], name.faces)) || Boolean(prior.earlier?.[face] && sameSet(prior.earlier[face], name.faces)));
-    if (!(prior.byName.get(name.faces[0]) ?? []).some(same)) return;
-    const stored = storedFaceName(name);
-    if (alone(stored, record.index)) return;
-    const then = given?.[at] ? storedFaceName(given[at]) : null;
-    const keep = then && alone(then, record.index) ? given[at] : taken(stored, record) ? name : null;
-    if (keep === name) return;
-    if (out === names) out = [...names];
-    out[at] = keep;
-  });
-  return out;
+// The names a pick on each of a body's face records stores: its name (faceNameRecords of the names as they are), marked `full` where
+// the release gives the face another name or none (`given`: faceNameRecords of the names the release gives, null where nothing
+// differs); where they are the same, the release's name as the release stores it, unmarked. -> a list parallel to `names`.
+export function storedFaceNames(names, given) {
+  if (!given || !names) return names;
+  return names.map((name, at) => (name && !sameFaceName(given[at] ?? null, name) ? { ...name, full: true } : name));
 }
 function candidatesIn(name, { sets, earlier, byName }, centreOf) {
   const touched = new Set();
-  for (const value of name.faces) for (const at of byName.get(value) ?? []) touched.add(at);
+  // (byName also holds the earlier view's names: without that view, only faces whose own names meet the stored ones.)
+  const meets = (at) => Boolean(earlier) || Boolean(sets[at]?.some((value) => name.faces.includes(value)));
+  for (const value of name.faces) for (const at of byName.get(value) ?? []) if (meets(at)) touched.add(at);
   const exact = [], meeting = [];
   const same = (at) => (sets[at] && sameSet(sets[at], name.faces)) || Boolean(earlier?.[at] && sameSet(earlier[at], name.faces));
   [...touched].sort((a, b) => a - b).forEach((at) => (same(at) ? exact : meeting).push(at));
@@ -212,6 +180,21 @@ export function pickCandidate(candidates, stored = {}, { guarded = false, contai
   if (!isVector(point) || !contains) return null;
   const on = candidates.filter((item) => contains(item, point));
   return on.length === 1 ? on[0] : null;
+}
+
+// Does a step store a name marked `full` (an edge name or a face name of any reference: a round's edges, a placement's, a construction
+// plane's, a face Extrude's, a face object's, a Shell's, a Thread's, a face edit's)? The release's validation refuses a stored name
+// with a field it does not know, and with it the whole file, so such a file needs project version 22 (project.js). Every object of the
+// step is looked at (a name is `{ faces: [...], ..., full: true }` wherever it is stored), except arrays of numbers and typed arrays.
+export function usesFullNames(feature) {
+  const seen = (value, depth) => {
+    if (!value || typeof value !== 'object' || depth > 12 || ArrayBuffer.isView(value)) return false;
+    if (Array.isArray(value)) return typeof value[0] !== 'number' && value.some((item) => seen(item, depth + 1));
+    if (value.full === true && Array.isArray(value.faces)) return true;
+    for (const key in value) if (seen(value[key], depth + 1)) return true;
+    return false;
+  };
+  return seen(feature, 0);
 }
 
 // ---- Planes --------------------------------------------------------------------------------------------------------------

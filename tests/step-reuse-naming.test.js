@@ -11,7 +11,7 @@ import { analyzeSketch } from '../src/sketch-profiles.js';
 import { shellFaceReference } from '../src/shell.js';
 import { defaultThread, threadFaceReference } from '../src/thread.js';
 import { faceObject } from '../src/extrude-options.js';
-import { applyFaceRefresh } from '../src/face-names.js';
+import { applyFaceRefresh, storedFaceName } from '../src/face-names.js';
 import { stepReach } from '../src/step-reuse.js';
 import { checkpointOf, entryOf } from '../src/geometry-cache.js';
 import { readExactBodies, writeExactBodies } from '../src/brep-transfer.js';
@@ -192,10 +192,11 @@ function faceEdited() {
   const tool = named('f5:-u');
   steps.push({ id: 'f3', type: 'split-face', body: 'f2', faces: [shellFaceReference(named('f2:end'))], tool: { kind: 'face', body: 'f5', index: tool.index, center: tool.center, name: { faces: ['f5:-u'] } }, extend: true });
   steps.push({ id: 'f4', type: 'offset-face', body: 'f2', faces: [shellFaceReference(named(['f2:end', 'f3:back:f2:end']))], distance: 2 });
+  // (The names a pick stores on the face-edited block: marked, as the release gives it none.)
   const bottom = named('f2:start');
-  steps.push({ id: 'f6', type: 'draft', body: 'f2', faces: [shellFaceReference(named('f2:side:e1'))], pull: { frame: bottom.plane }, pullName: { faces: ['f2:start'], body: 'f2' }, angle: 3, sides: 'one' });
+  steps.push({ id: 'f6', type: 'draft', body: 'f2', faces: [shellFaceReference(named('f2:side:e1'))], pull: { frame: bottom.plane }, pullName: storedFaceName(bottom.name, 'f2'), angle: 3, sides: 'one' });
   const right = named('f2:side:e2');
-  steps.push({ id: 'f7', type: 'face', body: 'f2', plane: right.plane, pivot: [...right.center], faceRef: { index: right.index, center: right.center, name: { faces: ['f2:side:e2'] } }, distance: 2, tilt: [0, 0] });
+  steps.push({ id: 'f7', type: 'face', body: 'f2', plane: right.plane, pivot: [...right.center], faceRef: { index: right.index, center: right.center, name: storedFaceName(right.name) }, distance: 2, tilt: [0, 0] });
   steps.push({ id: 'f8', type: 'move-face', body: 'f2', faces: [shellFaceReference(named('f2:side:e3'))], translation: [0, 1, 0] });
   const edge = fresh(steps).mesh.edges.find((item) => JSON.stringify(item.name?.faces) === JSON.stringify([['f2:end', 'f3:back:f2:end'], ['f2:side:e2']]));
   steps.push({ id: 'f10', type: 'round', body: 'f2', kind: 'fillet', size: 0.5, edges: [{ a: edge.a, m: edge.m, b: edge.b, d: edge.d, name: edge.name }] });

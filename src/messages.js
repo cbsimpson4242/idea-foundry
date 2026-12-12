@@ -32,14 +32,28 @@ export function messageText(raw, { command = '' } = {}) {
 const FIELD_RULES = {
   round: [[/^\s*(?:OCCT round failed:\s*)?Radius B\b|\bRadius B \(/, 'size2'], [/\bEnd Radius\b/, 'end'], [/\bangle\b/i, 'angle'],
     [/\b(?:radius|distance|sizes?|Radius A)\b[^.]*too large/i, 'size']],
-  shell: [[/\bOutside Thickness\b/, 'outside'], [/\bInside Thickness\b|\bthickness\b|leaves no room/i, 'inside']],
+  // `thickness`: a failure about the thickness that does not say which side (the kernel's own words for an offset that crossed itself
+  // or split the body, an offset OpenCascade and the exact construction both refused, a result that is not a valid solid): usually
+  // cured by another thickness, it goes under the thickness field the panel shows (main.js, Inside first).
+  shell: [[/^\s*(?:OCCT shell failed:\s*)?(?:invalid or split solid|offset failed)\b/, 'thickness'], [/\bOutside Thickness\b|\boutward\b/, 'outside'],
+    [/\bInside Thickness\b|leaves no room/i, 'inside'], [/\bthickness\b|\bcannot offset this body by\b|\bnot a valid solid\b/i, 'thickness']],
   extrude: [[/\btaper\b/i, 'taper'], [/\bdistance\b/i, 'distance']],
 };
 const FIELD_COMMAND = { fillet: 'round', chamfer: 'round', round: 'round', shell: 'shell', extrude: 'extrude', face: 'extrude' };
+// Shell's kernel adds advice after most failures ("Try a smaller thickness, a different selection, …"), whatever failed, so its field
+// is told by the failure's first sentence alone: a removed face that no longer exists is not about a thickness.
+const FIRST_SENTENCE = new Set(['shell']);
+const firstSentence = (text) => {
+  const body = text.replace(/^\s*OCCT \w+ failed:\s*/, '');
+  const end = body.search(/[.!?](?=\s|$)/);
+  return end < 0 ? body : body.slice(0, end + 1);
+};
 export function fieldOf(command, raw) {
-  const rules = FIELD_RULES[FIELD_COMMAND[command] ?? command];
-  const text = String(raw ?? '');
+  const kind = FIELD_COMMAND[command] ?? command;
+  const rules = FIELD_RULES[kind];
+  let text = String(raw ?? '');
   if (!rules || !text) return '';
+  if (FIRST_SENTENCE.has(kind)) text = firstSentence(text);
   for (const [pattern, field] of rules) if (pattern.test(text)) return field;
   return '';
 }
@@ -199,26 +213,46 @@ function describe(ok, element, shown) {
 // `dismiss(notice)` hides it until its cause changes. Hooks: data-kind, data-key, data-raw-error.
 // `above`: ids of other bars at the bottom of the same container (the store's and the linked parts' notices, which their modules
 // add later): while one shows, the notice sits just above it instead of covering it, and it follows their size.
-export function createCanvasNotice(element, { above = [] } = {}) {
+// `avoid`: ids of command panels the notice is drawn over (the Drawing workspace's panel, above the sheet): while one shows, the
+// notice keeps clear of it, as the Design workspace's panels are never covered: left of a panel at the side, above one along the
+// bottom (narrow windows), so its message line and OK stay visible.
+export function createCanvasNotice(element, { above = [], avoid = [] } = {}) {
   if (!element) return { show() {} };
   const container = element.parentElement;
   const place = () => {
     if (element.hidden || !container) return;
-    const bottom = container.getBoundingClientRect().bottom;
+    const frame = container.getBoundingClientRect();
     let lift = 0;
     for (const id of above) {
       const bar = document.getElementById(id);
       if (!bar || bar.hidden || bar.parentElement !== container) continue;
       const box = bar.getBoundingClientRect();
-      if (box.height > 0) lift = Math.max(lift, bottom - box.top + 6);
+      if (box.height > 0) lift = Math.max(lift, frame.bottom - box.top + 6);
     }
+    let room = null; // the width left of a side panel
+    for (const id of avoid) {
+      const panel = document.getElementById(id);
+      if (!panel || panel.hidden || panel.closest('[hidden]') || !container.contains(panel)) continue;
+      const box = panel.getBoundingClientRect();
+      if (!box.height || !box.width) continue;
+      const side = box.width < frame.width / 2 && box.left - frame.left >= 240;
+      if (side) room = Math.min(room ?? Infinity, box.left - frame.left - 20);
+      else lift = Math.max(lift, frame.bottom - box.top + 6);
+    }
+    lift = Math.min(lift, Math.max(0, frame.height - 60)); // never pushed out of the container
     element.style.bottom = lift ? `${Math.round(lift)}px` : '';
+    if (room === null) { element.style.left = ''; element.style.width = ''; element.style.transform = ''; return; }
+    element.style.left = '12px';
+    element.style.transform = 'none';
+    element.style.width = `${Math.round(Math.min(820, room))}px`;
   };
-  if (above.length && container && typeof ResizeObserver === 'function' && typeof MutationObserver === 'function') {
-    const sizes = new ResizeObserver(place); // a bar shown, hidden (display: none) or wrapped onto more lines
+  const tracked = [...above, ...avoid];
+  if (tracked.length && container && typeof ResizeObserver === 'function' && typeof MutationObserver === 'function') {
+    const sizes = new ResizeObserver(place); // a bar or panel shown, hidden (display: none), resized; the container resized
+    sizes.observe(container);
     const watched = new Set();
     const watch = () => {
-      for (const id of above) {
+      for (const id of tracked) {
         const bar = document.getElementById(id);
         if (bar && !watched.has(bar)) { watched.add(bar); sizes.observe(bar); }
       }
@@ -244,6 +278,7 @@ export function createCanvasNotice(element, { above = [] } = {}) {
   editButton.addEventListener('click', () => { if (current?.step) handlers.edit?.(current.step); });
   dismissButton.addEventListener('click', () => { if (current) handlers.dismiss?.(current); });
   return {
+    place, // again, once the bars it stacks above have moved (bar-layout.js)
     show(notice, nextHandlers = {}) {
       handlers = nextHandlers;
       current = notice;

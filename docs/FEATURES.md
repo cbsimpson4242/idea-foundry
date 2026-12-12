@@ -1301,7 +1301,8 @@ refuse as newer. A face or edge picked where the names differ from those version
 copy merged into, a body a Combined pattern made) stores its name marked `full: 23`, matched against all of the names; such a
 project is file version 23. Every other stored name is written as before and resolved exactly as version 21 resolves it
 ([TOPOLOGY_NAMING.md](TOPOLOGY_NAMING.md)). So a pick on a pattern's or a Mirror's copy, or on any face or edge of a body a Combined
-Features pattern made (a new Features pattern is Combined by default), makes the project file version 23. Re-editing a Fillet or
+Features pattern made (a new Features pattern is Combined by default), makes the project file version 23 (24 when its drawing sheets
+also have dimensions or notes: that version holds both). Re-editing a Fillet or
 Chamfer saved by an older version on such a body and pressing OK stores the newer form of the names of the edges it brings up to
 date (those that moved since it was saved), and so can raise the file's version.
 
@@ -2342,4 +2343,4 @@ Design choices, line work rules and file formats are in [DRAWINGS.md](DRAWINGS.m
   or failed and has nothing to show) is kept where it was, in orange with its last value struck through, and the canvas
   notice says how many (the first by name, with why); **Re-attach Dimension** picks its geometry again, or Delete removes it.
   They are in every export (DXF layer DIMENSIONS: lines, SOLID arrowheads and TEXT), with *Dimensions in millimetres* above the
-  title block. A project whose sheets have dimensions, notes or a dimension style is file version 24; others keep their version. Version 23 is reserved for another change and is not read: such a file is refused as newer.
+  title block. A project whose sheets have dimensions, notes or a dimension style is file version 24; others keep their version. A dimension or a leader picked on a pattern's copy, a Mirror's image or a nested copy stores the copy's names (marked `full: 23`, as every pick on a copy) and follows that copy through the pattern's count, spacing and direction and upstream edits; where the copy is gone it is lost, never moved to another instance.

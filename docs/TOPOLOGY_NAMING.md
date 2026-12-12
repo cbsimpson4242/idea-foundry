@@ -375,7 +375,8 @@ it is now, as before.
 ## File format
 
 No new project version for names as such (stage 1 and stage 2; version 22 is only for a name marked `full`, and version 23 only for
-a name marked `full: 23`, *Which names a reference was stored against* and *The view of version 22* below). An app that does not know names reads a round's `a`, `m`, `b`, `d` as before and ignores `name`; those
+a name marked `full: 23`, *Which names a reference was stored against* and *The view of version 22* below; version 24 is drawing
+dimensions and notes, which store names as every picker does). An app that does not know names reads a round's `a`, `m`, `b`, `d` as before and ignores `name`; those
 coordinates are the edge's position when the file was saved, so it opens the same model. (It keeps the field when it saves again;
 the field stays true for as long as the coordinates do.) Files without names rebuild exactly as before: a reference without a name is
 resolved by its coordinates only (tests/topology-naming.test.js checks a legacy fixture value for value).
@@ -461,7 +462,8 @@ pushed and joined into the other later, `tests/stored-view.test.js`). So the sto
   nearest of the two edges to where it was is taken, else the repairable error: the release's own rule for a name that two of its
   edges carry, never a pick it would not make among its own names.
 - **A name without the mark** (every name the release stores, and one stored here where the names are the release's) is matched
-  against the names the release gives, with the release's code unchanged (`resolveEdge`'s `byName` is the release's function body;
+  against the names the release gives, with the release's rules unchanged (`resolveEdge`'s `byName` is the release's function body, given an index that only skips edges
+  sharing no face name with the stored one;
   `faceCandidates` reads the index of the release's names, `faceNameIndex(...).prior`). That is the whole compatibility contract: a
   file the release saved resolves here exactly as the release resolves it. There is no fall back to all of the names: where the
   release falls back to the coordinates (a face reference: today's guard) or fails, so does this version. A name the release stored on
@@ -486,6 +488,20 @@ pushed and joined into the other later, `tests/stored-view.test.js`). So the sto
 The kernel hands the page each edge and face record's `name` (what a pick stores, marked where it is not the release's), `priorName`
 only where the release's name differs and `mainName` only where version 22's name differs (`null`: that version gives none; neither on
 a copy whose every name is version 23's, *The view of version 22* above).
+
+**Drawings.** A drawing view's model table (`drawing-kernel.js`) gets its records' names from the same helpers as the mesh
+(`topology-names.js edgeRecordNames`, `face-names.js faceRecordNames`: `name`, `priorName`, `mainName`, the copy records light as
+above), so a dimension or a note's leader stores a name, with its mark, exactly as a pick on the model does (`docs/DRAWINGS.md`). It
+is resolved on the table through the shared resolvers (`edgeResolver` / `resolveEdgeIn`, `faceRecordIndex` with `faceCandidates`),
+which choose the list of names by the stored name's mark as `viewOf` and `faceCandidates` do, for all three readings: `full: 23`
+against all of the names, nested copies' prefixes included; `full: true` against version 22's (`mainName` where a record has one);
+unmarked against the release's (`priorName`). The resolver's index keys each edge by every face name it has, whole, and by the name
+`byName` compares with a plain stored name (`earlierName`: its copy prefix taken off; none for a copy's, a side's, a Shell's or a
+face edit's name), so it finds exactly what a walk over every edge finds (`tests/record-names.test.js`, on the patterns', Mirror's
+and nested copies' models too). `resolveEdge(ref, candidates, names, matches, { prior, main, resolver })` takes the lists and the
+index as options. A dimension picked on a pattern's copy, a Mirror's image or a nested copy follows that copy through the count, the
+spacing, the direction and upstream edits, and is lost where the copy is gone, never moved to another instance
+(`tests/drawing-dimensions.test.js`).
 
 **The property.** `tests/pick-names.test.js` takes every face and edge record the kernel hands the page, for the two blocks, the three
 blocks and the later join (each before and after its upstream edit), the Shell notch models and the face-edit models (each step) and
@@ -549,8 +565,9 @@ recorded by running `tests/shell-notch-main-generate.js` on the release (`tests/
 commit).
 
 **The release opening a file this version saved.** A file whose steps hold no marked name is written as before (the lowest version
-that describes it) and the release reads every name in it as its own, by its own rules. A file with a name marked `full: 23` is
-project version 23 (`face-names.js fullNamesVersion`, `project.js`): version 22's `validEdgeName` and `validFaceName` accept only
+that describes it) and the release reads every name in it as its own, by its own rules. A file whose drawing sheets have dimensions,
+notes or a dimension style is project version 24 whatever names its steps and references hold (`docs/DRAWINGS.md`, *File format*);
+this version reads every version up to 24. Otherwise, a file with a name marked `full: 23` is project version 23 (`face-names.js fullNamesVersion`, `project.js`): version 22's `validEdgeName` and `validFaceName` accept only
 `full: true`, so it would refuse the step (and the file) with a validation message; version 23 says it in plain words, as 22 does
 for 21. A file with a name marked `full: true` and none marked `full: 23` is project version
 22 (`face-names.js usesFullNames`, `project.js`): the release (version 21) refuses it as saved by a newer Idea Foundry, before reading

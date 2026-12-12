@@ -56,7 +56,7 @@ test('a document with a project link is written as version 14 and an older build
   assert.equal(JSON.parse(text).version, 14);
   assert.deepEqual(parseProject(text).features, linked);
   // A newer file is refused by an older build: the version after the newest here stands for what version 14 is to a version-13 build.
-  assert.throws(() => parseProject(text.replace('"version":14', `"version":${PROJECT_VERSION + 1}`)), new RegExp(`newer Idea Foundry \\(file version ${PROJECT_VERSION + 1}; this one reads versions 1 to 22 and 24\\)`));
+  assert.throws(() => parseProject(text.replace('"version":14', `"version":${PROJECT_VERSION + 1}`)), new RegExp(`newer Idea Foundry \\(file version ${PROJECT_VERSION + 1}; this one reads up to ${PROJECT_VERSION}\\)`));
   // Body names alone, a library link, plain imports: the versions they always had.
   assert.equal(projectVersionFor([{ id: 'f1', type: 'import', name: 'Lib', geometry: ['x'], link: { id: 'entry-1', version: 2 }, bodyNames: ['A'] }]), 1);
   assert.equal(projectVersionFor(breakLink(linked, insertionsOf(linked)[0])), 1, 'Break Link makes it an ordinary document again');

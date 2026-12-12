@@ -7,6 +7,11 @@ import { deleteFacesOfShape, facePoints, pointDistance } from './face-ops-kernel
 import { cornerKites, fuseMany, insideWalls } from './shell-skin.js';
 import { smoothFaceAdjacency } from './face-adjacency-kernel.js';
 import { walkAdjacency } from './face-chain.js';
+import { shapeFaces } from './edge-table-kernel.js';
+import { findNamedFace } from './face-names-kernel.js';
+import { shellNameUsable } from './face-names.js';
+import { namedRecord, namesOf } from './topology-names-kernel.js';
+import { nameSet, newOnly, shellName, stableRoot, timelineRank } from './topology-names.js';
 const free = items => items.forEach(item => { try { item?.delete(); } catch {} });
 const close = (a, b) => a.every((x, i) => Math.abs(x - b[i]) <= 1e-5 * Math.max(1, Math.abs(x), Math.abs(b[i])));
 const center = face => { const point = face.center; try { return point.toTuple(); } finally { point.delete(); } };
@@ -330,6 +335,114 @@ function fallbackShell(target, faces, removedIndices, inside, outside, kind, own
   return { result: innerWall && outerWall ? oneSolid(innerWall.fuse(outerWall)) : (innerWall ?? outerWall).clone() };
 }
 
+// ---- Face names (docs/TOPOLOGY_NAMING.md) ----------------------------------------------------------------------------------------
+// The names of the faces of a Shell's result, from where each face lies against the body before the Shell (exact BRepExtrema
+// distances from points inside the face), so the same faces get the same names whichever of the ways above built the walls:
+//   - a face lying on a face the Shell kept (the outer walls of an Inside shell, the cavity walls of an Outside one) keeps that
+//     face's names;
+//   - a face lying on a removed face, or (Outside) on a removed flat face's plane, is the rim the opening leaves: `<id>:rim:<root>`;
+//   - a face whose points lie at exactly the thickness from the kept faces (Inside for points inside the body, Outside for points
+//     outside it) is the wall offset from the face at that distance: `<id>:inner:<root>` or `<id>:outer:<root>`; one at that distance
+//     from several faces (a rounded corner of a Rounded offset) is named after all of them (`&`);
+//   - any other face is left unnamed.
+// `<root>` is the name the face had from its own creating step (topology-names.js stableRoot: copy, side and Shell prefixes taken
+// off, so a Shell of a shelled body gives names of one length). The version before this one left the shelled body unnamed: every
+// name of the result is of the public view alone (topology-names.js newOnly, shellName). `sets`: the names of `input` by face,
+// `removedIndices`: the removed faces' indices in it, `inside` / `outside`: the thicknesses (0 for a side not offset), `rank`: a step's
+// position in the timeline. -> names by face of `result`, or null.
+function shellNames(featureId, input, sets, removedIndices, result, inside, outside, rank) {
+  if (!sets) return null;
+  const source = shapeFaces(input), made = shapeFaces(result);
+  try {
+    if (source.length !== sets.length) return null;
+    const removed = new Set(removedIndices);
+    const roots = sets.map((set) => stableRoot(set, rank));
+    const boxes = source.map(exactBox);
+    const planes = removedIndices.map((index) => {
+      const face = source[index];
+      if (!face || face.geomType !== 'PLANE') return null;
+      const c = center(face), normal = face.normalAt(c);
+      try { return { index, c, n: normal.toTuple() }; } finally { normal.delete(); }
+    }).filter(Boolean);
+    // The faces of the body within `reach` of `p` by their boxes (no face further away can be nearer).
+    const within = (p, reach) => source.flatMap((_, index) => (boxes[index] && boxDistance(boxes[index], p) <= reach ? [index] : []));
+    const out = made.map((face) => {
+      const probes = innerPoints(face);
+      if (!probes.length) return null;
+      const [p] = probes;
+      const onTolerance = 1e-6 * Math.max(1, Math.hypot(...p));
+      const on = within(p, 10 * onTolerance).filter((index) => pointDistance(source[index], p).value <= onTolerance);
+      const keptOn = on.filter((index) => !removed.has(index));
+      if (keptOn.length) return newOnly(nameSet(keptOn.flatMap((index) => sets[index] ?? [])));
+      const rim = (index) => (roots[index] ? nameSet([shellName(featureId, 'rim', [roots[index]])].filter(Boolean)) : null);
+      if (on.length) return rim(on[0]);
+      const inner = pointDistance(input, p).inner;
+      const t = inner ? inside : outside;
+      if (t > 0) {
+        const tolerance = Math.max(1e-5, 1e-6 * t);
+        const single = new Map(), corner = new Set();
+        for (const q of probes) {
+          const near = within(q, t + tolerance).filter((index) => !removed.has(index)).map((index) => ({ index, d: pointDistance(source[index], q).value }));
+          if (!near.length || near.some(({ d }) => d < t - tolerance)) continue;
+          const at = near.filter(({ d }) => Math.abs(d - t) <= tolerance).map(({ index }) => index);
+          if (at.length === 1) single.set(at[0], (single.get(at[0]) ?? 0) + 1);
+          else for (const index of at) corner.add(index);
+        }
+        const role = inner ? 'inner' : 'outer';
+        if (single.size) {
+          const [index] = [...single].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0];
+          return roots[index] ? nameSet([shellName(featureId, role, [roots[index]])].filter(Boolean)) : null;
+        }
+        const from = [...corner].map((index) => roots[index]).filter(Boolean);
+        if (corner.size && from.length === corner.size) return nameSet([shellName(featureId, role, from)].filter(Boolean));
+      }
+      const flat = planes.find(({ c, n }) => Math.abs(n.reduce((sum, value, axis) => sum + value * (p[axis] - c[axis]), 0)) <= Math.max(1e-6, onTolerance));
+      return flat ? rim(flat.index) : null;
+    });
+    return out.some(Boolean) ? out : null;
+  } finally { free(source); free(made); }
+}
+// Up to three points inside a face (on it, within its boundary): a grid over its parameters, or for a narrow flat face no grid point
+// lands on (a rim round an opening), a step in from the middle of each edge, across the face.
+function innerPoints(face) {
+  const grid = facePoints(face, 2).map(({ p }) => p);
+  if (grid.length) return grid.slice(0, 3);
+  if (face.geomType !== 'PLANE') return facePoints(face, 3).map(({ p }) => p).slice(0, 3);
+  const box = exactBox(face);
+  if (!box) return [];
+  const size = Math.hypot(...box[1].map((value, axis) => value - box[0][axis]));
+  const c = center(face), normal = face.normalAt(c);
+  let n; try { n = normal.toTuple(); } finally { normal.delete(); }
+  const found = [];
+  const edges = face.edges;
+  try {
+    for (const edge of edges) {
+      if (found.length >= 3) break;
+      const m = edge.pointAt(0.5), tangent = edge.tangentAt(0.5);
+      let mid, dir; try { mid = m.toTuple(); dir = tangent.toTuple(); } finally { m.delete(); tangent.delete(); }
+      const across = [n[1] * dir[2] - n[2] * dir[1], n[2] * dir[0] - n[0] * dir[2], n[0] * dir[1] - n[1] * dir[0]];
+      const length = Math.hypot(...across);
+      if (!(length > 0)) continue;
+      const step = (sign, scale) => mid.map((value, axis) => value + (sign * scale * across[axis]) / length);
+      const point = [1e-1, 1e-2, 1e-3].flatMap((part) => [step(1, part * size), step(-1, part * size)]).find((q) => pointDistance(face, q).value < 1e-7);
+      if (point) found.push(point);
+    }
+  } finally { free(edges); }
+  return found;
+}
+// A face's exact box ([[min], [max]], from its geometry: BRepBndLib::AddOptimal), or null.
+function exactBox(face) {
+  const oc = getOC();
+  const box = new oc.Bnd_Box();
+  try {
+    oc.BRepBndLib.AddOptimal(face.wrapped, box, false, false);
+    if (box.IsVoid()) return null;
+    const low = box.CornerMin(), high = box.CornerMax();
+    try { return [[low.X(), low.Y(), low.Z()], [high.X(), high.Y(), high.Z()]]; } finally { low.delete(); high.delete(); }
+  } catch { return null; } finally { box.delete(); }
+}
+const boxDistance = ([low, high], p) => Math.hypot(...p.map((value, axis) => Math.max(low[axis] - value, 0, value - high[axis])));
+
 export function shellBodies(feature, bodies, history = []) {
   validateShell(feature);
   const target = bodies.find(body => body.id === feature.body);
@@ -339,6 +452,14 @@ export function shellBodies(feature, bodies, history = []) {
   let result;
   try {
     const selected = feature.faces.map(reference => {
+      // A face picked with its persistent name (docs/TOPOLOGY_NAMING.md) is found by that name first, on this body only, wherever an
+      // earlier step has moved, resized or turned it; a name not found (the face is gone, or the body has no names) leaves the
+      // reference to the guards below, which give the repairable error where the face is gone.
+      if (shellNameUsable(reference)) {
+        let found = null;
+        try { found = findNamedFace(bodies, feature.body, reference.name, 'face', { index: reference.index, center: reference.center }); } catch { found = null; }
+        if (found && found.body === target.id && faces[found.index]) return found.index;
+      }
       // Primitive-owned planar faces follow upstream dimensions and placement.
       // Ambiguous/split faces fall back to the guarded exact selector, never a
       // nearest-face guess. Moved bodies deliberately carry no symbolic owner.
@@ -378,7 +499,10 @@ export function shellBodies(feature, bodies, history = []) {
       result = fallback.result;
       if (!valid(result)) throw new Error('The shell is not a valid solid.');
     }
-    const next = bodies.map(body => body === target ? { ...body, shape: result, display: undefined, moved: true } : body);
+    // The faces of the result named (shellNames), so a reference picked on the shelled body follows upstream edits too.
+    let names;
+    try { names = namedRecord(result, shellNames(feature.id, target.shape, namesOf(target), removed.map(face => faces.indexOf(face)), result, inside, outside, timelineRank(history))); } catch { names = undefined; }
+    const next = bodies.map(body => { if (body !== target) return body; const { names: _stale, ...rest } = body; return { ...rest, shape: result, display: undefined, moved: true, ...(names ? { names } : {}) }; });
     target.shape.delete(); result = null;
     return next;
   } catch (cause) {

@@ -1751,6 +1751,16 @@ A curved face is never offset through zero. Positive is out of the body, so a po
 
 These steps work on bodies from every creating tool (Box, Cylinder, Extrude, Revolve, Sweep, Loft, imported STEP and converted mesh solids); unit tests check them on boxes, cylinders, a revolved tube and a lofted frustum against closed-form volumes. Project files that contain them are version 7.
 
+**They follow upstream edits.** Every face these steps (and a Press Pull of flat faces) were picked on stores its persistent name
+beside its index and centre: the faces changed, Draft's pull direction picked on a face (`pullName`), and the face that Replace Face
+replaces with or Split Face splits by (`tool.name`). When an earlier step resizes, moves or turns the body, the step finds its faces
+by name, works on them where they now are and brings its stored values up to date; a face that is really gone still gives the step's
+repairable error (for example "A face to offset no longer exists. Select the faces again."), never a result on another face or on the
+remaining faces only. The faces of a face-edited body keep or get names too (a moved, offset or replaced face keeps its own; a wall an
+offset builds beside a coplanar neighbour, and the pieces Split Face or a two-sided Draft cut a face into, get names of their own),
+so a Fillet, a sketch, a Shell or another face edit picked on it follows upstream edits as well (docs/TOPOLOGY_NAMING.md). Files
+saved before open and rebuild as they did; no new project version.
+
 ## Move / Rotate (Fusion-style Move/Copy)
 
 **Modify ▸ Move/Copy** (or the **M** key) moves and rotates one or more bodies with Fusion's

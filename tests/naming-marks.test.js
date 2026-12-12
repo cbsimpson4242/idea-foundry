@@ -1,7 +1,8 @@
 // The two views of a body's names (topology-names.js, "Two views") are told apart inside the kernel by a mark at the end of a name
-// (NEW_ONLY, EARLIER_ONLY). The marks never leave the kernel: everything the page receives for a shelled, threaded and pushed model
-// (meshes with their face and edge names, refresh patches, drawing views, Inspect answers, a model opened from kept shapes) and
-// everything a pick stores in the document holds no string with either mark. The exact bodies handed from one engine to another
+// (NEW_ONLY, EARLIER_ONLY), and the names only this version gives by a third (JOINED_ONLY, "The prior view"). The marks never leave
+// the kernel (a record hands the names the version before the face edits gave as a plain `priorName`): everything the page receives for a shelled, threaded and pushed model
+// and face-edited models (meshes with their face and edge names, refresh patches, drawing views, Inspect answers, a model opened
+// from kept shapes) and everything a pick stores in the document holds no string with either mark. The exact bodies handed from one engine to another
 // (brep-transfer.js) and the geometry cache's entries are the kernel's own records and keep them, so both views read back exactly.
 import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
@@ -14,7 +15,7 @@ import { defaultThread, threadFaceReference } from '../src/thread.js';
 import { faceObject } from '../src/extrude-options.js';
 import { exactFaceReference } from '../src/face-reference.js';
 import { applyFaceRefresh, storedFaceName } from '../src/face-names.js';
-import { EARLIER_ONLY, NEW_ONLY } from '../src/topology-names.js';
+import { EARLIER_ONLY, JOINED_ONLY, NEW_ONLY } from '../src/topology-names.js';
 import { orientationFrame, viewRequest } from '../src/drawing-views.js';
 import { serializeProject } from '../src/project.js';
 import { checkpointOf, entryOf } from '../src/geometry-cache.js';
@@ -36,7 +37,7 @@ function strings(value, path = '$', out = [], seen = new Set()) {
   for (const [key, item] of Object.entries(value)) { strings(key, `${path}.<key>`, out, seen); strings(item, `${path}.${key}`, out, seen); }
   return out;
 }
-const marked = (value) => strings(value).filter(([, text]) => text.includes(NEW_ONLY) || text.includes(EARLIER_ONLY));
+const marked = (value) => strings(value).filter(([, text]) => text.includes(NEW_ONLY) || text.includes(EARLIER_ONLY) || text.includes(JOINED_ONLY));
 const noMarks = (value, what) => assert.deepEqual(marked(value).slice(0, 5), [], `${what} holds no marked string`);
 
 // A block (f1, f2) with a box (f10) Joined behind it, low, so the block's right wall carries `f10:+u` too, a New Body push of the
@@ -114,6 +115,167 @@ test('no string the page receives or a pick stores carries a mark of the two vie
     noMarks([storedFaceName(floor.name, floor.body), faceObject(floor), exactFaceReference(floor, { named: true }), edited.edges.map((item) => item.name)], 'references picked now');
     // Opened from kept shapes (the geometry cache): the entry keeps the kernel's records; the model shown from it has no marks and
     // is exactly the model built.
+    const source = evaluator.cacheSource(resolved);
+    let entry;
+    try { entry = structuredClone(await entryOf(source, { engine: 'test-engine', brep: BREP, pause: async () => {} })); } finally { source.release(); }
+    const opened = createDocumentEvaluator();
+    try {
+      opened.seedCheckpoint(checkpointOf(entry, BREP));
+      const reopened = opened.evaluate(resolveFeatures(features));
+      noMarks(reopened, 'the model opened from kept shapes');
+      assert.deepEqual(reopened, mesh, 'the model opened from kept shapes is the model built');
+    } finally { opened.dispose(); }
+  } finally { evaluator.dispose(); drawer.dispose(); }
+});
+
+// A block (f1, f2) and a box beside it (f5), each face edit picked on the model it sees as the interface picks: the block's top split
+// by the box's side (f3, a face tool), one piece offset up (f4: a wall), the front drafted about the bottom picked as a plane (f6: a
+// pull direction with its name), the right side pushed (f7, Press Pull), the back moved (f8); then a fillet on the pushed side's top
+// edge (f10) and a sketch on the drafted front (f11).
+function faceEdited(width = 30) {
+  const sketch = rectangle(width, 20, { id: 'f1' });
+  const steps = [sketch, { id: 'f2', type: 'profile-extrude', sketch: 'f1', profiles: profiles(sketch), operation: 'new', distance: 15 },
+    { id: 'f5', type: 'box', operation: 'new', placement: XY, u: 15, v: 30, length: 5, width: 5, height: 18 }];
+  const mesh = (list) => { const evaluator = createDocumentEvaluator({ stepReuse: false }); try { return evaluator.evaluate(resolveFeatures(list)); } finally { evaluator.dispose(); } };
+  const named = (shown, name) => shown.faces.find((face) => JSON.stringify(face.name?.faces) === JSON.stringify(Array.isArray(name) ? name : [name]));
+  let shown = mesh(steps);
+  const ref = (face) => ({ ...shellFaceReference(face) });
+  const tool = named(shown, 'f5:-u');
+  steps.push({ id: 'f3', type: 'split-face', body: 'f2', faces: [ref(named(shown, 'f2:end'))], tool: { kind: 'face', body: 'f5', index: tool.index, center: tool.center, name: storedFaceName(tool.name) }, extend: true });
+  shown = mesh(steps);
+  steps.push({ id: 'f4', type: 'offset-face', body: 'f2', faces: [ref(named(shown, ['f2:end', 'f3:back:f2:end']))], distance: 2 });
+  shown = mesh(steps);
+  const bottom = named(shown, 'f2:start');
+  steps.push({ id: 'f6', type: 'draft', body: 'f2', faces: [ref(named(shown, 'f2:side:e1'))], pull: { frame: bottom.plane }, pullName: storedFaceName(bottom.name, 'f2'), angle: 3, sides: 'one' });
+  shown = mesh(steps);
+  const right = named(shown, 'f2:side:e2');
+  steps.push({ id: 'f7', type: 'face', body: 'f2', plane: right.plane, pivot: [...right.center], faceRef: exactFaceReference(right, { named: true }), distance: 2, tilt: [0, 0] });
+  shown = mesh(steps);
+  steps.push({ id: 'f8', type: 'move-face', body: 'f2', faces: [ref(named(shown, 'f2:side:e3'))], translation: [0, 1, 0] });
+  shown = mesh(steps);
+  const edge = shown.edges.find((item) => JSON.stringify(item.name?.faces) === JSON.stringify([['f2:end', 'f3:back:f2:end'], ['f2:side:e2']]));
+  steps.push({ id: 'f10', type: 'round', body: 'f2', kind: 'fillet', size: 0.5, edges: [{ a: edge.a, m: edge.m, b: edge.b, d: edge.d, name: edge.name }] });
+  shown = mesh(steps);
+  const front = named(shown, 'f2:side:e1');
+  steps.push({ id: 'f11', type: 'sketch', ...rectangle(2, 2, { id: 'f11', u: 4, v: 4 }), placement: { frame: front.plane, name: storedFaceName(front.name, 'f2') } });
+  return steps;
+}
+
+test('no string the page receives or a pick stores carries a mark after face edits', async () => {
+  const features = faceEdited();
+  noMarks(features, 'the picked steps');
+  assert.deepEqual(features.find((step) => step.id === 'f10').edges[0].name, { faces: [['f2:end', 'f3:back:f2:end'], ['f2:side:e2']] });
+  noMarks(serializeProject({ name: 'Marks', features, metadata: {}, timelinePosition: features.length }), 'the project file');
+  const evaluator = createDocumentEvaluator();
+  const drawer = createDocumentEvaluator();
+  try {
+    const resolved = resolveFeatures(features);
+    const mesh = evaluator.evaluate(resolved, { accepted: true });
+    // Inside the kernel the face-edited body's names are of the public view alone (marked): the bodies handed to another engine.
+    const handed = evaluator.exactBodies(resolved);
+    const inner = strings(handed.bodies.filter((item) => item.body.id === 'f2').map((item) => item.body.names)).map(([, text]) => text);
+    // (The fillet's blend, made after the face edits, is named as that version named it: a fillet names its blends on any body.)
+    const faceNames = inner.filter((text) => text.includes(':') && !text.startsWith('f10:'));
+    assert.ok(faceNames.length && faceNames.every((text) => text.endsWith(NEW_ONLY)), 'the kernel keeps the face-edited body\'s names of the public view alone');
+    assert.ok(faceNames.every((text) => text.endsWith(`${JOINED_ONLY}${NEW_ONLY}`)), 'and of this version alone (JOINED_ONLY)');
+    noMarks(mesh, 'the mesh');
+    // The names the version before gave (none, on a face-edited body) come as plain `priorName`s, beside the names shown.
+    assert.ok(mesh.faces.some((item) => item.body === 'f2' && item.name && item.priorName === null), 'a face record says that version gave it no name');
+    assert.ok(mesh.edges.some((item) => item.body === 'f2' && item.name && item.priorName === null), 'an edge record says that version gave it no name');
+    assert.ok(mesh.faces.filter((item) => item.body === 'f5').every((item) => item.priorName === undefined), 'a body without such names has none');
+    const shown = new Set(mesh.faces.flatMap((face) => face.name?.faces ?? []));
+    assert.ok(shown.has('f3:front:f2:end') && shown.has('f4:wall:f2:end') && shown.has('f2:side:e2'), [...shown].join(', '));
+    for (const orientation of ['front', 'top', 'iso-top-right']) noMarks(drawer.analyze(resolved, viewRequest(orientationFrame(orientation), null), () => {}, handed.bodies), `the ${orientation} view`);
+    const face = mesh.faces.find((item) => item.name?.faces.includes('f4:wall:f2:end'));
+    noMarks(evaluator.inspect(resolved, { op: 'face-chain', face: { body: face.body, index: face.index, center: face.center } }), 'an Inspect face chain');
+    noMarks(evaluator.inspect(resolved, { op: 'topology' }), 'Inspect\'s topology');
+    // An upstream edit: every face edit, the fillet and the sketch brought up to date, with no mark in the patches or the recipe.
+    const wider = faceEdited().map((step) => (step.id === 'f1' ? rectangle(36, 20, { id: 'f1' }) : step));
+    const edited = evaluator.evaluate(resolveFeatures(wider), { accepted: true });
+    for (const id of ['f3', 'f4', 'f7', 'f8']) assert.ok(edited.faceRefresh?.[id], `${id} is brought up to date`);
+    noMarks(edited, 'the mesh after an upstream edit, with its refresh patches');
+    noMarks(applyFaceRefresh(wider, edited.faceRefresh), 'the recipe brought up to date');
+    const wall = edited.faces.find((item) => item.name?.faces.includes('f4:wall:f2:end'));
+    noMarks([storedFaceName(wall.name, wall.body), faceObject(wall), exactFaceReference(wall, { named: true }), shellFaceReference(wall), edited.edges.map((item) => item.name)], 'references picked now');
+    const source = evaluator.cacheSource(resolved);
+    let entry;
+    try { entry = structuredClone(await entryOf(source, { engine: 'test-engine', brep: BREP, pause: async () => {} })); } finally { source.release(); }
+    const opened = createDocumentEvaluator();
+    try {
+      opened.seedCheckpoint(checkpointOf(entry, BREP));
+      const reopened = opened.evaluate(resolveFeatures(features));
+      noMarks(reopened, 'the model opened from kept shapes');
+      assert.deepEqual(reopened, mesh, 'the model opened from kept shapes is the model built');
+    } finally { opened.dispose(); }
+  } finally { evaluator.dispose(); drawer.dispose(); }
+});
+
+// The other face edits, on a block (f1, f2) and a box beside it (f5), each picked on the model it sees: a fillet on the block's top
+// front edge (f20) deleted again (f21, Delete Face), the top replaced by the box's top (f22, Replace Face: a face tool), the block's
+// right side and the box's right side moved together (f23, Move Face of two bodies), the block's back drafted Two Sides about a plane
+// across it (f24: its halves' names); then a fillet on the drafted back's upper half (f25) and a sketch on its lower half (f26).
+function otherFaceEdited(width = 30) {
+  const sketch = rectangle(width, 20, { id: 'f1' });
+  const steps = [sketch, { id: 'f2', type: 'profile-extrude', sketch: 'f1', profiles: profiles(sketch), operation: 'new', distance: 15 },
+    { id: 'f5', type: 'box', operation: 'new', placement: XY, u: 15, v: 30, length: 5, width: 5, height: 18 }];
+  const mesh = (list) => { const evaluator = createDocumentEvaluator({ stepReuse: false }); try { return evaluator.evaluate(resolveFeatures(list)); } finally { evaluator.dispose(); } };
+  const named = (shown, name) => shown.faces.find((face) => JSON.stringify(face.name?.faces) === JSON.stringify(Array.isArray(name) ? name : [name]));
+  const edgeOf = (shown, a, b) => shown.edges.find((item) => { const faces = (item.name?.faces ?? []).map((set) => JSON.stringify(set)); return faces.includes(JSON.stringify(a)) && faces.includes(JSON.stringify(b)); });
+  const edgeRef = (edge) => ({ a: edge.a, m: edge.m, b: edge.b, d: edge.d, name: edge.name });
+  let shown = mesh(steps);
+  steps.push({ id: 'f20', type: 'round', body: 'f2', kind: 'fillet', size: 2, edges: [edgeRef(edgeOf(shown, ['f2:end'], ['f2:side:e1']))] });
+  shown = mesh(steps);
+  steps.push({ id: 'f21', type: 'delete-face', body: 'f2', faces: [shellFaceReference(named(shown, 'f20:blend:0.0'))] });
+  shown = mesh(steps);
+  const lid = named(shown, 'f5:+n');
+  steps.push({ id: 'f22', type: 'replace-face', body: 'f2', faces: [shellFaceReference(named(shown, 'f2:end'))], tool: { kind: 'face', body: 'f5', index: lid.index, center: lid.center, name: storedFaceName(lid.name) } });
+  shown = mesh(steps);
+  steps.push({ id: 'f23', type: 'move-face', bodyFaces: [{ body: 'f2', faces: [shellFaceReference(named(shown, 'f2:side:e2'))] }, { body: 'f5', faces: [shellFaceReference(named(shown, 'f5:+u'))] }], translation: [1, 0, 0] });
+  shown = mesh(steps);
+  steps.push({ id: 'f24', type: 'draft', body: 'f2', faces: [shellFaceReference(named(shown, 'f2:side:e3'))], pull: { frame: { axis: 'z', sign: 1, offset: 7 } }, angle: 3, sides: 'two', angle2: 5 });
+  shown = mesh(steps);
+  const upper = ['f24:front:f2:side:e3', 'f2:side:e3'], lower = ['f24:back:f2:side:e3', 'f2:side:e3'];
+  const top = shown.faces.find((face) => face.body === 'f2' && face.normal === '+z');
+  steps.push({ id: 'f25', type: 'round', body: 'f2', kind: 'fillet', size: 0.5, edges: [edgeRef(edgeOf(shown, upper, top.name.faces))] });
+  shown = mesh(steps);
+  const back = named(shown, lower);
+  steps.push({ id: 'f26', type: 'sketch', ...rectangle(2, 2, { id: 'f26', u: 4, v: 2 }), placement: { frame: back.plane, name: storedFaceName(back.name, 'f2') } });
+  return steps;
+}
+
+test('no string the page receives or a pick stores carries a mark after Delete Face, Replace Face, a two-body Move Face and a two-sided Draft', async () => {
+  const features = otherFaceEdited();
+  noMarks(features, 'the picked steps');
+  assert.deepEqual(features.find((step) => step.id === 'f25').edges[0].name, { faces: [['f24:front:f2:side:e3', 'f2:side:e3'], ['f2:end']] });
+  noMarks(serializeProject({ name: 'Marks', features, metadata: {}, timelinePosition: features.length }), 'the project file');
+  const evaluator = createDocumentEvaluator();
+  const drawer = createDocumentEvaluator();
+  try {
+    const resolved = resolveFeatures(features);
+    const mesh = evaluator.evaluate(resolved, { accepted: true });
+    // Inside the kernel the face-edited bodies' names are of the public view alone (marked), but for the fillet's blend made after them.
+    const handed = evaluator.exactBodies(resolved);
+    for (const id of ['f2', 'f5']) {
+      const inner = strings(handed.bodies.filter((item) => item.body.id === id).map((item) => item.body.names)).map(([, text]) => text);
+      const faceNames = inner.filter((text) => text.includes(':') && !text.startsWith('f25:'));
+      assert.ok(faceNames.length && faceNames.every((text) => text.endsWith(NEW_ONLY)), `the kernel keeps ${id}'s names of the public view alone`);
+    }
+    noMarks(mesh, 'the mesh');
+    const shown = new Set(mesh.faces.flatMap((face) => face.name?.faces ?? []));
+    for (const name of ['f24:front:f2:side:e3', 'f24:back:f2:side:e3', 'f2:end', 'f2:side:e2', 'f5:+u', 'f25:blend:0.0']) assert.ok(shown.has(name), `${name} is shown: ${[...shown].join(', ')}`);
+    for (const orientation of ['front', 'iso-top-right']) noMarks(drawer.analyze(resolved, viewRequest(orientationFrame(orientation), null), () => {}, handed.bodies), `the ${orientation} view`);
+    const half = mesh.faces.find((item) => item.name?.faces.includes('f24:back:f2:side:e3'));
+    noMarks(evaluator.inspect(resolved, { op: 'face-chain', face: { body: half.body, index: half.index, center: half.center } }), 'an Inspect face chain');
+    noMarks(evaluator.inspect(resolved, { op: 'topology' }), 'Inspect\'s topology');
+    // An upstream edit (the block wider and deeper): the face edits, the fillet and the sketch brought up to date, with no mark in the
+    // patches or the recipe.
+    const wider = features.map((step) => (step.id === 'f1' ? rectangle(36, 24, { id: 'f1' }) : step));
+    const edited = evaluator.evaluate(resolveFeatures(wider), { accepted: true });
+    for (const id of ['f23', 'f24', 'f26']) assert.ok(edited.faceRefresh?.[id], `${id} is brought up to date`);
+    noMarks(edited, 'the mesh after an upstream edit, with its refresh patches');
+    noMarks(applyFaceRefresh(wider, edited.faceRefresh), 'the recipe brought up to date');
+    const piece = edited.faces.find((item) => item.name?.faces.includes('f24:front:f2:side:e3'));
+    noMarks([storedFaceName(piece.name, piece.body), faceObject(piece), exactFaceReference(piece, { named: true }), shellFaceReference(piece), edited.edges.map((item) => item.name)], 'references picked now');
     const source = evaluator.cacheSource(resolved);
     let entry;
     try { entry = structuredClone(await entryOf(source, { engine: 'test-engine', brep: BREP, pause: async () => {} })); } finally { source.release(); }

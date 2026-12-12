@@ -16,7 +16,12 @@
 //   - a face object reference (extrude-options.js faceObject: Extrude From / To Object faces, a Hole's face and To object):
 //     `{ kind: 'face', body, index, center, planar, source?, name }`;
 //   - a Shell's removed faces (shell.js shellFaceReference): `faces[i]: { index, center, plane?, source?, name }`;
-//   - a Thread's cylindrical faces (thread.js): `faces[i]: { body, center, name }`.
+//   - a Thread's cylindrical faces (thread.js): `faces[i]: { body, center, name }`;
+//   - a face edit's faces (face-edit.js, Press Pull): `faceRef: { index, center, name, bounds? }` and each extra face's;
+//   - the face-level Modify steps' faces (face-ops.js: Offset Face, Delete Face, Draft, Replace Face, Move Face, Split Face):
+//     `faces[i]: { index, center, plane?, source?, name }` (a Move Face of several bodies: `bodyFaces[g].faces[i]`), a Replace Face or
+//     Split Face face tool `tool: { kind: 'face', body, index, center, source?, name }`, and a Draft's pull direction picked on a
+//     face, `pullName` (with `body`) beside `pull: { frame }`.
 //
 // The kernel finds the named face on the bodies the step sees (face-names-kernel.js). When it is found and it is no longer where the
 // reference's stored values say (its plane, or its index and centre), the step's stored values are brought up to date with the face
@@ -25,9 +30,10 @@
 // plane, the primitive face, the index and centre) then decides as it always did, and a face that was really removed still gives the
 // repairable error.
 import { frameOf, isValidPlane, planeFromNormal, samePlane } from './frames.js';
-import { earlierNames, hasMarks, publicNames } from './topology-names.js';
+import { earlierNames, hasMarks, priorSets, publicNames } from './topology-names.js';
 
 const isId = (value) => typeof value === 'string' && value.length > 0;
+const FACE_OPS_WITH_FACES = new Set(['offset-face', 'delete-face', 'draft', 'replace-face', 'move-face', 'split-face']);
 const isNameSet = (value) => Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === 'string' && item.length > 0 && item.length <= 200);
 const isVector = (value) => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
 const sameSet = (x, y) => x.length === y.length && x.every((value, index) => value === y[index]);
@@ -85,8 +91,13 @@ export function faceNameRecords(records, faceSets) {
 // does not walk every face. `sets`: the body's face name sets by face index (null entries for unnamed faces), as the kernel keeps
 // them: where they carry marks (topology-names.js, "Two views"), `sets` are their public view and `earlier` the earlier view of the
 // faces where it differs, so a name stored by the version before (a face of a shelled body, a side it named otherwise) is still
-// found on its face.
+// found on its face. Where a face has names this version alone gives (JOINED_ONLY), `prior` is the index of the names the version
+// before the face edits gave (topology-names.js priorSets), which faceCandidates also asks.
 export function faceNameIndex(sets) {
+  const given = priorSets(sets);
+  return { ...nameIndex(sets), ...(given ? { prior: nameIndex(given) } : {}) };
+}
+function nameIndex(sets) {
   const marked = sets.some(hasMarks);
   const shown = marked ? sets.map(publicNames) : sets;
   const earlier = marked ? sets.map((set, index) => { const then = earlierNames(set); return then && !(shown[index] && sameSet(then, shown[index])) ? then : null; }) : null;
@@ -107,9 +118,22 @@ export function faceNameIndex(sets) {
 //      which the caller tells apart by the reference's stored point, or sees are one plane).
 //   2. Else the faces whose names meet the stored ones (a merged face split again, or two faces merged since), `guarded` as above
 //      when the name was stored with an order.
+// Where the body has names the version before the face edits did not give (`prior` in the index), the name is looked for in two ways,
+// each by these rules alone, as resolveEdge does (topology-names.js): (ii) among the names that version gave, which decides when a face
+// has exactly the stored names there (a name it stored resolves as it did then); otherwise (i) among all of each face's names, when a
+// face has exactly the stored names there (a name this version stored); otherwise (i) when a stored name is one this version alone
+// gives here (that version cannot have stored it), else (ii).
 export function faceCandidates(name, index, centreOf) {
   if (!name || !index) return null;
-  const { sets, earlier, byName } = Array.isArray(index) ? faceNameIndex(index) : index;
+  const built = Array.isArray(index) ? faceNameIndex(index) : index;
+  if (!built.prior) return candidatesIn(name, built, centreOf);
+  const then = candidatesIn(name, built.prior, centreOf);
+  if (then?.exact) return then;
+  const now = candidatesIn(name, built, centreOf);
+  if (now?.exact) return now;
+  return name.faces.some((value) => built.byName.has(value) && !built.prior.byName.has(value)) ? now : then;
+}
+function candidatesIn(name, { sets, earlier, byName }, centreOf) {
   const touched = new Set();
   for (const value of name.faces) for (const at of byName.get(value) ?? []) touched.add(at);
   const exact = [], meeting = [];
@@ -174,8 +198,9 @@ const closeTo = (p, q) => isVector(p) && isVector(q) && p.every((value, axis) =>
 //                                                         a face reference: compared with its stored index and centre (`flat`: the
 //                                                         face must be flat, a face Extrude's, whose `position` in [step,
 //                                                         ...extraFaces] it is; `point`: a Hole's placed point)
-// and `patch(feature, found)` -> the step with this reference brought up to date with the found face
-// (`found`: { body, index, center, plane }).
+// and `patch(feature, found, resolved)` -> the step with this reference brought up to date with the found face
+// (`found`: { body, index, center, plane }; `resolved`: a Map from each reference of the step found to its face, so a patch can see
+// where the step's other references are now, not where they were stored).
 export function namedReferences(feature) {
   if (!feature || typeof feature !== 'object') return [];
   const out = [];
@@ -215,6 +240,55 @@ export function namedReferences(feature) {
           return { ...step, faces: step.faces.map((item, index) => (index === at ? { ...item, index: found.index, center: [...found.center], ...(item.plane && found.plane ? { plane: found.plane } : {}) } : item)) };
         } });
     });
+  }
+  // A face edit (Press Pull: Move of one flat face, or several pushed together): `faceRef: { index, center, name, bounds? }` beside its
+  // `body` and `plane`, and each extra face's. Found as a face Extrude's face is (one face of the name, flat), and brought up to date
+  // the same way: its body, plane and exact reference, and the gizmo pivot carried with the first face's centre.
+  if (feature.type === 'face') {
+    [feature, ...(feature.extraFaces ?? [])].forEach((face, at) => {
+      if (!face?.faceRef?.name || typeof face.body !== 'string') return;
+      out.push({ kind: 'face', body: face.body, name: face.faceRef.name, stored: { index: face.faceRef.index, center: face.faceRef.center, plane: face.plane }, flat: true,
+        patch: (step, found) => {
+          if (!at) return { ...step, ...movedFace(step, found) };
+          const { pivot: _pivot, ...moved } = movedFace({ ...step.extraFaces[at - 1], pivot: found.center }, found);
+          return { ...step, extraFaces: step.extraFaces.map((item, index) => (index === at - 1 ? { ...item, ...moved } : item)) };
+        } });
+    });
+  }
+  // The face-level Modify steps (face-ops.js): the faces each changes, `faces[i]` (or `bodyFaces[g].faces[i]` of a Move Face of several
+  // bodies), `{ index, center, plane?, source?, name }` on the step's body, as a Shell's removed faces; Replace Face's and Split Face's
+  // face tool, `tool: { kind: 'face', body, index, center, source?, name }`, on any body; and a Draft's pull direction picked on a face,
+  // `pull: { frame }` with its name beside it in `pullName` (a plane reference keeps its strict one-key shape). A face found on
+  // another body than the step changes, or where another face of the same group is now (found by its own name, else where it is
+  // stored: two merged since), is left to today's guard, which reports it; two faces that swapped places both follow.
+  if (FACE_OPS_WITH_FACES.has(feature.type)) {
+    const groups = feature.type === 'move-face' && Array.isArray(feature.bodyFaces) ? feature.bodyFaces.map((group, g) => ({ body: group?.body, faces: group?.faces, path: ['bodyFaces', g, 'faces'] }))
+      : [{ body: feature.body, faces: feature.faces, path: ['faces'] }];
+    for (const group of groups) {
+      if (typeof group.body !== 'string' || !Array.isArray(group.faces)) continue;
+      const members = [];
+      group.faces.forEach((face, at) => {
+        if (!shellNameUsable(face)) return;
+        members[at] = { kind: 'face', body: group.body, name: face.name, stored: { index: face.index, center: face.center },
+          patch: (step, found, resolved = new Map()) => {
+            const list = group.path.reduce((value, key) => value?.[key], step);
+            // Where another face of the group is now: where its own name finds it on the group's body, else where it is stored.
+            const now = (other, index) => { const seen = members[index] && resolved.get(members[index]); return seen && seen.body === group.body ? seen.index : other.index; };
+            if (found.body !== group.body || list.some((other, index) => index !== at && now(other, index) === found.index)) return step;
+            return setPath(step, group.path, list.map((item, index) => (index === at ? { ...item, index: found.index, center: [...found.center], ...(item.plane && found.plane ? { plane: found.plane } : {}) } : item)));
+          } };
+        out.push(members[at]);
+      });
+    }
+    const tool = feature.tool;
+    if ((feature.type === 'split-face' || feature.type === 'replace-face') && tool?.kind === 'face' && tool.name && typeof tool.body === 'string' && isVector(tool.center)) {
+      out.push({ kind: 'face', body: tool.body, name: tool.name, stored: { index: tool.index, center: tool.center },
+        patch: (step, found) => ({ ...step, tool: { ...step.tool, body: found.body, index: found.index, center: [...found.center] } }) });
+    }
+    if (feature.type === 'draft' && feature.pull?.frame && feature.pullName?.body) {
+      out.push({ kind: 'plane', body: feature.pullName.body, name: feature.pullName, ref: feature.pull, slot: 'pull',
+        patch: (step, found) => ({ ...step, pull: { frame: found.plane } }) });
+    }
   }
   // A Thread's cylindrical faces: `faces[i]: { body, center, name }` (no index: a cylinder face is told by its exact centre).
   if (feature.type === 'thread' && Array.isArray(feature.faces)) {
@@ -325,6 +399,7 @@ function onPlane(point, found) {
 function setPath(value, path, leaf) {
   if (!path.length) return leaf;
   const [key, ...rest] = path;
+  if (Array.isArray(value)) return value.map((item, index) => (index === key ? setPath(item, rest, leaf) : item));
   return { ...value, [key]: setPath(value[key], rest, leaf) };
 }
 

@@ -181,3 +181,90 @@ test('the timeline order a Shell and a face Extrude name faces by is a declared 
     check(evaluator, [...base, front, back, shell, box('z1', 100, 0, 10, 10, 10)], 'swapped back');
   } finally { evaluator.dispose(); }
 });
+
+// A block (f1, f2) and a box beside it (f5); face edits picked by name on the model each sees: the top split by the box's side (f3,
+// a face tool), one piece offset (f4), the front drafted about the bottom picked as a plane (f6), the right side pushed (f7, Press
+// Pull), the back moved (f8); a fillet on the pushed side's top edge (f10); a box apart (z1) that nothing reads.
+function faceEdited() {
+  const sketch = rectangle(30, 20, { id: 'f1' });
+  const steps = [sketch, { id: 'f2', type: 'profile-extrude', sketch: 'f1', profiles: profiles(sketch), operation: 'new', distance: 15 }, box('f5', 15, 30, 5, 5, 18)];
+  const named = (name) => fresh(steps).mesh.faces.find((face) => JSON.stringify(face.name?.faces) === JSON.stringify(Array.isArray(name) ? name : [name]));
+  const tool = named('f5:-u');
+  steps.push({ id: 'f3', type: 'split-face', body: 'f2', faces: [shellFaceReference(named('f2:end'))], tool: { kind: 'face', body: 'f5', index: tool.index, center: tool.center, name: { faces: ['f5:-u'] } }, extend: true });
+  steps.push({ id: 'f4', type: 'offset-face', body: 'f2', faces: [shellFaceReference(named(['f2:end', 'f3:back:f2:end']))], distance: 2 });
+  const bottom = named('f2:start');
+  steps.push({ id: 'f6', type: 'draft', body: 'f2', faces: [shellFaceReference(named('f2:side:e1'))], pull: { frame: bottom.plane }, pullName: { faces: ['f2:start'], body: 'f2' }, angle: 3, sides: 'one' });
+  const right = named('f2:side:e2');
+  steps.push({ id: 'f7', type: 'face', body: 'f2', plane: right.plane, pivot: [...right.center], faceRef: { index: right.index, center: right.center, name: { faces: ['f2:side:e2'] } }, distance: 2, tilt: [0, 0] });
+  steps.push({ id: 'f8', type: 'move-face', body: 'f2', faces: [shellFaceReference(named('f2:side:e3'))], translation: [0, 1, 0] });
+  const edge = fresh(steps).mesh.edges.find((item) => JSON.stringify(item.name?.faces) === JSON.stringify([['f2:end', 'f3:back:f2:end'], ['f2:side:e2']]));
+  steps.push({ id: 'f10', type: 'round', body: 'f2', kind: 'fillet', size: 0.5, edges: [{ a: edge.a, m: edge.m, b: edge.b, d: edge.d, name: edge.name }] });
+  steps.push(box('z1', 100, 0, 10, 10, 10));
+  return steps;
+}
+
+test('face edits found by name after an upstream resize, with a fillet on a face-edited body: warm and cold, as a full replay', () => {
+  // A face edit reads every body and the whole history (`all`): the names it resolves are on the body records it reads, and the
+  // timeline order its new faces' names are made by is in the history it reads.
+  for (const type of ['face', 'offset-face', 'delete-face', 'draft', 'replace-face', 'move-face', 'split-face']) assert.deepEqual([stepReach({ id: 'x', type }).scope, stepReach({ id: 'x', type }).history], ['all', 'all'], type);
+  const document = faceEdited();
+  const warm = kernel.createDocumentEvaluator();
+  try {
+    check(warm, document, 'first');
+    let result = check(warm, changed(document, 'f10', { size: 0.8 }), 'the fillet edited');
+    assert.ok(!result.ran.has('f3') && !result.ran.has('f8') && result.ran.has('f10'), `ran ${[...result.ran]}`);
+    for (const [distance, width] of [[18, 30], [18, 36], [12, 24]]) {
+      const edited = resized(document, distance, width);
+      result = check(warm, edited, `warm: resized ${width} x ${distance}`);
+      for (const id of ['f3', 'f4', 'f7', 'f8']) assert.ok(result.mesh.faceRefresh?.[id] && result.ran.has(id), `${id} is found by name and brought up to date`);
+      const stored = applyFaceRefresh(edited, result.mesh.faceRefresh);
+      assert.equal(check(warm, stored, `warm: the brought-up-to-date recipe, ${width} x ${distance}`).mesh.faceRefresh, undefined);
+      const cold = kernel.createDocumentEvaluator();
+      try { check(cold, edited, `cold: resized ${width} x ${distance}`); } finally { cold.dispose(); }
+      const off = kernel.createDocumentEvaluator({ stepReuse: false });
+      try { assert.deepEqual(run(off, edited).mesh, result.mesh, `reuse off: resized ${width} x ${distance}`); } finally { off.dispose(); }
+    }
+    result = check(warm, document, 'back');
+    assert.equal(result.mesh.faceRefresh, undefined);
+  } finally { warm.dispose(); }
+});
+
+test('a face edit whose face is really gone gives the same repairable error warm and cold', () => {
+  const document = faceEdited();
+  // A Cut inserted before the face edits takes the block's right end off: the right side the Press Pull pushes is gone.
+  const end = box('f9', 27, -5, 10, 30, 30, { operation: 'cut', lift: -5 });
+  const gone = [...document.slice(0, 3), end, ...document.slice(3)];
+  const warm = kernel.createDocumentEvaluator();
+  try {
+    check(warm, document, 'first');
+    const result = check(warm, gone, 'warm: the right end cut away');
+    assert.equal(result.error?.featureId, 'f7');
+    assert.match(result.error.message, /selected face no longer matches this body/);
+    check(warm, document, 'the Cut deleted again');
+    check(warm, gone, 'warm again');
+  } finally { warm.dispose(); }
+  const cold = kernel.createDocumentEvaluator();
+  try { assert.match(check(cold, gone, 'cold: the right end cut away').error.message, /selected face no longer matches this body/); } finally { cold.dispose(); }
+});
+
+test('opened from kept shapes, then an early step edited: the face edits and the fillet on them as a full replay', async () => {
+  const document = faceEdited();
+  const writer = kernel.createDocumentEvaluator();
+  let entry;
+  try {
+    const resolved = resolveFeatures(document);
+    writer.evaluate(resolved, { accepted: true });
+    const source = writer.cacheSource(resolved);
+    try { entry = structuredClone(await entryOf(source, { engine: 'test-engine', brep: BREP, pause: async () => {} })); } finally { source.release(); }
+  } finally { writer.dispose(); }
+  const opened = kernel.createDocumentEvaluator();
+  try {
+    opened.seedCheckpoint(checkpointOf(entry, BREP));
+    assert.equal(check(opened, document, 'opened from kept shapes').ran.size, 0, 'nothing replayed');
+    // An edit after the face edits: the fillet is found by its name on the face-edited body, exactly as in a full replay.
+    check(opened, changed(document, 'f10', { size: 0.8 }), 'the fillet edited');
+    const result = check(opened, resized(document, 18, 34), 'the block resized');
+    assert.ok(result.mesh.faceRefresh?.f7 && result.ran.has('f7'), 'the Press Pull found its face by name');
+    check(opened, document, 'back');
+  } finally { opened.dispose(); }
+});

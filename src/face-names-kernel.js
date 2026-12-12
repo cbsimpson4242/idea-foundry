@@ -272,11 +272,16 @@ export function refreshStep(feature, bodies, history) {
     const [boxed, extra] = [new Map([...assigned].map(([position, item]) => [position, item.bounds ? item : measured(bodies, [item])[0]])), measured(bodies, left)];
     next = extrudeOnFaces(next, group.map((ref) => ref.position), boxed, extra);
   }
+  // Every reference is looked for before any is brought up to date, so a patch can see where the step's other references are now
+  // (`resolved`: reference -> the face found for it): two faces of one step that swapped places upstream both follow.
+  const resolved = new Map();
   for (const ref of refs) {
     if (ref.position !== undefined && ref.name.of === undefined) continue;
     let found = null;
     try { found = findNamedFace(bodies, ref.body, ref.name, ref.kind, ref.stored); } catch { found = null; }
-    if (!found) continue;
+    if (found) resolved.set(ref, found);
+  }
+  for (let [ref, found] of resolved) {
     if (ref.kind === 'plane') {
       let current = null;
       try { current = ref.slot === null ? resolvePlacement(ref.ref, history) : resolveSupport(ref.ref, { before: history }); } catch { current = null; }
@@ -286,7 +291,7 @@ export function refreshStep(feature, bodies, history) {
       if (faceStillStored(ref.stored, found, ref.body)) continue;
       if (ref.flat) found = measured(bodies, [found])[0];
     }
-    next = ref.patch(next, found);
+    next = ref.patch(next, found, resolved);
   }
   return next === raw ? null : { raw: next, fields: refreshFields(raw, next) };
 }

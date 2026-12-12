@@ -2,7 +2,7 @@
 // resolved (name first, coordinates second, otherwise not at all), and how round.js validates and compares the stored name.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { edgeNames, edgePair, nameSet, refreshEdgeRefs, resolveEdge, validEdgeName } from '../src/topology-names.js';
+import { JOINED_ONLY, NEW_ONLY, besideNames, edgeNames, edgePair, nameSet, priorEdgeNames, priorSets, refreshEdgeRefs, resolveEdge, validEdgeName, withoutJoined } from '../src/topology-names.js';
 import { edgeMatches, roundEqual, validateRound } from '../src/round.js';
 
 const edge = (m, faces, extra = {}) => ({ a: m.map((value) => value - 1), m, b: m.map((value) => value + 1), faces, ...extra });
@@ -114,4 +114,66 @@ test('a re-edited round takes its edges\' current positions where their names fi
   // An edge still where it was stored, under the same name, keeps its very reference (a re-edit after no change is no change).
   const here = { a: [...records[1].a], m: [...records[1].m], b: [...records[1].b], name: structuredClone(names[1]) };
   assert.equal(refreshEdgeRefs([here], records, edgeMatches)[0], here);
+});
+
+// A front of two faces F and G (`f2:side:e5`; F also covers e1, a name only this version gives it, JOINED_ONLY) under a top `f2:end`,
+// as the notched Shell front of tests/shell-notch-main.test.js: the top edges of F (x 0 to 25) and of G (x 29 to 40), and G cut in
+// two by a second notch (G1, G2).
+const J = (name) => `${name}${JOINED_ONLY}${NEW_ONLY}`;
+const N = (name) => `${name}${NEW_ONLY}`;
+const front = (pieces) => {
+  const sets = [[N('f2:end')], [J('f2:side:e1'), N('f2:side:e5')], ...pieces.map(() => [N('f2:side:e5')])];
+  const records = [edge([12.5, 0, 15], [0, 1]), ...pieces.map((x, at) => edge([x, 0, 15], [0, at + 2]))];
+  const names = edgeNames(records, sets), prior = priorEdgeNames(records, sets);
+  records.forEach((record, at) => { record.name = names[at]; if (JSON.stringify(prior[at]) !== JSON.stringify(names[at])) record.priorName = prior[at]; });
+  return { sets, records, names, prior };
+};
+
+test('the prior view: a face\'s names without those only this version gives', () => {
+  assert.deepEqual(withoutJoined([J('f2:side:e1'), N('f2:side:e5')]), [N('f2:side:e5')]);
+  assert.equal(withoutJoined([J('f1:-v')]), null, 'a face-edited face: that version gave it no name');
+  assert.equal(priorSets([['a:x'], [N('b:y')]]), null, 'no such names: the prior view is the names as they are');
+  const { names, prior } = front([34.5]);
+  assert.deepEqual(names.map((name) => name.faces), [[['f2:end'], ['f2:side:e1', 'f2:side:e5']], [['f2:end'], ['f2:side:e5']]]);
+  assert.deepEqual(prior, [0, 1].map((index) => ({ faces: [['f2:end'], ['f2:side:e5']], index, of: 2, axis: 0 })), 'that version\'s names and order');
+  // A face Extrude's side beside a face that version left unnamed is this version's alone; beside F, as that version named it.
+  assert.deepEqual(besideNames('f9', [J('f1:-v')]), [J('f9:beside:f1:-v')]);
+  assert.deepEqual(besideNames('f9', [J('f2:side:e1'), N('f2:side:e5')]), [N('f9:beside:f2:side:e5')]);
+});
+
+test('a stored edge name is matched against the names that version gave, then against the names as they are', () => {
+  const stored = (index) => ({ faces: [['f2:end'], ['f2:side:e5']], index, of: 2, axis: 0 });
+  const resolve = ({ records, names, prior }, name, at = 0) => resolveEdge(ref(records[at], name), records, names, edgeMatches, prior);
+  // F and G: that version's names find F's and G's top edges by the stored order.
+  const one = front([34.5]);
+  assert.deepEqual(resolve(one, stored(0)), { index: 0, by: 'name' });
+  assert.deepEqual(resolve(one, stored(1), 1), { index: 1, by: 'name' });
+  // A second notch: three edges of that version's names against two stored; the one at the stored coordinates (F's), as that version
+  // finds it. Matched against the names as they are, G1 and G2 alone would be as many as stored, and F's name would find G1.
+  const two = front([31, 38]);
+  assert.deepEqual(resolve(two, stored(0)), { index: 0, by: 'name' });
+  assert.deepEqual(resolveEdge(ref(two.records[0], stored(0)), two.records, two.names, edgeMatches), { index: 1, by: 'name' }, 'without the prior view');
+  // G's edge is gone: nothing at its coordinates, no edge clearly nearest: refused, as that version refuses it.
+  assert.equal(resolveEdge({ a: [28, -1, 14], m: [34.5, 0, 15], b: [41, 1, 16], name: stored(1) }, two.records, two.names, edgeMatches, two.prior), null);
+  // A name stored now, F's names: no edge has them in that version's names, F's has them as they are.
+  const now = { faces: [['f2:end'], ['f2:side:e1', 'f2:side:e5']] };
+  assert.deepEqual(resolveEdge({ ...ref(two.records[0], now), m: [99, 0, 15] }, two.records, two.names, edgeMatches, two.prior), { index: 0, by: 'name' });
+});
+
+test('a re-edited round finds a name that version stored as it did, keeps it where nothing moved, and takes the name as it is now', () => {
+  const name = { faces: [['f2:end'], ['f2:side:e5']], index: 0, of: 2, axis: 0 };
+  const stored = { ...ref(front([34.5]).records[0]), name };
+  assert.equal(refreshEdgeRefs([stored], front([34.5]).records, edgeMatches)[0], stored, 'F\'s edge, where it was stored under that version\'s name');
+  // After the second notch that version counts three edges of the name: F's edge is found at its coordinates and the reference takes
+  // the name a pick on it stores now (that version, too, would store its own new count there).
+  const { records } = front([31, 38]);
+  assert.deepEqual(refreshEdgeRefs([stored], records, edgeMatches)[0], { ...stored, name: records[0].name });
+  // F's edge moved: it takes the edge's place and the name a pick on it stores now, never that version's.
+  const away = records.map((record, at) => (at === 0 ? { ...moved(record, [0, -4, 3]), name: record.name, priorName: record.priorName } : record));
+  const [found] = refreshEdgeRefs([stored], away, edgeMatches);
+  assert.deepEqual([found.m, found.name], [away[0].m, records[0].name], 'that version finds F\'s edge as the clearly nearest of its names');
+  const picked = { ...ref(records[0]), name: records[0].name };
+  const [follows] = refreshEdgeRefs([picked], away, edgeMatches);
+  assert.deepEqual(follows.m, away[0].m);
+  assert.deepEqual(follows.name, records[0].name, 'a name stored now keeps its names');
 });

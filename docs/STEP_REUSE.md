@@ -139,7 +139,13 @@ the geometry cache and then editing early steps. `tests/step-reuse-naming.test.j
 (after earlier evaluations recorded the steps) and cold, with a Hole and a Fillet on faces the Shell made; a Thread on a moved
 cylinder, cosmetic and modelled; the same after opening from kept shapes and editing an early step; a removed face that is really
 gone (the same repairable error warm and cold); and a reorder of steps whose names a Shell reads. Each result is compared with a
-fresh full replay including the refresh patch the evaluation reports (`faceRefresh`).
+fresh full replay including the refresh patch the evaluation reports (`faceRefresh`). The same is done for the face edits (Press
+Pull, Offset Face, Move Face, Draft, Split Face with a face tool, and a Fillet on the face-edited body): found by name after an
+upstream resize, warm, cold and with reuse off; a pushed face that is really gone; and opened from kept shapes. A face edit is an
+`all` step (it reads every body and the whole history): the names it resolves are on the body records it reads, and the timeline
+order its new faces' names are made by (`stableRoot`) is in the history it reads, so nothing more is declared for it. The cache
+format is unchanged: a kept body's record already carries its names (as a shelled body's does), and entries are kept per engine
+build, so the version before's entries (whose face-edited bodies are unnamed) are never read by this one.
 
 `tests/step-reuse-names.test.js` covers face references by name with reuse: a Sketch on a named face (and the Extrude of its
 profile) whose reference an upstream edit brought up to date, reused on the next evaluation whether or not the reported patch

@@ -127,8 +127,9 @@ test('faces whose normals differ, on two bodies: the rigid Move Face moves them 
 test('an upstream edit that removes one of the faces: the whole step fails, naming the body and the face, and nothing changes', () => {
   const faces = bottoms(rings);
   const edit = pushEdit(faces, 2);
-  // References without a primitive source (as on a body an earlier step changed) are held by their exact index and centre.
-  const groups = ['f1', 'f3'].map((body) => ({ body, faces: refsOf(faces, body).map(({ source, ...face }) => face) }));
+  // References without a primitive source and without a name (as on a body an earlier step changed and left unnamed) are held by
+  // their exact index and centre. (With their names they follow the moved ring: tests/face-edit-naming.test.js.)
+  const groups = ['f1', 'f3'].map((body) => ({ body, faces: refsOf(faces, body).map(({ source, name, ...face }) => face) }));
   const step = moveFaces(groups, [0, 0, -2]);
   // The inner ring moved 1 mm sideways upstream: its bottom face is not where the step found it any more.
   const shifted = [outer, bore, { ...inner, u: 1 }, { ...pin, u: 1 }];

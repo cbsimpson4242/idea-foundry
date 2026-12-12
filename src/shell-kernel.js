@@ -11,7 +11,8 @@ import { shapeFaces } from './edge-table-kernel.js';
 import { findNamedFace } from './face-names-kernel.js';
 import { shellNameUsable } from './face-names.js';
 import { namedRecord, namesOf } from './topology-names-kernel.js';
-import { nameSet, newOnly, shellName, stableRoot, timelineRank } from './topology-names.js';
+import { analyticSurface, boxDistance, exactBox, innerPoints, surfaceDistance } from './face-sample-kernel.js';
+import { joinedOnly, nameSet, newOnly, publicNames, shellName, stableRoot, timelineRank, withoutJoined } from './topology-names.js';
 const free = items => items.forEach(item => { try { item?.delete(); } catch {} });
 const close = (a, b) => a.every((x, i) => Math.abs(x - b[i]) <= 1e-5 * Math.max(1, Math.abs(x), Math.abs(b[i])));
 const center = face => { const point = face.center; try { return point.toTuple(); } finally { point.delete(); } };
@@ -357,8 +358,13 @@ function fallbackShell(target, faces, removedIndices, inside, outside, kind, own
 // whose surface passes through its point (an analytic plane, cylinder or sphere; any other surface is always looked at) and whose
 // box holds it; a wall is checked first against the input faces whose surface it is the offset of, with one distance tool per face
 // kept for all of its points, and the side it lies on read from the nearest point's normal, so the distance to the whole input solid
-// is asked only for a face that this does not settle (a rounded corner). Each of these only skips work: what it accepts is exactly
-// what the full rule accepts, and anything it cannot settle goes through the full rule.
+// is asked only for a face that this does not settle (a rounded corner). The surface and box filters only skip work. The wall
+// shortcut decides from one point where the full rule takes a vote over up to three: it accepts only a face whose surface is the
+// offset of that one input face's surface at the thickness and whose point has that face, and no other, at the thickness, so it
+// names such a face as the vote does wherever the face's points agree; a face whose other points would find another face at the
+// thickness first (the vote naming it otherwise, or as a corner) is named after the face at its first point. Anything the shortcut
+// cannot settle goes through the full rule. A result face lying on kept faces takes the names of every kept face of that surface
+// it covers (coveredAlso), not only of the face its first point lies on.
 // What the last naming cost (tests and tests/shell-naming-benchmark.js): exact distance computations and milliseconds.
 let namingCost = { distances: 0, ms: 0 };
 export const shellNamingCost = () => ({ ...namingCost });
@@ -388,30 +394,17 @@ function distanceTool(shape, tools) {
     } finally { vertex.delete(); maker.delete(); gp.delete(); }
   };
 }
-// A face's surface when it is a plane, cylinder or sphere: { kind, ... } in plain numbers, or null (another surface).
-function analyticSurface(face) {
-  const oc = getOC(), types = oc.GeomAbs_SurfaceType;
-  const adaptor = new oc.BRepAdaptor_Surface(face.wrapped, true);
-  const xyz = (item) => { try { return [item.X(), item.Y(), item.Z()]; } finally { item.delete(); } };
-  const axis = (ax) => { try { return { at: xyz(ax.Location()), a: xyz(ax.Direction()) }; } finally { ax.delete(); } };
-  try {
-    const type = adaptor.GetType();
-    if (type === types.GeomAbs_Plane) { const g = adaptor.Plane(); try { const { at, a } = axis(g.Axis()); return { kind: 'plane', n: a, d: dot(a, at) }; } finally { g.delete(); } }
-    if (type === types.GeomAbs_Cylinder) { const g = adaptor.Cylinder(); try { return { kind: 'cylinder', ...axis(g.Axis()), r: g.Radius() }; } finally { g.delete(); } }
-    if (type === types.GeomAbs_Sphere) { const g = adaptor.Sphere(); try { return { kind: 'sphere', c: xyz(g.Location()), r: g.Radius() }; } finally { g.delete(); } }
-    return null;
-  } catch { return null; } finally { adaptor.delete(); }
-}
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const offAxis = (p, at, a) => { const q = sub(p, at), h = dot(q, a); return Math.hypot(q[0] - h * a[0], q[1] - h * a[1], q[2] - h * a[2]); };
-// How far `p` is from the whole (untrimmed) surface, or null when the surface is not analytic (a face on it may hold `p`).
-function surfaceDistance(surface, p) {
-  if (!surface) return null;
-  if (surface.kind === 'plane') return Math.abs(dot(surface.n, p) - surface.d);
-  if (surface.kind === 'cylinder') return Math.abs(offAxis(p, surface.at, surface.a) - surface.r);
-  return Math.abs(Math.hypot(...sub(p, surface.c)) - surface.r);
+// Are two analytic surfaces one surface (the same plane, cylinder or sphere, either orientation)?
+function sameSurface(a, b, tolerance) {
+  if (!a || !b || a.kind !== b.kind) return false;
+  if (a.kind === 'plane') { const along = dot(a.n, b.n); return Math.abs(Math.abs(along) - 1) <= 1e-9 && Math.abs(a.d - Math.sign(along) * b.d) <= tolerance; }
+  if (a.kind === 'cylinder') return Math.abs(Math.abs(dot(a.a, b.a)) - 1) <= 1e-9 && offAxis(a.at, b.at, b.a) <= tolerance && Math.abs(a.r - b.r) <= tolerance;
+  return Math.hypot(...sub(a.c, b.c)) <= tolerance && Math.abs(a.r - b.r) <= tolerance;
 }
+const boxesMeet = ([lowA, highA], [lowB, highB], tolerance) => lowA.every((value, axis) => value <= highB[axis] + tolerance && lowB[axis] <= highA[axis] + tolerance);
 // Is surface `wall` the offset of surface `from` by `t` (a parallel plane `t` away, a coaxial cylinder or concentric sphere whose
 // radius differs by `t`)? Only a filter: a wall it passes is checked with exact distances.
 function offsetOf(wall, from, t, tolerance) {
@@ -493,21 +486,55 @@ function shellNamesOf(featureId, input, sets, removedIndices, result, inside, ou
     }).filter(Boolean);
     // The faces of the body within `reach` of `p` by their boxes (no face further away can be nearer).
     const within = (p, reach) => { const found = []; for (let index = 0; index < boxes.length; index++) if (boxes[index] && boxDistance(boxes[index], p) <= reach) found.push(index); return found; };
-    const rim = (index) => (roots[index] ? nameSet([shellName(featureId, 'rim', [roots[index]])].filter(Boolean)) : null);
-    const wall = (role, from) => (from.every((index) => roots[index]) ? nameSet([shellName(featureId, role, from.map((index) => roots[index]))].filter(Boolean)) : null);
+    // A wall or rim after a face the version before the face edits left unnamed (all its names are JOINED_ONLY: a face-edited face)
+    // was unnamed in that version: its name is this version's alone (JOINED_ONLY, topology-names.js "The prior view").
+    const given = (from) => from.every((index) => publicNames(withoutJoined(sets[index])));
+    const named = (name, from) => (given(from) ? nameSet([name].filter(Boolean)) : joinedOnly([name].filter(Boolean)));
+    const rim = (index) => (roots[index] ? named(shellName(featureId, 'rim', [roots[index]]), [index]) : null);
+    const wall = (role, from) => (from.every((index) => roots[index]) ? named(shellName(featureId, role, from.map((index) => roots[index])), from) : null);
+    // The other kept input faces a result face lying on kept face(s) `keptOn` also covers: one result face may cover several input faces
+    // of one surface (a simplified fuse merged them, or the walls were built directly), and then carries the names of all of them, as
+    // a Boolean gives a merged face. Only kept faces on the same analytic surface whose box meets the result face's are asked (none,
+    // for an ordinary face: no distance), each by a point inside it, which must lie on the result face. -> input face indices.
+    const coveredAlso = (face, onFace, keptOn, tolerance) => {
+      const first = surfaces[keptOn[0]];
+      if (!first) return [];
+      let box;
+      const others = [];
+      for (let index = 0; index < source.length; index++) {
+        if (removed.has(index) || keptOn.includes(index) || !boxes[index] || !sameSurface(surfaces[index], first, tolerance)) continue;
+        box ??= exactBox(face);
+        if (box && boxesMeet(box, boxes[index], 10 * tolerance)) others.push(index);
+      }
+      return others.filter((index) => {
+        const [q] = innerPoints(source[index], (point) => distance(index, point), 1);
+        return Boolean(q) && onFace(q).value <= tolerance;
+      });
+    };
     const out = made.map((face) => {
       // A face OpenCascade kept as it was: the input face itself.
       const same = (byHash.get(face.hashCode) ?? []).find((index) => source[index].wrapped.IsSame(face.wrapped));
       if (same !== undefined && !removed.has(same)) return newOnly(sets[same]);
-      // Points inside the face: one to start with, more only for the full rule.
-      const onFace = distanceTool(face, tools);
+      // Points inside the face: one to start with, more only for the full rule. The face's own distance tool is released as soon
+      // as the face is named (`own`), so no more than one is alive at a time.
+      const own = [];
+      try { return nameMade(face, distanceTool(face, own)); } finally { free(own); }
+    });
+    return out.some(Boolean) ? out : null;
+    function nameMade(face, onFace) {
       const [p] = innerPoints(face, onFace, 1);
       if (!p) return null;
       const onTolerance = 1e-6 * Math.max(1, Math.hypot(...p));
       // The input faces it lies on: those whose surface passes through `p` (or is not analytic) and whose box holds it.
       const on = within(p, 10 * onTolerance).filter((index) => (surfaceDistance(surfaces[index], p) ?? 0) <= 10 * onTolerance && lies(index, p, onTolerance));
       const keptOn = on.filter((index) => !removed.has(index));
-      if (keptOn.length) return newOnly(nameSet(keptOn.flatMap((index) => sets[index] ?? [])));
+      // The names of the kept faces its point lies on are the names the version before gave it; those of the other kept faces it
+      // covers are added as names that choose no root (JOINED_ONLY), so a step that names a face after it names it as that version did.
+      if (keptOn.length) {
+        const own = newOnly(nameSet(keptOn.flatMap((index) => sets[index] ?? [])));
+        const more = coveredAlso(face, onFace, keptOn, onTolerance).flatMap((index) => publicNames(sets[index]) ?? []);
+        return nameSet([...(own ?? []), ...(joinedOnly(more, publicNames(own)) ?? [])]);
+      }
       if (on.length) return rim(on[0]);
       // A wall offset from one face, settled at once when the face lies on the offset of the surface of exactly the input face
       // nearest to its point, at the thickness of the side the point lies on, and no other input face is as near.
@@ -548,64 +575,9 @@ function shellNamesOf(featureId, input, sets, removedIndices, result, inside, ou
       }
       const flat = removedPlanes().find(({ c, n, box }) => Math.abs(n.reduce((sum, value, axis) => sum + value * (p[axis] - c[axis]), 0)) <= Math.max(1e-6, onTolerance) && boxDistance(box, p) === 0);
       return flat ? rim(flat.index) : null;
-    });
-    return out.some(Boolean) ? out : null;
+    }
   } finally { free(tools); free(held); free(source); free(made); }
 }
-// Up to `count` points inside a face (on it, within its boundary; `onFace(p)`: the face's distance tool): the middle of its
-// parameter range, then a grid over them, or for a narrow flat face no grid point lands on (a rim round an opening), a step in from the middle
-// of each edge, across the face.
-function innerPoints(face, onFace, count = 3) {
-  const inside = (p) => onFace(p).value < 1e-7;
-  const at = (u, v) => { const point = face.pointOnSurface(u, v); try { return point.toTuple(); } finally { point.delete(); } };
-  const found = [];
-  for (const [u, v] of [[0.5, 0.5], [0.25, 0.25], [0.75, 0.75], [0.25, 0.75], [0.75, 0.25]]) {
-    const p = at(u, v);
-    if (inside(p)) found.push(p);
-    if (found.length >= count) return found;
-  }
-  if (found.length) return found;
-  if (face.geomType !== 'PLANE') {
-    for (let i = 0; i < 7 && found.length < count; i++) for (let j = 0; j < 7 && found.length < count; j++) { const p = at((i + 0.5) / 7, (j + 0.5) / 7); if (inside(p)) found.push(p); }
-    return found;
-  }
-  const box = exactBox(face);
-  if (!box) return [];
-  const size = Math.hypot(...box[1].map((value, axis) => value - box[0][axis]));
-  const c = center(face), normal = face.normalAt(c);
-  let n; try { n = normal.toTuple(); } finally { normal.delete(); }
-  const edges = face.edges;
-  try {
-    for (const edge of edges) {
-      if (found.length >= count) break;
-      const m = edge.pointAt(0.5), tangent = edge.tangentAt(0.5);
-      let mid, dir; try { mid = m.toTuple(); dir = tangent.toTuple(); } finally { m.delete(); tangent.delete(); }
-      const across = [n[1] * dir[2] - n[2] * dir[1], n[2] * dir[0] - n[0] * dir[2], n[0] * dir[1] - n[1] * dir[0]];
-      const length = Math.hypot(...across);
-      if (!(length > 0)) continue;
-      const step = (sign, scale) => mid.map((value, axis) => value + (sign * scale * across[axis]) / length);
-      const point = [1e-1, 1e-2, 1e-3].flatMap((part) => [step(1, part * size), step(-1, part * size)]).find(inside);
-      if (point) found.push(point);
-    }
-  } finally { free(edges); }
-  return found;
-}
-// A face's exact box ([[min], [max]], from its geometry: BRepBndLib::AddOptimal), or null.
-function exactBox(face) {
-  const oc = getOC();
-  const box = new oc.Bnd_Box();
-  try {
-    oc.BRepBndLib.AddOptimal(face.wrapped, box, false, false);
-    if (box.IsVoid()) return null;
-    const low = box.CornerMin(), high = box.CornerMax();
-    try { return [[low.X(), low.Y(), low.Z()], [high.X(), high.Y(), high.Z()]]; } finally { low.delete(); high.delete(); }
-  } catch { return null; } finally { box.delete(); }
-}
-const boxDistance = ([low, high], p) => {
-  const x = Math.max(low[0] - p[0], 0, p[0] - high[0]), y = Math.max(low[1] - p[1], 0, p[1] - high[1]), z = Math.max(low[2] - p[2], 0, p[2] - high[2]);
-  return Math.sqrt(x * x + y * y + z * z);
-};
-
 export function shellBodies(feature, bodies, history = []) {
   validateShell(feature);
   const target = bodies.find(body => body.id === feature.body);
@@ -639,11 +611,13 @@ export function shellBodies(feature, bodies, history = []) {
           if (matches.length === 1) return matches[0];
         }
       }
+      // A removed face that is gone is a selection problem, not a thickness problem: the plain repairable message (`final`: no
+      // thickness advice), which the panel shows below the last field and a rebuild on the timeline (docs/MESSAGES.md).
       const face = faces[reference.index];
-      if (!face || !close(center(face), reference.center)) throw new Error('A selected face no longer exists. Re-select the faces to remove.');
+      if (!face || !close(center(face), reference.center)) throw Object.assign(new Error('A selected face no longer exists. Re-select the faces to remove.'), { final: true });
       return reference.index;
     });
-    if (new Set(selected).size !== selected.length) throw new Error('Selected faces have merged. Re-select the faces to remove.');
+    if (new Set(selected).size !== selected.length) throw Object.assign(new Error('Selected faces have merged. Re-select the faces to remove.'), { final: true });
     const removed = feature.tangentChain && selected.length ? tangentFaces(faces, selected) : selected.map(index => faces[index]);
     if (removed.length === faces.length) throw new Error('At least one face must remain to form the shell walls.');
     const inside = feature.direction === 'outside' ? 0 : feature.insideThickness;

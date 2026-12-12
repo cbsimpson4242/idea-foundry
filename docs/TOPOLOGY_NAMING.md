@@ -8,7 +8,7 @@ sits on no longer exists".
 
 This document is the scheme, what stage 1 implements (Fillet and Chamfer), what stage 2 has converted so far (the face references
 of a sketch on a face, face Extrude, Hole on a face, Extrude From / To Object and a construction plane on a face; then Shell and
-Thread) and what is left.
+Thread; then the face edits: Press Pull, Offset Face, Move Face, Draft, Delete Face, Replace Face and Split Face) and what is left.
 
 ## Names
 
@@ -22,6 +22,9 @@ Thread) and what is left.
 | Extrude (face) | `start`, `end`, `beside:<root>` for each side face, after the face across the source face's edge it was swept from: `<root>` is the root of that face's names (copy prefixes, earlier `beside:` names and Shell prefixes taken off them) of the step that made the face first in the timeline (`topology-names.js stableRoot`; among roots of one step, the first in sorted order), so a later step that merges a face of another name into it (a Join of a coplanar face) does not rename the side (`f5:beside:f2:side:e2`; a push of the top of `f5` again gives `f6:beside:f2:side:e2`), and names keep one length however often a face is pushed. Versions before stage 2 left these sides unnamed; the first group's version took the first root in sorted order, which an added earlier-sorting name changed: where that version chose otherwise, its choice is kept in the earlier view (*Two views* below). |
 | Shell | `inner:<root>` / `outer:<root>` for a wall offset inside / outside from a kept face, after that face's root (several roots joined by `&`, sorted, for a face offset from where faces meet: a Rounded corner, `f3:outer:f2:side:e2&f2:start`); `rim:<root>` for the face a removed face leaves round the opening, after the removed face. A face of the result lying on a face the Shell kept keeps that face's names. Versions before left the shelled body unnamed. |
 | Fillet / Chamfer | `blend:<set>.<edge>`: each blend face, after the stored edge reference (set index, edge index) it rounds |
+| Offset Face, Move Face, Replace Face | `wall:<root>&<root>` for a wall built along an edge between a changed face and a coplanar neighbour it leaves (the other half of a split face), after both faces' roots (`f4:wall:f2:end`, the two roots the same there). A changed face keeps its own names on its new place (an offset face on its offset surface, a moved face where it moved, each piece of a Replace Face's target takes the names of the faces it replaces that it covers: those its cell of the divided space lies against, by a point of each moved just off it, exact); a neighbour that is extended or trimmed keeps its names. Versions before left a face-edited body unnamed. |
+| Split Face; Draft Two Sides / Symmetric | `front:<root>` / `back:<root>` for each piece of a face it cuts, on the side of the tool the tool's normal points to or the other side (a plane's normal, a face tool's outward normal, a Draft's neutral plane's own normal: never the pull direction, so Flip, which leaves a Symmetric draft as it is and turns a Two Sides draft's angles over, does not swap the halves' names), beside the face's own names, which every piece keeps (`f2:end` and `f3:front:f2:end`). A piece whose side cannot be told exactly (a sketch tool's pieces, a point at a face tool's edge, or a plane's piece whose outline does not leave the plane) has only the face's names. |
+| Press Pull, Delete Face, Draft One Side | no new face: the pushed or drafted face keeps its names, the neighbours theirs; the faces a Delete Face closes the gap with are the neighbours, extended |
 
 A role is worked out from the exact face (its outward normal, its surface type, a point in it taken back onto the sketch plane), never
 from its position in OpenCascade's face list, so it does not change when a dimension does. A side whose source curve cannot be told
@@ -75,6 +78,22 @@ stored before face Extrude sides were named (`[['b:+u'], ['x:end']]`) still find
   resized to the thread's diameter, then the grooves cut) are named through OpenCascade's history as every Boolean is
   (`namedBoolean`, unsimplified as replicad's `{ simplify: false }` for the grooves): the faces it does not replace keep their names,
   a face it cuts keeps its name on its pieces (the cylinder's unthreaded ends), and the groove faces are unnamed.
+- Face edits (`face-ops-names-kernel.js`), through each builder's own history: the splitter that divides space round the body into
+  cells (`BRepAlgoAPI_Splitter`, whose history gives every piece of a splitting tool: an extended neighbour's pieces are that
+  neighbour, an offset surface's or a moved copy's are the face they change, a Replace Face target's are the faces it replaces that their cell lies against, a wall's are the wall; the chosen
+  faces' own pieces nothing), the Booleans that fuse or cut the cells (unsimplified, as before, `namedBoolean`), Press Pull's Booleans
+  (the half-space's face on the new plane is named after the pushed face before them), the draft builder (`BRepOffsetAPI_DraftAngle`:
+  its `Modified` list, and for a drafted face, which that list leaves out, its `ModifiedShape`) and the splitter that cuts faces (Split
+  Face, a two-sided Draft: each piece is `Modified` from its face). The merge of one surface's faces that follows most of them
+  (`ShapeUpgrade_UnifySameDomain`, whose history this build does not hand to JavaScript) is followed by a bounded exact match: a face it
+  kept as it was keeps its names, every other face before it gives its names to the one face after it that a point inside it lies on
+  (by box and analytic surface first, then one exact distance; a point on no face or on several gives nothing). A piece's side of a
+  splitting plane (a Split Face's plane, a two-sided Draft's neutral plane) is read from its outline (the piece lies wholly on one
+  side: the outline point farthest from the plane, against the plane's own normal); of a splitting face, from a point inside it
+  straight along the face's normal at the nearest point. A face that cannot be matched with certainty stays unnamed. Every name of the result is
+  of the public view alone and chooses no root beside a name that version gave (`joinedNames`, *File format* below): versions before
+  left a face-edited body unnamed. A step on a body without names names nothing
+  and computes nothing more.
 - Combine records only its target in the result's lineage and keeps no face names: its results are unnamed until a later stage
   (see the table at the end).
 
@@ -91,16 +110,19 @@ sides had none), as those versions counted it; any other pair among edges of the
 that passes through such a step, and a face Extrude side whose name it chose otherwise). So that every edge name and face name that
 version stored is still read as it gave it, a body's names keep both views (`topology-names.js`): the names as they are (the
 *public* view: what a face record of the mesh shows and a reference picked now stores) and the names that version gave (the
-*earlier* view). A name of one view only carries a mark at its end inside the kernel (`NEW_ONLY`, `EARLIER_ONLY`); the marks are
+*earlier* view). A name of one view only carries a mark at its end inside the kernel (`NEW_ONLY`, `EARLIER_ONLY`; and `JOINED_ONLY`
+for a name of the public view that the version before the face edits did not give, *The prior view* under *File format* below); the marks are
 part of the name string, so they travel through every step that carries names (Booleans, rounds, Moves, copies, the B-rep
 hand-over) exactly as names do, and they never leave the kernel: the mesh, a drawing view's line sources (a silhouette names its
 face by its public names, `drawing-kernel.js`), Inspect's answers, the refresh patches and every reference get the views. Only
 the kernel's own body records keep them: the exact bodies one engine hands another (`brep-transfer.js`: the page passes them on
 and reads nothing in them) and the geometry cache's entries (kept shapes, read back only by an engine), so both views read back
 exactly. `tests/naming-marks.test.js` walks everything the page receives for a shelled, pushed and threaded model, and every
-reference a pick stores, for strings with a mark. A Shell and a modeled
-Thread mark every name of their result new-only (`newOnly`: that version left the body unnamed); a side whose name differs between
-the views gets one name of each.
+reference a pick stores, for strings with a mark (and the same for two face-edited models, which have every face edit between them:
+Delete Face, Replace Face, a Move Face of two bodies and a two-sided Draft among them). A Shell, a modeled Thread and every face
+edit mark every name of their result new-only (`newOnly`: that version left the body unnamed; a face edit's names also choose no
+root beside a name that version gave, `joinedNames`, *File format* below); a side whose name differs between the
+views gets one name of each.
 
 - **Edges.** An edge the earlier view names gets exactly the name, and the order among edges of its names, that version gave it
   (`edgeNames` runs that version's naming on the earlier view first); an edge only the public view names (one of its faces is a
@@ -139,6 +161,10 @@ as they are.
    again." An edge that was really removed (the rib no longer reaches the cylinder) is never replaced by another edge: no candidate
    has its names, and nothing is at its coordinates.
 
+Where a face of the body has names that only this version gives (*The prior view* under *File format* below), rules 1 to 3 are run
+in two ways, against the edges' names as the version before the face edits gave them and against their names as they are, and one
+of the two decides (the same rule there).
+
 When a round is re-edited, the session asks the model before the round for its edges and moves each named reference to the edge's
 current position (`refreshEdgeRefs`), so the edges are outlined and picked where they are now, and OK stores the new coordinates.
 An edge still where it was stored keeps its reference unchanged. When any edge moved, the moved round is a new candidate and its
@@ -165,6 +191,10 @@ reference does not name its body itself.
 | Extrude From / To Object face, Hole face, Hole To object face | `{ kind: 'face', body, index, center, planar, source?, name }` | the face index and its exact centre (or the primitive face `source`) |
 | Shell removed face | `faces[i]: { index, center, plane?, source?, name }` (no `body`: the Shell's `body`) | the primitive face `source` (an unmoved primitive's face), else the face index and its exact centre |
 | Thread cylinder face | `faces[i]: { body, center, name }` | the complete cylinder of the Thread's gender at the stored exact centre |
+| Press Pull face (and each face pushed with it) | `faceRef: { index, center, name, bounds }` beside `body` and `plane` (`extraFaces[i]` alike) | the face index, its exact centre and the stored plane |
+| Offset Face, Move Face, Draft, Delete Face, Replace Face, Split Face faces | `faces[i]: { index, center, plane?, source?, name }` (`bodyFaces[g].faces[i]` for a Move Face of several bodies; no `body`: the step's or group's) | the primitive face `source` (an unmoved primitive's face), else the face index and its exact centre |
+| Replace Face target, Split Face tool face | `tool: { kind: 'face', body, index, center, source?, name }` | as the faces |
+| Draft pull direction picked on a face | `pullName` (with `body`) beside `pull: { frame }` (a plane reference keeps its one-key shape; a primitive's face, `pull: { face }`, follows its primitive and stores no name) | the fixed plane |
 
 A Shell face is looked for on the Shell's body only; a found face that another removed face of the same Shell already stands on
 (two merged since) is not taken. A reference whose stored values contradict each other is treated as corrupt and resolved by
@@ -180,6 +210,12 @@ is on, and a face already has a thread only when an earlier one is at its centre
 otherwise has its radius (`thread-kernel.js sameThreadFace`), so each wall takes its own thread, with or without names. Nothing
 stored changes: a Thread face reference is `{ body, center, name? }` as before, and two references in one Thread are the same face
 when their body, centre and name (or both no name) are (`thread.js validateThread`), so a file without names reads as before.
+
+A face edit's face (`faces[i]`, a face tool) is found on the body the step names only, as a Shell's: a face found on another body, or
+where another face of the same step already is (two merged since), is left to today's guard. The pieces of a face cut in two are told
+apart as a face reference's are (its stored centre on one piece); a face edit does not take the pieces together as a face Extrude does.
+A Draft's pull direction is a plane reference: found, it is that face's plane; not found (the face is gone), its stored plane stays, as
+a placement's does.
 
 The interface copies the name from the picked face record: the kernel adds `name` to each face record of the mesh from the body's
 names (`kernel.js meshBodies`, `face-names.js faceNameRecords`), as it does for edges.
@@ -204,9 +240,10 @@ today's guard decides; it is never moved onto another face.
    Combine keeps no names (its results are unnamed), so a face of a body combined into another is not followed: today's guard.
 2. **Name.** The faces of that body whose name set is the stored one, otherwise those whose names meet the stored ones (a merged face
    split again, or two faces merged since). Stored with an order (`index` / `of` / `axis`) and as many as when it was picked: the
-   stored one in order along the stored axis. Stored with an order and another count now (one of the faces removed, or one more
-   split off): whichever is left is **not** taken; a plane reference keeps its stored plane, a face reference takes only a face whose
-   exact centre is still the stored one (today's geometric guard).
+   stored one in order along the stored axis. Stored with an order and another count now (one of the faces removed, or one more split off): whichever is left
+   is **not** taken; a plane reference keeps its stored plane, a face reference takes only a face whose exact centre is still the
+   stored one (today's geometric guard). Where a face of the body has names that only this version gives, this is run in two ways,
+   as for an edge (*The prior view* below; `face-names.js faceCandidates`).
 3. **One face or several.** One face: that face, wherever an earlier step has moved it. Several (the face was split since it was
    picked): a plane reference takes them when they all lie in one plane (a face cut in two is still one plane); a face reference
    takes the face still at its stored index and exact centre, otherwise only the piece on which its stored point lies (a Hole's
@@ -243,7 +280,7 @@ then is read as it was then (*References and resolution* above).
 When the face is found and it is no longer where the stored values say (its plane, for a plane reference; its index and exact
 centre, for a face reference), the step's stored values are **brought up to date** with the face as it is now (`face-names.js
 namedReferences`, the patches): a placement becomes `{ frame: <the face's plane now>, name }`, a construction slot `{ frame }`, a
-face Extrude's `faceRef`, `plane` and gizmo `pivot` (carried with the face's centre, on its plane) the face's, a face object's `body`,
+face Extrude's `faceRef`, `plane` and gizmo `pivot` (carried with the face's centre, on its plane) the face's (a Press Pull's alike), a face object's `body`,
 `index` and `center` the face's, a Shell face's `index`, `center` and `plane` the face's, a Thread face's `body` and `center` the
 face's. The step is then resolved again with everything after it (`face-names-kernel.js reresolveFrom`,
 document.js `resolveFeatureStep`: a sketch on the face, a profile Extrude of the sketch, a plane on a plane on the face, ...), so
@@ -300,6 +337,98 @@ rebuild exactly as before, also after an upstream edit (tests/shell-thread-namin
 saves them, value for value, against what that version gives). The marks of the two views are internal to the kernel and never
 saved.
 
+A Shell face covering two kept faces of one surface was named after one of them (the one under a point inside it) by the version
+before the face edits, and after both now (`shell-kernel.js coveredAlso`). So a face that version named keeps its name and takes
+more, and another face may still carry exactly that name with no Boolean before the Shell: a front of the sketch lines e1 and e5 in
+one line, crossed by a notch, extruded (both e5 pieces are `side:e5`) and shelled closed has a face F over e1 and the first e5 piece
+(that version: `side:e5`; now both names) and a face G over the second (`side:e5`). The top edges of F and G had the same pair, so a
+pick stored its order among them; now one of them has exactly that pair. Taken alone, a Fillet stored on F's top edge would round
+G's, and with a second notch across G (G1 and G2, both `side:e5`) G1 and G2 alone would be as many as stored, and it would round
+G1's.
+
+**The prior view.** The names a face takes that the version before the face edits did not give it carry a third mark inside the
+kernel (`JOINED_ONLY`, put before `NEW_ONLY`, never shown or stored, as the other two): the names a Shell face takes beyond those of
+the face under its point, every name a face edit leaves (that version left a face-edited body unnamed), and a name a later step
+builds from a face that has only such names (a face Extrude's side beside it, a Shell's wall or rim offset from it: that version
+left those unnamed). A face's names without the marked ones are exactly the names that version gave it (`topology-names.js
+withoutJoined`, `priorSets`), and edge names built from them (`priorEdgeNames`) are the names, and the order among edges of the same
+names, that version gave each edge. A stored name is matched in two ways and no other (there is no matching of names a face merely
+contains):
+
+- **(ii)** against the names that version gave (each face's names without the marked ones; an edge's two faces' such names), by the
+  rules above: the same exact matches, the same count compared with the stored `of`, the same use of the stored order, the same
+  fall back to the stored coordinates (a face reference: today's guard) and then the clearly nearest, and the same refusals. This
+  is how a name that version stored is found, exactly as it found it.
+- **(i)** against all of each face's names (the names shown and stored now), by the same rules: how a name this version stored is
+  found.
+
+(ii) decides when some edge (face) has exactly the stored names there: the stored name is then one that version can have stored,
+and its result is the contract. Otherwise (i) decides when some edge (face) has exactly the stored names there: those names are all
+of that face's names now, including one that version does not give it, which is what a pick here stores now. (The one case where
+this departs from that version: a name it stored that is now exactly all of a face's names, one of them given only by this version,
+and the names it gave no face; it would fall back to the faces sharing a name, then the coordinates, where this version takes that
+face.) Otherwise (no exact match either way), (i) decides when a stored name is one only this version gives on the body (it is on a
+face, and on none without its mark: that version cannot have stored it), else (ii).
+Where no face of the body has a marked name the two are the same, so a document with no Shell over several faces and no face edit
+resolves exactly as that version resolves it. `resolveEdge` and `faceCandidates` do this; the kernel hands the page each edge and face
+record's `name` (all its names) and, only where they differ, `priorName` (the names that version gave, `null` for none, unmarked),
+which the Round re-edit's refresh (`refreshEdgeRefs`) and a Thread face's lookup (`thread.js threadSupportFaces`) use the same way. A
+re-edited round's reference found where it was stored under either name is kept as it is; one that moved takes the edge's place and
+its names now, as a pick on it would store (never the prior names).
+
+A pick now stores all of the face's names (`[['f2:end'], ['f2:side:e1', 'f2:side:e5']]` on F's top edge, no order needed): no face
+has exactly those names in that version's view, so (i) finds F, also after an upstream edit that moves F's middle point onto e1 or
+cuts G again. A Fillet that version stored on F follows that version's result in every case
+(`tests/shell-notch-main.test.js`): after a second notch across G it stays on F (three faces of the name against two stored: the
+stored coordinates), the Fillet on G is refused, and a sketch, a face Extrude and an Offset Face stored on F stay on F; after e1 is
+made longer (that version then names F `side:e1`) every Fillet stored on F or G rounds G's edge, as that version rounds it; and where
+both happen, the count matches by coincidence (G1 and G2) and the stored order picks G1 and G2, as there. A document without a
+Shell or a face edit is untouched by the mark: a box joined coplanar into one of two faces of one name gives that release's answer
+(the one edge left with exactly the stored names). The values are recorded by running `tests/shell-notch-main-generate.js` on that
+version (`tests/fixtures/shell-notch2-main-values.json` names the commit).
+
+An older build (the version before the face edits) opening a file this version saved reads a name holding a mark-only name (F's
+`side:e1`) as any name it does not know: no face of its own names has exactly it, so it falls back as for any name (a pair whose
+faces share a name with it, F's and G's top edges, then the stored coordinates, the clearly nearest, the coordinates over all
+edges, otherwise the repairable error; a face reference: the faces sharing a name, then today's guard). Its `resolveEdge` and
+`faceCandidates` are those of rules 1 to 3 above; the coordinates, index and centre are those of the face when the file was saved.
+
+**For later stages.** A later stage may give names to a face an earlier release already named, or to a face it left unnamed, only
+with the mark (or a mark of its own read the same way), so that the names that release gave can be read back from the names kept,
+and every stored reference keeps resolving as the release that saved it resolved it.
+
+The marked names are shown and stored as any public name, but choose no root (`stableRoot`) while the face has a name without the
+mark, so a face Extrude's side, a later Shell's wall or rim, or a face edit's wall beside F is named after the name that version
+gave F (`f4:beside:f2:side:e5` beside F and G both): that keeps the names built from F's what that version built, which (ii) needs.
+
+The same holds where a face-edited body is joined into a face of a shelled body: that version left the face-edited body unnamed,
+so the merged face had only the shelled body's names, and now carries the face-edited face's too (`f1:-v` beside `f4:side:e5`); its
+edge and face names stored with an order are found as above. Every name a face edit leaves carries the same mark (`joinedNames`),
+so where it joins a face that version named, it chooses no root either: without it, a face Extrude's side beside that face would be
+named after the face-edited box when the box was made first in the timeline (`f6:beside:f1:-v`, where that version named it
+`f6:beside:f4:side:e5`, as the side beside G), and a Fillet that version stored there by its order would round the side beside G.
+On a face-edited body alone every name has the mark, so its roots are chosen as before. (Without a Shell the earlier view already
+keeps these names as that version gave them; a Shell makes every name of its result one of the public view, where only the mark
+tells them apart.) Files that version saved
+(`tests/fixtures/shell-merged-main.foundry.json`: a closed Shell of a block whose front is two faces of one plane, a fillet on two
+edges of the merged front and a boss sketched on it; `tests/fixtures/shell-notch-main-*.foundry.json`: the notched front with a
+Fillet on F's top edge, on G's and on both, a boss sketched on F, the top pushed out as a new body with a Fillet on the side beside
+F, and the face-edited box joined into F, with a Fillet on its front's top edge and with the top pushed out beside it) rebuild value for value as that version gives them (each Fillet's blend faces where it
+put them), nothing is brought up to date, they save the same bytes, and after an upstream edit the Fillets and the sketches follow
+as they do in that version (`tests/shell-thread-naming.test.js`).
+
+The face edits follow it too: an older app reads a face edit's face index, centre, plane and `source`, a face tool's body, index and
+centre, and a Draft's `pull`, and ignores `name` and `pullName` (none of their validations rejects a field it does not know; this
+version checks a name where there is one). Pickers of the version before already stored a face's name on Offset Face, Move Face,
+Draft, Delete Face, Replace Face and Split Face faces (the Shell's face reference), which that version did not read: with nothing
+upstream edited, the name finds the face where its index and centre are, so such a file rebuilds as before. Files saved before
+(`tests/face-edit-naming.test.js`: two fixtures with every face edit, each followed by Fillets or Chamfers, sketches on faces and
+Shells, saved as that version saves them) rebuild value for value as that version gives them, every edge name it gave is given
+unchanged, nothing is brought up to date, and saved again they are the same bytes. Those fixtures are kept in
+`tests/fixtures/face-edits/`; `tests/timeline-plan.test.js` compares the timeline planner over them as over every fixture in
+`tests/fixtures/`, with a reference planner of its own that reads the bodies of a Move Face of several bodies and of a Press Pull
+across bodies as the planner does (`face-ops.js multiBodyIds`).
+
 ## Cost
 
 Names are a face list walk per Boolean or round result, an identity lookup per input face (OpenCascade's history is asked only about
@@ -326,14 +455,20 @@ against 150–200 ms for the rebuild itself (the same document without names: 0.
 
 Shell names are read from the finished Shell (`shell-kernel.js shellNames`), on every Shell. The version that introduced them
 asked, for each face of the result, several points inside it (four checks), whether one lies on any nearby input face, the distance
-to the whole input solid (which side), and distances from three points to every nearby kept face. Now, without changing what is
-decided: a face OpenCascade handed through unchanged is the input face itself (no distance); a point is looked for on an input
-face only when the face's surface (an analytic plane, cylinder or sphere; any other surface is always looked at) passes through it
-and its box holds it; a flat input face with several holes is asked in pieces (its outer outline, and only the holes whose box
-holds the point), since one distance to the whole face classifies the point against every hole's edges; a wall is settled at once
-when it lies on the offset of the surface of exactly the input face nearest its point, at the thickness, with no other face as
-near and the side read from that face's normal at the nearest point; only a face this does not settle (a rounded corner) goes
-through the full rule, with the distance to the input solid. One distance tool is kept per face for all its points.
+to the whole input solid (which side), and distances from three points to every nearby kept face. Now: a face OpenCascade handed
+through unchanged is the input face itself (no distance); a point is looked for on an input face only when the face's surface (an
+analytic plane, cylinder or sphere; any other surface is always looked at) passes through it and its box holds it; a flat input
+face with several holes is asked in pieces (its outer outline, and only the holes whose box holds the point), since one distance to
+the whole face classifies the point against every hole's edges (these only skip work). A face lying on a kept face takes the names
+of every kept face of that surface it covers: kept faces of the same analytic surface whose box meets it are each asked whether a
+point inside them lies on it (none for an ordinary face), so a face a simplified fuse or the directly built walls made over two
+kept faces is named after both, as the earlier vote named it. A wall is settled at once when it lies on the offset of the surface
+of exactly the input face nearest its point, at the thickness, with no other face as near and the side read from that face's
+normal at the nearest point. That decides from one point where the full rule takes a vote over up to three, so it is not the same
+rule: a face whose points agree is named as the vote names it, but a face whose other points would find another face at the
+thickness first is named after the face at its first point. Only a face this does not settle (a rounded corner) goes through the
+full rule, with the distance to the input solid. One distance tool is kept per input face for all the points asked of it; a result
+face's own tool is released as soon as that face is named.
 `npm run bench:shell-naming` (`tests/shell-naming-benchmark.js`: a plate with a grid of through holes shelled 0.5 mm Inside, its top removed; the Shell step's
 time, and the naming inside it, which is what turning names off saves; Node, one machine shared with other work and without a GPU,
 so the times are indicative):
@@ -346,9 +481,43 @@ so the times are indicative):
 
 `tests/shell-thread-naming.test.js` bounds the count for the small plate (at most two exact distances per face of the result).
 
+Face edits are named on every face edit of a named body. History costs a walk of the faces each builder hands on (an identity
+lookup per face, its history asked only about faces not kept as they are); the merge that follows (`unifyNames`) asks a point inside
+each face it did not keep as it was and one exact distance to the face after it that the point may lie on (by box and analytic
+surface first), so the distances grow with the faces a step changes, not with the body (Offset Face and Move Face of one side: 20 on
+every plate below); a Split Face by a plane and a Draft ask none (a piece's side is read from its outline). The naming time is
+measured inside the kernel (`face-ops-names-kernel.js faceEditNamingCost`: every naming function, including the history walks of the
+face edits' Booleans) and set against the same step on the same plate unnamed (scaled by 1 first, which drops the names), since
+the step-time difference of two such runs is within their spread. `npm run bench:face-edit-naming`
+(`tests/face-edit-naming-benchmark.js`: a plate with a grid of through holes; Press Pull of the top 2 mm, Offset Face 2 mm, Move Face 2 mm and Draft 3° of
+its right side, Delete Face of one hole's wall, Replace Face of the top by a plane 2 mm above it, Split Face of the top by a plane;
+median of 3, each step in its own process; Node, one machine shared with other work and without a GPU, so the times are
+indicative):
+
+| Step | 20 faces: naming / step | 102 faces | 500 faces | Exact distances (20 / 102 / 500) |
+| --- | --- | --- | --- | --- |
+| Press Pull | 3 / 101 ms (3%) | 11 / 532 ms (2.1%) | 52 / 4987 ms (1.0%) | 0 / 0 / 0 |
+| Offset Face | 10 / 76 ms (13%) | 26 / 312 ms (8.3%) | 87 / 4148 ms (2.1%) | 20 / 20 / 20 |
+| Move Face | 10 / 75 ms (13%) | 27 / 305 ms (8.9%) | 87 / 4019 ms (2.2%) | 20 / 20 / 20 |
+| Draft | 1 / 13 ms (8%) | 3 / 66 ms (4.5%) | 15 / 549 ms (2.7%) | 0 / 0 / 0 |
+| Delete Face | 6 / 67 ms (9%) | 20 / 289 ms (6.9%) | 81 / 3525 ms (2.3%) | 8 / 8 / 8 |
+| Replace Face | 23 / 192 ms (12%) | 90 / 1628 ms (5.5%) | 490 / 59589 ms (0.8%) | 76 / 404 / 1996 |
+| Split Face | 3 / 38 ms (8%) | 15 / 193 ms (7.8%) | 75 / 1389 ms (5.4%) | 0 / 0 / 0 |
+
+On the smallest plate the fixed part (the identity lookups of a few Booleans, a few distance tools) is up to an eighth of a step of
+under 0.1 s; from 100 faces on it is a few percent, and on 500 faces 1 to 5%. Replace Face of the top joins every hole's wall to its
+extension above (two faces each before the merge), so its distances are about four per face. `tests/face-edit-naming.test.js` bounds
+the count on a 30-face plate: at most two per face of the result for Press Pull, Offset Face, Move Face and Delete Face, four for
+Replace Face, none for Draft and a Split Face by a plane. Telling which replaced faces a piece of a Replace Face target covers
+(`coverNames`) asks each replaced face about each piece with at most three of its points (`COVER_TRIES`), so at most three exact
+distances per replaced face and piece, whatever the number of points a face is sampled with (up to 25); a face the piece covers is
+found by its first point there in every case measured (twelve replaced faces apart, or one face's twelve strips under one piece:
+twelve distances each), and one not found by then gives the piece none of its names (fewer names, never another face's). If that
+naming fails, the pieces are left unnamed and the failure counted, as for the other naming of the face edits.
+
 ## Stage 2: the other references
 
-Done (first group, *Face references (stage 2)* above, and Shell and Thread):
+Done (first group, *Face references (stage 2)* above, Shell and Thread, and the face edits):
 
 | Reference | Files | Done |
 | --- | --- | --- |
@@ -356,6 +525,7 @@ Done (first group, *Face references (stage 2)* above, and Shell and Thread):
 | Shell | `shell.js` (`shellFaceReference`), `shell-kernel.js` (`shellBodies`, `shellNames`), `face-names.js` (`namedReferences`, `shellNameUsable`) | the removed faces' names stored beside index, centre and plane; found by name first and the stored values brought up to date; the result's faces named (kept faces keep their names, `inner:` / `outer:` walls, `rim:` faces), so faces and edges picked on a shelled body follow upstream edits |
 | Thread | `thread.js` (`threadFaceReference`), `thread-ui.js`, `thread-kernel.js` (`threadBodies`, `resizeBlank`), `face-names.js` | the cylinder face's name stored beside body and centre; found by name first and the stored values brought up to date; a modeled thread keeps the names of the faces it does not replace |
 | Earlier view | `topology-names.js` (`publicNames`, `earlierNames`, `newOnly`, `besideNames`, `edgeNames`), `face-names.js` (`faceNameIndex`) | names that reach faces only through Shell or Thread, or a side named otherwise than before, are kept apart so edge names and face names stored before are read exactly as they were given |
+| Face edits: Press Pull, Offset Face, Move Face (one body or several), Draft, Delete Face, Replace Face, Split Face | `face-names.js` (`namedReferences`), `face-ops.js` (validation), `modify-session.js` / `modify-ui.js` (`toolOfFace`, `pullNameOfFace`), `main.js` (`faceEditPick`), `face-ops-kernel.js`, `face-ops-names-kernel.js`, `kernel.js` (`editFace`), `topology-names.js` (`faceEditName`), `face-sample-kernel.js` | the names of every face a step was picked on (the faces changed, a Draft's pull direction, a Replace Face target, a Split Face tool face) stored beside today's references; found by name before the step is built and the stored values brought up to date; the result's faces named through the splitter, Boolean and draft builders' history and a bounded exact match through the merge of one surface's faces, with new `wall:`, `front:` and `back:` faces, so references picked on a face-edited body follow upstream edits |
 
 Left for Shell and Thread: a Shell picked on a body whose faces have no names (a step not converted yet made it last) resolves as
 before; Shell names are given only where a face lies on a kept face, a removed face's surface or at the thickness from the kept faces
@@ -364,14 +534,20 @@ body id is gone (the Shell names one body, so today's guard decides); a hole's t
 centre, as it is placed by the Hole itself; the groove faces of a modeled thread are unnamed.
 
 Left for this group: Revolve, Sweep and Loft face objects store the name (`faceObject`) but do not resolve it yet; a face picked on
-a body a face edit, pattern or another unconverted step made last has no name and resolves as before (the rows below).
+a body a pattern or another unconverted step made last has no name and resolves as before (the rows below).
+
+Left for the face edits: a Split Face or Replace Face plane tool picked on a face is not possible in the interface (a face is always
+picked as a face tool), so a plane tool stores no name; a Split Face by sketch curves gives its pieces no side name (only the face's
+names, told apart by their order); Scale and Remove change whole bodies (Scale is unconverted: a scaled body is unnamed); a face a
+step's builder history does not reach and the merge's point match cannot place (none seen in the tests) stays unnamed; a face-level
+Modify step whose body id is gone (joined into another body) is not looked for on that body (the step names its body, so today's guard
+reports it; a Press Pull, as a face Extrude, is found on the body its body went into).
 
 Each of these still references topology by coordinates, centres or list indices and should move to names, in this order of user
 impact. The pattern for each: store the face (or edge) name beside today's reference, resolve name first and today's guard second.
 
 | Reference | Files | Today | Needs |
 | --- | --- | --- | --- |
-| Face edits: Press Pull face, Offset Face, Draft, Delete Face, Replace Face, Move Face, Split Face | `face-edit.js`, `face-ops.js`, `face-ops-kernel.js`, `modify-session.js` | `faceRef` `{ index, center }` or plane | face names on the references, and each operation propagating names through its builder's history (several use a splitter or `BRepOffsetAPI` builders that have it) |
 | Pattern (Features / Faces / Bodies picks), Mirror of features | `move-refs.js`, `pattern-references.js`, `pattern.js`, `docs/PATTERN_CONTRACT.md` | edge / face index into the body's list plus list count, and `at` geometry | names in LineRefs / PointRefs; patterns and Mirror propagating names to the copies (`<pattern>#<instance>:` prefix) |
 | Move / Align / Rotate references, construction axes and points | `move-refs.js`, `move-kernel.js` (`edgeReferenceData`), `construction.js`, `construction-axes.js` | index + count + `at` | as Pattern |
 | Inspect, Section Analysis, Surface / Solid analysis | `inspect-kernel.js`, `analysis-geometry.js`, `solid-analysis.js`, `docs/SURFACE_ANALYSIS.md`, `docs/SOLID_ANALYSIS.md` | the whole source revision (stale on any edit) | face / edge names, so a reference survives an edit that keeps the face |

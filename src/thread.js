@@ -64,6 +64,9 @@ export function threadSupportFaces(feature,mesh) {
   const found=(mesh?.faces??[]).filter(face=>face.body===ref.body&&
    face.cylinder?.internal===internal&&Array.isArray(face.center)&&
    Math.hypot(...face.center.map((v,i)=>v-ref.center[i]))<1e-4);
-  return (found.length>1&&ref.name?found.find(face=>same(face.name?.faces,ref.name.faces)):null)??found[0];
+  // A name the version before the face edits stored is matched against the names it gave (a record's priorName, where they differ)
+  // first, then against the names as they are (topology-names.js resolveEdge).
+  const given=face=>(face.priorName!==undefined?face.priorName?.faces:face.name?.faces);
+  return (found.length>1&&ref.name?found.find(face=>same(given(face),ref.name.faces))??found.find(face=>same(face.name?.faces,ref.name.faces)):null)??found[0];
  }).filter(Boolean);
 }

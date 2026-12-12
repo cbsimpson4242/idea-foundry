@@ -40,7 +40,8 @@ export function namedRecord(shape, faces) {
   return { hash: shape.hashCode, faces };
 }
 
-// Finds a face of a list by identity (IsSame), through hash buckets.
+// Finds a face of a list by identity (IsSame), through hash buckets: -> (wrapped) -> its index, or -1.
+export const faceIdentity = (list) => identity(list);
 function identity(list) {
   const oc = getOC();
   const buckets = new Map();
@@ -111,7 +112,9 @@ export function sameFaceNames(from, names, to) {
 // SimplifyResult, whose merges are part of the history; `simplify: false` as replicad's { simplify: false } leaves it out), with the
 // names of the result's faces. -> { shape, names }
 const BOOLEAN = { fuse: 'BRepAlgoAPI_Fuse', cut: 'BRepAlgoAPI_Cut', intersect: 'BRepAlgoAPI_Common' };
-export function namedBoolean(kind, left, leftNames, right, rightNames, { simplify = true } = {}) {
+// `history` (optional): the function that reads the names from the builder, historyNames by default (a caller may pass one that also
+// counts what naming costs, face-ops-names-kernel.js).
+export function namedBoolean(kind, left, leftNames, right, rightNames, { simplify = true, history = historyNames } = {}) {
   if (!leftNames && !rightNames) return { shape: kind === 'fuse' ? left.fuse(right, { simplify }) : kind === 'cut' ? left.cut(right, { simplify }) : left.intersect(right, { simplify }), names: null };
   const oc = getOC();
   const builder = new oc[BOOLEAN[kind]](left.wrapped, right.wrapped);
@@ -124,7 +127,7 @@ export function namedBoolean(kind, left, leftNames, right, rightNames, { simplif
       throw new Error(`Could not ${kind} as a 3d shape`);
     }
     let names = null;
-    try { names = historyNames(builder, [{ shape: left, names: leftNames }, { shape: right, names: rightNames }], shape); } catch { names = null; }
+    try { names = history(builder, [{ shape: left, names: leftNames }, { shape: right, names: rightNames }], shape); } catch { names = null; }
     return { shape, names };
   } finally { builder.delete(); }
 }

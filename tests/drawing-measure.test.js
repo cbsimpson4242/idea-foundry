@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EMPTY_DRAWINGS, addAnnotation, addSheet, addView, validateDrawings } from '../src/drawing-sheet.js';
-import { NO_BODIES, measureSheet } from '../src/drawing-measure.js';
+import { NO_BODIES, measureSheet, refreshedRef, resolveRef } from '../src/drawing-measure.js';
 import { annotationGraphics } from '../src/drawing-dimensions.js';
 import { styleOf } from '../src/drawing-annotations.js';
 import { plotSheet } from '../src/drawing-plot.js';
@@ -188,4 +188,22 @@ test('malformed annotations are refused by validation or measured without throwi
   const all = { ...base, annotations: [...base.annotations, ...malformed, malformed[4], { ...base.annotations[0] }] };
   const measured = check(all, 'every malformed annotation together');
   assert.equal(measured.get('a2').state, 'ok');
+});
+
+test('a reference brought up to date keeps its stored name when the item it found has none', () => {
+  const result = boxResult();
+  const named = { ...refOf(result, 0), n: { faces: [['f1:+n'], ['f1:-v']] } };
+  // The table's edge has no name (a body without names now): found by its exact coordinates.
+  const found = resolveRef(result, named);
+  assert.equal(found.by, 'coordinates');
+  assert.deepEqual(refreshedRef(named, found).n, named.n, 'the stored name is kept');
+  // An edge that has a name now gives it (marked as the table marks it).
+  const marked = structuredClone(result);
+  marked.model.f1.edges[0].name = { faces: [['f1:+n'], ['f1:-v']], full: true };
+  assert.deepEqual(refreshedRef({ ...refOf(result, 0) }, resolveRef(marked, refOf(result, 0))).n, { faces: [['f1:+n'], ['f1:-v']], full: true });
+  // A face found without a name keeps its name too.
+  const faced = boxResult();
+  faced.model.f1.faces = [{ c: [15, 10, 10] }];
+  const face = { b: 'f1', f: 0, n: { faces: ['f1:+n'] }, g: { c: [15, 10, 10] } };
+  assert.deepEqual(refreshedRef(face, resolveRef(faced, face)).n, face.n);
 });

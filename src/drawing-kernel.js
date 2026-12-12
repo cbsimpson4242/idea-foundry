@@ -1,8 +1,8 @@
 import { getOC } from 'replicad';
 import { shapeEdges, shapeFaces } from './edge-table-kernel.js';
 import { namesOf } from './topology-names-kernel.js';
-import { edgeNames, publicNames } from './topology-names.js';
-import { faceNameRecords } from './face-names.js';
+import { edgeRecordNames, publicNames } from './topology-names.js';
+import { faceRecordNames } from './face-names.js';
 import { validateViewRequest } from './drawing-views.js';
 
 // Drawing views (docs/DRAWINGS.md): the exact line work of one view of the model, by OpenCascade's hidden-line removal
@@ -219,9 +219,16 @@ function sourceOf(body, frame) {
         records.push(record);
       } finally { adaptor.delete(); }
     });
-    const names = faceNames && faceNames.length === faces.length
-      ? edgeNames(records.map((record) => ({ m: record.m3, faces: record.faces.length === 2 ? record.faces : null })), faceNames) : null;
-    if (names) records.forEach((record, index) => { if (names[index]) record.name = names[index]; });
+    // The edges' names as every picker stores and resolves them (topology-names.js edgeRecordNames, as kernel.js meshBodies gives the
+    // mesh's edge records): `stored`, what a pick stores (marked `full` where the release names it otherwise), and `prior`, the
+    // release's name where it differs; `name`, the edge's name without the mark, for the curve's source link.
+    const fits = faceNames && faceNames.length === faces.length;
+    const named = edgeRecordNames(records.map((record) => ({ m: record.m3, faces: record.faces.length === 2 ? record.faces : null })), fits ? faceNames : null);
+    records.forEach((record, index) => {
+      const { name, priorName } = named[index];
+      if (name) { record.stored = name; const { full: _mark, ...plain } = name; record.name = plain; }
+      if (priorName !== undefined) record.prior = priorName;
+    });
     const faceRecords = faces.map((face, index) => {
       const type = face.geomType;
       const box = new oc.Bnd_Box();
@@ -239,17 +246,19 @@ function sourceOf(body, frame) {
           try {
             const cylinder = surface.wrapped.Cylinder();
             const position = cylinder.Position(), axis = position.Direction(), location = position.Location();
-            record.cylinder = { axis: tuple(axis), at: tuple(location), r: cylinder.Radius() };
+            // `sweep`: the turn the face covers about its axis (2π for a full cylinder; less for a fillet's face or any part of one).
+            const uv = face.UVBounds;
+            record.cylinder = { axis: tuple(axis), at: tuple(location), r: cylinder.Radius(), sweep: Math.abs(uv.uMax - uv.uMin) };
             position.delete(); cylinder.delete();
           } finally { surface.delete(); }
         }
         return record;
       } finally { box.delete(); }
     });
-    // The faces' names with their order among faces of the same names (face-names.js faceNameRecords), for the model table.
-    const publicSets = faceNames && faceNames.length === faces.length ? faceNames.map((set) => publicNames(set)) : null;
-    const ordered = faceNameRecords(faceRecords.map((record) => ({ index: record.index, center: record.center })), publicSets);
-    faceRecords.forEach((record, index) => { if (ordered[index]) record.ordered = ordered[index]; });
+    // The faces' names with their order among faces of the same names, as every picker stores and resolves them (face-names.js
+    // faceRecordNames, as kernel.js meshBodies gives the mesh's face records), for the model table.
+    const faceNamed = faceRecordNames(faceRecords.map((record) => ({ index: record.index, center: record.center })), fits ? faceNames : null);
+    faceRecords.forEach((record, index) => { record.named = faceNamed[index]; });
     return { edges: records, faces: faceRecords, shapes: { faces, edges } };
   } catch (error) {
     free(faces); free(edges);
@@ -468,21 +477,24 @@ function mergeCentres(centres, tolerance) {
 // Every edge and face of a drawn body as exact model geometry (model millimetres), so the sheet's dimensions are measured on the exact
 // model and find their edges and faces again after the model changes, by name first (topology-names.js resolveEdge, face-names.js
 // faceCandidates on the names here), without another kernel request (docs/DRAWINGS.md, Dimensions and notes).
-//   edges[i] (the body's edge index i): { a, m, b: start, middle and end, n?: name (edgeNames), k: 'line' | 'circle' | 'curve',
-//              c?, x?, r?, w?: a circle's centre, axis, radius and sweep }
-//   faces[i]: { c: centre of its box, n?: name (faceNameRecords: its public names and order), y?: { x: axis, p: a point on it, r } for a
-//              cylinder }
+//   edges[i] (the body's edge index i): { a, m, b: start, middle and end, k: 'line' | 'circle' | 'curve', c?, x?, r?, w?: a circle's
+//              centre, axis, radius and sweep, name?, priorName?: its names as the mesh's edge records have them (topology-names.js
+//              edgeRecordNames: what a pick stores, marked `full` where the release names it otherwise, and the release's name where
+//              it differs) }
+//   faces[i]: { c: centre of its box, name?, priorName?: as the mesh's face records have them (face-names.js faceRecordNames: its
+//              public names and order), y?: { x: axis, p: a point on it, r, w: the turn it covers about its axis } for a cylinder }
 function modelTable(source) {
   const edges = source.edges.map((record) => {
     const item = { a: record.a3, m: record.m3, b: record.b3, k: record.line ? 'line' : record.circle ? 'circle' : 'curve' };
     if (record.circle) Object.assign(item, { c: record.circle.c, x: record.circle.axis, r: record.circle.r, w: record.circle.sweep });
-    if (record.name) item.n = record.name;
+    if (record.stored) item.name = record.stored;
+    if (record.prior !== undefined) item.priorName = record.prior;
     return item;
   });
   const faces = source.faces.map((record) => {
     const item = { c: record.center };
-    if (record.ordered) item.n = record.ordered;
-    if (record.cylinder) item.y = { x: record.cylinder.axis, p: record.cylinder.at, r: record.cylinder.r };
+    Object.assign(item, record.named);
+    if (record.cylinder) item.y = { x: record.cylinder.axis, p: record.cylinder.at, r: record.cylinder.r, w: record.cylinder.sweep };
     return item;
   });
   return { edges, faces };

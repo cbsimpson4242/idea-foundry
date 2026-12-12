@@ -229,10 +229,14 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
 
 - **References.** A pick takes the drawn curve's source link (`drawing-kernel.js`: body and edge or face) and the view result's
   *model table*: every edge and face of each drawn body as exact kernel geometry (an edge's ends, middle, kind, a circle's centre,
-  axis, radius and sweep; a face's centre, a cylinder's axis and radius) with its persistent topology name (`edgeNames`; a face's
-  public names with its order among faces of the same names, `faceNameRecords`). The reference stores the name (`n`), the index and
-  that geometry (`g`): the name finds it again after the model changes, the index and the geometry are the fallback, and the
-  geometry also gives the value a dimension had when its geometry is gone. `p` is a point of an edge (its start, its end, a circle's
+  axis, radius and sweep; a face's centre, a cylinder's axis, radius and the turn it covers) with its persistent topology names in the
+  form the mesh's records carry them (`name` and, where the release names the item otherwise, `priorName`: `topology-names.js
+  edgeRecordNames`, `face-names.js faceRecordNames`, the helpers `kernel.js meshBodies` uses for the mesh). The reference stores the
+  name exactly as every other picker stores it (an edge's record name, a face's through `storedFaceName`), the `full` mark included
+  where the item's names differ from the release's (`docs/TOPOLOGY_NAMING.md`, *Which names a reference was stored against*), the
+  index and the geometry (`g`): the name finds it again after the model changes, the geometry is the fallback, and it also gives the
+  value a dimension had when its geometry is gone. The kernel's internal marks never reach the table, a reference or a file
+  (`tests/naming-marks.test.js`). `p` is a point of an edge (its start, its end, a circle's
   centre); `u` a note leader's place along a straight edge. ids are unique on their sheet and never reused while a document is open.
 - **Positions** are sheet millimetres, so they keep their size on paper: a dimension's label (`at`) from the point it is placed
   about (the middle of what it measures, a circle's centre, an angle's vertex), a note's text from its view's position. Moving or
@@ -249,8 +253,8 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
 | Length | a straight edge (label along it) | the edge's true length (TL where it is drawn foreshortened) |
 | Horizontal / Vertical / Aligned distance | two points: edge ends, the centres of circles and arcs (a picked circle or arc stands for its centre); or one straight edge with the label dragged beside it | the distance in the view's plane, along the sheet's x, y or the line between them, chosen by where the label is as the sketch's Dimension tool chooses (`sketch-dimension.js orientFor`) |
 | Distance between parallel edges | two straight edges parallel in the view | their distance in the view's plane |
-| Diameter (Ø) | a circle seen along its axis, or a silhouette of a cylinder seen from the side (the pair's distance) | 2 r of the exact circle or cylinder |
-| Radius (R) | an arc seen along its axis | r |
+| Diameter (Ø) | a full circle seen along its axis, or a silhouette of a full cylinder seen from the side (the pair's distance) | 2 r of the exact circle or cylinder |
+| Radius (R) | an arc seen along its axis, or a silhouette of a part of a cylinder under a full turn (a fillet's face) seen from the side | r (from the axis to the silhouette on the face's side) |
 | Angle | two straight edges not parallel in the view | the angle between the drawn lines, in the sector of the two lines the label is in (the arc, its extension lines and the value all in that sector) |
 | Note | an optional leader target (a line or a point), then where the text goes | one line of text, at most 500 characters |
 
@@ -278,16 +282,29 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
 ### Following the model
 
 - After a model edit the views are computed again (as in stage 1), and each view's dimensions and notes are resolved against its new
-  result in one pass: the result's model table is indexed once (names of each body's edges and faces), and the resolutions are kept
-  per result and per reference list (`drawing-measure.js measureSheet`, `memo`), so dragging a dimension or moving a view resolves
-  nothing again.
-- **By name first.** An edge by `topology-names.js resolveEdge` (the stored names among the edges' names, the stored order among
-  edges of the same names, the clearly nearest), a face by `face-names.js faceCandidates` and `pickCandidate` (with its stored
-  centre as the guard): the same resolvers every step uses; there is no second one. The names compared are the drawing's own (the
-  kernel's `edgeNames` and public face names, all of an item's names: what the mark `full: true` means elsewhere); no released
-  version stored a dimension, so no release's names have to be honoured and the mark is not stored.
-- **Then the fallback**: the stored index and geometry, an exact match of the edge's ends and middle (`round.js edgeMatches`) or of
-  the face's centre. Never the nearest edge: a reference neither finds is **lost**.
+  result in one pass. Per body of a result, the first reference to it indexes the body's edges by face name (`topology-names.js
+  edgeResolver`: every name in the list a stored name may be matched against, and the same without a copy prefix) and its faces by
+  name (`face-names.js faceRecordIndex`), and every annotation of every view on that result uses that index; an edge reference then
+  looks only at the edges that share a face name with it, not at every edge of the body. The resolutions are kept per result and per
+  reference list (`drawing-measure.js measureSheet`, `memo`), so dragging a dimension or moving a view resolves nothing again.
+  *Measured* (`node tests/drawing-measure-benchmark.js`: 200 length dimensions on one body of 5000 named edges, a new result each
+  time): a median of about 1.6 s per new result when each reference looked at every edge name of its body (the cost grew as
+  references times edges), about 15 ms with the index (median of 15 runs, Node, one CPU core of the test machine).
+- **By name first,** by the shared path every step uses, with no drawing-specific logic: an edge by `topology-names.js resolveEdgeIn`
+  (`resolveEdge` on the table's records: the stored names among the edges' names, the stored order among edges of the same names),
+  a face by `face-names.js faceCandidates` and `pickCandidate` (with its stored centre as the guard). The stored name's mark chooses
+  the names it is matched against, as for every reference: one marked `full` against all of each item's names, any other against the
+  names the release gives (a record's `priorName` where it has one). When naming adds names, the shared helpers that fill the table
+  and resolve on it are the ones that change.
+- **Never silently on other geometry.** Where the shared resolver finds an edge only as the clearly nearest of several edges with its
+  name (the edge split in two by a cut, one piece nearer to where it was), a Fillet takes it, but a dimension's meaning would have
+  changed: the dimension is **lost** (*its edge was split or changed*) and the user re-attaches it. Found counts only a name that is
+  unique, a name with its stored order, or the exact geometry.
+- **Then the fallback**: an edge whose ends and middle match the stored ones exactly, unique among the edges of the same body
+  (`round.js edgeMatches`; the stored edge index is not used to find it), or a face whose centre is the stored one (its stored index
+  first, then any one face at it). Never the nearest edge: a reference neither finds is **lost**. So on a body whose faces have no
+  names (an imported solid, a body made by a step that names nothing), a dimension is found only while its edge stays exactly where it
+  was: any edit that moves or resizes that edge makes the dimension lost, to be re-attached.
 - A point keeps the end it was picked on when the edge comes back the other way round (the stored chord's direction decides).
 - When the user drags a dimension, its references are brought up to date with where they are found now (index, name, geometry), in
   the same Undo step, as a round's edge references are when the round is edited.
@@ -352,7 +369,8 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
   without dimensions plots exactly as before (no fills, no DIMENSIONS layer).
 - **PDF**: arrowheads as filled paths (`f`), turned text with a text matrix (`Tm`). **SVG**: a group `dimension` with the lines and a
   filled path of the arrowheads, and a text group `dimensions` (turned text by `rotate`). **DXF**: a layer DIMENSIONS (colour 3) with
-  LINE and ARC entities, SOLID arrowheads and TEXT (rotation in group 50); the app's own Insert DXF reads the lines and reports the
+  LINE and ARC entities, SOLID arrowheads and TEXT (rotation in group 50; a note's `%` written `%%%`, `^` as `^ ` and `\` as `\U+005C`
+  so that no typed text is read as a control code, characters beyond ASCII as `\U+XXXX`); the app's own Insert DXF reads the lines and reports the
   arrowheads and text as skipped. True DXF DIMENSION entities (associative dimensions with a DIMSTYLE) are not written (see *Left out*).
 
 ### File format
@@ -376,6 +394,11 @@ such metadata as no sheets at all; the version check keeps such a file from ever
 - Notes are one line; no rich text, no multi-line notes, no leader with several segments or to several targets.
 - Text is placed above the dimension line and aligned with it (ISO); there is no unidirectional (ASME horizontal text) option, and
   dimensions are not arranged or kept clear of each other automatically.
+- Horizontal, Vertical and Aligned distances, distances between parallel edges and angles in a pictorial or inclined view are
+  measured in the view's plane (what the paper shows) and are not marked as such; only a length is marked (*TL*, its true length).
+  Dimension true sizes in a view where they lie in its plane.
+- PDF text is in the standard fonts' WinAnsi encoding: a character of a note outside it (most non-Latin scripts, many symbols) is
+  written as `?` in the PDF (the SVG and the DXF keep it).
 - The last value a lost dimension shows survives a reopen only as the value of its stored geometry (the geometry it had when it was
   placed, last dragged or re-attached).
 

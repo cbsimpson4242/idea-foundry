@@ -2307,7 +2307,7 @@ Design choices, line work rules and file formats are in [DRAWINGS.md](DRAWINGS.m
 - **Dimensions and notes** (ANNOTATE group; docs/DRAWINGS.md, *Dimensions and notes*): **Dimension** picks one or two things of a
   view (hover highlights what a click picks) and a click places it: a straight edge gives its length (or, with the label dragged
   beside it, the horizontal or vertical distance between its ends), a circle its diameter (Ø), an arc its radius (R), a cylinder's
-  silhouette its diameter, two points (edge ends, the centres of circles and arcs) a horizontal, vertical or aligned distance by
+  silhouette its diameter (a part of a cylinder's, such as a fillet's face, its radius R), two points (edge ends, the centres of circles and arcs) a horizontal, vertical or aligned distance by
   where the label is, two parallel edges their distance, two other edges the angle between them in the sector of the two lines the label is in. Values are
   measured on the exact model, never the drawing: the true size at any view scale; distances and angles in the view's plane; an edge
   seen at a slant gives its true length marked *TL*. Drawing dimensions never change the model. **Note** places free text, with an
@@ -2315,8 +2315,10 @@ Design choices, line work rules and file formats are in [DRAWINGS.md](DRAWINGS.m
   click, dragged to move (the dimension line and text), deleted with Delete; every step is one Undo step, and the tool stays open
   (Esc drops its picks, then closes it). Sheet Settings sets the sheet's text height, arrow size, precision and units (millimetres by
   default, as the model; trailing zeros are not written). Moving or rescaling a view carries its dimensions; after a model edit each
-  dimension finds its edges again by their persistent names (then by its stored index and geometry) and shows the new value where
-  the edge is now. One whose geometry is gone is kept where it was, in orange with its last value struck through, and the canvas
+  dimension finds its edges again by their persistent names, stored and resolved as every other pick's (then by an exact match of
+  its stored geometry), and shows the new value where the edge is now. An edge found only as the nearer piece of an edge split since
+  is not taken; on a body without names any edit that moves the edge loses the dimension. One whose geometry is gone (or whose view
+  draws no bodies now) is kept where it was, in orange with its last value struck through, and the canvas
   notice says how many (the first by name, with why); **Re-attach Dimension** picks its geometry again, or Delete removes it.
   They are in every export (DXF layer DIMENSIONS: lines, SOLID arrowheads and TEXT), with *Dimensions in millimetres* above the
   title block. A project whose sheets have dimensions, notes or a dimension style is file version 24; others keep their version. Version 23 is reserved for another change and is not read: such a file is refused as newer.

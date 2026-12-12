@@ -8,7 +8,7 @@
 //        'distance'  refs: [point, point], orient            the distance between two points: 'horizontal', 'vertical' or 'aligned'
 //        'parallel'  refs: [a straight edge, another]        the distance between two edges parallel in the view
 //        'diameter'  refs: [a circle edge | a cylinder face]  Ø: a circle seen along its axis, or a cylinder's silhouettes
-//        'radius'    refs: [a circular edge]                 R: an arc (or a circle) seen along its axis
+//        'radius'    refs: [a circular edge | a cylinder face] R: an arc (or a circle) seen along its axis, or a part of a cylinder's silhouette
 //        'angle'     refs: [a straight edge, another]        the angle between them in the view, in the sector of the two lines `at` is in
 //        'note'      text, refs: [] | [leader target]        free text, with an optional leader arrow to a curve or a point
 //   at: where the label is, in sheet millimetres: for a dimension, from the point the dimension is placed about (the middle of what it
@@ -141,7 +141,7 @@ export function validateAnnotation(annotation, views, what = 'An annotation') {
     if (!isPoint(first) || !isPoint(second)) throw new Error(`${label} must measure between two points.`);
   } else if (annotation.kind === 'length' && !isEdge(first, 'line')) throw new Error(`${label} must measure a straight edge.`);
   else if (['parallel', 'angle'].includes(annotation.kind) && !(isEdge(first, 'line') && isEdge(second, 'line'))) throw new Error(`${label} must measure two straight edges.`);
-  else if (annotation.kind === 'radius' && !isEdge(first, 'circle')) throw new Error(`${label} must measure a circular edge.`);
+  else if (annotation.kind === 'radius' && !(isEdge(first, 'circle') || (first.f !== undefined && first.g.y))) throw new Error(`${label} must measure a circular edge or a part of a cylinder.`);
   else if (annotation.kind === 'diameter' && !(isEdge(first, 'circle') || (first.f !== undefined && first.g.y))) throw new Error(`${label} must measure a circle or a cylinder.`);
   return annotation;
 }

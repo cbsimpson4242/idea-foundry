@@ -2,9 +2,9 @@
 // pointer (a drawn curve, or an end or centre point of the model edge it came from), and the dimension one or two picks and the label
 // position make, chosen as the sketch's Dimension tool chooses (sketch-dimension.js): a straight edge gives its length, or a
 // Horizontal or Vertical distance between its ends when the label is dragged beside it; a circle its diameter, an arc its radius, a
-// cylinder's silhouette its diameter; two points (ends, or the centres of circles and arcs) a distance, Horizontal, Vertical or
-// Aligned by where the label is; two parallel edges their distance; two other straight edges the angle between them, in the sector
-// of the label. No DOM.
+// cylinder's silhouette its diameter (of a part of a cylinder, a fillet's face, its radius); two points (ends, or the centres of
+// circles and arcs) a distance, Horizontal, Vertical or Aligned by where the label is; two parallel edges their distance; two other
+// straight edges the angle between them, in the sector of the label. No DOM.
 import { orientFor } from './sketch-dimension.js';
 import { ALONG_AXIS, PARALLEL, measureAnnotation, refFromSource, sourceGeometry } from './drawing-measure.js';
 import { conicAt } from './drawing.js';
@@ -108,8 +108,10 @@ export function dimensionFor(sheet, view, result, frame, picks, label) {
     const g = geometry(pick);
     if (!g) return { error: 'That line has no model edge to measure.' };
     if (pick.source.f !== undefined) {
-      if (g.y) return finish({ kind: 'diameter', refs: [asRef(result, pick)] });
-      return { error: 'Only a cylinder\'s silhouettes have a diameter.' };
+      // A full cylinder has a diameter; a part of one (a fillet's face, any face under a full turn about its axis) a radius, never
+      // the diameter of a cylinder that is not there.
+      if (g.y) return finish({ kind: !(g.y.w < TAU - 1e-9) ? 'diameter' : 'radius', refs: [asRef(result, pick)] });
+      return { error: 'Only a cylinder\'s silhouettes have a diameter or a radius.' };
     }
     if (g.k === 'line') {
       const P = (p) => toSheet([dot3(p, frame.right), dot3(p, frame.up)]);

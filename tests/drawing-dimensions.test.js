@@ -344,3 +344,91 @@ test('a view that draws no bodies keeps its dimensions as lost (deleted body, on
   // The body back: found again by its name.
   assert.deepEqual([...measure(drawings, view([boxStep()], 'top')).values()].map((item) => item.state), ['ok', 'ok']);
 });
+
+test('a part of a cylinder (a fillet\'s face) gives its radius R; a full cylinder and a full circle their diameter Ø', async () => {
+  const { dimensionFor } = await import('../src/drawing-dimension-tool.js');
+  const plate = boxStep({ length: 40, width: 30, height: 5 });
+  const edges = evaluateDocument(resolveFeatures([plate])).edges;
+  const corner = edges.find((edge) => edge.m[0] === 40 && edge.m[1] === 30 && edge.a[2] !== edge.b[2]);
+  const features = [plate, { id: 'f2', type: 'round', body: 'f1', kind: 'fillet', size: 6, edges: [{ a: corner.a, m: corner.m, b: corner.b, d: corner.d }] }];
+  const made = (orientation, result, pick) => {
+    const { drawings } = sheetOf(orientation);
+    const sheet = drawings.sheets[0];
+    const v1 = sheet.views[0];
+    const annotation = dimensionFor(sheet, v1, result, sheetFrames(sheet).get('v1'), [{ kind: 'curve', view: 'v1', ...pick }], [v1.at[0] + 30, v1.at[1] + 30]).annotation;
+    const [measured] = measureSheet({ ...sheet, annotations: [{ ...annotation, id: 'a1' }] }, new Map([['v1', { result, state: 'current' }]])).values();
+    return { kind: annotation.kind, state: measured.state, text: measured.text };
+  };
+  // The fillet's face is a quarter of a cylinder: seen from the front (its axis upright, in the view's plane) its silhouette gives R6.
+  const front = view(features, 'front');
+  const filletFace = front.model.f1.faces.findIndex((face) => face.y);
+  near(front.model.f1.faces[filletFace].y.w, Math.PI / 2, 1e-9, 'the face covers a quarter turn');
+  assert.deepEqual(made('front', front, { source: { b: 'f1', f: filletFace } }), { kind: 'radius', state: 'ok', text: 'R6' });
+  // Its arc, seen along its axis from the top, gives R6 too.
+  const top = view(features, 'top');
+  const arc = edgeWhere(top, 'f1', (edge) => edge.k === 'circle' && Math.abs(edge.c[2] - 5) < 1e-9);
+  assert.deepEqual(made('top', top, { source: { b: 'f1', e: arc } }), { kind: 'radius', state: 'ok', text: 'R6' });
+  // A full cylinder: Ø20 from its silhouettes and from its end circle.
+  const cylinder = [{ id: 'f1', type: 'cylinder', operation: 'new', placement: XY, u: 0, v: 0, diameter: 20, height: 12 }];
+  const side = view(cylinder, 'front');
+  const wall = side.model.f1.faces.findIndex((face) => face.y);
+  near(side.model.f1.faces[wall].y.w, 2 * Math.PI, 1e-9, 'a full turn');
+  assert.deepEqual(made('front', side, { source: { b: 'f1', f: wall } }), { kind: 'diameter', state: 'ok', text: 'Ø20' });
+  const above = view(cylinder, 'top');
+  const rim = edgeWhere(above, 'f1', (edge) => edge.k === 'circle' && Math.abs(edge.c[2] - 12) < 1e-9);
+  assert.deepEqual(made('top', above, { source: { b: 'f1', e: rim } }), { kind: 'diameter', state: 'ok', text: 'Ø20' });
+});
+
+test('an edge split in two since it was dimensioned is lost, not taken as its nearer piece', () => {
+  const long = boxStep({ length: 40 });
+  const front = view([long], 'front');
+  const topFront = ref(front, 'f1', edgeWhere(front, 'f1', lineFrom([0, 0, 10], [40, 0, 10])));
+  assert.ok(topFront.n, 'picked by its name');
+  const drawings = place(sheetOf('front'), [{ kind: 'length', refs: [topFront], at: [0, 12] }]);
+  assert.equal([...measure(drawings, front).values()][0].text, '40');
+  // A notch cut through the front at x 28 to 32 splits the edge into 0..28 and 32..40: both pieces carry its name, and the first is
+  // clearly the nearer to where it was (what a Fillet takes). A dimension would silently measure 28 instead of 40: it is lost.
+  const notched = view([long, { id: 'f2', type: 'box', operation: 'cut', placement: XY, u: 28, v: -1, length: 4, width: 6, height: 20 }], 'front');
+  const pieces = notched.model.f1.edges.filter((edge) => edge.k === 'line' && Math.abs(edge.a[1]) < 1e-9 && Math.abs(edge.b[1]) < 1e-9 && Math.abs(edge.a[2] - 10) < 1e-9 && Math.abs(edge.b[2] - 10) < 1e-9);
+  assert.equal(pieces.length, 2, 'two pieces');
+  const [measured] = measure(drawings, notched).values();
+  assert.equal(measured.state, 'lost');
+  assert.equal(measured.reason, 'its edge was split or changed');
+  assert.equal(measured.text, '40', 'its last value, struck through');
+});
+
+test('drawing references store and resolve names as every other picker does (the `full` mark included)', async () => {
+  const { threeBlocks, laterJoin, run } = await import('./naming-models.js');
+  const { storedFaceName } = await import('../src/face-names.js');
+  const close = (p, q) => p.every((value, axis) => Math.abs(value - q[axis]) < 1e-7);
+  for (const [what, steps, longer, x] of [['three blocks', threeBlocks(), threeBlocks({ length: 40 }), 10], ['a later join', laterJoin(), laterJoin({ reach: 15 }), 4]]) {
+    const mesh = run(steps);
+    const drawn = view(steps, 'front');
+    // Every edge and face of the drawn bodies stores the name a pick on the mesh stores (main.js edgeReferenceOf, storedFaceName).
+    let marked = 0;
+    for (const body of mesh.bodies) {
+      drawn.model[body.id].edges.forEach((edge, e) => {
+        const record = mesh.edges.find((item) => item.body === body.id && close(item.m, edge.m));
+        if (!record) return;
+        assert.deepEqual(refFromSource(drawn, { b: body.id, e }).n, record.name, `${what}: edge ${e} of ${body.id}`);
+        assert.deepEqual(edge.priorName, record.priorName, `${what}: the release's name of edge ${e}`);
+        if (record.name?.full) marked++;
+      });
+      for (const face of mesh.faces.filter((item) => item.body === body.id)) {
+        assert.deepEqual(refFromSource(drawn, { b: body.id, f: face.index }).n, storedFaceName(face.name), `${what}: face ${face.index} of ${body.id}`);
+      }
+    }
+    assert.ok(marked > 0, `${what}: some names are stored marked full`);
+    // The top-front edge over x (the pushed block's), dimensioned, is still that edge after the upstream change (as a Fillet's is).
+    const index = drawn.model[mesh.edges.find((edge) => Math.abs(edge.m[1]) < 1e-9 && edge.m[2] > 5 && Math.min(edge.a[0], edge.b[0]) < x && Math.max(edge.a[0], edge.b[0]) > x).body].edges
+      .findIndex((edge) => Math.abs(edge.m[1]) < 1e-9 && edge.m[2] > 5 && Math.min(edge.a[0], edge.b[0]) < x && Math.max(edge.a[0], edge.b[0]) > x);
+    const body = Object.keys(drawn.model).find((id) => drawn.model[id].edges[index] && Math.abs(drawn.model[id].edges[index].m[1]) < 1e-9 && drawn.model[id].edges[index].m[2] > 5);
+    const picked = ref(drawn, body, index);
+    assert.ok(picked.n?.full, `${what}: stored marked`);
+    const after = view(longer, 'front');
+    const found = resolveRef(after, { ...picked, b: Object.keys(after.model).find((id) => id === body) ?? Object.keys(after.model)[0] });
+    assert.ok(found.geometry, `${what}: found`);
+    const span = [Math.min(found.geometry.a[0], found.geometry.b[0]), Math.max(found.geometry.a[0], found.geometry.b[0])];
+    assert.ok(span[0] < x && span[1] > x && found.geometry.m[2] > 5, `${what}: the same edge (${JSON.stringify(found.geometry.m)})`);
+  }
+});

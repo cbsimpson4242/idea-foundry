@@ -3,10 +3,15 @@
 // by its persistent topology name first and by its stored index and geometry as the fallback, and the value measured from that exact
 // geometry, never from the drawn lines. No DOM, no OpenCascade.
 //
-// The names are resolved by the resolvers every step uses: an edge by topology-names.js resolveEdge (the stored name among the
-// edges' names, its order among edges of the same names, the clearly nearest; then today's exact match of its ends and midpoint,
-// round.js edgeMatches), a face by face-names.js faceCandidates and pickCandidate (the stored name, then its stored centre). A
-// reference neither finds is lost: never another edge or face.
+// The names are stored and resolved exactly as every other picker's (docs/TOPOLOGY_NAMING.md, "Which names a reference was stored
+// against"): the model table's records carry the names the mesh's records carry (`name`, marked `full` where the release names the
+// item otherwise, and `priorName`), a pick stores the record's name as the other pickers do (main.js edgeReferenceOf,
+// face-names.js storedFaceName), and the stored name's mark chooses the names it is matched against. An edge by topology-names.js
+// resolveEdgeIn (the stored name among the edges' names, its order among edges of the same names; then today's exact match of its
+// ends and midpoint, round.js edgeMatches), a face by face-names.js faceCandidates and pickCandidate (the stored name, then its stored
+// centre). An edge the resolver finds only as the clearly nearest of several with its name (an edge split in two since) is not taken:
+// a round may take it, but a dimension would silently measure something else. A reference not found is lost: never another edge or
+// face.
 //
 // Measuring rules (the doc says the same):
 //   - Horizontal, Vertical and Aligned distances, and distances between parallel edges, are measured in the view's plane: the
@@ -15,9 +20,10 @@
 //     paper) the value is still its true length and is marked TL; the projected length is the Aligned distance between its ends.
 //   - Angles are measured in the view's plane, between the drawn lines, in the sector (of the four the two lines make) the label is in.
 //   - A diameter or radius is the exact circle's: of a circle seen along its axis (drawn as a circle), or of a cylinder seen from the
-//     side (its two silhouettes); a circle seen at a slant (an ellipse on the paper) is not dimensioned.
-import { resolveEdge } from './topology-names.js';
-import { faceCandidates, faceNameIndex, pickCandidate } from './face-names.js';
+//     side (its two silhouettes); a circle seen at a slant (an ellipse on the paper) is not dimensioned. A full circle or a full cylinder
+//     is given its diameter, an arc or a part of a cylinder (a fillet's face) its radius (drawing-dimension-tool.js).
+import { edgeResolver, resolveEdgeIn } from './topology-names.js';
+import { faceCandidates, faceRecordIndex, pickCandidate, storedFaceName } from './face-names.js';
 import { edgeMatches } from './round.js';
 import { sheetFrames, viewScale } from './drawing-views.js';
 import { annotationsOf, styleOf, valueText } from './drawing-annotations.js';
@@ -38,30 +44,40 @@ export const PARALLEL = 1e-9;     // |sin| of the angle between two drawn lines 
 export const ALONG_AXIS = 1e-9;   // |cos| tolerance of a circle's axis along the view direction (drawn as a circle)
 
 // ---- The model table of a view result, indexed once per result ---------------------------------------------------------------------
-const indexes = new WeakMap(); // result -> Map(body id -> { table, names, faceIndex } | null)
+// Per body: its edges indexed by face name (topology-names.js edgeResolver) and its faces by name (face-names.js faceRecordIndex), built
+// the first time a reference to the body is resolved in this result and shared by every annotation of every view on it.
+const indexes = new WeakMap(); // result -> Map(body id -> { table, edges, faceIndex } | null)
 function bodyTable(result, bodyId) {
+  if (!result || typeof result !== 'object') return null;
   let cache = indexes.get(result);
   if (!cache) { cache = new Map(); indexes.set(result, cache); }
   if (cache.has(bodyId)) return cache.get(bodyId);
-  const table = result?.model?.[bodyId] ?? null;
+  const table = result.model?.[bodyId] ?? null;
   let made = null;
   if (table) {
-    const names = table.edges.map((edge) => edge.n ?? null);
-    const sets = table.faces.map((face) => face.n?.faces ?? null);
-    made = { table, names: names.some(Boolean) ? names : null, faceIndex: sets.some(Boolean) ? faceNameIndex(sets) : null };
+    let edges = null, faceIndex;
+    made = {
+      table,
+      get edges() { return (edges ??= edgeResolver(table.edges)); },
+      get faceIndex() { return faceIndex === undefined ? (faceIndex = faceRecordIndex(table.faces)) : faceIndex; },
+    };
   }
   cache.set(bodyId, made);
   return made;
 }
 
+// Which of a stored reference's finds count: by name (unique, or by its stored order), or by its exact coordinates. The clearly nearest
+// of several edges with its name ('name-near': the edge was split, or the edges of its names changed) is not the edge it measured.
+export const EDGE_CHANGED = 'its edge was split or changed';
 // The edge or face a reference means in this result: { geometry (the table's record), index, by } or { lost: why }.
 export function resolveRef(result, ref) {
   const body = bodyTable(result, ref.b);
   if (!body) return { lost: 'its body is not drawn in this view' };
   if (ref.e !== undefined) {
     const candidates = body.table.edges;
-    const found = resolveEdge({ a: ref.g.a, m: ref.g.m, b: ref.g.b, ...(ref.n ? { name: ref.n } : {}) }, candidates, body.names, edgeMatches, null);
+    const found = resolveEdgeIn({ a: ref.g.a, m: ref.g.m, b: ref.g.b, ...(ref.n ? { name: ref.n } : {}) }, body.edges, edgeMatches);
     if (!found) return { lost: 'its edge is gone from the model' };
+    if (found.by === 'name-near') return { lost: EDGE_CHANGED };
     return { geometry: candidates[found.index], index: found.index, by: found.by };
   }
   const faces = body.table.faces;
@@ -80,21 +96,30 @@ export function resolveRef(result, ref) {
   return { lost: 'its face is gone from the model' };
 }
 
+// The geometry a reference stores of a table record (model mm): an edge's ends, middle and kind (a circle's centre, axis and radius),
+// a face's centre (a cylinder's axis, a point on it and radius).
+const edgeGeometry = (edge) => ({ a: edge.a, m: edge.m, b: edge.b, k: edge.k, ...(edge.k === 'circle' ? { c: edge.c, x: edge.x, r: edge.r } : {}) });
+const faceGeometry = (face) => ({ c: face.c, ...(face.y ? { y: { x: face.y.x, p: face.y.p, r: face.y.r } } : {}) });
+// The name a pick on a record stores: the record's name as the other pickers store it (main.js edgeReferenceOf copies an edge's;
+// face-names.js storedFaceName a face's), its mark included.
+const storedName = (record, face) => (record?.name ? (face ? storedFaceName(record.name) : structuredClone(record.name)) : undefined);
+
 // A reference brought up to date with what it resolved to (its index, name and geometry now): what a dimension stores when the user
-// edits it, so its fallback is where the edge or face is now (as a round's references are refreshed when it is edited).
+// edits it, so its fallback is where the edge or face is now (as a round's references are refreshed when it is edited). An item found
+// without a name of its own keeps the name the reference had (as topology-names.js refreshEdgeRefs keeps it).
 export function refreshedRef(ref, found) {
   if (!found?.geometry) return ref;
   const { geometry } = found;
-  if (ref.e !== undefined) {
-    const g = { a: geometry.a, m: geometry.m, b: geometry.b, k: geometry.k, ...(geometry.k === 'circle' ? { c: geometry.c, x: geometry.x, r: geometry.r } : {}) };
+  const face = ref.e === undefined;
+  const name = storedName(geometry, face) ?? (ref.n ? structuredClone(ref.n) : undefined);
+  const { n: _name, ...rest } = ref;
+  if (!face) {
     // A point keeps the end it was picked on (the edge may have been rebuilt the other way round).
     const flipped = ref.p === 'a' || ref.p === 'b' ? dot3(sub3(ref.g.b, ref.g.a), sub3(geometry.b, geometry.a)) < 0 : false;
     const p = flipped ? (ref.p === 'a' ? 'b' : 'a') : ref.p;
-    const { n: _name, ...rest } = ref;
-    return { ...rest, e: found.index, ...(geometry.n ? { n: structuredClone(geometry.n) } : {}), ...(p ? { p } : {}), g: structuredClone(g) };
+    return { ...rest, e: found.index, ...(name ? { n: name } : {}), ...(p ? { p } : {}), g: structuredClone(edgeGeometry(geometry)) };
   }
-  const { n: _name, ...rest } = ref;
-  return { ...rest, f: found.index, ...(geometry.n ? { n: structuredClone(geometry.n) } : {}), g: structuredClone({ c: geometry.c, ...(geometry.y ? { y: geometry.y } : {}) }) };
+  return { ...rest, f: found.index, ...(name ? { n: name } : {}), g: structuredClone(faceGeometry(geometry)) };
 }
 
 // A reference made from a view result's source link (drawing-kernel.js curve `s`) and its model table: what a pick stores.
@@ -105,12 +130,13 @@ export function refFromSource(result, source, { p, u } = {}) {
   if (source.e !== undefined) {
     const edge = body.table.edges[source.e];
     if (!edge) return null;
-    const g = { a: edge.a, m: edge.m, b: edge.b, k: edge.k, ...(edge.k === 'circle' ? { c: edge.c, x: edge.x, r: edge.r } : {}) };
-    return structuredClone({ b: source.b, e: source.e, ...(edge.n ? { n: edge.n } : {}), ...(p ? { p } : {}), ...(u !== undefined ? { u } : {}), g });
+    const name = storedName(edge, false);
+    return structuredClone({ b: source.b, e: source.e, ...(name ? { n: name } : {}), ...(p ? { p } : {}), ...(u !== undefined ? { u } : {}), g: edgeGeometry(edge) });
   }
   const face = body.table.faces[source.f];
   if (!face) return null;
-  return structuredClone({ b: source.b, f: source.f, ...(face.n ? { n: face.n } : {}), g: { c: face.c, ...(face.y ? { y: face.y } : {}) } });
+  const name = storedName(face, true);
+  return structuredClone({ b: source.b, f: source.f, ...(name ? { n: name } : {}), g: faceGeometry(face) });
 }
 // The table record of a source link (what a hover shows before anything is stored).
 export function sourceGeometry(result, source) {
@@ -184,7 +210,11 @@ export function measureAnnotation(annotation, geometries, frame, at) {
         const p0 = P(cylinder.p), c = P(g1.c);
         const a = add(p0, scale(axis, dot(sub(c, p0), axis)));
         const n = [-axis[1], axis[0]];
-        return { value: 2 * cylinder.r, shape: { type: 'linear', p: sub(a, scale(n, cylinder.r)), q: add(a, scale(n, cylinder.r)), dir: n }, anchor: a };
+        if (annotation.kind === 'diameter') return { value: 2 * cylinder.r, shape: { type: 'linear', p: sub(a, scale(n, cylinder.r)), q: add(a, scale(n, cylinder.r)), dir: n }, anchor: a };
+        // A radius of a part of a cylinder (a fillet's face): from its axis to its silhouette on the side the face is (its centre's).
+        const side = dot(sub(c, a), n) < 0 ? -1 : 1;
+        const q = add(a, scale(n, side * cylinder.r));
+        return { value: cylinder.r, shape: { type: 'linear', p: a, q, dir: scale(n, side) }, anchor: mid(a, q) };
       }
       if (g1?.k !== 'circle') return fail('its edge is no longer circular');
       if (Math.abs(Math.abs(dot3(g1.x, frame.normal)) - 1) > ALONG_AXIS) return fail('its circle is not seen along its axis in this view');

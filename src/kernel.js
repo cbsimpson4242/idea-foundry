@@ -59,8 +59,8 @@ import { runSolidAnalysis } from './solid-analysis.js';
 import { readExactBodies, writeExactBodies } from './brep-transfer.js';
 import { extrudeNames, historyNames, namedBoolean, namedRecord, namesOf, primitiveNames, sameFaceNames } from './topology-names-kernel.js';
 import { builderNames, faceEditNaming, finishedNames, solidNames as namesOfSolid, startFaceEditNaming, unifyNames } from './face-ops-names-kernel.js';
-import { copyNames, edgeNamesWithPrior, priorSets, publicNames, resolveEdge, sameEdgeName, storedEdgeNames, timelineRank } from './topology-names.js';
-import { faceNameRecords, mergeFaceRefresh, sameFaceName, storedFaceNames } from './face-names.js';
+import { copyNames, edgeNamesWithPrior, edgeRecordNames, resolveEdge, timelineRank } from './topology-names.js';
+import { faceRecordNames, mergeFaceRefresh } from './face-names.js';
 import { nameFaceExtrudeSides, refreshStep, reresolveFrom } from './face-names-kernel.js';
 import { checkPatternSpeedup } from './pattern-speedup-kernel.js';
 import { writeStepFile } from './step-export-kernel.js';
@@ -2529,17 +2529,13 @@ function meshBodies(bodies, features) {
     // Each face's persistent name (face-names.js), for a reference picked on it to store.
     const bodyFaceNames = namesOf(body);
     const fits = bodyFaceNames && display.faces?.[0]?.faceCount === bodyFaceNames.length;
-    const faceNameList = fits ? faceNameRecords(display.faces, bodyFaceNames.map(publicNames)) : null;
     // Where a face's names differ from those the release (the version before the face edits) gives it (it has names this version
     // alone gives), those too, as `priorName` (null: the release gives it none), so the page finds a name the release stored as the
-    // release does (thread.js); and what a pick on it stores is its name marked `full` (face-names.js storedFaceNames).
-    const givenSets = fits ? priorSets(bodyFaceNames) : null;
-    const priorFaceNames = givenSets ? faceNameRecords(display.faces, givenSets.map(publicNames)) : null;
-    const differs = (list, at, name) => Boolean(list) && !sameFaceName(list[at] ?? null, name ?? null);
-    const faceStored = storedFaceNames(faceNameList, priorFaceNames);
+    // release does (thread.js); and what a pick on it stores is its name marked `full` (face-names.js faceRecordNames, as a drawing
+    // view's model table has them).
+    const faceNamed = faceRecordNames(display.faces, fits ? bodyFaceNames : null);
     for (const [at, face] of structuredClone(display.faces).entries()) {
-      const storedName = faceStored?.[at];
-      faces.push({ ...(storedName ? { name: storedName } : {}), ...(differs(priorFaceNames, at, faceNameList?.[at]) ? { priorName: priorFaceNames[at] ?? null } : {}),
+      faces.push({ ...structuredClone(faceNamed[at]),
         body: body.id, start: triangleOffset + face.start, count: face.count, index: face.index,
         surface: face.surface, cylinder: face.cylinder, ...(face.axis ? { axis: face.axis } : {}), ...(face.collapse ? { collapse: face.collapse } : {}), plane: face.plane, normal: face.normal || null, bounds: face.bounds, center: face.center,
         ref: face.plane && !body.moved && !body.source && !body.fastener ? matchFaceRef(face, features) : null,
@@ -2551,15 +2547,11 @@ function meshBodies(bodies, features) {
     // are not part of the display record (that belongs to the exact shape alone).
     // With the names the release (the version before the face edits) gives the edges, where they differ (`priorName`, null: none), so
     // a re-edited round finds a name the release stored as the release does (topology-names.js refreshEdgeRefs): both in one pass.
-    // What a pick on an edge stores is its name, marked `full` where it is not the release's (topology-names.js storedEdgeNames).
-    const { names: named, prior: priorNamed } = fits ? edgeNamesWithPrior(display.edges, bodyFaceNames) : { names: null, prior: null };
-    const stored = named ? storedEdgeNames(named, priorNamed) : null;
-    const nameOf = new Map(stored ? display.edges.flatMap((edge, index) => (stored[index] ? [[edge.key, stored[index]]] : [])) : []);
-    const priorOf = new Map(priorNamed ? display.edges.flatMap((edge, index) => (!sameEdgeName(priorNamed[index] ?? null, named[index] ?? null) ? [[edge.key, priorNamed[index] ?? null]] : [])) : []);
-    const withName = (edge) => {
-      if (!nameOf.has(edge.key) && !priorOf.has(edge.key)) return edge;
-      return { ...edge, ...(nameOf.has(edge.key) ? { name: structuredClone(nameOf.get(edge.key)) } : {}), ...(priorOf.has(edge.key) ? { priorName: structuredClone(priorOf.get(edge.key)) } : {}) };
-    };
+    // What a pick on an edge stores is its name, marked `full` where it is not the release's (topology-names.js edgeRecordNames, as a
+    // drawing view's model table has them).
+    const edgeNamed = edgeRecordNames(display.edges, fits ? bodyFaceNames : null);
+    const namedOf = new Map(display.edges.flatMap((edge, index) => (Object.keys(edgeNamed[index]).length ? [[edge.key, edgeNamed[index]]] : [])));
+    const withName = (edge) => (namedOf.has(edge.key) ? { ...edge, ...structuredClone(namedOf.get(edge.key)) } : edge);
     edges.push(...structuredClone(display.edges).map(withName));
     selectionEdges.push(...structuredClone(display.selectionEdges ?? display.edges).map(withName));
     if (timing) timing.phases.meshRecords = (timing.phases.meshRecords ?? 0) + now() - recordsStarted;

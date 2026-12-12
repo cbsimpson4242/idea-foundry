@@ -180,7 +180,13 @@ function namedSolid(solid, from, names) {
 // `scope` (an Extrude with participating bodies, targetScope) limits it to the bodies that take part and names whose identity
 // the result keeps: the first id of `keep` that names (or is in the lineage of) a fused body, else the first fused body as before.
 // The face names travel through the fuse whichever body keeps its identity.
+// A Boolean step's tool may change the bodies it reaches in place: it works on independent copies of them (onCopies), the bodies whose
+// box meets the tool's (and that take part), which are the ones it would test with a Boolean.
+const reachedBy = (tool, participates) => { const toolBox = reachBox(tool); return (body) => (!participates || participates(body)) && !apart(toolBox, reachBox(body.shape)); };
 function join(feature, tool, bodies, toolNames = null, scope = {}) {
+  return onCopies(bodies, reachedBy(tool, scope.participates), (working) => joinOn(feature, tool, working, toolNames, scope));
+}
+function joinOn(feature, tool, bodies, toolNames = null, scope = {}) {
   const { participates = null, keep = [] } = scope;
   const toolBox = reachBox(tool);
   const touched = bodies.filter((body) => {
@@ -294,6 +300,47 @@ function cloneShape(shape) {
   if (soundness.has(shape)) soundness.set(copy, soundness.get(shape));
   return copy;
 }
+// A copy of the shape that shares nothing with it (its own sub-shapes and geometry, the same topology in the same order and the same
+// tolerances), knowing what the shape was known to be, for a step that would otherwise change the shapes it was given (extrudeFace).
+// The copy has the shape's own reach box (the same corners array, which is what step reuse's watcher goes by).
+function independentShape(shape) {
+  const copy = meshFreeCopy(shape);
+  reachBoxes.set(copy, measuredReach(shape));
+  if (soundness.has(shape)) soundness.set(copy, soundness.get(shape));
+  independent.add(copy);
+  return copy;
+}
+const independent = new WeakSet();
+// OpenCascade's Booleans (replicad's and namedBoolean, in its default destructive mode) may raise the tolerance of their arguments'
+// edges and vertices in place. The bodies a step is given can be held by checkpoints and step recordings, and an evaluation that
+// resumes there must find them exactly as they were built, whatever a later step did to them (it may since be edited or deleted:
+// then the shape a fresh rebuild gives and the held one differ, and so can the next Boolean on it). So `run(working)` gets
+// `bodies` with every body `pick` chooses replaced by an independent copy (independentShape, its face names carried over; a body
+// that already is one is used as it is), and the step's Booleans run on the copies, in the same order as they would on the bodies,
+// so the result is the one the bodies give. A copy the result hands back as it was stands for its body, which is handed back
+// instead; copies no result body holds are freed, and a body whose copy the step consumed is consumed (freed), as when the step
+// works on it directly. If `run` throws, the copies it did not free are freed and the bodies are left as they were.
+function onCopies(bodies, pick, run) {
+  const standIns = new Map();
+  const working = bodies.map((body) => {
+    if (!body.shape || independent.has(body.shape) || !pick(body)) return body;
+    const shape = independentShape(body.shape);
+    // The copy's faces are the body's faces in the same order, so they carry the body's face names.
+    const copy = { ...body, shape, names: namedRecord(shape, namesOf(body)), display: undefined };
+    standIns.set(copy, body);
+    return copy;
+  });
+  if (!standIns.size) return run(bodies);
+  let next;
+  try { next = run(working); } catch (error) { for (const copy of standIns.keys()) if (alive(copy)) copy.shape.delete(); throw error; }
+  const used = new Set(next.filter((body) => !standIns.has(body)).map((body) => body.shape));
+  for (const [copy, body] of standIns) {
+    if (next.includes(copy)) continue;
+    if (!used.has(copy.shape) && alive(copy)) copy.shape.delete();
+    body.shape.delete();
+  }
+  return next.map((body) => standIns.get(body) ?? body);
+}
 // The least and the greatest value of `direction` · point over a shape, from its exact bounding box (turned so the direction is +Z
 // when it is not a world axis). `boxes` keeps the world-axis boxes of the shapes already measured.
 function extentAlong(shape, direction, boxes) {
@@ -338,6 +385,9 @@ function cannotShareMaterial(tool, shape) {
 // OpenCascade returns pieces that cannot be the rest of a body (no or negative volume, more than the body had). `participates`
 // (Extrude Objects): only the bodies it accepts are cut.
 function cut(feature, tool, bodies, allIds = bodies.map(body => body.id), toolNames = null, participates = null) {
+  return onCopies(bodies, reachedBy(tool, participates), (working) => cutOn(feature, tool, working, allIds, toolNames, participates));
+}
+function cutOn(feature, tool, bodies, allIds, toolNames, participates) {
   const next = [];
   const used = new Set(allIds);
   const splitId = base => {
@@ -400,6 +450,9 @@ function cut(feature, tool, bodies, allIds = bodies.map(body => body.id), toolNa
 // several bodies, and bodies the tool does not reach are left alone. No overlap with any body is refused, never accepted as empty.
 // The tool is not consumed.
 function intersectBodies(feature, tool, bodies, allIds = bodies.map(body => body.id), toolNames = null, participates = null) {
+  return onCopies(bodies, reachedBy(tool, participates), (working) => intersectOn(feature, tool, working, allIds, toolNames, participates));
+}
+function intersectOn(feature, tool, bodies, allIds, toolNames, participates) {
   const used = new Set(allIds);
   const splitId = base => {
     for (let index = 2; ; index++) {
@@ -770,7 +823,13 @@ function faceExtrusionTools(feature, bodies, history, named = null) {
 }
 // Which way an Extrude runs along its profile's normal (+1 or -1), for the names of its caps (topology-names-kernel.js).
 const extrudeSign = (feature) => (feature.extent?.type === 'all' ? (feature.extent.flip ? -1 : 1) : Math.sign(feature.distance || 1));
+// The tool is built on the body's own face and shares that face's edges, which its Boolean with the body may change in place: the
+// extrude works on independent copies of the bodies whose faces it extrudes (onCopies), and builds its tools on the copies' faces.
 function extrudeFace(feature, bodies, history = []) {
+  const sources = new Set(extrudeBodies(feature));
+  return onCopies(bodies, (body) => sources.has(body.id), (working) => extrudeFaceOf(feature, working, history));
+}
+function extrudeFaceOf(feature, bodies, history) {
   // Each tool's face names: its caps, and its side faces after the faces beside its source face (face-names-kernel.js).
   const named = [];
   // Several faces act like several sketch profiles: one tool per face, then the profile Extrude operations.

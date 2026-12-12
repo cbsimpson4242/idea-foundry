@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
 import { readFile, readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import * as kernel from '../src/kernel.js';
 import { resolveFeatures } from '../src/document.js';
 import { parseProject } from '../src/project.js';
@@ -712,4 +713,43 @@ test('recordings stay within the memory bound and release their shapes; evaluati
     assert.equal(result.reused, 0);
     assert.equal(plain.retainedDetail().steps, null);
   } finally { plain.dispose(); }
+});
+
+// OpenCascade's Booleans may raise the tolerance of their arguments' edges in place: a face Extrude's tool shares its source face's
+// edges, and any Join, Cut or Intersect fuses or cuts the bodies it reaches. The bodies a checkpoint holds (and resumes the next
+// evaluation from) must stay exactly as they were built: written losslessly before and after (tolerances included), whatever the
+// step did, so a later document that resumes there (the step since edited or deleted) is still the fresh rebuild.
+test('a Boolean step leaves the held bodies it starts from exactly as they were', () => {
+  const top = { axis: 'z', sign: 1, offset: 10 };
+  const block = [box('b', 0, 0, 40, 40, 10), cylinder('c', 'cut', 11, 8, 6, 12), box('d', 60, 0, 20, 20, 10)];
+  const extrude = (rest) => ({ id: 'e', type: 'extrude', body: 'b', plane: top, pivot: [20, 20, 10], distance: 6, operation: 'join', ...rest });
+  // A block with a hole and a pocket, a Move with Create Copy of it, and a face Extrude on the copy's pocket wall whose Join also
+  // reaches the block the copy was made from.
+  const copied = [
+    box('b2', 140, 0, 40, 40, 10), cylinder('c2', 'cut', 148, 8, 6, 12),
+    { id: 'x2', type: 'box', operation: 'cut', placement: { face: { feature: 'b2', normal: '+z' } }, u: 168, v: 28, length: 8, width: 8, height: -4, plane: top },
+    { id: 'm', type: 'move', bodies: ['b2'], t: [11, -7, 0], r: [0, 0, 0], pivot: [0, 0, 0], copy: true },
+  ];
+  const wall = { id: 'p', type: 'extrude', body: 'm:copy:b2', plane: { axis: 'y', sign: 1, offset: 21 }, pivot: [183, 21, 8], distance: 5, operation: 'join' };
+  const cases = [
+    [block, extrude({}), 'face Extrude join'],
+    [block, extrude({ distance: -3, operation: 'cut' }), 'face Extrude cut'],
+    [block, extrude({ operation: 'new' }), 'face Extrude new body'],
+    [block, extrude({ extraFaces: [{ body: 'd', plane: top, pivot: [70, 10, 10] }], distance: 4 }), 'face Extrude of two faces'],
+    [copied, wall, 'a Join that reaches another body'],
+  ];
+  for (const [held, step, what] of cases) {
+    const evaluator = kernel.createDocumentEvaluator();
+    try {
+      check(evaluator, held, `${what}: before it`);
+      const before = evaluator.exactBodies(resolveFeatures(held));
+      assert.ok(before, `${what}: its input is held`);
+      const after = check(evaluator, [...held, step], what);
+      assert.equal(after.cached, held.length, `${what}: resumed from the held input`);
+      // (Compared without a diff: one of these written bodies is too large for assert's.)
+      assert.ok(isDeepStrictEqual(evaluator.exactBodies(resolveFeatures(held)), before), `${what}: the held bodies are unchanged`);
+      // Resuming there again (the step edited) is the fresh rebuild.
+      check(evaluator, [...held, { ...step, distance: step.distance + 1 }], `${what}, edited`);
+    } finally { evaluator.dispose(); }
+  }
 });

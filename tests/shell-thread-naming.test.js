@@ -598,15 +598,19 @@ test('a merged Shell face carries both names, while names main stored on it and 
   const topEdge = (model, x) => model.edges.find((edge) => edge.body === 'f2' && Math.abs(edge.m[2] - model.edges.reduce((z, other) => Math.max(z, other.m[2]), -Infinity)) < 1e-9 && Math.abs(edge.m[1] - front[0].bounds.min[1]) < 1e-9 && Math.min(edge.a[0], edge.b[0]) <= x && x <= Math.max(edge.a[0], edge.b[0]));
   assert.deepEqual(topEdge(mesh, 12.5).name, { faces: [['f2:end'], ['f2:side:e1', 'f2:side:e5']] });
   assert.deepEqual(topEdge(mesh, 34.5).name, { faces: [['f2:end'], ['f2:side:e5']] });
-  // e1 made longer, so that F's middle point lies on e1: F still carries both names, and the Fillets main stored (by their order
-  // among F's and G's top edges) and a Fillet picked now on F's top edge all follow F; main's own sketch on F follows too.
+  // e1 made longer, so that F's middle point lies on e1: F still carries both names, and a Fillet picked now on F's top edge follows
+  // F. Main then names F `f2:side:e1`, so G is the one face left with the name main stored on F and G by their order: main rounds G's
+  // top edge for each of them. A name main stored resolves as main resolves it (the names main gives, with main's rules), so this
+  // version does the same (tests/fixtures/shell-notch2-main-values.json, recorded on main); main's own sketch on F stays on F's plane.
   const longer = notchLonger(features);
   const blendsOf = (model) => model.faces.filter((face) => face.name?.faces.some((name) => name.startsWith('f4:blend:'))).map((face) => [Math.round(face.bounds.min[0] * 1e6) / 1e6, Math.round(face.bounds.max[0] * 1e6) / 1e6]).sort((a, b) => a[0] - b[0]);
+  const mainLonger = JSON.parse(await readFile(new URL('./fixtures/shell-notch2-main-values.json', import.meta.url), 'utf8'));
   const fromF = run(longer);
-  assert.deepEqual(blendsOf(fromF), [[0, 25]], 'the Fillet main stored on F\'s top edge');
+  assert.deepEqual(blendsOf(fromF), [[29, 40]], 'the Fillet main stored on F\'s top edge, as main gives it');
+  assert.deepEqual(mainLonger.f.longer.blends.map((blend) => [blend.min[0], blend.max[0]]), [[29, 40]]);
   assert.ok(fromF.faces.some((face) => JSON.stringify(face.name?.faces) === JSON.stringify(['f6:end'])), 'the boss stands on F');
   assert.deepEqual(blendsOf(run(notchLonger((await notchFixture('g')).project.features))), [[29, 40]], 'the Fillet main stored on G\'s top edge');
-  assert.deepEqual(blendsOf(run(notchLonger((await notchFixture('both')).project.features))), [[0, 25], [29, 40]], 'the Fillet main stored on both');
+  assert.deepEqual(blendsOf(run(notchLonger((await notchFixture('both')).project.features))), [[29, 40]], 'the Fillets main stored on both, both on G\'s edge, as main gives them');
   const pickedF = { ...features[3], edges: [edgeRef(topEdge(mesh, 12.5))] };
   const picked = run([...notchLonger(features.slice(0, 3)), pickedF]);
   assert.deepEqual(blendsOf(picked), [[0, 25]], 'a Fillet picked now on F\'s top edge');

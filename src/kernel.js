@@ -59,7 +59,7 @@ import { runSolidAnalysis } from './solid-analysis.js';
 import { readExactBodies, writeExactBodies } from './brep-transfer.js';
 import { extrudeNames, historyNames, namedBoolean, namedRecord, namesOf, primitiveNames, sameFaceNames } from './topology-names-kernel.js';
 import { builderNames, faceEditNaming, finishedNames, solidNames as namesOfSolid, startFaceEditNaming, unifyNames } from './face-ops-names-kernel.js';
-import { copyNames, edgeNames, publicNames, resolveEdge, timelineRank } from './topology-names.js';
+import { copyNames, edgeNames, priorEdgeNames, priorSets, publicNames, resolveEdge, timelineRank } from './topology-names.js';
 import { faceNameRecords, mergeFaceRefresh } from './face-names.js';
 import { nameFaceExtrudeSides, refreshStep, reresolveFrom } from './face-names-kernel.js';
 import { checkPatternSpeedup } from './pattern-speedup-kernel.js';
@@ -1495,12 +1495,15 @@ function ellipticRound(feature, target, picked) {
 // (`<set>.<edge>`: the first stored reference that found the edge).
 function pickRoundEdges(feature, found, sets, frames, offset = 0, faceNames = null, setOffset = 0) {
   const groups = [];
-  const names = faceNames ? edgeNames(found.map((item) => ({ m: item.m, faces: item.faceIndices })), faceNames) : null;
+  const edges = faceNames ? found.map((item) => ({ m: item.m, faces: item.faceIndices })) : null;
+  const names = faceNames ? edgeNames(edges, faceNames) : null;
+  // The names the version before the face edits gave them, where they differ (a face has names this version alone gives).
+  const prior = faceNames ? priorEdgeNames(edges, faceNames) : null;
   let index = offset;
   sets.forEach((set, setIndex) => {
     const picked = [], labels = [];
     set.edges.forEach((reference, edgeIndex) => {
-      const match = resolveEdge(reference, found, names, edgeMatches);
+      const match = resolveEdge(reference, found, names, edgeMatches, prior);
       if (!match) throw failure(feature, 'An edge this rounding sits on no longer exists. Edit the feature and select the edges again.');
       const item = found[match.index];
       if (!picked.includes(item) && !groups.some((group) => group.picked.includes(item))) {
@@ -2479,9 +2482,15 @@ function meshBodies(bodies, features) {
     triangleLength += mesh.triangles.length;
     // Each face's persistent name (face-names.js), for a reference picked on it to store.
     const bodyFaceNames = namesOf(body);
-    const faceNameList = bodyFaceNames && display.faces?.[0]?.faceCount === bodyFaceNames.length ? faceNameRecords(display.faces, bodyFaceNames.map(publicNames)) : null;
+    const fits = bodyFaceNames && display.faces?.[0]?.faceCount === bodyFaceNames.length;
+    const faceNameList = fits ? faceNameRecords(display.faces, bodyFaceNames.map(publicNames)) : null;
+    // Where a face's names differ from those the version before the face edits gave it (it has names this version alone gives), those
+    // too, as `priorName` (null: that version gave it none), so the page finds a name that version stored as it did (thread.js).
+    const givenSets = fits ? priorSets(bodyFaceNames) : null;
+    const priorFaceNames = givenSets ? faceNameRecords(display.faces, givenSets.map(publicNames)) : null;
+    const differs = (list, at, name) => Boolean(list) && JSON.stringify(list[at] ?? null) !== JSON.stringify(name ?? null);
     for (const [at, face] of structuredClone(display.faces).entries()) {
-      faces.push({ ...(faceNameList?.[at] ? { name: faceNameList[at] } : {}),
+      faces.push({ ...(faceNameList?.[at] ? { name: faceNameList[at] } : {}), ...(differs(priorFaceNames, at, faceNameList?.[at]) ? { priorName: priorFaceNames[at] ?? null } : {}),
         body: body.id, start: triangleOffset + face.start, count: face.count, index: face.index,
         surface: face.surface, cylinder: face.cylinder, ...(face.axis ? { axis: face.axis } : {}), ...(face.collapse ? { collapse: face.collapse } : {}), plane: face.plane, normal: face.normal || null, bounds: face.bounds, center: face.center,
         ref: face.plane && !body.moved && !body.source && !body.fastener ? matchFaceRef(face, features) : null,
@@ -2491,9 +2500,13 @@ function meshBodies(bodies, features) {
     }
     // Each roundable edge's persistent name (topology-names.js), for a round picked on it to store: from this body's face names, which
     // are not part of the display record (that belongs to the exact shape alone).
-    const named = bodyFaceNames && display.faces?.[0]?.faceCount === bodyFaceNames.length ? edgeNames(display.edges, bodyFaceNames) : null;
+    const named = fits ? edgeNames(display.edges, bodyFaceNames) : null;
     const nameOf = new Map(named ? display.edges.flatMap((edge, index) => (named[index] ? [[edge.key, named[index]]] : [])) : []);
-    const withName = (edge) => (nameOf.has(edge.key) ? { ...edge, name: structuredClone(nameOf.get(edge.key)) } : edge);
+    // And the names the version before the face edits gave the edges, where they differ (`priorName`, null: none), so a re-edited
+    // round finds a name that version stored as it did (topology-names.js refreshEdgeRefs).
+    const priorNamed = fits ? priorEdgeNames(display.edges, bodyFaceNames) : null;
+    const priorOf = new Map(priorNamed ? display.edges.flatMap((edge, index) => (differs(priorNamed, index, named[index]) ? [[edge.key, priorNamed[index] ?? null]] : [])) : []);
+    const withName = (edge) => (nameOf.has(edge.key) || priorOf.has(edge.key) ? { ...edge, ...(nameOf.has(edge.key) ? { name: structuredClone(nameOf.get(edge.key)) } : {}), ...(priorOf.has(edge.key) ? { priorName: structuredClone(priorOf.get(edge.key)) } : {}) } : edge);
     edges.push(...structuredClone(display.edges).map(withName));
     selectionEdges.push(...structuredClone(display.selectionEdges ?? display.edges).map(withName));
     summary.push({ id: body.id, volume: bodyVolume, ...(body.kind?{kind:body.kind}:{}), ...(body.name?{name:body.name}:{}), ...(body.conversion?{conversion:structuredClone(body.conversion)}:{}), ...(body.fastener?{fastener:body.fastener}:{}), ...(body.source?{source:body.source}:{}), ...(body.link?{link:body.link}:{}), ...(body.grouping?{grouping:{groupCount:body.grouping.groupCount,angle:body.grouping.angle,boundaryEdges:body.grouping.boundaryEdges,nonManifoldEdges:body.grouping.nonManifoldEdges,inconsistentEdges:body.grouping.inconsistentEdges}}:{}) });

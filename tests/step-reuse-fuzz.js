@@ -330,8 +330,9 @@ export function fuzzSteps({ kernel, resolveFeatures, seed = 1, operations = 100,
       const options = change[3] ? { edited: change[3], ...(rng.chance(0.5) ? { preview: true } : { accepted: true }) } : null;
       // A document that fails is compared, then refused (as the editor refuses such an Apply): it never becomes the current one.
       let result = compare(next, options ? `${what} (edited${options.preview ? ', preview' : ''})` : what, operation, options);
-      stats.kinds[kind] = (stats.kinds[kind] ?? 0) + 1;
       if (result?.state !== 'built') continue;
+      // Kinds count the changes that built (a refused one compared its error, but made no text, no named face, no round).
+      stats.kinds[kind] = (stats.kinds[kind] ?? 0) + 1;
       let stored = next;
       // References brought up to date: the editor stores the patched recipe, which builds the same model and reports nothing more.
       if (result.refresh) {

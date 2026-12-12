@@ -19,6 +19,9 @@ export function writeExactBodies(bodies) {
     const { shape, display, ...record } = body;
     const copy = structuredClone(record);
     if (!shape) return { body: copy, brep: null };
+    // Face names made for another shape (a step that made a new shape without naming its faces left them behind) are not this
+    // body's: they are not handed on, or the reader would key them to the shape it reads (topology-names-kernel.js namesOf).
+    if (copy.names && copy.names.hash !== shape.hashCode) delete copy.names;
     const file = scratch(oc), range = new oc.Message_ProgressRange();
     try {
       if (!oc.BinTools.Write(shape.wrapped, file.path, range)) throw new Error(`Body ${body.id} could not be written.`);

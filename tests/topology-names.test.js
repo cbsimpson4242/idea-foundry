@@ -2,7 +2,7 @@
 // resolved (name first, coordinates second, otherwise not at all), and how round.js validates and compares the stored name.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { EARLIER_ONLY, JOINED_ONLY, NEW_ONLY, besideNames, edgeNames, edgeNamesWithPrior, edgePair, nameSet, priorEdgeNames, priorSets, refreshEdgeRefs, resolveEdge, storedEdgeNames, validEdgeName, withoutJoined } from '../src/topology-names.js';
+import { EARLIER_ONLY, INSTANCE_ONLY, JOINED_ONLY, NEW_ONLY, besideNames, edgeNames, edgeNamesWithPrior, edgePair, mainEdgeNames, nameSet, priorEdgeNames, priorSets, refreshEdgeRefs, resolveEdge, storedEdgeNames, validEdgeName, withoutJoined } from '../src/topology-names.js';
 import { edgeMatches, roundEqual, validateRound } from '../src/round.js';
 
 const edge = (m, faces, extra = {}) => ({ a: m.map((value) => value - 1), m, b: m.map((value) => value + 1), faces, ...extra });
@@ -122,6 +122,7 @@ test('a re-edited round takes its edges\' current positions where their names fi
 // two by a second notch (G1, G2).
 const J = (name) => `${name}${JOINED_ONLY}${NEW_ONLY}`;
 const N = (name) => `${name}${NEW_ONLY}`;
+const I = (name) => `${name}${INSTANCE_ONLY}${JOINED_ONLY}${NEW_ONLY}`;
 const front = (pieces) => {
   const sets = [[N('f2:end')], [J('f2:side:e1'), N('f2:side:e5')], ...pieces.map(() => [N('f2:side:e5')])];
   const records = [edge([12.5, 0, 15], [0, 1]), ...pieces.map((x, at) => edge([x, 0, 15], [0, at + 2]))];
@@ -188,7 +189,7 @@ test('a re-edited round finds a name that version stored as it did, keeps it whe
   assert.deepEqual(follows.name, records[0].name, 'a name stored now keeps its names');
 });
 
-test('the names and prior names of a body\'s edges in one pass are edgeNames and priorEdgeNames', () => {
+test('the names, prior names and version 22\'s names of a body\'s edges in one pass are edgeNames, priorEdgeNames and mainEdgeNames', () => {
   const E = (name) => `${name}${EARLIER_ONLY}`;
   // Every kind of face: unmarked, of the public view alone, of the earlier view alone, JOINED_ONLY only (a face-edited face), both.
   const kinds = [
@@ -197,12 +198,16 @@ test('the names and prior names of a body\'s edges in one pass are edgeNames and
     [[J('a:+n')], [J('a:-v')], [J('a:-v')], [J('a:+u')], [J('b:end')]],
     [[J('a:+n')], ['a:-v'], [J('a:-v'), N('a:+u')], ['a:+u'], [N('b:end'), J('c:+n')]],
     [null, ['a:-v'], [J('a:-v')], null, [E('a:+u')]],
+    // A pattern's or a Mirror's copy's names (INSTANCE_ONLY), alone and merged into faces of every other kind.
+    [[I('p#1:a:+n')], [I('p#1:a:-v')], [I('p#1:a:-v')], [I('p#1:a:+u')], [I('p#1:b:end')]],
+    [['a:+n', I('p#1:a:+n')], [J('a:-v'), I('p#2:a:-v')], [N('s:inner:a:-v'), I('p#1:a:-v')], ['a:+u'], [E('x:beside:a:+u'), I('p#1:b:end')]],
   ];
   const records = [[0, 1], [0, 2], [1, 3], [2, 3], [3, 4], [0, 4], [1, 2], [2, 4]].map((faces, at) => edge([at * 3, at % 2, 5], faces));
   for (const sets of kinds) {
-    const { names, prior } = edgeNamesWithPrior(records, sets);
+    const { names, prior, main } = edgeNamesWithPrior(records, sets);
     assert.deepEqual(names, edgeNames(records, sets), JSON.stringify(sets));
     assert.deepEqual(prior, priorEdgeNames(records, sets), JSON.stringify(sets));
+    assert.deepEqual(main, mainEdgeNames(records, sets), JSON.stringify(sets));
   }
-  assert.deepEqual(edgeNamesWithPrior(records, null), { names: records.map(() => null), prior: null });
+  assert.deepEqual(edgeNamesWithPrior(records, null), { names: records.map(() => null), prior: null, main: null });
 });

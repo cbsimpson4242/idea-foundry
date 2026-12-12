@@ -51,3 +51,68 @@ export const laterJoin = ({ reach = 7 } = {}) => {
   steps.push({ id: 'f4', type: 'box', operation: 'join', placement: { frame: { axis: 'z', sign: 1, offset: -2 } }, u: 2, v: 2, length: reach - 2, width: 6, height: 2 });
   return steps;
 };
+
+// ---- Patterns and Mirror (stage 2d) -----------------------------------------------------------------------------------------------
+// Each model is a list of steps and the id of the copy picks are made on (`copy`: a body id; for a Features pattern or a Mirror of a
+// feature, the source body the instance went into) with `pick`, which finds on a mesh the edge a Fillet rounds and the face a sketch is
+// placed on, both on a copy, never on the source. Options are the upstream edits: the instance count, the spacing (or the angle, or the
+// mirror plane's place), the source resized, an upstream step inserted (a hole through the source body away from the picks).
+const block = (id, u, v, length, width, height, operation = 'new', offset = 0) => ({ id, type: 'box', operation, placement: offset ? { frame: { axis: 'z', sign: 1, offset } } : XY, u, v, length, width, height });
+const hole = (id, u, v) => ({ id, type: 'cylinder', operation: 'cut', placement: { frame: { axis: 'z', sign: 1, offset: -1 } }, u, v, diameter: 2, height: 20 });
+const near = (p, q) => p.every((value, axis) => Math.abs(value - q[axis]) < 1e-6);
+const one = (list, what) => { assert.equal(list.length, 1, `one ${what}`); return list[0]; };
+const edgeAt = (mesh, body, m) => one(mesh.edges.filter((edge) => edge.body === body && near(edge.m, m)), `edge of ${body} at ${m}`);
+const faceAt = (mesh, body, normal, center) => one(mesh.faces.filter((face) => face.body === body && face.normal === normal && near(face.center, center)), `face of ${body} at ${center}`);
+// A Rectangular pattern of a body: a box 20 x 10 x 10 (b1) three times along X 30 apart. Picks on instance 1 (p1:1,0:b1): its top-front
+// edge and its top.
+export const rectangularBodies = ({ count = 3, spacing = 30, length = 20, insert = false } = {}) => ({
+  steps: [block('b1', 0, 0, length, 10, 10), ...(insert ? [hole('h1', 5, 5)] : []),
+    { id: 'p1', type: 'pattern', kind: 'rectangular', objectType: 'bodies', objects: ['b1'], directions: [{ reference: { origin: 'X' }, count, spacing }] }],
+  copy: 'p1:1,0:b1',
+  pick: (mesh) => ({ edge: edgeAt(mesh, 'p1:1,0:b1', [spacing + length / 2, 0, 10]), face: mesh.faces.find((face) => face.body === 'p1:1,0:b1' && face.normal === '+z') }),
+});
+// A Features pattern fused into its body: a block 60 x 10 x 10 (b1), a boss 4 x 4 x 3 joined on its top (b2, x 1 to 5), patterned along
+// X three times 10 apart. Picks on instance 1's boss (x 11 to 15): its top-front edge and its top.
+export const featuresJoined = ({ count = 3, spacing = 10, length = 4, insert = false } = {}) => ({
+  steps: [block('b1', 0, 0, 60, 10, 10), ...(insert ? [hole('h1', 55, 5)] : []), block('b2', 1, 3, length, 4, 3, 'join', 10),
+    { id: 'p1', type: 'pattern', kind: 'rectangular', objectType: 'features', objects: ['b2'], directions: [{ reference: { origin: 'X' }, count, spacing }] }],
+  copy: 'b1',
+  pick: (mesh) => ({ edge: edgeAt(mesh, 'b1', [1 + spacing + length / 2, 3, 13]), face: faceAt(mesh, 'b1', '+z', [1 + spacing + length / 2, 5, 13]) }),
+});
+// A Circular pattern of a body: a box 10 x 10 x 10 (b1, x 20 to 30, y -5 to 5) four times about Z. Picks on instance 1 (p1:1:b1, turned
+// a quarter: x -5 to 5, y 20 to 30): its top edge nearest the axis and its top.
+export const circularBodies = ({ count = 4, angle = 360, height = 10, insert = false } = {}) => ({
+  steps: [block('b1', 20, -5, 10, 10, height), ...(insert ? [hole('h1', 25, 0)] : []),
+    { id: 'p1', type: 'pattern', kind: 'circular', objectType: 'bodies', objects: ['b1'], axis: { origin: 'Z' }, count, angle }],
+  copy: 'p1:1:b1',
+  pick: (mesh) => {
+    const turn = (Math.abs(angle) === 360 ? angle / count : angle / (count - 1)) * Math.PI / 180;
+    const m = [20 * Math.cos(turn), 20 * Math.sin(turn), height];
+    return { edge: one(mesh.edges.filter((edge) => edge.body === 'p1:1:b1' && Math.hypot(edge.m[0] - m[0], edge.m[1] - m[1], edge.m[2] - m[2]) < 1e-6), 'turned edge'), face: mesh.faces.find((face) => face.body === 'p1:1:b1' && face.normal === '+z') };
+  },
+});
+// A Combined Features pattern of a pocket: a block 60 x 10 x 10 (b1), a pocket 4 x 4, 4 deep cut into its top (b2, x 2 to 6), patterned
+// along X three times 10 apart with one Boolean (`booleans: 'combined'`). Picks on instance 1's pocket (x 12 to 16): its floor's front
+// edge (a concave edge) and its floor.
+export const combinedPockets = ({ count = 3, spacing = 10, length = 4, insert = false } = {}) => ({
+  steps: [block('b1', 0, 0, 60, 10, 10), ...(insert ? [hole('h1', 55, 5)] : []), block('b2', 2, 3, length, 4, 5, 'cut', 6),
+    { id: 'p1', type: 'pattern', kind: 'rectangular', objectType: 'features', booleans: 'combined', objects: ['b2'], directions: [{ reference: { origin: 'X' }, count, spacing }] }],
+  copy: 'b1',
+  pick: (mesh) => ({ edge: edgeAt(mesh, 'b1', [2 + spacing + length / 2, 3, 6]), face: faceAt(mesh, 'b1', '+z', [2 + spacing + length / 2, 5, 6]) }),
+});
+// A Mirror of a body as a new body: a box 10 x 10 x 10 (b1, x 5 to 15) mirrored about the plane x = `offset`. Picks on the image
+// (m1:mirror:b1): its top-front edge and its top.
+export const mirroredBody = ({ offset = 0, length = 10, insert = false } = {}) => ({
+  steps: [block('b1', 5, 0, length, 10, 10), ...(insert ? [hole('h1', 7, 5)] : []),
+    { id: 'm1', type: 'mirror', objectType: 'bodies', objects: ['b1'], operation: 'new', plane: { kind: 'plane', ref: offset ? { frame: { axis: 'x', sign: 1, offset } } : { origin: 'YZ' } } }],
+  copy: 'm1:mirror:b1',
+  pick: (mesh) => ({ edge: edgeAt(mesh, 'm1:mirror:b1', [2 * offset - 5 - length / 2, 0, 10]), face: mesh.faces.find((face) => face.body === 'm1:mirror:b1' && face.normal === '+z') }),
+});
+// A Mirror of a feature: a block 40 x 10 x 10 (b1), a boss 4 x 4 x 3 joined on its top (b2, x 2 to 6), mirrored about the plane
+// x = `offset` (its image joins b1). Picks on the image's boss: its top-front edge and its top.
+export const mirroredFeature = ({ offset = 20, length = 4, insert = false } = {}) => ({
+  steps: [block('b1', 0, 0, 40, 10, 10), ...(insert ? [hole('h1', 20, 5)] : []), block('b2', 2, 3, length, 4, 3, 'join', 10),
+    { id: 'm1', type: 'mirror', objectType: 'features', objects: ['b2'], plane: { kind: 'plane', ref: { frame: { axis: 'x', sign: 1, offset } } } }],
+  copy: 'b1',
+  pick: (mesh) => ({ edge: edgeAt(mesh, 'b1', [2 * offset - 2 - length / 2, 3, 13]), face: faceAt(mesh, 'b1', '+z', [2 * offset - 2 - length / 2, 5, 13]) }),
+});

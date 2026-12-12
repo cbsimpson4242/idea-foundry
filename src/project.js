@@ -68,8 +68,12 @@
 // whose names differ from those version 21 gives it, which is matched against all of its names. Version 21 refuses a stored name with
 // a field it does not know (and the whole file with it), and would read the name against its own names; names without the mark are
 // written as before.
+// 23: a stored face or edge name marked `full: 23` (face-names.js fullNamesVersion; docs/TOPOLOGY_NAMING.md): a reference picked on an
+// item whose names differ from those version 22 gives it (a pattern's or a Mirror's copy's names), which is matched against all of its
+// names. Version 22 refuses that value of the mark (and the whole file with it), and would read the name against its own names; a name
+// in a pattern's axis or direction reference needs no version (no released version reads or checks those names).
 import { validateFeature } from './document.js';
-import { usesFullNames } from './face-names.js';
+import { fullNamesVersion } from './face-names.js';
 import { usesAssemblyVersion12 } from './joint-math.js';
 import { hasExtrudeOptions, usesThin } from './extrude-options.js';
 import { usesTargets } from './extrude-targets.js';
@@ -89,7 +93,7 @@ import { hasProjectLinks } from './part-model.js';
 import { usesDrawings, validateDrawings } from './drawing-sheet.js';
 
 export const PROJECT_FORMAT = 'idea-foundry-project';
-export const PROJECT_VERSION = 22;
+export const PROJECT_VERSION = 23;
 export const PROJECT_EXTENSION = '.foundry.json';
 export const DEFAULT_PROJECT_NAME = 'Untitled';
 export const MAX_PROJECT_BYTES = 400 * 1024 * 1024;
@@ -157,9 +161,9 @@ function usesVersion10(feature, features) {
   return feature?.type === 'pattern' && feature.objectType === 'features' && (feature.objects ?? []).some((id) => PATTERN_V10_SOURCES.has(features.find((item) => item.id === id)?.type));
 }
 // The lowest file version that describes these features (see the header).
-export const projectVersionFor = (features, metadata = {}) => features.some(usesFullNames) ? 22 : features.some(isMixedExtrude) ? 21 : usesDrawings(metadata) ? 20
+export const projectVersionFor = (features, metadata = {}) => Math.max(0, ...features.map(fullNamesVersion)) || (features.some(isMixedExtrude) ? 21 : usesDrawings(metadata) ? 20
   : features.some(usesTextVersion) ? 19 : features.some(usesTargets) ? 18 : features.some((feature) => multiBodyIds(feature)) ? 17 : features.some((feature) => feature?.type === 'hole' && feature.center !== undefined) ? 16 : features.some((feature) => feature?.type === 'pattern' && feature.booleans !== undefined) ? 15 : hasProjectLinks(features) ? 14 : features.some((feature) => feature?.type === 'extrude' && feature.extraFaces?.length) ? 13 : usesAssemblyVersion12(features, metadata) ? 12 : usesParameters(features, metadata) ? 11 : features.some((feature) => usesVersion10(feature, features)) ? 10 : features.some(usesMoveVersion9) || usesAppearance(metadata) || usesMaterials(metadata) ? 9 : usesVersion8(features) ? 8 : features.some((feature) => isFaceOp(feature) || usesRoundOptions(feature)) ? 7 : features.some((feature) => CREATE_V6_TYPES.includes(feature?.type)) ? 6 : features.some(usesVersion5) ? 5 : features.some(isForm) ? 4 : features.some(usesVersion3) ? 3 : features.some((feature) => hasExtrudeOptions(feature) ||
-  (['profile-extrude', 'extrude', 'box', 'cylinder'].includes(feature?.type) && feature.operation === 'intersect')) ? 2 : 1;
+  (['profile-extrude', 'extrude', 'box', 'cylinder'].includes(feature?.type) && feature.operation === 'intersect')) ? 2 : 1);
 
 const stepLabel = (feature, index) => `Step ${index + 1}${typeof feature?.type === 'string' ? ` (${feature.type})` : ''}`;
 

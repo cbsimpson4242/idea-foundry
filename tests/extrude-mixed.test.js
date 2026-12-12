@@ -18,7 +18,7 @@ import { dependencyGraph } from '../src/timeline.js';
 import { PROJECT_VERSION, parseProject, projectVersionFor, serializeProject } from '../src/project.js';
 import { createText } from '../src/sketch-text-edit.js';
 import { emptySketch } from '../src/sketch-model.js';
-import { circleSketch, rectangle, sketchOf } from './sketch-fixtures.js';
+import { circleSketch, rectangle } from './sketch-fixtures.js';
 
 before(async () => initializeKernel({ wasmBinary: await readFile(fileURLToPath(import.meta.resolve('replicad-opencascadejs/wasm'))) }));
 

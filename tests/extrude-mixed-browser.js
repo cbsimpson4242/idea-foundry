@@ -20,7 +20,6 @@ const draft = (page) => read(page, 'extrude-draft');
 const pickIs = (page, pick) => page.locator(`#extrude-panel[data-pick="${pick}"]`).waitFor({ state: 'visible', timeout: 15000 });
 const waitChip = (page, text) => page.waitForFunction((value) => document.querySelector('#extrude-profile').textContent === value, text, { timeout: 15000 });
 const frames = (page, count = 3) => page.evaluate((n) => new Promise((done) => { const tick = (left) => (left ? requestAnimationFrame(() => tick(left - 1)) : done()); tick(n); }), count);
-const near = (a, b, what, tolerance = 0.5) => assert.ok(Math.abs(a - b) <= tolerance, `${what}: ${a} vs ${b}`);
 const waitVolume = (page, expected, what) => page.waitForFunction((volume) => {
   const s = document.querySelector('#status');
   return s.dataset.state === 'ready' && !s.dataset.extruding && s.dataset.editing === 'false' && Math.abs(Number(s.dataset.volume) - volume) < 0.5;

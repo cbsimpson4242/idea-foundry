@@ -1049,15 +1049,23 @@ let shellGizmo;
 let shellGizmoState = { handles: [], disabled: false };
 let notice = '';
 // An action outside any command that was refused or failed (a Fillet start on a selection it cannot round, a component change, a
-// joint drag): the canvas notice says it (docs/MESSAGES.md), not the status line. It lasts until the selection or the open command
-// changes, another message replaces it, or Dismiss. { text, selection, open }.
+// joint drag): the canvas notice says it (docs/MESSAGES.md), not the status line. It lasts until the user acts next (userActed: a
+// press or a key, not navigation, the wheel, Tab or one inside the notice), the open commands change, another message replaces
+// it, or Dismiss. { text, commands }: `commands` is lastingCommands() when it was raised.
 let refusal = null;
 // A transient note of the open command's own panel (a refused pick inside Fillet): { kind, text }, cleared by the next click or typing.
 let commandNote = null;
-let projectError = ''; // last failed Save / Open / Export message; cleared by the next project command or any document change
-// A project note the status line shows even while a command owns it (a Save that leaves an open sketch out, recovery copies off);
-// cleared like projectError.
+// A failed file operation (Save, Open, Export, recovery, the store, linked parts): { text, doc, at, owner }. It belongs to the
+// document it is about (`doc`, at its `documentId` `at`) and to the source that said it (`owner`, see fileNotify). The canvas notice
+// shows it whichever tab is shown, named with its document when that is not the one shown; a tab switch does not clear it. It goes
+// on Dismiss, with the next message of the same source about the same document, when that document changes or when its tab closes.
+let projectError = null;
+// A project note the status line shows even while a command owns it (a Save that leaves an open sketch out, recovery copies off),
+// and the source that said it; cleared by that source's next message or any change of the shown document.
 let projectNote = '';
+let projectNoteOwner = '';
+// The source of the status line's file information while it is `notice`: { owner, text }.
+let noticeFrom = null;
 let lastDocumentId = null;
 let projectUI;
 let recoveryUI;
@@ -2535,7 +2543,7 @@ function repairStep(step) {
 // changes.
 function dismissNotice(item) {
   if (item.kind === 'editor') editor.dismissError?.();
-  else if (item.kind === 'project') projectError = '';
+  else if (item.kind === 'project') projectError = null;
   else if (item.kind === 'unexpected') unexpectedError = '';
   else if (item.kind === 'refused') refusal = null;
   else noticeDismissed().add(item.key);
@@ -2835,7 +2843,7 @@ function render(state, { drag: dragging = false } = {}) {
     assetUI?.sync(state, { unavailable: kernelState !== 'ready' || Boolean(viewportError) });
     libraryUI?.sync(state, { unavailable: kernelState !== 'ready' || Boolean(viewportError) });
     partsUI?.sync();
-    if (state.documentId !== lastDocumentId) { lastDocumentId = state.documentId; projectError = ''; projectNote = ''; unexpectedError = ''; refusal = null; }
+    if (state.documentId !== lastDocumentId) { lastDocumentId = state.documentId; projectNote = ''; unexpectedError = ''; refusal = null; }
     projectUI?.sync(state, { unavailable: kernelState !== 'ready' || Boolean(viewportError) });
     recoveryUI?.observe(activeDoc, state);
     storeUI?.observe(activeDoc, state);
@@ -3345,7 +3353,7 @@ function render(state, { drag: dragging = false } = {}) {
   const appFailures = [
     { kind: 'view', text: viewportError },
     { kind: 'engine', text: kernelState === 'error' && kernelDetail.updated ? updatedText({ copies: recoveryUI?.copiesOn ?? false }) : kernelError },
-    { kind: 'project', text: projectError },
+    { kind: 'project', text: fileErrorText() },
     { kind: 'unexpected', text: unexpectedError },
     { kind: 'refused', text: refusal?.text ?? '' },
   ];
@@ -5851,12 +5859,36 @@ function applyView(view) {
   sketchUI?.setHidden?.(view?.hiddenSketches ?? []);
   componentUI?.restoreViewState?.(view?.tree ?? null);
 }
+// The notify(text, kind, doc) of a file source (`owner`: 'project' for files and the store, 'recovery', 'parts'). `kind`: true for
+// a failure, 'note' for a note shown even while a command is open, false for information; `doc`: the document it is about (the
+// shown one unless said). A message replaces only that source's own earlier one: '' clears it, and never another source's failure or
+// a failure about another document (docs/MESSAGES.md).
+function fileNotify(owner) {
+  return (text, kind = false, doc = activeDoc) => {
+    if (kind === true && text) projectError = { text, doc, at: doc?.editor?.state.documentId, owner };
+    else if (projectError?.owner === owner && projectError.doc === doc) projectError = null;
+    if (kind === 'note' && text) { projectNote = text; projectNoteOwner = owner; } else if (projectNoteOwner === owner) projectNote = '';
+    if (!kind && text) { notice = text; noticeFrom = { owner, text }; } else if (noticeFrom?.owner === owner && notice === noticeFrom.text) notice = '';
+    render(editor.state);
+  };
+}
+// The file failure for the notice: gone once its document changed or closed; named with its document when another tab is shown.
+function fileErrorText() {
+  const item = projectError;
+  if (!item) return '';
+  // A tab made for a project that then did not arrive is closed again: its failure stays with the tab the user is back on.
+  if (item.doc?.closed && activeDoc) Object.assign(item, { doc: activeDoc, at: activeDoc.editor.state.documentId });
+  if (item.doc && item.doc.editor?.state.documentId !== item.at) { projectError = null; return ''; }
+  if (!item.doc || item.doc === activeDoc) return item.text;
+  const name = projectUI?.nameOf(item.doc) ?? '';
+  return !name || item.text.includes(`"${name}"`) ? `In another tab: ${item.text}` : `In "${name}": ${item.text}`;
+}
 // The session state that belongs to the document on screen: selection, hover, notices and the analyses of the Browser.
 function clearSessionState() {
   selectedKeys = []; selectedEdgeKeys = []; selection = []; selectedPlaneId = null; preselectKey = null; preselectEdgeKey = null; cycleMemory = null;
   clearExtraSelection(); sketchUI?.clearProfileSelection(); sketchUI?.resetHidden();
   for (const item of analysisStore.list()) analysisStore.remove(item.id);
-  notice = ''; projectError = ''; projectNote = '';
+  notice = ''; projectNote = '';
 }
 // Show `doc` (the open command has been dealt with). Its engine state becomes the app's, its view comes back, and its model goes to
 // the viewport as it is: nothing is rebuilt.
@@ -5991,7 +6023,7 @@ projectUI = createProjectUI({
   canRun: documentIdle,
   getStlSelection: () => ({ bodies: selection.slice(), keys: [...selectedKeys, ...selectedEdgeKeys, ...selectedVertexKeys] }),
   // `kind`: true for an error, 'note' for a note shown even while a command is open, false for an ordinary notice.
-  notify: (text, kind = false) => { projectError = kind === true ? text : ''; projectNote = kind === 'note' ? text : ''; notice = kind ? '' : text; render(editor.state); },
+  notify: fileNotify('project'),
   openWork,
   reset: () => { clearSessionState(); render(editor.state); },
   // Export names follow the Browser: "Body1", an asset's own name, prefixed by its component; a colour is exported only when the
@@ -6018,7 +6050,7 @@ projectUI = createProjectUI({
 recoveryUI = createRecoveryUI({
   documents, projectUI, banner: $('#doc-banner'), status, storeSide: () => storeUI ?? null,
   openSketch: () => sketchUI?.openSketch ?? null,
-  notify: (text, kind = false) => { projectError = kind === true ? text : ''; projectNote = kind === 'note' ? text : ''; notice = kind ? '' : text; render(editor.state); },
+  notify: fileNotify('recovery'),
 });
 // The project store (store-ui.js), when this page is served with one. Nothing waits for its detection: the recovery copies are
 // looked at at once, and a tab that comes back linked to a store project waits for the answer by itself; a Save or Open pressed
@@ -6037,7 +6069,7 @@ partsUI = createPartsUI({
   isEditable: () => kernelState === 'ready' && !viewportError && !editor.state.pending && !editor.state.draft,
   isDirty: (doc) => projectUI.isDirty(doc),
   featureName: (id, features = editor.state.features) => displayName(features, id),
-  notify: (text, kind = false) => { projectError = kind === true ? text : ''; notice = kind ? '' : text; render(editor.state); },
+  notify: fileNotify('parts'),
   changed: () => render(editor.state),
 });
 storePanel.attachParts(partsUI.panelParts);

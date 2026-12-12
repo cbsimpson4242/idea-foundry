@@ -51,7 +51,7 @@ const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 const mb = (bytes) => formatBytes(bytes);
 
 // `host` (project-ui.js): documents, record(doc), isDirty(doc, state?), loadInto(doc, project, apply, { guard }), targetTab(),
-// dropTarget(t), askName({ title, action, note, doc, value }), paint(), notify(text, kind), openWork(), saveCopy(doc), openFile(),
+// dropTarget(t), askName({ title, action, note, doc, value }), paint(), notify(text, kind, doc), openWork(), saveCopy(doc), openFile(),
 // storeChanged() (the store was found, or found to be absent: the File menu follows).
 // `client`: store-client.js. `storage`: localStorage (the machine name). `container`: where the notice bar goes (the viewport).
 export function createStoreUI({ host, client, storage = globalThis.localStorage, container = document.body, statusBar = null, now = () => Date.now(), offload = createProjectOffload() }) {
@@ -74,7 +74,8 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
   const per = new WeakMap(); // doc -> its store session state (below)
   const { documents } = host;
   const record = (doc) => host.record(doc);
-  const fail = (text) => host.notify(text, true);
+  // A failure about `doc`: it stays with that document (main.js fileNotify), also when another tab is shown by the time it is said.
+  const fail = (text, doc) => host.notify(text, true, doc);
 
   function stateOf(doc) {
     let entry = per.get(doc);
@@ -438,7 +439,7 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
         kind: 'deleted', text: `"${p.name}" was deleted from the store (it is in Deleted Projects). This tab keeps it as unsaved work: save it to put it in the store as a new project.`,
         actions: [{ id: 'dismiss', label: 'Dismiss', run: () => setNotice(doc, null) }],
       });
-      if (doc === documents.active) host.notify(''); // the store bar above says it, once (docs/MESSAGES.md)
+      host.notify('', false, doc); // the store bar above says it, once (docs/MESSAGES.md); only this source's own message about it goes
       host.paint();
     }
   }
@@ -538,7 +539,7 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
   async function save(doc, { as = false } = {}) {
     const p = record(doc);
     if (p.saving) { host.notify(`"${p.name}" is being saved already`); return false; }
-    if (stateOf(doc).waiting) { fail(`"${p.name}" is not loaded yet: the project store cannot be reached. It loads by itself when the store is back.`); return false; }
+    if (stateOf(doc).waiting) { fail(`"${p.name}" is not loaded yet: the project store cannot be reached. It loads by itself when the store is back.`, doc); return false; }
     // Store-expected mode, or a store that stopped answering: said plainly, with the way to keep the work now.
     if (!reachable && !await ensureReachable()) return cannotSave(doc);
     if (!as && p.store && !host.isDirty(doc) && !stateOf(doc).doubt) { host.notify(`"${p.name}" is saved · save ${p.store.save}`); return true; }
@@ -620,7 +621,7 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
       const p = record(doc);
       if (found && adoptOwnSave(doc, found, doubt)) {
         if (doc === documents.active) host.notify(`The save of "${p.name}" had reached the store · save ${found.save}${host.isDirty(doc) ? ' · changes made since are not saved yet' : ''}`);
-      } else if (doc === documents.active) host.notify(`The save of "${doubt.name}" did not reach the store · your changes are not saved yet; save again`, true);
+      } else fail(`The save of "${doubt.name}" did not reach the store · your changes are not saved yet; save again`, doc);
     } catch (error) {
       noteFailure(error); // still in doubt: asked again when the store answers
     } finally { doubt.checking = false; host.paint(); }
@@ -628,7 +629,7 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
   // A save that went wrong after it was sent: kept in doubt and checked.
   function doubtSave(doc, { id, base, written, snap, name, startedAt, error }) {
     stateOf(doc).doubt = { id, base, sha256: written.sha256, documentId: snap.documentId, name, startedAt };
-    fail(`The save of "${name}" ${error.kind === 'timeout' ? 'timed out' : 'was stopped'} after it was sent: it may not have been saved. The store is being asked; your changes are kept in this browser.`);
+    fail(`The save of "${name}" ${error.kind === 'timeout' ? 'timed out' : 'was stopped'} after it was sent: it may not have been saved. The store is being asked; your changes are kept in this browser.`, doc);
     void settleDoubt(doc);
   }
 
@@ -663,7 +664,7 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
           entry.failed = unreachableKind(error);
           entry.unconfirmed = unconfirmedKind(error);
           if (error.kind === 'aborted') host.notify(`Save of "${name}" stopped · nothing was saved; your changes are kept in this browser`); // asked for: information, as Save as Part says it
-          else fail(savedNothing(name, error));
+          else fail(savedNothing(name, error), doc);
         }
       }
       return false;
@@ -679,7 +680,8 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
     await dropAdopted(doc);
     showNotice();
     observe(doc);
-    if (doc === documents.active) host.notify(`Saved "${made.name}" to the store · save 1 · ${plural(snap.steps, 'step', 'steps')}${as && previous ? ` · "${previous.name}" is unchanged` : ''}${openNote(doc)}`, openWork(doc) ? 'note' : false);
+    if (doc === documents.active) host.notify(`Saved "${made.name}" to the store · save 1 · ${plural(snap.steps, 'step', 'steps')}${as && previous ? ` · "${previous.name}" is unchanged` : ''}${openNote(doc)}`, openWork(doc) ? 'note' : false, doc);
+    else host.notify('', false, doc); // its earlier failure goes; the tab says it is saved
     pollSoon(1500);
     follow();
     tell({ kind: 'saved', doc, id: made.id, save: made.save, name: made.name, documentId: snap.documentId, created: true });
@@ -725,14 +727,14 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
         if (error.kind === 'deleted' || error.kind === 'gone') {
           // The store says the project went while this tab had it open: keep the work, unbound, and say how to keep it.
           if (p.store === binding) { p.store = null; p.savedId = null; entry.doubt = null; }
-          fail(`Could not save "${name}": ${storeFailure(error)}. Your changes are kept in this tab; save again to put them in the store as a new project.`);
+          fail(`Could not save "${name}": ${storeFailure(error)}. Your changes are kept in this tab; save again to put them in the store as a new project.`, doc);
         } else if (doubtful(error) && written) doubtSave(doc, { id: binding.id, base: base === 'force' ? binding.save : base, written, snap, name, startedAt, error });
         else {
           entry.failed = unreachableKind(error);
           entry.unconfirmed = unconfirmedKind(error);
           if (error.kind === 'uncertain' && written) entry.uncertain = { id: binding.id, sha256: written.sha256, documentId: snap.documentId };
           if (error.kind === 'aborted') host.notify(`Save of "${name}" stopped · nothing was saved; your changes are kept in this browser`); // asked for: information, as Save as Part says it
-          else fail(savedNothing(name, error));
+          else fail(savedNothing(name, error), doc);
         }
       }
       return false;
@@ -752,8 +754,8 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
       showNotice();
       observe(doc);
       if (doc === documents.active) {
-        host.notify(result.unchanged ? `"${name}" is saved · it already matched save ${result.save}${openNote(doc)}` : `Saved "${name}" · save ${result.save} · ${plural(snap.steps, 'step', 'steps')}${openNote(doc)}`, openWork(doc) ? 'note' : false);
-      }
+        host.notify(result.unchanged ? `"${name}" is saved · it already matched save ${result.save}${openNote(doc)}` : `Saved "${name}" · save ${result.save} · ${plural(snap.steps, 'step', 'steps')}${openNote(doc)}`, openWork(doc) ? 'note' : false, doc);
+      } else host.notify('', false, doc); // its earlier failure goes; the tab says it is saved
       pollSoon(1500);
       if (!result.unchanged) tell({ kind: 'saved', doc, id: binding.id, save: result.save, name: binding.name, documentId: snap.documentId, created: false });
     }
@@ -768,7 +770,7 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
     const p = record(doc);
     const entry = stateOf(doc);
     // The project was deleted meanwhile (a change that waited for this save): the work stays as unsaved work, as for any deletion.
-    if (!p.store || (binding && p.store !== binding)) { fail(`Could not save "${p.name}": its project was deleted from the store, or this tab was linked to another one meanwhile. Your changes are kept in this tab.`); return false; }
+    if (!p.store || (binding && p.store !== binding)) { fail(`Could not save "${p.name}": its project was deleted from the store, or this tab was linked to another one meanwhile. Your changes are kept in this tab.`, doc); return false; }
     // Saves this tab sent that may be in the store: one in doubt, one the store could not confirm.
     const sentBefore = [entry.doubt, entry.uncertain].filter((item) => item?.id === p.store.id);
     const mine = [written?.sha256, ...sentBefore.map((item) => item.sha256)].filter(Boolean);
@@ -809,7 +811,7 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
       valid: () => !doc.closed && p.store?.id === id,
     });
     if (doc.closed) return false;
-    if (choice !== 'cancel' && p.store?.id !== id) { fail(`"${p.name}" was deleted from the store meanwhile · your changes are kept in this tab; save again to put them in the store as a new project`); return false; }
+    if (choice !== 'cancel' && p.store?.id !== id) { fail(`"${p.name}" was deleted from the store meanwhile · your changes are kept in this tab; save again to put them in the store as a new project`, doc); return false; }
     if (choice === 'force') return saveBound(doc, snap, { base: 'force', note: `Saved over save ${latest.save} from save ${base}` });
     if (choice === 'new') {
       const typed = await host.askName({ title: `Save "${p.name}" as a new project`, action: 'Save', doc, value: `${p.name} (mine)`, note: `"${p.name}" stays as it is, with save ${latest.save} as its newest.` });
@@ -827,7 +829,7 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
 
   // File ▸ Rename on a bound document renames the project in the store.
   // Not while the tab is being saved: the save's name would come back over the new one.
-  const savingNow = (doc) => { const p = record(doc); if (!p.saving) return false; fail(`"${p.name}" is being saved: rename it once the save is done`); return true; };
+  const savingNow = (doc) => { const p = record(doc); if (!p.saving) return false; fail(`"${p.name}" is being saved: rename it once the save is done`, doc); return true; };
   async function rename(doc) {
     const p = record(doc);
     const binding = p.store;
@@ -848,7 +850,7 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
       return true;
     } catch (error) {
       noteFailure(error);
-      fail(`Could not rename "${p.name}": ${storeFailure(error)}. The name is unchanged.`);
+      fail(`Could not rename "${p.name}": ${storeFailure(error)}. The name is unchanged.`, doc);
       return false;
     }
   }
@@ -1291,7 +1293,7 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
     if (binding.session) p.session = binding.session;
     await whenDetected();
     if (doc.closed) return false;
-    if (!available) { fail(`"${p.name}" came back as unsaved work: there is no project store here, so it is not linked to its project.`); return false; }
+    if (!available) { fail(`"${p.name}" came back as unsaved work: there is no project store here, so it is not linked to its project.`, doc); return false; }
     const entry = stateOf(doc);
     p.store = { id: binding.id, save: binding.save, savedAt: binding.savedAt, name: binding.name };
     // A save that was on its way when the page went: the store is asked whether it kept it.
@@ -1305,7 +1307,7 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
       const item = list.find((project) => project.id === binding.id);
       if (!item) {
         p.store = null; entry.doubt = null; host.paint();
-        fail(`"${p.name}" came back as unsaved work: its project was deleted from the store (it is in Deleted Projects).`);
+        fail(`"${p.name}" came back as unsaved work: its project was deleted from the store (it is in Deleted Projects).`, doc);
         return false;
       }
       linked.name = item.name;
@@ -1317,7 +1319,7 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
       return true;
     } catch (error) {
       noteFailure(error);
-      if (error.kind === 'gone' || error.kind === 'deleted') { p.store = null; entry.doubt = null; host.paint(); fail(`"${p.name}" came back as unsaved work, not linked to its project: ${storeFailure(error)}.`); return false; }
+      if (error.kind === 'gone' || error.kind === 'deleted') { p.store = null; entry.doubt = null; host.paint(); fail(`"${p.name}" came back as unsaved work, not linked to its project: ${storeFailure(error)}.`, doc); return false; }
       return 'unchecked';
     }
   }

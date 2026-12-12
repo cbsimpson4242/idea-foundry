@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { serializeProject } from '../src/project.js';
 import { createStoreClient } from '../src/store-client.js';
 import { armFileChooser } from './file-chooser.js';
+import { onlyIn, nowhere } from './message-places.js';
 
 // Linked parts through the real page (parts-ui.js), against a real deploy/store.py: Insert Part (the first time the part's geometry
 // is built on demand in a hidden document and uploaded, the second time it is served by the store without a build), the Browser's
@@ -579,9 +580,21 @@ export async function exerciseLinkedPartsChecks({ a, storeOrigin, shot, log }) {
   await a.locator('#timeline-back').click();
   await a.waitForFunction((n) => Number(document.querySelector('.timeline-marker')?.getAttribute('aria-valuenow')) === n - 1, steps, { timeout: 30000 });
   await idle(a);
+  // A file failure already on screen is not this source's message: the refusal, said in the part bar, leaves it where it is.
+  await a.evaluate(() => {
+    window.showOpenFilePicker = async () => { throw new DOMException('No file', 'AbortError'); };
+    window.showSaveFilePicker = async () => { throw new Error('the disk is full'); };
+  });
+  await a.locator('#file-menu-button').click();
+  await a.locator('#file-save-copy').click();
+  await onlyIn(a, '#canvas-notice', /Could not save a copy: the disk is full/, { timeout: 10000 });
+  await a.evaluate(() => { delete window.showOpenFilePicker; delete window.showSaveFilePicker; });
   await componentMenu(a, 'Duo', 'part:latest');
   await waitNotice(a, 'marker');
   assert.match(await partNotice(a).innerText(), /Move the timeline marker to the end before Get Latest/);
+  await onlyIn(a, '#canvas-notice', /Could not save a copy: the disk is full/, { timeout: 5000 });
+  await a.locator('#canvas-notice button[data-action="dismiss"]').click();
+  await nowhere(a, /Could not save a copy/, { timeout: 5000 });
   assert.equal((await linked(a))[0].versions.join(), '1', 'nothing was updated');
   await partNotice(a).locator('button[data-action="marker-end"]').click();
   await a.waitForFunction((n) => Number(document.querySelector('.timeline-marker')?.getAttribute('aria-valuenow')) === n, steps, { timeout: 30000 });

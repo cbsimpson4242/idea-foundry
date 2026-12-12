@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { startToEdit } from './box-tool-browser.js';
 import { originPlane } from './origin-pick.js';
+import { onlyIn, nowhere } from './message-places.js';
 
 // Document tabs (Fusion's) through the real page: + and File ▸ New open new tabs, two documents keep different bodies and their own
 // Undo history, switching back and forth rebuilds nothing (the kernel request counter of `?timing` stays put) and a document that is
@@ -23,6 +24,8 @@ export const tabsInitScript = () => {
     async isSameEntry(other) { return other?.name === name; },
     async getFile() { return new File([window.__files.get(name) ?? ''], name, { type: 'application/json' }); },
     async createWritable() {
+      // A write held by the test (window.__writeGate) fails once it is let through: a Save that fails while another tab is shown.
+      if (window.__writeGate) { const gate = window.__writeGate; window.__writeGate = null; window.__writing = true; await gate; window.__writing = false; throw new Error('the disk is full'); }
       let buffer = [];
       return { async write(data) { buffer.push(data); }, async close() { window.__files.set(name, new Blob(buffer)); }, async abort() { buffer = []; } };
     },
@@ -329,6 +332,27 @@ export async function exerciseDocumentTabs(page, { mode, dialogs }) {
   assert.equal((await shown(page)).id, gamma.id, 'the right-hand neighbour is shown');
   await waitStored(page, (records) => !records.some((record) => record.name === 'Alpha'), 'its recovery copy is gone with it');
   noDialogs('closing');
+
+  // ---- 9b. A failed Save stays with its document: said over another tab with its name, and not lost by switching tabs -----------
+  await page.evaluate(() => { window.__writeGate = new Promise((resolve) => { window.__letWrite = resolve; }); });
+  await page.keyboard.press('Control+s');
+  await page.waitForFunction(() => window.__writing === true, null, { timeout: 10000 });
+  await tab(page, beta.id).click();
+  await showing(page, beta.id);
+  await page.evaluate(() => window.__letWrite());
+  await onlyIn(page, '#canvas-notice', /In "Gamma": Could not save the project: the disk is full/, { timeout: 10000 });
+  await tab(page, gamma.id).click();
+  await showing(page, gamma.id);
+  await onlyIn(page, '#canvas-notice', /Could not save the project: the disk is full/, { timeout: 10000 });
+  assert.match(await page.locator('#canvas-notice .canvas-notice-text').innerText(), /^Could not save the project/, 'over its own tab it needs no name');
+  await tab(page, beta.id).click();
+  await showing(page, beta.id);
+  await onlyIn(page, '#canvas-notice', /In "Gamma": Could not save the project/, { timeout: 10000 });
+  await page.locator('#canvas-notice button[data-action="dismiss"]').click();
+  await nowhere(page, /Could not save the project/, { timeout: 10000 });
+  await tab(page, gamma.id).click();
+  await showing(page, gamma.id);
+  await nowhere(page, /Could not save the project/, { timeout: 5000 });
 
   // ---- 10. A crash of a background tab's engine restarts that engine by itself -------------------------------------------------
   await addBox(page, [-12, 0], [-4, 6], 2);

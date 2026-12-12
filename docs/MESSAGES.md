@@ -55,14 +55,24 @@ kernel's raw words), and a failed save or open lived only in the status line, wh
    the failure clears it. The timeline's live detail line says only that the selected step failed ("Round 1 — Fillet
    — Error"), so the failure's words are announced once, by the notice or the panel.
 3. **The canvas notice is also for failures no panel owns**: a failed save, open or export, the geometry engine or
-   the 3D view stopping, an unexpected error, an operation outside any command that was refused (a timeline action,
-   a parameter change). One notice at a time, the most important first (view, engine, file, unexpected, editor,
-   failed steps); a dismissed one gives way to the next. It clears when its cause does (the next file operation that
-   works, the engine back, the editor's error cleared) or with Dismiss. A refusal that no panel can show (Fillet on an
-   edge that cannot be rounded, Move on a selection it cannot take, a joint drag on a grounded component) is a notice
-   too. It stays until the user does something next: a pointer press (not on the notice itself), a key that is not
-   only a modifier, or a command opening or closing. An interaction that ends by itself (a joint drag, on release)
-   does not count as a command closing, so a refusal raised inside it outlives it.
+   the 3D view stopping, an unexpected error, an operation outside any command that was refused (a timeline action;
+   a parameter change whose result arrives after the Parameters panel was closed, which the panel can no longer
+   show). One notice at a time, the most important first (view, engine, file, unexpected, refused, editor, failed
+   steps); a dismissed one gives way to the next. It clears when its cause does (the next file operation that works,
+   the engine back, the editor's error cleared) or with Dismiss. A refusal that no panel can show (Fillet on an edge
+   that cannot be rounded, Move on a selection it cannot take, a joint drag on a grounded component) is a notice too.
+   It stays until the user does something next: a pointer press or a key, or a command opening or closing. Looking
+   is not acting, so these leave it: a middle-button press (orbit, pan), a press on the view cube or the navigation
+   bar, the wheel, a modifier key alone, Tab and Shift+Tab (how a keyboard user reaches Dismiss), and presses and
+   keys inside the notice itself. An interaction that ends by itself (a joint drag, on release) does not count as a
+   command closing, so a refusal raised inside it outlives it.
+   A file failure (save, open, export, recovery, the store, linked parts) belongs to the document it is about. It
+   stays when another tab is shown: over another tab the notice names its document ("In "Gamma": Could not save the
+   project: …"), over its own tab it says it plainly. It goes with Dismiss, the next message of the same source
+   about the same document (a save that then works), a change of that document, or its tab closing (a tab made for a
+   project that then did not arrive closes again, and its failure stays with the tab the user is back on). A message
+   from one source never clears another's: a source that moves what it says to its own bar (`notify('')` in
+   `parts-ui.js` and `store-ui.js`) clears only its own earlier message about that document.
    **Dismiss** is kept, per document tab, for as long as that failure lasts unchanged: through commands opened and
    closed, other edits and Undo/Redo that keep it. It is forgotten when the failure goes away (a rebuild without it,
    an Undo before it) or changes (another step fails, other words), and the notice then shows what is there now.
@@ -112,11 +122,18 @@ bar for prompts.
   `notify(text, failed)`; `failed` makes it a refusal for the canvas notice. `messageField` maps Fillet, Shell and
   Extrude failures to their inputs.
 - Every panel that shows the editor's error in its own line says so through `panelMessage(state)`: the command modules
-  above and the asset panel (Convert Mesh, STEP import, fasteners), Appearance and Physical Material; the asset panel's
-  status line text then says only what it expects. Where a panel or a refusal says the editor's error in words of its
-  own (a refused parameter change in the Parameters note, a refused grounding, "Could not break the link: …"), the
-  editor's copy is dropped (`editor.dismissError`), so dismissing one never brings up the other. A refused hide of
-  bodies is the editor's error alone.
+  above and the asset panel (Convert Mesh, STEP import, fasteners), Appearance and Physical Material; only while that
+  panel is shown (a hidden panel's `panelMessage` is empty, so the notice says it). The asset status line never shows
+  a problem, only what the session expects; a session without its panel (the chooser, a file dropped on the canvas)
+  reports a failure through `notify(text, true)`. Where a panel or a refusal says the editor's error in words of its
+  own (a refused parameter change in the Parameters note, Appearance's and Physical Material's notes, a refused
+  grounding, "Could not break the link: …"), the editor's copy is dropped (`editor.dismissError`), so dismissing one
+  never brings up the other. A panel drops it only while it is open and shows the line: a result that arrives after
+  its panel was closed (a parameter change still computing when Parameters is closed) keeps the editor's copy, and
+  the canvas notice says it. A refused hide of bodies is the editor's error alone.
+- File sources report through `notify(text, kind, doc)` (`main.js` `fileNotify`, one per source: project files and
+  the store, recovery, linked parts). `doc` is the document the message is about (the shown one unless the caller
+  says otherwise: every save, rename and restore of the store and of project files passes its own).
 - A dialog only where there is a choice: the store that cannot be reached asks whether to save a copy to a file (Save)
   or open a file (Open); the dialog is then the one place that says so, and the canvas notice does not repeat it. The
   document's save state line keeps saying "Store unreachable".
@@ -132,16 +149,16 @@ bar for prompts.
 | The open command's own notice | Its panel line only (Extrude's status line now only says what it expects) | As before |
 | Blocked start | The open panel's message line (`FLOW_LINES`); with no command open, or a panel without one (Measure, the analyses, Appearance, Physical Material, Press Pull), the status line; the button's tooltip. Never nowhere, never two places | The next action |
 | Sketch error, a refused Finish Sketch, a refused sketch-profile Extrude preview | The sketch's line (`#sketch-error`) or, in its Extrude, the Extrude line (`#extrude-error`) only: decided from the state, whatever order the panels draw in | The next sketch action |
-| A command's start refused outside a panel: "Fillet · this selection includes an edge that cannot be rounded", "… select edges of one body at a time", Move's selection problem, hiding or showing bodies refused | The canvas notice, once (a refused hide is the editor's error only) | The next pointer press or key, a command opening or closing, Dismiss |
+| A command's start refused outside a panel: "Fillet · this selection includes an edge that cannot be rounded", "… select edges of one body at a time", Move's selection problem, hiding or showing bodies refused | The canvas notice, once (a refused hide is the editor's error only) | The next pointer press or key (not navigation, the wheel, Tab or inside the notice), a command opening or closing, Dismiss |
 | Module failures (Assemble grounding and joint drags, STL import and fasteners, Insert, Library, components) | The canvas notice (`notify(text, true)`); a joint drag's refusal stays after the button is released | The next pointer press or key, a command opening or closing, the next message from that module, Dismiss |
-| The editor's error in the asset panel, Appearance or Physical Material | That panel's line (`panelMessage`), not the canvas notice or the status line as well | As the panel clears it, or the command ends |
-| A refused parameter change | The Parameters panel's note only | The next change in the panel |
+| The editor's error in the asset panel, Appearance or Physical Material | That panel's line (`panelMessage`) while the panel is shown, not the canvas notice or the status line as well; with its panel hidden, the canvas notice | As the panel clears it, or the command ends |
+| A refused parameter change | The Parameters panel's note only; when the panel was closed before the result arrived, the canvas notice | The next change in the panel; the notice's Dismiss |
 | The project store cannot be reached on Save or Open | The dialog that offers Save a Copy to File / Open from File only; then the save state line ("Store unreachable") | Answering the dialog; the store answering again |
 | An Extrude's Objects pick refused ("That body is not in the model before this Extrude.") | The Extrude panel's line (face or sketch-profile Extrude) | The next body it can take, the command ends |
 | Fillet input notes ("Chamfer angle · set a distance first", "… pick edges of the same body") | The Fillet panel's line | The next pick or value, the command ends |
 | Insert Part of a save whose steps could not all be rebuilt, after the user confirmed the "is incomplete" dialog | The status line, as the result of that decision | The next message |
 | Engine, 3D view, updated page, unexpected error | The canvas notice (Restart stays in the status bar) | Engine ready, Restart, switching documents, Dismiss |
-| File and store failures (other than a store that cannot be reached, above) | The canvas notice | The next File or store message, switching documents, Dismiss |
+| File and store failures (other than a store that cannot be reached, above) | The canvas notice, attached to its document: named with it while another tab is shown, plain over its own tab | The next message of the same source about that document, a change of that document, its tab closing, Dismiss; not a tab switch, nor another source's message |
 | A save the user stopped ("Save of … stopped · nothing was saved") | The status line, as information (Save as Part already said it so) | The next message |
 | Failed steps (open, recovery, upstream edit, Undo/Redo, Get Latest) | The timeline step (marker, tooltip in the shared wording; its live detail line says only "Error") and one canvas notice with Edit and Dismiss | A rebuild without the failure; Dismiss until it changes or goes away |
 | Information and progress | The status line | As before |

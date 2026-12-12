@@ -383,7 +383,8 @@ export function createProjectUI({ documents, kernelReady, canRun, nameBodies, re
   }
 
   // ---- Commands ---------------------------------------------------------------------------------------------------------
-  const fail = (text) => notify(text, true);
+  // A failure about `doc`: it stays with that document (main.js fileNotify), also when another tab is shown by the time it is said.
+  const fail = (text, doc) => notify(text, true, doc);
   // Every command reads the document it acts on once, at its start, and finishes on that document even if another tab is shown by
   // the time a picker, a dialog or a load returns.
   async function save({ as = false, doc = active() } = {}) {
@@ -402,7 +403,7 @@ export function createProjectUI({ documents, kernelReady, canRun, nameBodies, re
       const open = doc === active() ? openWork() : null; // what the file will not contain
       let prepared;
       try { prepared = prepareProject({ features: state.features, metadata: state.metadata, timelinePosition: state.timelinePosition }); }
-      catch (cause) { fail(`Could not save the project: ${cause.message}`); return false; }
+      catch (cause) { fail(`Could not save the project: ${cause.message}`, doc); return false; }
       let chosen = p.name;
       // Where the browser has no Save picker, ask for the name here so the download is not called "Untitled" by accident.
       if (!pickers() && (as || !p.named)) {
@@ -420,11 +421,11 @@ export function createProjectUI({ documents, kernelReady, canRun, nameBodies, re
       paint();
       const saved = result.via === 'download' ? `Saved "${result.name}" to your downloads · reopen it with File ▸ Open Project` : `Saved ${result.name} · ${prepared.steps} ${prepared.steps === 1 ? 'step' : 'steps'}`;
       // The status line shows a note even while a command owns it; the open input is still only in this page (and its recovery copy).
-      if (open) notify(`${saved} · the open ${open === 'sketch' ? 'sketch is' : 'command is'} not in the file until you finish it`, 'note');
-      else notify(saved);
+      if (open) notify(`${saved} · the open ${open === 'sketch' ? 'sketch is' : 'command is'} not in the file until you finish it`, 'note', doc);
+      else notify(saved, false, doc);
       return true;
     } catch (cause) {
-      fail(`Could not save the project: ${cause?.message || cause}`);
+      fail(`Could not save the project: ${cause?.message || cause}`, doc);
       return false;
     } finally { busy = false; }
   }
@@ -440,7 +441,7 @@ export function createProjectUI({ documents, kernelReady, canRun, nameBodies, re
       const state = doc.editor.state;
       let prepared;
       try { prepared = prepareProject({ features: state.features, metadata: state.metadata, timelinePosition: state.timelinePosition }); }
-      catch (cause) { fail(`Could not save a copy: ${cause.message}`); return false; }
+      catch (cause) { fail(`Could not save a copy: ${cause.message}`, doc); return false; }
       let chosen = p.name;
       if (!pickers()) {
         const typed = await askName({ title: 'Save a copy to a file', action: 'Save', note: 'A copy downloads as a .foundry.json file. The project itself is not changed.', doc, value: p.name });
@@ -453,7 +454,7 @@ export function createProjectUI({ documents, kernelReady, canRun, nameBodies, re
       notify(`Saved a copy of "${p.name}" to ${where} · ${prepared.steps} ${prepared.steps === 1 ? 'step' : 'steps'} · the project itself is not changed${isDirty(doc) ? ' and still has unsaved changes' : ''}`);
       return true;
     } catch (cause) {
-      fail(`Could not save a copy: ${cause?.message || cause}`);
+      fail(`Could not save a copy: ${cause?.message || cause}`, doc);
       return false;
     } finally { busy = false; }
   }

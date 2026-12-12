@@ -278,12 +278,16 @@ export function annotationPlot(sheet, results, context = {}) {
     const made = annotationGraphics(item, style, view);
     strokes.push(...made.strokes); fills.push(...made.fills); texts.push(...made.texts);
   }
-  // The unit of every value, once, just above the title block (ISO 129-1: the drawing says which unit its dimensions are in).
-  if (annotationsOf(sheet).some((item) => item.kind !== 'note')) {
-    const [x0, , , y1] = titleBlockCells(paperSize(sheet)).box;
-    texts.push({ layer: 'dimension', at: [x0 + 1.5, y1 + 2], size: UNITS_SIZE, text: `Dimensions in ${DIM_UNITS[style.units].words}` });
-  }
+  const units = unitsText(sheet);
+  if (units) texts.push(units);
   return { strokes, fills, texts, annotations };
+}
+// The unit of every value, once, just above the title block (ISO 129-1: the drawing says which unit its dimensions are in); null on a
+// sheet without dimensions.
+export function unitsText(sheet) {
+  if (!annotationsOf(sheet).some((item) => item.kind !== 'note')) return null;
+  const [x0, , , y1] = titleBlockCells(paperSize(sheet)).box;
+  return { layer: 'dimension', at: [x0 + 1.5, y1 + 2], size: UNITS_SIZE, text: `Dimensions in ${DIM_UNITS[styleOf(sheet).units].words}` };
 }
 
 // Layers in drawing order (thin under thick), with their DXF colours (AutoCAD colour index) and line types.

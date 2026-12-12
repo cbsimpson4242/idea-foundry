@@ -6,13 +6,15 @@ import { exerciseDrawings } from './drawing-browser.js';
 import { exerciseDrawingDocuments, exerciseDrawingTiming } from './drawing-documents-browser.js';
 import { exerciseDrawingExportBound, exerciseDrawingNotes } from './drawing-notes-browser.js';
 import { exerciseDrawingMessages } from './drawing-messages-browser.js';
+import { exerciseDrawingDimensions } from './drawing-dimensions-browser.js';
 import { browserModes } from './browser-modes.js';
 
 // The Drawing workspace (docs/DRAWINGS.md): a sheet, a base view and two projected views placed with the pointer, the views following
 // model changes, Undo inside a command, first angle, and PDF, SVG and DXF exports; then sheets saved and opened through a file, two
 // document tabs, recovery after a reload, and the timing of ten views of a 40-body assembly with Stop; notes of what a sheet leaves out
 // (a body gone, a failed step, the timeline rolled back) on screen and in every export; and an export of more views than the result
-// cache keeps; and where the workspace's messages show (docs/MESSAGES.md). In the development server and the production build. The timing numbers are printed (TIMING lines).
+// cache keeps; and where the workspace's messages show (docs/MESSAGES.md); dimensions and notes placed, dragged, edited and following
+// the model. In the development server and the production build. The timing numbers are printed (TIMING lines).
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium', chromiumSandbox: true, headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 await mkdir('.cache', { recursive: true });
 try {
@@ -47,6 +49,9 @@ try {
       await exerciseDrawingMessages(page, directory);
       if (errors.length) throw new Error(errors.join('\n'));
       console.log(`PASS ${mode}: messages: a blocked drawing command in the status line, then in the open panel's line; a refused panel change; OK with nothing to change says nothing; the notice clear of an open panel; a failed export on the canvas notice until the next export works; a failed view; an out-of-date view refuses the export`);
+      await exerciseDrawingDimensions(page, directory, { report: (timing) => console.log(`TIMING ${mode} dimensions: ${JSON.stringify(timing)}`) });
+      if (errors.length) throw new Error(errors.join('\n'));
+      console.log(`PASS ${mode}: dimensions and notes: each kind placed with the pointer, a note typed and edited, a dimension dragged, deleted and undone, the model made longer and the values following it, the exports; 200 dimensions redrawn while one is dragged, with no view computed`);
       // A page that keeps only two view results: an export of eight views still finds every one.
       await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?drawing-results=2`);
       await page.waitForSelector('#status[data-state="ready"]', { timeout: 60000 });

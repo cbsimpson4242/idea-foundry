@@ -236,7 +236,9 @@ function noteTarget(ref, g, frame) {
 // -> Map(annotation id -> { annotation, view, state: 'ok' | 'lost' | 'waiting', reason?, value, text, trueLength?, shape, anchor,
 //    place (view-plane point -> sheet point), k (sheet mm per model mm) }). `last`: annotation id -> the text it showed before it was
 // lost (the session's memory); without it a lost dimension shows the value of its stored geometry.
-export function measureSheet(sheet, results, { last = null } = {}) {
+// `memo`: a WeakMap kept by the caller (result -> refs -> resolutions), so a sheet redrawn while nothing but positions changed (a
+// dimension dragged, a view moved) does not resolve its references again; a new result (the model changed) resolves each once.
+export function measureSheet(sheet, results, { last = null, memo = null } = {}) {
   const out = new Map();
   const annotations = annotationsOf(sheet);
   if (!annotations.length) return out;
@@ -257,7 +259,10 @@ export function measureSheet(sheet, results, { last = null } = {}) {
     const k = viewScale(sheet, view), anchor = result.anchor;
     const place = (p) => [view.at[0] + k * (p[0] - anchor[0]), view.at[1] + k * (p[1] - anchor[1])];
     for (const annotation of list) {
-      const found = annotation.refs.map((ref) => resolveRef(result, ref));
+      let byResult = memo?.get(result);
+      if (memo && !byResult) { byResult = new WeakMap(); memo.set(result, byResult); }
+      let found = byResult?.get(annotation.refs);
+      if (!found) { found = annotation.refs.map((ref) => resolveRef(result, ref)); byResult?.set(annotation.refs, found); }
       const lostRef = found.find((item) => item.lost);
       const geometries = found.map((item, index) => item.geometry ?? annotation.refs[index].g);
       const measured = measureAnnotation(annotation, geometries, frame, annotation.at);
@@ -274,5 +279,6 @@ export function measureSheet(sheet, results, { last = null } = {}) {
       out.set(annotation.id, { annotation, view: viewId, state, ...(reason ? { reason } : {}), value, text, trueLength: Boolean(trueLength), shape, anchor: anchorPoint, place, k, found });
     }
   }
-  return out;
+  // In the sheet's order (the order they are drawn and listed in).
+  return new Map(annotations.map((annotation) => [annotation.id, out.get(annotation.id)]));
 }

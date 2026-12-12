@@ -166,12 +166,13 @@ export function addAnnotationTo(sheet, annotation, id) {
   if (made.kind === 'note' && !made.text) throw new Error('A note needs some text.');
   return withAnnotations(sheet, [...annotationsOf(sheet), made]);
 }
-// `patch`: any of at, text, orient, refs, kind (a re-attached dimension takes new references, and with them maybe another kind).
+// `patch`: any of at, text, orient, refs, kind, view (a re-attached dimension takes new references, and with them maybe another kind
+// and view).
 export function updateAnnotationOn(sheet, id, patch) {
   const found = annotationsOf(sheet).find((item) => item.id === id);
   if (!found) throw new Error('That dimension or note no longer exists.');
   const next = { ...found };
-  for (const key of ['at', 'text', 'orient', 'refs', 'kind']) if (patch[key] !== undefined) next[key] = structuredClone(patch[key]);
+  for (const key of ['at', 'text', 'orient', 'refs', 'kind', 'view']) if (patch[key] !== undefined) next[key] = structuredClone(patch[key]);
   if (next.kind !== 'distance') delete next.orient;
   if (next.kind !== 'note') delete next.text;
   if (next.kind === 'note') { next.text = cleanNote(next.text); if (!next.text) throw new Error('A note needs some text.'); }

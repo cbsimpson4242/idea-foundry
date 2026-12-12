@@ -18,14 +18,20 @@
 // export goes to the document's file failures (`fileNotify`). The notes printed on a sheet are its content and stay on it.
 import { displayName, geometryFeatures, geometryToken, timelinePositionOf } from './timeline-view.js';
 import {
-  SHEET_SIZES, SHEET_SIZE_NAMES, TITLE_FIELDS, TITLE_LABELS, addSheet, addView, defaultProjection, deleteSheet, deleteViews, drawingsOf,
-  duplicateSheet, moveView, nextId, paperSize, renameSheet, updateSheet, updateView, withDrawings,
+  SHEET_SIZES, SHEET_SIZE_NAMES, TITLE_FIELDS, TITLE_LABELS, addAnnotation, addSheet, addView, defaultProjection, deleteAnnotations, deleteSheet,
+  deleteViews, drawingsOf, duplicateSheet, moveView, nextId, paperSize, renameSheet, updateAnnotation, updateDimStyle, updateSheet, updateView,
+  withDrawings,
 } from './drawing-sheet.js';
+import { DIM_UNITS, KIND_LABELS, NOTE_LIMIT, STYLE_LIMITS, annotationsOf, styleOf } from './drawing-annotations.js';
+import { measureSheet, refreshedRef } from './drawing-measure.js';
+import { annotationGraphics } from './drawing-dimensions.js';
+import { dimensionFor, leaderFor, pickAt } from './drawing-dimension-tool.js';
+import { multiply, scaling, transformCurve, translation } from './drawing.js';
 import {
   ISO_ORIENTATIONS, ORIENTATION_LABELS, STANDARD_ORIENTATIONS, STANDARD_SCALES, constrainedAt, fittingScale, formatScale, frameFromPose,
   parseScale, sheetFrames, stepToward, viewBodies, viewRequest,
 } from './drawing-views.js';
-import { MARGIN, TITLE_SIZE, plotSheet, sheetScale, viewBox, viewStrokes } from './drawing-plot.js';
+import { MARGIN, TITLE_SIZE, plotSheet, sheetScale, unitsText, viewBox, viewStrokes } from './drawing-plot.js';
 import { svgPath, writeSvg } from './drawing-svg.js';
 import { writePdf } from './drawing-pdf.js';
 import { writeDxf } from './drawing-dxf.js';
@@ -47,6 +53,8 @@ const ICONS = {
   iso: '<path d="m16 5 10 5.5v11L16 27 6 21.5v-11z" fill="#8cc4f0" stroke="currentColor" stroke-width="1.3"/><path d="m6 10.5 10 5.5 10-5.5M16 16v11" fill="none" stroke="currentColor" stroke-width="1.3"/>',
   pdf: '<path d="M8 4h12l5 5v19H8z" fill="#f3f5f7" stroke="currentColor" stroke-width="1.4"/><path d="M20 4v5h5" fill="none" stroke="currentColor" stroke-width="1.2"/><text x="16.5" y="21" font-size="7" font-family="Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" fill="#c0392b">PDF</text>',
   finish: '<circle cx="16" cy="16" r="11" fill="#2e7d4f" stroke="currentColor" stroke-width="1.2"/><path d="m10.5 16.5 4 4 7-8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
+  dimension: '<path d="M6 8v16M26 8v16" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6 19h20" fill="none" stroke="#8cc4f0" stroke-width="1.4"/><path d="m6 19 4-2v4zM26 19l-4-2v4z" fill="#8cc4f0"/><text x="16" y="15" font-size="7" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" fill="currentColor">25</text>',
+  note: '<rect x="12" y="5" width="15" height="10" fill="#f3f5f7" stroke="currentColor" stroke-width="1.2"/><path d="M15 9h9M15 12h6" stroke="#3b4652" stroke-width="1.1"/><path d="M12 12 6 25" fill="none" stroke="#8cc4f0" stroke-width="1.4"/><path d="m6 25 0.6-4.4 2.8 1.3z" fill="#8cc4f0"/>',
 };
 
 const BODY_LABEL = { visible: 'All visible bodies', bodies: 'Chosen bodies', component: 'A component' };
@@ -94,6 +102,9 @@ export function createDrawingUI({
   let sheetId = null;                 // the open sheet
   let session = null;                 // the open command: { kind, sheetId, ops, memo, ... }
   let selected = new Set();           // selected view ids of the open sheet
+  let marked = new Set();             // selected dimensions and notes (annotation ids) of the open sheet
+  let hover = null;                   // what the Dimension or Note tool would pick under the pointer: { pick, view }
+  let noteEditor = null;              // the text field of a note being written: { input, sheetId, id?, annotation? }
   let pointer = null;                 // a press on the sheet: { id, x, y, kind, ... }
   let camera = null;                  // { k, x, y, sheet } screen px per mm and offset
   let message = '';                   // a one-off note for the status line: information only, never a problem
@@ -110,7 +121,8 @@ export function createDrawingUI({
 
   const compute = createDrawingCompute({
     ...(resultLimit ? { limit: resultLimit } : {}),
-    draw: (features, request, options) => kernel.drawView(features, request, options),
+    // Read-only hook for tests: how many view computations were asked of the drawing worker (placing or dragging dimensions asks none).
+    draw: (features, request, options) => { root.dataset.drawCount = String(Number(root.dataset.drawCount ?? 0) + 1); return kernel.drawView(features, request, options); },
     cancel: () => kernel.cancelDrawing(),
     onChange: (kind) => (kind === 'progress' ? queueProgress() : queueRefresh()),
   });
@@ -345,9 +357,15 @@ export function createDrawingUI({
     dxf: { id: 'export-dxf', label: 'Export DXF (Open Sheet)', title: 'The open sheet only, as a DXF file in millimetres, with layers for visible, hidden, centre and title block (a DXF file holds one sheet; Export PDF writes every sheet)' },
     print: { id: 'print', label: 'Print', title: 'Print every sheet through its PDF' },
     finish: { id: 'finish', label: 'Finish Drawing', icon: 'finish', title: 'Return to the model (Design workspace)' },
+    dimension: { id: 'dimension', label: 'Dimension', icon: 'dimension', title: 'Dimension a view: pick an edge, a circle, an arc or a point (or two), then click where the dimension goes; measured on the exact model' },
+    note: { id: 'note', label: 'Note', icon: 'note', title: 'A note: click a line or a point for its leader arrow (or the paper for none), then where the text goes' },
+    editNote: { id: 'edit-note', label: 'Edit Note', title: 'Change the text of the selected note (double-click it, or Enter)' },
+    reattach: { id: 'reattach', label: 'Re-attach Dimension', title: 'Pick the geometry of the selected dimension again (one whose geometry is gone from the model)' },
+    removeAnnotation: { id: 'delete-annotation', label: 'Delete Dimension or Note', title: 'Delete the selected dimensions and notes (Delete)' },
   };
   group('Sheet', [T.newSheet, T.settings], [T.newSheet, T.settings, T.rename, T.duplicate, T.remove, '-', T.finish]);
   group('Views', [T.base, T.projected], [T.base, T.projected, T.iso, '-', T.edit, T.removeView, '-', T.update, T.stop]);
+  group('Annotate', [T.dimension, T.note], [T.dimension, T.note, '-', T.editNote, T.reattach, T.removeAnnotation]);
   group('Export', [T.pdf], [T.pdf, T.svgExport, T.dxf, '-', T.print]);
   group('Finish', [T.finish], [T.finish]);
   ribbon.querySelector('.ribbon-body')?.append(nav);
@@ -402,8 +420,10 @@ export function createDrawingUI({
   const paper = svg('rect', { class: 'dw-paper', x: 0, y: 0, width: 1, height: 1 });
   const frameGroup = svg('g', { class: 'dw-frame-lines' });
   const viewsGroup = svg('g', { class: 'dw-views' });
+  const annotationsGroup = svg('g', { class: 'dw-annotations' });
+  const toolGroup = svg('g', { class: 'dw-tool' });
   const ghost = svg('rect', { class: 'dw-ghost', visibility: 'hidden' });
-  flip.append(paper, frameGroup, viewsGroup, ghost);
+  flip.append(paper, frameGroup, viewsGroup, annotationsGroup, toolGroup, ghost);
   cameraGroup.append(flip);
   canvas.append(cameraGroup);
   const empty = html('div', { class: 'drawing-empty', hidden: true });
@@ -457,21 +477,27 @@ export function createDrawingUI({
 
   // ---- Pointer -----------------------------------------------------------------------------------------------------------------------
   const viewAt = (event) => event.target.closest?.('[data-view]')?.dataset.view ?? null;
+  const annotationAt = (event) => event.target.closest?.('[data-annotation]')?.dataset.annotation ?? null;
   let lastPress = null; // the view under the last press: a double-click's own target is the canvas (pointer capture)
+  let lastAnnotation = null; // the dimension or note under the last press
   canvas.addEventListener('pointerdown', (event) => {
     if (!camera || !sheetOf()) return;
     root.focus({ preventScroll: true });
     message = '';
     const at = sheetPoint(event);
     const hit = viewAt(event);
+    const note = session ? null : annotationAt(event);
     lastPress = hit;
+    lastAnnotation = note;
     canvas.setPointerCapture(event.pointerId);
-    if (event.button === 1 || event.button === 2 || (event.button === 0 && !hit && !session)) {
+    if (event.button === 1 || event.button === 2 || (event.button === 0 && !hit && !note && !session)) {
       event.preventDefault();
       pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, kind: 'pan', camera: { ...camera }, clear: event.button === 0 && !event.ctrlKey && !event.shiftKey && !event.metaKey };
       return;
     }
     if (event.button !== 0) return;
+    // The Dimension and Note tools: a click picks or places, a drag pans.
+    if (session?.tool) { pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, kind: 'tool', at, camera: { ...camera } }; return; }
     if (session?.kind === 'projected') {
       if (!session.parent) {
         if (hit) { session.parent = hit; selected = new Set([hit]); renderPanel(); redraw(); changed(); }
@@ -482,7 +508,21 @@ export function createDrawingUI({
     }
     if (session?.kind === 'base') { pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, kind: 'place', at }; return; }
     if (session) return;
+    // A dimension or note: select it (Ctrl/Shift adds) and drag it.
+    if (note) {
+      if (event.ctrlKey || event.shiftKey || event.metaKey) {
+        if (marked.has(note)) marked.delete(note); else marked.add(note);
+        marked = new Set(marked);
+      } else if (!marked.has(note)) marked = new Set([note]);
+      selected = new Set();
+      const annotation = annotationsOf(sheetOf()).find((item) => item.id === note);
+      if (annotation) pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, kind: 'annotation', annotation: note, at, start: [...annotation.at], moved: false };
+      redraw();
+      changed();
+      return;
+    }
     if (!hit) return;
+    marked = new Set();
     if (event.ctrlKey || event.shiftKey || event.metaKey) {
       if (selected.has(hit)) selected.delete(hit); else selected.add(hit);
       selected = new Set(selected);
@@ -495,6 +535,7 @@ export function createDrawingUI({
   canvas.addEventListener('pointermove', (event) => {
     if (!pointer || event.pointerId !== pointer.id) {
       if (session?.kind === 'projected' && session.parent && camera) showGhost(sheetPoint(event));
+      if (session?.tool && camera) queueHover(sheetPoint(event));
       return;
     }
     const far = Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) > DRAG_PX;
@@ -510,6 +551,18 @@ export function createDrawingUI({
       pointer.target = [pointer.start[0] + at[0] - pointer.at[0], pointer.start[1] + at[1] - pointer.at[1]];
       try { pointer.drawings = moveView(committed(), sheetId, pointer.view, pointer.target); } catch { /* the view went away */ }
       redraw();
+    } else if (pointer.kind === 'annotation') {
+      if (!far && !pointer.moved) return;
+      pointer.moved = true;
+      const at = sheetPoint(event);
+      pointer.target = [pointer.start[0] + at[0] - pointer.at[0], pointer.start[1] + at[1] - pointer.at[1]];
+      try { pointer.drawings = updateAnnotation(committed(), sheetId, pointer.annotation, { at: pointer.target }); } catch { /* it went away */ }
+      redraw();
+    } else if (pointer.kind === 'tool') {
+      if (!far && !pointer.moved) { queueHover(sheetPoint(event)); return; }
+      pointer.moved = true;
+      camera = { ...pointer.camera, x: pointer.camera.x + event.clientX - pointer.x, y: pointer.camera.y + event.clientY - pointer.y, fitted: false };
+      placeCamera();
     } else if (pointer.kind === 'project' || pointer.kind === 'place') {
       if (pointer.kind === 'project') showGhost(sheetPoint(event));
     }
@@ -519,7 +572,20 @@ export function createDrawingUI({
     const done = pointer;
     pointer = null;
     if (cancelled) { redraw(); return; }
-    if (done.kind === 'pan') { if (!done.moved && done.clear && selected.size) { selected = new Set(); redraw(); changed(); } return; }
+    if (done.kind === 'pan') { if (!done.moved && done.clear && (selected.size || marked.size)) { selected = new Set(); marked = new Set(); redraw(); changed(); } return; }
+    if (done.kind === 'annotation') {
+      // The drag is applied to the sheets as they are now, as one Undo step; its references are brought up to date with where they
+      // are found now (as a round's edges are when it is edited).
+      if (done.moved && done.target) {
+        const refs = refreshedRefs(done.annotation);
+        const moved = attempt(() => updateAnnotation(committed(), sheetId, done.annotation, { at: done.target, ...(refs ? { refs } : {}) }));
+        if (moved) commit(moved);
+      }
+      redraw();
+      changed();
+      return;
+    }
+    if (done.kind === 'tool') { if (!done.moved && session?.tool) toolClick(sheetPoint(event)); return; }
     if (done.kind === 'move') {
       // The move is applied to the sheets as they are now.
       const moved = done.moved && done.target ? attempt(() => moveView(committed(), sheetId, done.view, done.target)) : null;
@@ -541,6 +607,11 @@ export function createDrawingUI({
   canvas.addEventListener('pointercancel', (event) => endPointer(event, true));
   canvas.addEventListener('lostpointercapture', (event) => { if (pointer?.id === event.pointerId) endPointer(event, pointer.kind !== 'project'); });
   canvas.addEventListener('dblclick', (event) => {
+    const note = annotationAt(event) ?? lastAnnotation;
+    if (note && !session) {
+      if (annotationsOf(sheetOf()).find((item) => item.id === note)?.kind === 'note') { marked = new Set([note]); editNote(note); }
+      return;
+    }
     const hit = viewAt(event) ?? lastPress;
     if (!hit || session) return;
     selected = new Set([hit]);
@@ -579,6 +650,336 @@ export function createDrawingUI({
     refresh();
   }
 
+  // ---- Dimensions and notes ------------------------------------------------------------------------------------------------------------
+  // Each is measured on its view's result (drawing-measure.js: by name, then the fallback), laid out as the plot lays it out
+  // (drawing-dimensions.js) and drawn as one group: re-made only when what it shows changed, so a sheet of many dimensions stays smooth,
+  // and nothing here ever asks for a view to be computed.
+  const annotationsDrawn = new Map();  // annotation id -> { signature, group }
+  const resolveMemo = new WeakMap();   // result -> refs -> resolutions: a model edit resolves each view's references once
+  const lastValues = new Map();        // '<document>/<sheet>' -> Map(annotation id -> the text it showed while measured)
+  let lastMeasured = new Map();        // annotation id -> measureSheet entry, for the sheet on screen
+  const memoryOf = (sheet) => {
+    const key = `${docKey()}/${sheet.id}`;
+    if (!lastValues.has(key)) lastValues.set(key, new Map());
+    return lastValues.get(key);
+  };
+  const pathOf = (curves) => { try { return curves.map((curve) => svgPath(curve)).join(''); } catch { return ''; } };
+  const polygonsOf = (list) => list.filter((points) => points.every((p) => p.every(Number.isFinite))).map((points) => `M${points.map((p) => `${round(p[0])} ${round(p[1])}`).join('L')}Z`).join('');
+  function annotationGroup(item, graphics, faded) {
+    const { annotation } = item;
+    const g = svg('g', { class: 'dw-annotation', 'data-annotation': annotation.id, 'data-kind': annotation.kind, 'data-state': item.state, 'data-text': item.text });
+    g.classList.toggle('dw-lost', item.state === 'lost');
+    g.classList.toggle('dw-faded', faded);
+    g.classList.toggle('dw-marked', marked.has(annotation.id));
+    if (!graphics) return g;
+    const lines = pathOf(graphics.strokes.map((stroke) => stroke.curve));
+    g.append(svg('path', { class: 'dw-ann-hit-box', d: polygonsOf(graphics.hit.boxes) }), svg('path', { class: 'dw-ann-hit', d: lines }));
+    g.append(svg('path', { class: 'dw-dim', d: lines }), svg('path', { class: 'dw-dim-fill', d: polygonsOf(graphics.fills.map((fill) => fill.points)) }));
+    for (const text of graphics.texts) {
+      const r = (text.angle ?? 0) * Math.PI / 180, c = Math.cos(r), sn = Math.sin(r);
+      const node = svg('text', { class: 'dw-dim-text', 'font-size': text.size, transform: `matrix(${round(c)} ${round(sn)} ${round(sn)} ${round(-c)} ${round(text.at[0])} ${round(text.at[1])})` });
+      node.textContent = text.text;
+      g.append(node);
+    }
+    if (item.state === 'lost') { const title = svg('title'); title.textContent = `Its geometry is gone: ${item.reason}. Select it, then Re-attach Dimension or Delete.`; g.append(title); }
+    return g;
+  }
+  function drawAnnotations(sheet, entries) {
+    const memory = memoryOf(sheet);
+    const measured = measureSheet(sheet, entries, { last: memory, memo: resolveMemo });
+    lastMeasured = measured;
+    const style = styleOf(sheet);
+    const keep = new Set(), order = [];
+    for (const item of measured.values()) {
+      const id = item.annotation.id;
+      if (item.state === 'ok' && item.annotation.kind !== 'note') memory.set(id, item.text);
+      const faded = entries.get(item.view)?.state !== 'current';
+      const view = sheet.views.find((other) => other.id === item.view);
+      const graphics = item.state === 'waiting' || !view ? null : annotationGraphics(item, style, view);
+      const signature = JSON.stringify([graphics, item.state, item.reason ?? '', item.text, faded, marked.has(id)]);
+      let drawnItem = annotationsDrawn.get(id);
+      if (!drawnItem || drawnItem.signature !== signature) {
+        const group = annotationGroup(item, graphics, faded);
+        drawnItem?.group.remove();
+        drawnItem = { signature, group };
+        annotationsDrawn.set(id, drawnItem);
+      }
+      keep.add(id);
+      order.push(drawnItem.group);
+    }
+    for (const [id, item] of annotationsDrawn) if (!keep.has(id)) { item.group.remove(); annotationsDrawn.delete(id); }
+    order.forEach((node, index) => { if (annotationsGroup.children[index] !== node) annotationsGroup.insertBefore(node, annotationsGroup.children[index] ?? null); });
+    canvas.dataset.annotations = JSON.stringify([...measured.values()].map((item) => ({ id: item.annotation.id, kind: item.annotation.kind, view: item.view, state: item.state, text: item.text, ...(item.reason ? { reason: item.reason } : {}) })));
+  }
+  // An annotation's references brought up to date with what they resolve to now (null when nothing changed or one is lost).
+  function refreshedRefs(id) {
+    const item = lastMeasured.get(id);
+    if (!item || item.state !== 'ok' || !item.found?.every((found) => found.geometry)) return null;
+    const refs = item.annotation.refs.map((ref, index) => refreshedRef(ref, item.found[index]));
+    return JSON.stringify(refs) === JSON.stringify(item.annotation.refs) ? null : refs;
+  }
+  const annotationById = (id, sheet = sheetOf()) => annotationsOf(sheet).find((item) => item.id === id) ?? null;
+  function freshAnnotationId(sheet) {
+    const marks = highWater.get(docKey()) ?? { s: 0, v: 0 };
+    const slot = `a:${sheet.id}`;
+    const id = nextId(annotationsOf(sheet), 'a', marks[slot] ?? 0);
+    marks[slot] = Number(id.slice(1));
+    highWater.set(docKey(), marks);
+    return id;
+  }
+
+  // ---- The Dimension and Note tools ------------------------------------------------------------------------------------------------
+  // A tool stays open: every dimension or note placed is its own Undo step (as Fusion's Dimension command); Esc drops the picks made so
+  // far, then closes the tool, as Close does.
+  let hoverFrame = 0, hoverAt = null;
+  function queueHover(at) {
+    hoverAt = at;
+    if (hoverFrame) return;
+    hoverFrame = requestAnimationFrame(() => { hoverFrame = 0; if (session?.tool && hoverAt) { session.pointerAt = hoverAt; hover = targetAt(hoverAt); drawTool(); } });
+  }
+  // What the tool would pick at a sheet point: { pick, view, result, frame } in the topmost view there, or null.
+  function targetAt(at) {
+    const sheet = sheetOf();
+    if (!sheet || !camera) return null;
+    let frames;
+    try { frames = sheetFrames(sheet); } catch { return null; }
+    const reach = { pointReach: 7 / camera.k, curveReach: 5 / camera.k };
+    for (const view of [...sheet.views].reverse()) {
+      const box = boxes.get(view.id), entry = lastEntries.get(view.id);
+      if (!box || !entry?.result || at[0] < box.min[0] - 3 || at[0] > box.max[0] + 3 || at[1] < box.min[1] - 3 || at[1] > box.max[1] + 3) continue;
+      const frame = frames.get(view.id);
+      const pick = pickAt(sheet, view, entry.result, frame, at, reach);
+      if (pick) return { pick, view, result: entry.result, frame };
+    }
+    return null;
+  }
+  const viewPlace = (sheet, view, result) => { const k = baseScale(sheet, view); return multiply(translation(view.at[0] - k * result.anchor[0], view.at[1] - k * result.anchor[1]), scaling(k)); };
+  // The picks, what is under the pointer and the dimension that would be placed, drawn over the sheet.
+  function drawTool() {
+    const sheet = sheetOf();
+    if (!session?.tool || !sheet || !camera) { toolGroup.replaceChildren(); return; }
+    const parts = [];
+    const mark = (pick, cls) => {
+      const view = sheet.views.find((item) => item.id === pick.view), entry = lastEntries.get(pick.view);
+      if (!view || !entry?.result) return;
+      const m = viewPlace(sheet, view, entry.result);
+      if (pick.kind === 'curve') parts.push(svg('path', { class: cls, d: pathOf([transformCurve(pick.g, m)]) }));
+      else {
+        const p = transformCurve({ kind: 'point', p: pick.at }, m).p;
+        parts.push(svg('circle', { class: `${cls} dw-pick-point`, cx: round(p[0]), cy: round(p[1]), r: round(4 / camera.k) }));
+      }
+    };
+    for (const pick of session.picks ?? []) mark(pick, 'dw-picked');
+    if (session.target) mark(session.target, 'dw-picked');
+    if (hover) mark(hover.pick, 'dw-hover');
+    // The dimension the next click would place, following the pointer.
+    if (session.kind === 'dimension' && session.picks.length && session.pointerAt) {
+      const made = candidateAt(session.pointerAt);
+      if (made?.annotation) {
+        const trial = { ...sheet, annotations: [{ ...made.annotation, id: 'a0' }] };
+        const [item] = measureSheet(trial, lastEntries).values();
+        const view = sheet.views.find((other) => other.id === item?.view);
+        if (item && view && item.state === 'ok') {
+          const graphics = annotationGraphics(item, styleOf(sheet), view);
+          parts.push(svg('path', { class: 'dw-preview', d: pathOf(graphics.strokes.map((stroke) => stroke.curve)) }));
+          parts.push(svg('path', { class: 'dw-preview-fill', d: polygonsOf(graphics.fills.map((fill) => fill.points)) }));
+          for (const text of graphics.texts) {
+            const r = (text.angle ?? 0) * Math.PI / 180, c = Math.cos(r), sn = Math.sin(r);
+            const node = svg('text', { class: 'dw-preview-text', 'font-size': text.size, transform: `matrix(${round(c)} ${round(sn)} ${round(sn)} ${round(-c)} ${round(text.at[0])} ${round(text.at[1])})` });
+            node.textContent = text.text;
+            parts.push(node);
+          }
+          canvas.dataset.preview = item.text;
+        }
+      }
+    } else delete canvas.dataset.preview;
+    toolGroup.replaceChildren(...parts);
+    canvas.dataset.hover = hover ? `${hover.pick.kind}:${hover.pick.source.b}/${hover.pick.source.e ?? `f${hover.pick.source.f}`}${hover.pick.p ? `/${hover.pick.p}` : ''}` : '';
+  }
+  // The dimension the picks make with its label at `at`, or null.
+  function candidateAt(at) {
+    const sheet = sheetOf();
+    const view = sheet?.views.find((item) => item.id === session?.view);
+    const entry = view ? lastEntries.get(view.id) : null;
+    if (!view || !entry?.result) return null;
+    let frames;
+    try { frames = sheetFrames(sheet); } catch { return null; }
+    return dimensionFor(sheet, view, entry.result, frames.get(view.id), session.picks, at);
+  }
+  const samePick = (a, b) => a.source.b === b.source.b && a.source.e === b.source.e && a.source.f === b.source.f && a.p === b.p;
+  function toolClick(at) {
+    const sheet = sheetOf();
+    if (!sheet || !session?.tool) return;
+    panelError = '';
+    const target = targetAt(at);
+    if (session.kind === 'dimension') {
+      const picks = session.picks;
+      if (target && picks.length < 2 && (!picks.length || (target.view.id === picks[0].view && !picks.some((pick) => samePick(pick, target.pick))))) {
+        // With one pick, another line or point is the second pick when the two can be measured together; else the click places.
+        const trial = picks.length ? dimensionFor(sheet, target.view, target.result, target.frame, [...picks, target.pick], at) : null;
+        if (!trial?.error) {
+          picks.push(target.pick);
+          session.view = target.view.id;
+          hover = null;
+          renderPanel();
+          drawTool();
+          changed();
+          return;
+        }
+        if (candidateAt(at)?.need) { fail(trial.error); return; }
+      }
+      if (!picks.length) return;
+      const made = candidateAt(at);
+      if (!made || made.need) { block(made?.need ?? 'Pick again: that view has no lines yet.'); return; }
+      if (made.error) { fail(made.error); return; }
+      placeDimension(sheet, made.annotation);
+      return;
+    }
+    // Note: first its leader's target (a line or a point), then where its text goes.
+    if (!session.target && target) {
+      const k = baseScale(sheet, target.view);
+      const q = [target.result.anchor[0] + (at[0] - target.view.at[0]) / k, target.result.anchor[1] + (at[1] - target.view.at[1]) / k];
+      const leader = leaderFor(target.result, target.frame, target.pick, q);
+      if (leader) { session.target = target.pick; session.leader = leader; session.view = target.view.id; hover = null; renderPanel(); drawTool(); changed(); return; }
+    }
+    const viewId = session.view ?? viewNear(sheet, at);
+    const view = sheet.views.find((item) => item.id === viewId);
+    if (!view) { fail('Place a view first: a note belongs to a view.'); return; }
+    openNoteEditor({ sheetId: sheet.id, view: view.id, at: [round(at[0] - view.at[0]), round(at[1] - view.at[1])], text: '', leader: session.leader ?? null });
+  }
+  // The view under a sheet point, else the nearest one.
+  function viewNear(sheet, at) {
+    let best = null, distance = Infinity;
+    for (const view of sheet.views) {
+      const box = boxes.get(view.id) ?? { min: view.at, max: view.at };
+      const d = Math.hypot(Math.max(box.min[0] - at[0], 0, at[0] - box.max[0]), Math.max(box.min[1] - at[1], 0, at[1] - box.max[1]));
+      if (d < distance) { distance = d; best = view.id; }
+    }
+    return best;
+  }
+  function placeDimension(sheet, annotation) {
+    const at = annotation.at.map((value) => round(value));
+    if (session.reattach) {
+      const { kind, refs, orient, view } = annotation;
+      const next = attempt(() => updateAnnotation(committed(), sheet.id, session.reattach, { kind, refs, view, at, ...(orient ? { orient } : {}) }));
+      if (!next) return;
+      const id = session.reattach;
+      if (!commit(next)) return;
+      marked = new Set([id]);
+      endTool();
+      return;
+    }
+    const id = freshAnnotationId(sheet);
+    const next = attempt(() => addAnnotation(committed(), sheet.id, { ...annotation, at }, { id }).drawings);
+    if (!next || !commit(next)) return;
+    marked = new Set([id]);
+    session.picks = [];
+    session.view = null;
+    hover = null;
+    renderPanel();
+    refresh();
+  }
+  function startTool(kind, reattach = null) {
+    const sheet = sheetOf(committed());
+    if (!sheet) return;
+    selected = new Set();
+    if (!reattach) marked = new Set();
+    startSession({ kind, sheetId: sheet.id, tool: true, picks: [], target: null, leader: null, view: null, ...(reattach ? { reattach } : {}) });
+  }
+  function endTool() {
+    session = null;
+    hover = null;
+    panelError = '';
+    panel.hidden = true;
+    toolGroup.replaceChildren();
+    refresh();
+    root.focus({ preventScroll: true });
+  }
+  // Picks made so far are dropped (Esc in a tool with picks).
+  function dropPicks() {
+    session.picks = [];
+    session.target = null;
+    session.leader = null;
+    session.view = null;
+    panelError = '';
+    renderPanel();
+    drawTool();
+  }
+  const toolBusy = () => Boolean(session?.tool && (session.picks.length || session.target));
+  function toolPrompt() {
+    if (!session?.tool) return '';
+    if (session.kind === 'note') return session.target ? 'Click where the text goes' : 'Click a line or a point for the leader arrow, or the paper for a note without one';
+    const picks = session.picks;
+    if (!picks.length) return session.reattach ? 'Pick the geometry this dimension measures now: an edge, a circle, an arc or a point' : 'Pick an edge, a circle, an arc or a point of a view';
+    if (picks.length === 2) return 'Click where the dimension goes · Esc picks again';
+    if (picks[0].kind === 'point') return 'Pick a second point, or the centre of a circle or an arc';
+    return 'Click where the dimension goes (beside a line: horizontal or vertical), or pick a second line or point';
+  }
+  const describePick = (pick) => (pick.kind === 'point' ? (pick.p === 'c' ? 'a centre' : 'a point') : pick.source.f !== undefined ? 'a silhouette' : 'a curve');
+
+  // ---- Note text -----------------------------------------------------------------------------------------------------------------------
+  // A text field over the sheet where the note's text goes: Enter (or a click elsewhere) keeps it as one Undo step, Esc drops it.
+  function openNoteEditor(spec) {
+    finishNoteEditor(false);
+    const sheet = sheetOf();
+    const view = sheet?.views.find((item) => item.id === spec.view);
+    if (!sheet || !view || !camera) return;
+    const [, h] = paperSize(sheet);
+    const point = [view.at[0] + spec.at[0], view.at[1] + spec.at[1]];
+    const size = Math.max(11, styleOf(sheet).text * camera.k);
+    const input = html('input', { type: 'text', class: 'drawing-note-editor', 'aria-label': 'Note text', maxlength: NOTE_LIMIT, value: spec.text, placeholder: 'Note text' });
+    input.style.left = `${Math.round(camera.x + point[0] * camera.k)}px`;
+    input.style.top = `${Math.round(camera.y + (h - point[1]) * camera.k - size * 1.25)}px`;
+    input.style.fontSize = `${Math.round(size)}px`;
+    const editor = { ...spec, input, done: false };
+    noteEditor = editor;
+    input.addEventListener('keydown', (event) => {
+      event.stopPropagation();
+      if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); finishNoteEditor(true); }
+      else if (event.key === 'Escape') { event.preventDefault(); finishNoteEditor(false); }
+    });
+    input.addEventListener('blur', () => { if (noteEditor === editor) finishNoteEditor(true); });
+    root.append(input);
+    input.focus({ preventScroll: true });
+    input.select();
+    changed();
+  }
+  function finishNoteEditor(keep) {
+    const editor = noteEditor;
+    if (!editor || editor.done) return;
+    editor.done = true;
+    noteEditor = null;
+    const text = editor.input.value;
+    editor.input.remove();
+    if (keep && text.trim()) {
+      if (editor.id) {
+        const next = attempt(() => updateAnnotation(committed(), editor.sheetId, editor.id, { text }));
+        if (next) commit(next);
+      } else {
+        const sheet = sheetOf(committed(), editor.sheetId);
+        const id = sheet ? freshAnnotationId(sheet) : null;
+        const next = id ? attempt(() => addAnnotation(committed(), editor.sheetId, { kind: 'note', view: editor.view, refs: editor.leader ? [editor.leader] : [], at: editor.at, text }, { id }).drawings) : null;
+        if (next && commit(next)) marked = new Set([id]);
+      }
+    }
+    if (session?.kind === 'note') { session.target = null; session.leader = null; session.view = null; renderPanel(); }
+    root.focus({ preventScroll: true });
+    refresh();
+  }
+  function editNote(id) {
+    const sheet = sheetOf(committed());
+    const note = annotationById(id, sheet);
+    if (!note || note.kind !== 'note') { block('Select one note first.'); return; }
+    openNoteEditor({ sheetId: sheet.id, id, view: note.view, at: note.at, text: note.text });
+  }
+  function removeMarked() {
+    const sheet = sheetOf(committed());
+    if (!sheet || !marked.size) return;
+    const ids = [...marked].filter((id) => annotationById(id, sheet));
+    const next = attempt(() => deleteAnnotations(committed(), sheet.id, ids));
+    if (next && commit(next, `${ids.length === 1 ? '1 dimension or note' : `${ids.length} dimensions and notes`} deleted · Undo brings ${ids.length === 1 ? 'it' : 'them'} back`)) marked = new Set();
+  }
+
   // ---- Drawing the sheet -------------------------------------------------------------------------------------------------------------
   const drawn = new Map(); // view id -> { signature, group }
   const boxes = new Map(); // view id -> box on the sheet (mm), of the line work shown
@@ -593,14 +994,16 @@ export function createDrawingUI({
     const auto = autoTitle(sheet, ctx);
     const notes = modelNotes(editor.state);
     canvas.dataset.sheetNotes = JSON.stringify(notes);
-    const signature = JSON.stringify([sheet.size, sheet.orientation, sheet.projection, sheet.title, index, count, auto, notes]);
+    const units = unitsText(sheet);
+    const signature = JSON.stringify([sheet.size, sheet.orientation, sheet.projection, sheet.title, index, count, auto, notes, units]);
     if (signature === frameSignature) return;
     frameSignature = signature;
     const [w, h] = paperSize(sheet);
     paper.setAttribute('width', w);
     paper.setAttribute('height', h);
     flip.setAttribute('transform', `matrix(1 0 0 -1 0 ${h})`);
-    const plot = plotSheet({ ...sheet, views: [] }, new Map(), { index, count, auto, notes });
+    const plot = plotSheet({ ...sheet, views: [], annotations: [] }, new Map(), { index, count, auto, notes });
+    if (units) plot.texts.push(units);
     const parts = [];
     const byClass = new Map();
     for (const stroke of plot.strokes) {
@@ -609,7 +1012,7 @@ export function createDrawingUI({
     }
     for (const [name, list] of byClass) parts.push(svg('path', { class: name, d: list.join('') }));
     for (const text of plot.texts) {
-      const node = svg('text', { class: text.layer === 'note' ? 'dw-sheet-note' : text.bold ? 'dw-text dw-bold' : 'dw-text', transform: `matrix(1 0 0 -1 ${round(text.at[0])} ${round(text.at[1])})`, 'font-size': text.size });
+      const node = svg('text', { class: text.layer === 'note' ? 'dw-sheet-note' : text.layer === 'dimension' ? 'dw-text dw-units' : text.bold ? 'dw-text dw-bold' : 'dw-text', transform: `matrix(1 0 0 -1 ${round(text.at[0])} ${round(text.at[1])})`, 'font-size': text.size });
       node.textContent = text.text;
       parts.push(node);
     }
@@ -659,6 +1062,12 @@ export function createDrawingUI({
   const resultId = (result) => { if (!result) return 0; if (!resultIds.has(result)) resultIds.set(result, ++resultSerial); return resultIds.get(result); };
   function redraw() {
     if (!active) return;
+    const started = performance.now();
+    drawSheet();
+    // Read-only hook for tests: how long the last redraw of the sheet took (ms).
+    canvas.dataset.redrawMs = String(Math.round((performance.now() - started) * 100) / 100);
+  }
+  function drawSheet() {
     const drawings = shown();
     const sheet = sheetOf(drawings);
     root.dataset.sheet = sheet?.id ?? '';
@@ -702,6 +1111,8 @@ export function createDrawingUI({
     // Keep the document order of the groups as the sheet's, without moving nodes that are already in place.
     order.forEach((node, index) => { if (viewsGroup.children[index] !== node) viewsGroup.insertBefore(node, viewsGroup.children[index] ?? null); });
     if (session?.kind !== 'projected') ghost.setAttribute('visibility', 'hidden');
+    drawAnnotations(sheet, entries);
+    drawTool();
     canvas.dataset.views = String(sheet.views.length);
     canvas.dataset.current = String([...entries.values()].filter((entry) => entry.state === 'current').length);
     canvas.dataset.states = JSON.stringify(Object.fromEntries([...entries].map(([id, entry]) => [id, entry.state])));
@@ -714,10 +1125,22 @@ export function createDrawingUI({
   function failureText() {
     const sheet = active ? sheetOf() : null;
     const failed = sheet ? sheet.views.filter((view) => lastEntries.get(view.id)?.state === 'failed') : [];
-    if (!failed.length) return '';
+    if (!failed.length) return sheet ? lostText(sheet) : '';
     const error = String(lastEntries.get(failed[0].id).error ?? '').trim().replace(/[.\s]+$/, '');
     const more = failed.length > 1 ? ` (and ${failed.length === 2 ? '1 more view' : `${failed.length - 1} more views`})` : '';
     return `${sheet.name}, ${viewName(sheet, failed[0])} could not be drawn${more}: ${error}. Update Views tries again.`;
+  }
+  // Dimensions and notes of the open sheet whose geometry is gone, as one canvas notice ('' when none): how many, the first by name
+  // with why, and what to do. They stay on the sheet (drawn where they were, their values struck through) until re-attached or deleted.
+  function lostText(sheet) {
+    const lost = [...lastMeasured.values()].filter((item) => item.state === 'lost');
+    if (!lost.length) return '';
+    const first = lost[0];
+    const notes = lost.every((item) => item.annotation.kind === 'note'), dimensions = lost.every((item) => item.annotation.kind !== 'note');
+    const noun = lost.length === 1 ? (notes ? '1 note' : '1 dimension') : `${lost.length} ${notes ? 'notes' : dimensions ? 'dimensions' : 'dimensions and notes'}`;
+    const label = first.annotation.kind === 'note' ? `the note "${first.text.length > 30 ? `${first.text.slice(0, 29)}…` : first.text}"` : `${KIND_LABELS[first.annotation.kind].toLowerCase()} ${first.text}`;
+    const view = sheet.views.find((item) => item.id === first.view);
+    return `${sheet.name}: ${noun} lost ${lost.length === 1 ? 'its' : 'their'} geometry (${label} on the ${viewName(sheet, view).replace(/^./, (c) => c.toLowerCase())}: ${first.reason}). Select ${lost.length === 1 ? 'it' : 'one'} to re-attach or delete ${lost.length === 1 ? 'it' : 'it'}.`;
   }
   const baseScale = (sheet, view) => {
     const byId = new Map(sheet.views.map((item) => [item.id, item]));
@@ -813,7 +1236,10 @@ export function createDrawingUI({
   }
   function cancelSession() {
     if (!session) return;
+    finishNoteEditor(false);
     session = null;
+    hover = null;
+    toolGroup.replaceChildren();
     panelError = '';
     panel.hidden = true;
     ghost.setAttribute('visibility', 'hidden');
@@ -822,6 +1248,8 @@ export function createDrawingUI({
   }
   function accept() {
     if (!session) return;
+    // A tool has nothing left to apply: every dimension or note it placed is already one Undo step.
+    if (session.tool) { finishNoteEditor(true); endTool(); return; }
     const done = session;
     // The panel's edits on the sheets as they are now; one that no longer applies (its sheet or view went away) cancels the command.
     const edited = draft();
@@ -947,6 +1375,27 @@ export function createDrawingUI({
         input.addEventListener('input', () => change((drawings) => updateSheet(drawings, session.sheetId, { title: { [key]: input.value } })));
         rows.push(field(TITLE_LABELS[key], html('span', { class: 'field' }, input), auto[key] !== undefined ? 'Leave it empty for the automatic value' : ''));
       }
+      // The sheet's dimension style: text height, arrow size, precision and units (values are measured in the document's millimetres).
+      rows.push(html('div', { class: 'drawing-subhead', text: 'Dimensions' }));
+      const style = styleOf(sheet);
+      const length = (key, label, hint) => {
+        const [lo, hi] = STYLE_LIMITS[key];
+        const input = html('input', { name: `dim-${key}`, type: 'number', min: lo, max: hi, step: 0.5, value: style[key], 'aria-label': label, title: hint });
+        input.addEventListener('change', () => {
+          const value = Number(input.value);
+          const valid = Number.isFinite(value) && value >= lo && value <= hi;
+          input.setAttribute('aria-invalid', String(!valid));
+          if (!valid) { fail(`${label} must be between ${lo} and ${hi} mm.`); return; }
+          change((drawings) => updateDimStyle(drawings, session.sheetId, { [key]: value }));
+        });
+        return field(label, html('span', { class: 'field' }, input), hint);
+      };
+      rows.push(length('text', 'Text height', 'Height of dimension and note text on paper, mm'), length('arrow', 'Arrow size', 'Length of the arrowheads on paper, mm'));
+      const decimals = select('dim-decimals', [0, 1, 2, 3, 4, 5, 6].map((value) => [String(value), value ? `0.${'0'.repeat(value)}` : '0']), String(style.decimals), 'Precision');
+      decimals.addEventListener('change', () => change((drawings) => updateDimStyle(drawings, session.sheetId, { decimals: Number(decimals.value) })));
+      const units = select('dim-units', Object.entries(DIM_UNITS).map(([key, unit]) => [key, `${unit.words[0].toUpperCase()}${unit.words.slice(1)} (${unit.label})`]), style.units, 'Units');
+      units.addEventListener('change', () => change((drawings) => updateDimStyle(drawings, session.sheetId, { units: units.value })));
+      rows.push(field('Precision', decimals, 'Decimals at most; trailing zeros are not written'), field('Units', units, 'The model is in millimetres; other units convert the values shown'));
       rows.push(footer());
     } else if (session.kind === 'base' || session.kind === 'edit') {
       const sheet = sheetOf();
@@ -1029,6 +1478,18 @@ export function createDrawingUI({
       rows.push(field('Hidden lines', hidden), field('Tangent edges', tangent, 'Edges between faces that meet smoothly'), field('Centre marks', centres, 'Centre marks on circles and centrelines on cylinders seen from the side'));
       if (session.kind === 'base') rows.push(html('p', { class: 'drawing-note', text: session.placed ? 'Click the sheet to move the view · OK places it' : 'Click the sheet where the view goes · OK places it' }));
       rows.push(footer());
+    } else if (session.tool) {
+      const dimension = session.kind === 'dimension';
+      const title = dimension ? (session.reattach ? 'Re-attach Dimension' : 'Dimension') : 'Note';
+      panel.setAttribute('aria-label', title);
+      rows.push(html('header', { text: title.toUpperCase() }));
+      if (session.reattach) rows.push(html('p', { class: 'drawing-note', text: `${KIND_LABELS[annotationById(session.reattach)?.kind] ?? 'Dimension'}: the new picks replace what it measured` }));
+      const picked = dimension ? session.picks : session.target ? [session.target] : [];
+      rows.push(field(dimension ? 'Picked' : 'Leader to', html('span', { class: 'drawing-value', 'data-picks': String(picked.length), text: picked.length ? picked.map(describePick).join(', ') : 'nothing yet' })));
+      rows.push(html('p', { class: 'drawing-note drawing-prompt', text: toolPrompt() }));
+      const close = html('button', { id: 'drawing-close', class: 'primary', type: 'button', text: 'Close', title: 'Close the tool (Enter); what it placed stays' });
+      close.addEventListener('click', () => accept());
+      rows.push(html('footer', {}, close));
     } else if (session.kind === 'projected') {
       panel.setAttribute('aria-label', 'Projected View');
       const sheet = sheetOf();
@@ -1067,9 +1528,14 @@ export function createDrawingUI({
     if (id === 'open') return drawings.sheets.length ? (canEnter() || active ? '' : 'Finish the open command first.') : 'This design has no drawing sheets yet; New Drawing makes one.';
     if (!active) return 'Open a drawing first.';
     if (id === 'finish') return '';
-    if (editor.state.pending && ['new-sheet', 'sheet-settings', 'rename-sheet', 'duplicate-sheet', 'delete-sheet', 'base-view', 'projected-view', 'iso-view', 'edit-view', 'delete-view'].includes(id)) return 'The model is updating; wait for it to finish.';
+    if (editor.state.pending && ['new-sheet', 'sheet-settings', 'rename-sheet', 'duplicate-sheet', 'delete-sheet', 'base-view', 'projected-view', 'iso-view', 'edit-view', 'delete-view', 'dimension', 'note', 'edit-note', 'reattach', 'delete-annotation'].includes(id)) return 'The model is updating; wait for it to finish.';
     if (!sheet && id !== 'new-sheet') return 'There is no open sheet.';
     if (id === 'projected-view' && !sheet.views.length) return 'Place a base view first.';
+    if (['dimension', 'note'].includes(id) && !sheet.views.length) return 'Place a view first: dimensions and notes belong to a view.';
+    const markedOnes = [...marked].map((item) => annotationById(item, sheet)).filter(Boolean);
+    if (id === 'edit-note' && !(markedOnes.length === 1 && markedOnes[0].kind === 'note')) return 'Select one note first.';
+    if (id === 'reattach' && !(markedOnes.length === 1 && markedOnes[0].kind !== 'note')) return 'Select one dimension first.';
+    if (id === 'delete-annotation' && !markedOnes.length) return 'Select dimensions or notes first.';
     if ((id === 'edit-view') && selected.size !== 1) return 'Select one view first.';
     if (id === 'delete-view' && !selected.size) return 'Select views first.';
     if (id === 'stop-views' && !compute.status().busy) return 'No view is being computed.';
@@ -1098,7 +1564,7 @@ export function createDrawingUI({
     if (id === 'new') { if (!active) enter(null); startNew(); return; }
     if (id === 'open') { enter(sheetId ?? committed().sheets[0]?.id ?? null); return; }
     if (id === 'finish') { leave(); return; }
-    if (session && !['update-views', 'stop-views'].includes(id)) cancelSession();
+    if (session && !['update-views', 'stop-views', 'delete-annotation'].includes(id)) cancelSession();
     const sheet = sheetOf(committed());
     switch (id) {
       case 'new-sheet': {
@@ -1128,6 +1594,11 @@ export function createDrawingUI({
       case 'projected-view': startProjected(); break;
       case 'edit-view': startEdit(); break;
       case 'delete-view': removeSelected(); break;
+      case 'dimension': startTool('dimension'); break;
+      case 'note': startTool('note'); break;
+      case 'reattach': startTool('dimension', [...marked][0]); break;
+      case 'edit-note': editNote([...marked][0]); break;
+      case 'delete-annotation': removeMarked(); break;
       case 'update-views': pausedHash = null; compute.retry(lastJobs().map((job) => job.key)); refresh(); break;
       case 'stop-views': stopComputing(); break;
       case 'export-pdf': void exportDrawing('pdf'); break;
@@ -1143,7 +1614,8 @@ export function createDrawingUI({
     const sheet = sheetOf(committed());
     if (!sheet || !selected.size) return;
     const result = attempt(() => deleteViews(committed(), sheet.id, [...selected]));
-    if (result && commit(result.drawings, `${result.removed.length === 1 ? '1 view' : `${result.removed.length} views`} deleted`)) selected = new Set();
+    const withThem = result?.annotations.length ? ` with ${result.annotations.length === 1 ? 'its dimension or note' : `${result.annotations.length} dimensions and notes`}` : '';
+    if (result && commit(result.drawings, `${result.removed.length === 1 ? '1 view' : `${result.removed.length} views`} deleted${withThem}`)) selected = new Set();
   }
   function stopComputing() {
     pausedHash = modelHash(editor.state);
@@ -1212,14 +1684,16 @@ export function createDrawingUI({
           if (note) notes.push(`${sheet.name}, ${viewName(sheet, view)}: ${note}`);
         }
         const index = drawings.sheets.indexOf(sheet);
-        plots.push({ sheet, plot: plotSheet(sheet, results, { index, count: drawings.sheets.length, auto: autoTitle(sheet, ctx), notes: sheetNotes }) });
+        plots.push({ sheet, plot: plotSheet(sheet, results, { index, count: drawings.sheets.length, auto: autoTitle(sheet, ctx), notes: sheetNotes, last: memoryOf(sheet) }) });
       }
       return { plots, notes, sheetNotes };
     }
     const stem = fileStem(projectName());
     // What the drawing leaves out is printed on its sheets (their notes); the status line only points to them.
     const noteCount = sheetNotes.length + notes.length;
-    const leftOut = noteCount ? ` · ${noteCount === 1 ? '1 note on the drawing says' : `${noteCount} notes on the drawing say`} what it leaves out` : '';
+    const lostCount = plots.reduce((sum, { plot }) => sum + (plot.annotations ?? []).filter((item) => item.state === 'lost').length, 0);
+    const leftOut = (noteCount ? ` · ${noteCount === 1 ? '1 note on the drawing says' : `${noteCount} notes on the drawing say`} what it leaves out` : '')
+      + (lostCount ? ` · ${lostCount === 1 ? '1 dimension whose geometry is gone is' : `${lostCount} dimensions whose geometry is gone are`} struck through` : '');
     try {
       if (format === 'pdf' || format === 'print') {
         const bytes = writePdf(plots.map(({ plot }) => plot), { title: stem });
@@ -1260,9 +1734,11 @@ export function createDrawingUI({
 
   // ---- Workspace --------------------------------------------------------------------------------------------------------------------
   function forgetSheet() {
-    selected = new Set(); camera = null; frameSignature = ''; lastEntries = new Map(); lastNotes = {};
+    selected = new Set(); marked = new Set(); hover = null; camera = null; frameSignature = ''; lastEntries = new Map(); lastNotes = {}; lastMeasured = new Map();
     for (const item of drawn.values()) item.group.remove();
-    drawn.clear(); boxes.clear();
+    for (const item of annotationsDrawn.values()) item.group.remove();
+    drawn.clear(); boxes.clear(); annotationsDrawn.clear();
+    toolGroup.replaceChildren();
   }
   function open(id) {
     if (id !== sheetId) forgetSheet();
@@ -1287,6 +1763,7 @@ export function createDrawingUI({
   // `quiet`: the app is switching documents and renders itself afterwards.
   function leave({ quiet = false } = {}) {
     if (!active) return;
+    finishNoteEditor(false);
     if (session) cancelSession();
     if (exporting) exporting.stopped = true;
     compute.stop();
@@ -1330,6 +1807,10 @@ export function createDrawingUI({
     tree.replaceChildren(...rows);
   }
 
+  // A panel is open (a tool only while it holds picks, so Undo and Redo reach the dimensions it placed), a view or a dimension is being
+  // dragged, or a note's text is being written.
+  const editingNow = () => active && ((Boolean(session) && !(session.tool && !toolBusy())) || pointer?.kind === 'move' || pointer?.kind === 'annotation' || Boolean(noteEditor));
+
   // ---- Keys --------------------------------------------------------------------------------------------------------------------------
   // Keys while the workspace is shown. Returns true when the key was taken.
   function key(event) {
@@ -1339,11 +1820,12 @@ export function createDrawingUI({
     if (event.key === 'Escape') {
       event.preventDefault();
       if (![...popups.map(({ menu }) => menu), workspaceMenu].every((menu) => menu.hidden)) closeMenus();
-      else if (pointer) { const done = pointer; pointer = null; if (done.kind === 'move') redraw(); }
+      else if (pointer) { const done = pointer; pointer = null; if (done.kind === 'move' || done.kind === 'annotation') redraw(); }
+      else if (toolBusy()) dropPicks();
       else if (session) cancelSession();
       else if (exporting || compute.status().busy) { stopComputing(); refresh(); }
       else if (editor.state.pending) stopOperation();
-      else if (selected.size) { selected = new Set(); redraw(); }
+      else if (selected.size || marked.size) { selected = new Set(); marked = new Set(); redraw(); }
       changed();
       return true;
     }
@@ -1356,11 +1838,13 @@ export function createDrawingUI({
     if (typing) return false;
     if ((event.ctrlKey || event.metaKey) && !event.altKey && ['z', 'y'].includes(event.key.toLowerCase())) {
       event.preventDefault();
-      if (session || pointer?.kind === 'move' || event.repeat || editor.state.pending) return true;
+      if (editingNow() || event.repeat || editor.state.pending) return true;
       if (event.key.toLowerCase() === 'y' || event.shiftKey) void editor.redo(); else void editor.undo();
       return true;
     }
+    if (event.key === 'Delete' && plain && (!session || (session.tool && !toolBusy())) && marked.size) { event.preventDefault(); if (!event.repeat) run('delete-annotation'); return true; }
     if (event.key === 'Delete' && plain && !session && selected.size) { event.preventDefault(); if (!event.repeat) run('delete-view'); return true; }
+    if (event.key === 'Enter' && plain && !session && marked.size === 1 && annotationById([...marked][0])?.kind === 'note') { event.preventDefault(); if (!event.repeat) run('edit-note'); return true; }
     if (event.key.toLowerCase() === 'f' && plain && !event.shiftKey) { event.preventDefault(); fit(); return true; }
     return false;
   }
@@ -1394,6 +1878,8 @@ export function createDrawingUI({
     // A session over a sheet that changed underneath (Undo while it was open) is ended.
     if (session && session.sheetId && !drawings.sheets.some((sheet) => sheet.id === session.sheetId)) cancelSession();
     selected = new Set([...selected].filter((id) => sheetOf()?.views.some((view) => view.id === id)));
+    marked = new Set([...marked].filter((id) => annotationById(id)));
+    if (session?.reattach && !annotationById(session.reattach)) endTool();
     want(state);
     redraw();
   }
@@ -1410,6 +1896,8 @@ export function createDrawingUI({
     if (session?.kind === 'base') return 'Base View · click the sheet to place it · Enter: OK · Esc: Cancel';
     if (session?.kind === 'edit') return 'Edit View · Enter: OK · Esc: Cancel';
     if (session?.kind === 'projected') return session.parent ? `Projected View · click or drag out from the parent to place views (${session.made.length} placed) · Enter: OK · Esc: Cancel` : 'Projected View · click the view to project from';
+    if (noteEditor) return 'Note · type its text · Enter keeps it · Esc drops it';
+    if (session?.tool) return `${session.kind === 'note' ? 'Note' : session.reattach ? 'Re-attach Dimension' : 'Dimension'} · ${toolPrompt()} · ${toolBusy() ? 'Esc: pick again' : 'Esc or Enter: close the tool'}`;
     const states = [...lastEntries.values()].map((entry) => entry.state);
     const stale = states.filter((state) => state === 'stale' || state === 'waiting').length;
     const noted = Object.keys(lastNotes).length;
@@ -1422,7 +1910,12 @@ export function createDrawingUI({
     // failed step's own failure is the canvas notice's too); the line only counts the views with a note.
     if (noted) parts.push(noted === 1 ? '1 view leaves something out (see the note under it)' : `${noted} views leave something out (see the notes under them)`);
     if (stale) parts.push(`${stale} out of date${pausedHash !== null ? ' · Update Views recomputes' : ''}`);
-    if (selected.size) parts.push(`${selected.size === 1 ? '1 view' : `${selected.size} views`} selected · drag to move · double-click to edit · Delete removes`);
+    const annotationCount = annotationsOf(sheet).length;
+    if (annotationCount) parts.push(annotationCount === 1 ? '1 dimension or note' : `${annotationCount} dimensions and notes`);
+    if (marked.size) {
+      const notes = [...marked].every((id) => annotationById(id, sheet)?.kind === 'note');
+      parts.push(`${marked.size === 1 ? (notes ? '1 note' : '1 dimension') : `${marked.size} selected`} · drag to move · Delete removes${notes && marked.size === 1 ? ' · double-click or Enter edits its text' : ''}`);
+    } else if (selected.size) parts.push(`${selected.size === 1 ? '1 view' : `${selected.size} views`} selected · drag to move · double-click to edit · Delete removes`);
     else if (sheet.views.length) parts.push('drag a view to move it · double-click to edit it · drag the paper to pan · wheel zooms');
     else parts.push('Base View places the first view');
     return parts.join(' · ');
@@ -1447,7 +1940,7 @@ export function createDrawingUI({
     get active() { return active; },
     get busy() { return compute.status().busy || Boolean(exporting); },
     // A panel is open or a view is being dragged: Undo and Redo wait for it (main.js).
-    get editing() { return active && (Boolean(session) || pointer?.kind === 'move'); },
+    get editing() { return editingNow(); },
     popups,
     render,
     key,

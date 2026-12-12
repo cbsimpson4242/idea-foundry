@@ -165,6 +165,65 @@ test('every option applies to the mix with the same meaning: each item along its
   }
 });
 
+test('every option with Join and with Cut gives what two steps give', () => {
+  const top = topOf(run(base()));
+  const xy = { kind: 'plane', ref: { origin: 'XY' } };
+  // The top of f2 and the circle over f8, each tool reaching only its own body (Objects split the same way over the two steps).
+  const cases = {
+    join: [
+      { taper: 5 },
+      { direction: 'symmetric', distance: 3 },
+      { direction: 'two', distance: 3, side2: { distance: 2 } },
+      { direction: 'two', distance: 3, side2: { distance: 2, taper: -4 }, taper: 6 },
+      { start: { type: 'offset', offset: -2 } },
+      { start: { type: 'object', object: xy }, distance: 5 },
+      { extent: { type: 'object', object: xy }, start: { type: 'offset', offset: 3 } },
+      { extent: { type: 'all', flip: true } },
+    ],
+    cut: [
+      { taper: 5, distance: -4 },
+      { direction: 'symmetric', distance: 3 },
+      { direction: 'two', distance: 3, side2: { distance: 2 } },
+      { direction: 'two', distance: 3, side2: { distance: 2, taper: -4 }, taper: 6 },
+      { start: { type: 'offset', offset: 2 }, distance: -4 },
+      { extent: { type: 'object', object: xy }, start: { type: 'offset', offset: -3 } },
+      { extent: { type: 'all', flip: true } },
+    ],
+  };
+  const before = run([...base(), circle]);
+  for (const [operation, options] of Object.entries(cases)) {
+    for (const rest of options) {
+      const what = `${operation} ${JSON.stringify(rest)}`;
+      const step = mixed(top, { ...rest, operation, targets: ['f2', 'f8'] });
+      validateFeature(step);
+      const one = run([...base(), circle, step]);
+      sameShapes(one, run([...base(), circle, ...twoSteps(top, { ...rest, operation }, { p: ['f8'], q: ['f2'] })]), what);
+      assert.ok(Math.abs(one.volume - before.volume) > 1, `${what}: the step changed the model`);
+    }
+  }
+  // From Object with Cut: on these bodies one item alone would remove nothing from XY up or down (two steps would refuse it, one
+  // step cuts with the union), so a circle over f2 and the top, both cut from XY up into f2.
+  const low = circleSketch(3, [10, 5], { id: 'f4' });
+  const from = { ...mixed(top, { operation: 'cut', distance: 4, start: { type: 'object', object: xy }, targets: ['f2'] }), sketch: 'f4', profiles: keys(low) };
+  const fromOne = run([...base(), low, from]);
+  sameShapes(fromOne, run([...base(), low, { ...profilePartOf(from), id: 'f21' }, { ...facePartOf(from), id: 'f22' }]), 'cut from XY');
+  near(fromOne.volume, 1200 + 1000, 'f2 cut from z = 0 to 4', 1e-9);
+});
+
+test('Join: a profile that reaches a body only through the face\'s prism is fused with it', () => {
+  // A circle on a plane 12 above XY, over f2: its 5 mm prism (z 12..17) touches no body, only the top's prism (z 10..15). The
+  // faces' tools are joined first, so the profile's reaches f2 through it: the same as the face step, then the profile step.
+  const top = topOf(run(base()));
+  const high = { ...circleSketch(3, [10, 5], { id: 'f4' }), placement: { frame: { axis: 'z', sign: 1, offset: 12 } } };
+  const step = { ...mixed(top, { targets: ['f2'] }), sketch: 'f4', profiles: keys(high) };
+  const one = run([...base(), high, step]);
+  sameShapes(one, run([...base(), high, { ...facePartOf(step), id: 'f21' }, { ...profilePartOf(step), id: 'f22' }]), 'the face, then the profile');
+  near(one.volume, 2000 + 1000 + 1000 + Math.PI * 9 * 2, 'f2, its top pushed up 5 and the circle above it, and f8', 1e-6);
+  assert.deepEqual(one.bodies.map((body) => body.id), ['f2', 'f8'], 'one body: everything fused into f2');
+  // On its own (or before the face) the profile reaches no body in Objects.
+  assert.throws(() => run([...base(), high, { ...profilePartOf(step), id: 'f22' }]), /Join needs the new shape to touch or overlap one of the bodies in Objects/);
+});
+
 // ---- Where the order would matter ------------------------------------------------------------------------------------------
 test('tools that meet are united first and the operation is applied once', () => {
   const mesh = run(base());

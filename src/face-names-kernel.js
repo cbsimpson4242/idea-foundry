@@ -220,8 +220,10 @@ function namedFaces(bodies, bodyId, name, point) {
 // A step's named references brought up to date with the faces they name on `bodies` (the bodies the step sees). `history`: the
 // resolved steps before it (to resolve a plane reference as its stored values give it). -> { raw, fields } (the step's recipe with
 // its references moved onto their faces, and just the fields that changed), or null when every named reference is still where it
-// was stored, or its face is not found (today's guard then decides).
-export function refreshStep(feature, bodies, history) {
+// was stored, or its face is not found (today's guard then decides). `namedLine(bodies, ref)`: the kernel's finding of a pattern's
+// named axis or direction (a `line` reference, face-names.js namedReferences): -> { body, index, n, at, center? | a?, m?, b?, still }
+// (`still`: the reference is where it was stored), or null (today's guard decides).
+export function refreshStep(feature, bodies, history, { namedLine = null } = {}) {
   let raw = feature;
   while (raw?.movedBy) raw = raw.before;
   const refs = namedReferences(raw);
@@ -278,11 +280,13 @@ export function refreshStep(feature, bodies, history) {
   for (const ref of refs) {
     if (ref.position !== undefined && ref.name.of === undefined) continue;
     let found = null;
-    try { found = findNamedFace(bodies, ref.body, ref.name, ref.kind, ref.stored); } catch { found = null; }
+    try { found = ref.kind === 'line' ? namedLine?.(bodies, ref) ?? null : findNamedFace(bodies, ref.body, ref.name, ref.kind, ref.stored); } catch { found = null; }
     if (found) resolved.set(ref, found);
   }
   for (let [ref, found] of resolved) {
-    if (ref.kind === 'plane') {
+    if (ref.kind === 'line') {
+      if (found.still) continue;
+    } else if (ref.kind === 'plane') {
       let current = null;
       try { current = ref.slot === null ? resolvePlacement(ref.ref, history) : resolveSupport(ref.ref, { before: history }); } catch { current = null; }
       if (current && planesAgree(current, found.plane)) continue;

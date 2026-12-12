@@ -275,7 +275,7 @@ export function createPatternUI({ editor, viewport, container, changed, kernel =
   const axisCandidateAt = (event) => pickAxisCandidate(viewport, inputMesh(), event, { pickFace: (x, y) => viewport.pickInputFace(x, y) ?? null });
   function applyAxisCandidate(candidate, field) {
     if (field !== 'axis' && ['face', 'circle'].includes(candidate.source)) { session.notice = `A direction must be straight. ${DIRECTION_PROMPT}.`; session.hover = null; changed?.(); return; }
-    const reference = patternAxisReference(candidate.ref, candidate.hover), label = axisCandidateLabel(candidate, { bodyName, constructionName });
+    const reference = patternAxisReference(candidate.ref, candidate.hover, { named: true }), label = axisCandidateLabel(candidate, { bodyName, constructionName });
     if (field === 'axis') { session.axis = reference; session.axisLabel = label; }
     else { const n = field === 'dir1-ref' ? 0 : 1; session.directions[n].reference = reference; session.directions[n].refLabel = label; }
     session.hover = null;

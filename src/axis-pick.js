@@ -86,12 +86,15 @@ export function axisCandidateLabel(candidate, { bodyName = (id) => id, construct
 // ({ origin: 'Z' }, { construction: id }); a body face or edge in the older exact-geometry shapes ({ body, face: { center } },
 // { body, edge: { a, m, b } }) extended with the LineRef's guarded topology (index, n, axis), so the reference follows its body
 // (pattern.js asLineReference) while an older app still reads it by its geometry. `hover` holds the picked face or edge record.
-export function patternAxisReference(ref, hover = {}) {
+// `named` (Pattern): the face's or edge's persistent name (the record's `name`, as a pick stores it, docs/TOPOLOGY_NAMING.md) is
+// stored beside them, so the kernel finds the face or edge by its name first (face-names.js namedReferences).
+export function patternAxisReference(ref, hover = {}, { named = false } = {}) {
   if (ref.kind === 'axis') return { origin: ref.axis.toUpperCase() };
   if (ref.kind === 'construction-axis') return { construction: ref.construction };
   const axis = { point: [...ref.at.point], dir: [...ref.at.dir] };
-  if (ref.kind === 'face-axis' && hover.face?.center) return { body: ref.body, face: { center: [...hover.face.center], index: ref.face, n: ref.n, axis } };
-  if (ref.kind === 'edge' && hover.edge?.a) return { body: ref.body, edge: { a: [...hover.edge.a], m: [...hover.edge.m], b: [...hover.edge.b], index: ref.edge, n: ref.n, axis } };
+  const name = (record) => (named && record?.name ? { name: structuredClone(record.name) } : {});
+  if (ref.kind === 'face-axis' && hover.face?.center) return { body: ref.body, face: { center: [...hover.face.center], index: ref.face, n: ref.n, axis, ...name(hover.face) } };
+  if (ref.kind === 'edge' && hover.edge?.a) return { body: ref.body, edge: { a: [...hover.edge.a], m: [...hover.edge.m], b: [...hover.edge.b], index: ref.edge, n: ref.n, axis, ...name(hover.edge) } };
   return structuredClone(ref);
 }
 

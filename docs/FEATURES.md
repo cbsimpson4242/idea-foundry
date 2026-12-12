@@ -843,7 +843,7 @@ then picked in the open command.) One feature, one timeline tile, one Undo step.
   Component) keeps each tool as its own body (the faces' first), Join fuses each in turn with the bodies it reaches, Cut
   and Intersect act once with the union of all the tools. Join fuses the faces' tools first, so a profile that reaches a
   body only through a face's prism is fused with it. Where the order of the items does not matter this is exactly
-  what two steps (the profiles, then the faces) with the same options give; where it would (the tools meet, say a tab on a
+  what two steps (the faces, then the profiles) with the same options give; where it would (the tools meet, say a tab on a
   side face level with a top face that is pushed up), the tools are united first, so the result never depends on the
   order they were picked in.
 - Objects of a new mix are the faces' own bodies, then the shown bodies its tools reach (Join: touch or overlap; Cut,

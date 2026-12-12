@@ -180,10 +180,11 @@ export const COVER = '\u001fcover';
 // The names of the faces of `cell` (`list`, by face of the cell), with COVER replaced by the names (`sets`, by replaced face) of the
 // replaced faces the cell lies against: those of which a point (`samples`: { p, n, at }, `at` the face's index), moved `eps` off the face
 // to the cell's side (`side`, 'outside' along the normal or 'inside'), lies in the cell (`within`: the cell's box holds it; then an exact
-// distance, counted). With one replaced face no point is asked. -> the names.
+// distance, counted). With one replaced face no point is asked. Naming that fails leaves the pieces unnamed (counted). -> the names.
 export const coverNames = timed(function coverNames(list, cell, { samples, sets, side, eps, within }) {
   if (!list?.some((set) => set?.includes(COVER))) return list;
   const tools = [];
+  const given = (names) => list.map((set) => (set?.includes(COVER) ? nameSet([...set.filter((name) => name !== COVER), ...names]) : set));
   try {
     const against = new Set();
     if (sets.length === 1) against.add(0);
@@ -198,9 +199,8 @@ export const coverNames = timed(function coverNames(list, cell, { samples, sets,
         if (distance(q).value === 0) against.add(at);
       }
     }
-    const names = [...against].flatMap((at) => sets[at] ?? []);
-    return list.map((set) => (set?.includes(COVER) ? nameSet([...set.filter((name) => name !== COVER), ...names]) : set));
-  } finally { free(tools); }
+    return given([...against].flatMap((at) => sets[at] ?? []));
+  } catch { return unnamed(given([])); } finally { free(tools); }
 });
 
 // `names` (by face of `shape`) with one more name for some faces of `shape`: `added` [{ face, name }] (a face of `shape`, by identity).

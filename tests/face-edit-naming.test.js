@@ -16,7 +16,7 @@ import { shellFaceReference } from '../src/shell.js';
 import { exactFaceReference } from '../src/face-reference.js';
 import { applyFaceRefresh, storedFaceName } from '../src/face-names.js';
 import { featureOfSession, pickFace, pickPull, pickTool, planeRefOfFace, pullNameOfFace, newModifySession, toolOfFace } from '../src/modify-session.js';
-import { faceEditNamingCost, partNames, startFaceEditNaming, withNames } from '../src/face-ops-names-kernel.js';
+import { COVER, coverNames, faceEditNamingCost, partNames, startFaceEditNaming, withNames } from '../src/face-ops-names-kernel.js';
 import { canonicalPlane, frameOf } from '../src/frames.js';
 import { parseProject, serializeProject } from '../src/project.js';
 import { fieldOf, messageText } from '../src/messages.js';
@@ -476,4 +476,15 @@ test('naming that fails leaves the faces unnamed and is counted; it never fails 
     assert.equal(partNames(box, sets, [broken]).size, 0);
     assert.equal(faceEditNamingCost().failures, 2);
   } finally { box.delete(); }
+});
+
+test('a Replace Face piece whose naming fails is left unnamed and counted; the step does not fail', () => {
+  // A cell whose shape cannot be read: the piece that would take the replaced faces' names keeps none (and no COVER), the cell's other
+  // faces keep theirs, and the failure is counted.
+  const broken = { get wrapped() { throw new Error('unreadable'); } };
+  startFaceEditNaming();
+  const samples = [{ p: [0, 0, 0], n: [0, 0, 1], at: 0 }, { p: [1, 0, 0], n: [0, 0, 1], at: 1 }];
+  const named = coverNames([[COVER], ['f1:+u']], broken, { samples, sets: [['a:+n'], ['b:+n']], side: 'outside', eps: 1e-3, within: () => true });
+  assert.deepEqual(named, [null, ['f1:+u']]);
+  assert.equal(faceEditNamingCost().failures, 1);
 });

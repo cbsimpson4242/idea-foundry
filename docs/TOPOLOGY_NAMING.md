@@ -337,10 +337,9 @@ upstream edited, the name finds the face where its index and centre are, so such
 (`tests/face-edit-naming.test.js`: two fixtures with every face edit, each followed by Fillets or Chamfers, sketches on faces and
 Shells, saved as that version saves them) rebuild value for value as that version gives them, every edge name it gave is given
 unchanged, nothing is brought up to date, and saved again they are the same bytes. Those fixtures are kept in
-`tests/fixtures/face-edits/`, not with the others: `tests/timeline-plan.test.js` compares the timeline planner over every fixture in
-`tests/fixtures/` with a reference planner of its own that predates the Move Face of several bodies (it reads a step's bodies without
-`face-ops.js multiBodyIds`), so a fixture with a Move Face or Press Pull across two bodies makes it report a different message for
-the steps after a suppressed body than the planner gives (on the version before too). That test is left as it is.
+`tests/fixtures/face-edits/`; `tests/timeline-plan.test.js` compares the timeline planner over them as over every fixture in
+`tests/fixtures/`, with a reference planner of its own that reads the bodies of a Move Face of several bodies and of a Press Pull
+across bodies as the planner does (`face-ops.js multiBodyIds`).
 
 ## Cost
 

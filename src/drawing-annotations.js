@@ -9,7 +9,7 @@
 //        'parallel'  refs: [a straight edge, another]        the distance between two edges parallel in the view
 //        'diameter'  refs: [a circle edge | a cylinder face]  Ø: a circle seen along its axis, or a cylinder's silhouettes
 //        'radius'    refs: [a circular edge]                 R: an arc (or a circle) seen along its axis
-//        'angle'     refs: [a straight edge, another]        the angle between them in the view, in the quadrant `at` is in
+//        'angle'     refs: [a straight edge, another]        the angle between them in the view, in the sector of the two lines `at` is in
 //        'note'      text, refs: [] | [leader target]        free text, with an optional leader arrow to a curve or a point
 //   at: where the label is, in sheet millimetres: for a dimension, from the point the dimension is placed about (the middle of what it
 //       measures, a circle's centre, the vertex of an angle; drawing-measure.js), so moving or rescaling the view, or the model

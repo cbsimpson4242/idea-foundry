@@ -3,7 +3,7 @@
 // position make, chosen as the sketch's Dimension tool chooses (sketch-dimension.js): a straight edge gives its length, or a
 // Horizontal or Vertical distance between its ends when the label is dragged beside it; a circle its diameter, an arc its radius, a
 // cylinder's silhouette its diameter; two points (ends, or the centres of circles and arcs) a distance, Horizontal, Vertical or
-// Aligned by where the label is; two parallel edges their distance; two other straight edges the angle between them, in the quadrant
+// Aligned by where the label is; two parallel edges their distance; two other straight edges the angle between them, in the sector
 // of the label. No DOM.
 import { orientFor } from './sketch-dimension.js';
 import { ALONG_AXIS, PARALLEL, measureAnnotation, refFromSource, sourceGeometry } from './drawing-measure.js';

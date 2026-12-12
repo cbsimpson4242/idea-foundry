@@ -2308,7 +2308,7 @@ Design choices, line work rules and file formats are in [DRAWINGS.md](DRAWINGS.m
   view (hover highlights what a click picks) and a click places it: a straight edge gives its length (or, with the label dragged
   beside it, the horizontal or vertical distance between its ends), a circle its diameter (Ø), an arc its radius (R), a cylinder's
   silhouette its diameter, two points (edge ends, the centres of circles and arcs) a horizontal, vertical or aligned distance by
-  where the label is, two parallel edges their distance, two other edges the angle between them in the label's quadrant. Values are
+  where the label is, two parallel edges their distance, two other edges the angle between them in the sector of the two lines the label is in. Values are
   measured on the exact model, never the drawing: the true size at any view scale; distances and angles in the view's plane; an edge
   seen at a slant gives its true length marked *TL*. Drawing dimensions never change the model. **Note** places free text, with an
   optional leader arrow to a picked line or point; double-click or Enter edits its text. Dimensions and notes are selected by a

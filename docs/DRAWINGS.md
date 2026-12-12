@@ -251,7 +251,7 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
 | Distance between parallel edges | two straight edges parallel in the view | their distance in the view's plane |
 | Diameter (Ø) | a circle seen along its axis, or a silhouette of a cylinder seen from the side (the pair's distance) | 2 r of the exact circle or cylinder |
 | Radius (R) | an arc seen along its axis | r |
-| Angle | two straight edges not parallel in the view | the angle between the drawn lines, in the quadrant the label is in |
+| Angle | two straight edges not parallel in the view | the angle between the drawn lines, in the sector of the two lines the label is in (the arc, its extension lines and the value all in that sector) |
 | Note | an optional leader target (a line or a point), then where the text goes | one line of text, at most 500 characters |
 
 ### Measuring rules

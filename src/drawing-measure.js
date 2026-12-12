@@ -13,7 +13,7 @@
 //     distance between the model points (or lines) projected into it, in model millimetres, whatever the view's scale.
 //   - The length of a straight edge is its true length. Where the edge is not parallel to the view's plane (foreshortened on the
 //     paper) the value is still its true length and is marked TL; the projected length is the Aligned distance between its ends.
-//   - Angles are measured in the view's plane, between the drawn lines, in the quadrant the label is in.
+//   - Angles are measured in the view's plane, between the drawn lines, in the sector (of the four the two lines make) the label is in.
 //   - A diameter or radius is the exact circle's: of a circle seen along its axis (drawn as a circle), or of a cylinder seen from the
 //     side (its two silhouettes); a circle seen at a slant (an ellipse on the paper) is not dimensioned.
 import { resolveEdge } from './topology-names.js';
@@ -199,9 +199,12 @@ export function measureAnnotation(annotation, geometries, frame, at) {
       if (Math.abs(den) <= PARALLEL) return fail('its edges are parallel in this view');
       const t = cross(sub(L2[0], L1[0]), d2) / den;
       const v = add(L1[0], scale(d1, t));
-      // The quadrant the label is in (`at`, sheet mm from the vertex: the sheet's axes are the view's) chooses the angle measured.
+      // The sector the label is in (`at`, sheet mm from the vertex: the sheet's axes are the view's) chooses the angle measured: of the
+      // four sectors the two lines make, the one between the half-lines ±d1 and ±d2 whose positive combination is the label's direction
+      // (toward = a d1 + b d2; the signs of a and b). The arc, its extension lines and the text are all drawn in that sector.
       const toward = at && length(at) > 0 ? at : add(d1, d2);
-      const s1 = dot(toward, d1) >= 0 ? 1 : -1, s2 = dot(toward, d2) >= 0 ? 1 : -1;
+      const a = cross(toward, d2) / den, b = cross(d1, toward) / den;
+      const s1 = a >= 0 ? 1 : -1, s2 = b >= 0 ? 1 : -1;
       const v1 = scale(d1, s1), v2 = scale(d2, s2);
       const value = Math.acos(Math.max(-1, Math.min(1, dot(v1, v2)))) * 180 / Math.PI;
       return { value, shape: { type: 'angle', v, d: [v1, v2], segments: [L1, L2] }, anchor: v };

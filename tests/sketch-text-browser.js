@@ -205,6 +205,8 @@ async function scenario(page, mode, fonts) {
   // Each font was fetched once, by the page; the workers got the bytes from it (B612 Mono was tried in the panel).
   const counts = Object.groupBy(fonts, (name) => name);
   for (const [name, list] of Object.entries(counts)) assert.equal(list.length, 1, `${name} is fetched once (${fonts.join(', ')})`);
-  assert.deepEqual(Object.keys(counts).sort(), ['B612Mono-Regular', 'Cantarell-Regular'], 'only the fonts in use are loaded');
+  // B612 Mono is chosen only for a moment: it loads if the preview laid the text out in it before Cantarell was chosen again.
+  assert.ok(counts['Cantarell-Regular'], 'the font of the text is loaded');
+  assert.deepEqual(Object.keys(counts).filter((name) => !['B612Mono-Regular', 'Cantarell-Regular'].includes(name)), [], 'only the fonts in use are loaded');
   console.log(`PASS ${mode}: fonts load on first use, once each: ${Object.keys(counts).join(', ')}`);
 }

@@ -290,7 +290,8 @@ export async function exerciseMessagePlaces(page, { shot = async () => {} } = {}
   await page.locator('#extrude-panel').waitFor({ state: 'hidden' });
   await nowhere(page, /no closed profile/);
 
-  // 2. A Fillet that an upstream edit breaks: the box gets lower than the fillet's radius.
+  // 2. A Fillet that an upstream edit breaks: the box gets shorter and lower than the fillet's radius (a rebuilt round keeps
+  // OpenCascade's sound result, which an 8 mm fillet still has on a box only 5 mm high, but not on one 5 mm long as well).
   await makeBox(page);
   await clickAt(page, [30, 10, 25], { edge: true });
   await page.locator('#tool-round').click();
@@ -302,8 +303,9 @@ export async function exerciseMessagePlaces(page, { shot = async () => {} } = {}
   await idle(page);
   await page.locator('.timeline-feature[data-index="1"]').dblclick();
   await page.locator('#box-panel').waitFor({ state: 'visible' });
+  await typeInto(page, '#panel-length', '5');
   await typeInto(page, '#panel-height', '5');
-  await page.waitForFunction(() => { const s = document.querySelector('#status'); return s.dataset.state === 'ready' && JSON.parse(s.dataset.previewFeature || '{}').height === 5; }, null, { timeout: 60000 });
+  await page.waitForFunction(() => { const s = document.querySelector('#status'); const f = JSON.parse(s.dataset.previewFeature || '{}'); return s.dataset.state === 'ready' && f.height === 5 && f.length === 5; }, null, { timeout: 60000 });
   await page.locator('#box-ok').click();
   await page.locator('#box-panel').waitFor({ state: 'hidden' });
   await page.waitForFunction(() => document.querySelector('.timeline-feature[data-index="2"]')?.dataset.status === 'error', null, { timeout: 60000 });

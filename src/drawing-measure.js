@@ -24,7 +24,7 @@
 //     is given its diameter, an arc or a part of a cylinder (a fillet's face) its radius (drawing-dimension-tool.js).
 import { edgeResolver, resolveEdgeIn } from './topology-names.js';
 import { faceCandidates, faceRecordIndex, pickCandidate, storedFaceName } from './face-names.js';
-import { edgeMatches } from './round.js';
+import { EDGE_MATCH, edgeMatches } from './round.js';
 import { sheetFrames, viewScale } from './drawing-views.js';
 import { annotationsOf, styleOf, valueText } from './drawing-annotations.js';
 
@@ -75,7 +75,11 @@ export function resolveRef(result, ref) {
   if (!body) return { lost: 'its body is not drawn in this view' };
   if (ref.e !== undefined) {
     const candidates = body.table.edges;
-    const found = resolveEdgeIn({ a: ref.g.a, m: ref.g.m, b: ref.g.b, ...(ref.n ? { name: ref.n } : {}) }, body.edges, edgeMatches);
+    // An exact match of the ends and middle is an exact match of the curve too, except where three points do not fix it (a full
+    // circle's ends are one point: two circles of a diameter in different planes; a line and a curve through three points of a line;
+    // a circle and an ellipse through the same three points): the curve's kind, and a circle's centre, axis and radius, must agree.
+    const matches = (candidate, stored) => edgeMatches(candidate, stored) && sameCurve(candidate, ref.g);
+    const found = resolveEdgeIn({ a: ref.g.a, m: ref.g.m, b: ref.g.b, ...(ref.n ? { name: ref.n } : {}) }, body.edges, matches);
     if (!found) return { lost: 'its edge is gone from the model' };
     if (found.by === 'name-near') return { lost: EDGE_CHANGED };
     return { geometry: candidates[found.index], index: found.index, by: found.by };
@@ -89,17 +93,60 @@ export function resolveRef(result, ref) {
       if (found) return { geometry: faces[found.index], index: found.index, by: 'name' };
     }
   }
-  // Without a name, or a name that decides nothing: the face still exactly where it was (its index first, then any one face).
-  if (faces[ref.f] && closeTo(faces[ref.f].c, ref.g.c)) return { geometry: faces[ref.f], index: ref.f, by: 'coordinates' };
-  const at = faces.map((face, index) => (closeTo(face.c, ref.g.c) ? index : -1)).filter((index) => index >= 0);
-  if (at.length === 1) return { geometry: faces[at[0]], index: at[0], by: 'coordinates' };
+  // Without a name, or a name that decides nothing: the face still exactly where it was, on the same surface (a box's centre alone
+  // does not tell coaxial cylinders of one length apart, a tube's wall from its bore, nor concentric faces in one plane). Its stored
+  // index first; then, only for a reference without a name, any one such face. A reference with a name whose name finds nothing
+  // takes no face but the one at its stored index (as the kernel's own guard, face-names.js faceStillStored).
+  const at = (face) => Boolean(face) && closeTo(face.c, ref.g.c) && sameSurface(face, ref.g);
+  if (at(faces[ref.f])) return { geometry: faces[ref.f], index: ref.f, by: 'coordinates' };
+  if (!ref.n) {
+    const there = faces.map((face, index) => (at(face) ? index : -1)).filter((index) => index >= 0);
+    if (there.length === 1) return { geometry: faces[there[0]], index: there[0], by: 'coordinates' };
+  }
   return { lost: 'its face is gone from the model' };
 }
 
+// ---- The same surface, the same curve (the fallback's checks) --------------------------------------------------------------------
+// Both from the kernel's exact geometry: an unchanged item gives the same numbers, so the tolerances only absorb rounding. A face's box
+// is widened by the face's tolerance, which a rebuild may change: its size is compared to EDGE_MATCH (as an edge's ends are).
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const SAME = 1e-9;
+const sameNumber = (x, y, tolerance = SAME) => Math.abs(x - y) <= tolerance * Math.max(1, Math.abs(x), Math.abs(y));
+const parallel3 = (u, v) => norm3(cross3(u, v)) <= SAME * norm3(u) * norm3(v);
+// Whether point q lies on the line through p along x.
+const onAxis = (q, p, x) => norm3(cross3(sub3(q, p), x)) / norm3(x) <= SAME * Math.max(1, ...q.map(Math.abs), ...p.map(Math.abs));
+const sameSize = (s, t) => Array.isArray(s) && Array.isArray(t) && s.length === 3 && t.length === 3 && s.every((value, axis) => Math.abs(value - t[axis]) <= EDGE_MATCH);
+// One cylinder: the same radius and axis line.
+const sameCylinder = (y, z) => Boolean(y && z) && sameNumber(y.r, z.r) && parallel3(y.x, z.x) && onAxis(z.p, y.p, y.x);
+// One plane: the same normal (either way) and offset.
+const samePlane = (pl, ql) => Boolean(pl && ql) && parallel3(pl.x, ql.x) && Math.abs(dot3(sub3(ql.p, pl.p), pl.x)) / norm3(pl.x) <= SAME * Math.max(1, ...pl.p.map(Math.abs), ...ql.p.map(Math.abs));
+// Is the table's face `face` on the surface a stored face geometry `g` names: the same kind of surface; a cylinder the same radius
+// and axis line; a plane the same plane, and any face but a cylinder the same size of box (two faces of one plane about one centre:
+// a disc and the ring around it). A geometry stored without its kind (stored before kinds were) tells only a cylinder from any other
+// face.
+export function sameSurface(face, g) {
+  if (g.k === undefined) return Boolean(face.y) === Boolean(g.y) && (!g.y || sameCylinder(face.y, g.y));
+  const kind = face.k ?? (face.y ? 'cylinder' : undefined);
+  if (kind !== g.k) return false;
+  if (g.k === 'cylinder') return sameCylinder(face.y, g.y);
+  if (g.k === 'plane' && !samePlane(face.pl, g.pl)) return false;
+  return sameSize(face.s, g.s);
+}
+// Is the table's edge `edge` the curve a stored edge geometry `g` names: the same kind; a circle the same centre, axis line and radius
+// (to EDGE_MATCH, the tolerance its ends are matched to).
+export function sameCurve(edge, g) {
+  if (edge.k !== g.k) return false;
+  if (g.k !== 'circle') return true;
+  return Math.abs(edge.r - g.r) <= EDGE_MATCH && norm3(sub3(edge.c, g.c)) <= EDGE_MATCH && parallel3(edge.x, g.x);
+}
+
 // The geometry a reference stores of a table record (model mm): an edge's ends, middle and kind (a circle's centre, axis and radius),
-// a face's centre (a cylinder's axis, a point on it and radius).
+// a face's centre, surface kind and box size (a cylinder's axis, a point on it and radius; a plane's normal and a point of it).
 const edgeGeometry = (edge) => ({ a: edge.a, m: edge.m, b: edge.b, k: edge.k, ...(edge.k === 'circle' ? { c: edge.c, x: edge.x, r: edge.r } : {}) });
-const faceGeometry = (face) => ({ c: face.c, ...(face.y ? { y: { x: face.y.x, p: face.y.p, r: face.y.r } } : {}) });
+const faceGeometry = (face) => ({
+  c: face.c, ...(face.k ? { k: face.k } : {}), ...(face.s ? { s: face.s } : {}),
+  ...(face.y ? { y: { x: face.y.x, p: face.y.p, r: face.y.r } } : {}), ...(face.pl ? { pl: { x: face.pl.x, p: face.pl.p } } : {}),
+});
 // The name a pick on a record stores: the record's name as the other pickers store it (main.js edgeReferenceOf copies an edge's;
 // face-names.js storedFaceName a face's), its mark included.
 const storedName = (record, face) => (record?.name ? (face ? storedFaceName(record.name) : structuredClone(record.name)) : undefined);

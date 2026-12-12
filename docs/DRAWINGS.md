@@ -229,7 +229,8 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
 
 - **References.** A pick takes the drawn curve's source link (`drawing-kernel.js`: body and edge or face) and the view result's
   *model table*: every edge and face of each drawn body as exact kernel geometry (an edge's ends, middle, kind, a circle's centre,
-  axis, radius and sweep; a face's centre, a cylinder's axis, radius and the turn it covers) with its persistent topology names in the
+  axis, radius and sweep; a face's box centre and size, its surface's kind, a cylinder's axis, radius and the turn it covers, a
+  plane's normal and a point of it) with its persistent topology names in the
   form the mesh's records carry them (`name` and, where the release names the item otherwise, `priorName`: `topology-names.js
   edgeRecordNames`, `face-names.js faceRecordNames`, the helpers `kernel.js meshBodies` uses for the mesh). The reference stores the
   name exactly as every other picker stores it (an edge's record name, a face's through `storedFaceName`), the `full` mark included
@@ -300,9 +301,18 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
   name (the edge split in two by a cut, one piece nearer to where it was), a Fillet takes it, but a dimension's meaning would have
   changed: the dimension is **lost** (*its edge was split or changed*) and the user re-attaches it. Found counts only a name that is
   unique, a name with its stored order, or the exact geometry.
-- **Then the fallback**: an edge whose ends and middle match the stored ones exactly, unique among the edges of the same body
-  (`round.js edgeMatches`; the stored edge index is not used to find it), or a face whose centre is the stored one (its stored index
-  first, then any one face at it). Never the nearest edge: a reference neither finds is **lost**. So on a body whose faces have no
+- **Then the fallback**: an edge whose ends and middle match the stored ones exactly, on the same kind of curve (a circle with the
+  same centre, axis and radius), unique among the edges of the same body (`round.js edgeMatches`; the stored edge index is not used
+  to find it); or a face whose box centre is the stored one **on the same surface**: the same kind (plane, cylinder or other), a
+  cylinder with the same radius and axis line, a plane with the same normal and offset, and any face but a cylinder with the same box
+  size. Its stored index first; then, only for a reference stored without a name, any one such face. A centre alone does not tell
+  faces apart: a tube's outer wall and its bore (coaxial cylinders of one length) share their box centre, and so do a disc and the
+  ring around it in one plane; so a Ø of a tube's outer wall whose sketch circle becomes a hexagon is lost, never moved to the bore
+  (`tests/drawing-fallback.test.js`, also on an imported tube and for a note's leader to the disc). The three points of an edge fix
+  its curve except where they do not: a full circle's ends are one point (two circles of one diameter in different planes pass
+  through the same points), and a straight edge's points lie on other curves too; hence the curve check. A face reference stores its
+  surface for this (`g.k`, `g.s`, a cylinder's `g.y`, a plane's `g.pl`); one stored before those were tells only a cylinder (the same
+  one) from any other face. Never the nearest edge: a reference neither finds is **lost**. So on a body whose faces have no
   names (an imported solid, a body made by a step that names nothing), a dimension is found only while its edge stays exactly where it
   was: any edit that moves or resizes that edge makes the dimension lost, to be re-attached.
 - A point keeps the end it was picked on when the edge comes back the other way round (the stored chord's direction decides).
@@ -431,7 +441,9 @@ file written byte for byte, the dimension's lines, arrowheads and text in the PD
 (real OCCT: each kind's value on known solids, scale, following the model, lost and re-attached, the tools' picks, views that draw no
 bodies, a fillet's face given R, an edge split by a cut lost, names stored and resolved as the other pickers'), `tests/drawing-measure.test.js`
 (the sector of an angle with its arc, views that draw no bodies in the plot and the three writers, malformed annotations, a refreshed
-reference keeping its name), `tests/naming-marks.test.js` (no internal mark in a view's model table, a pick on it or a file), and the browser
+reference keeping its name, the fallback's curve and surface checks on tables made by hand), `tests/drawing-fallback.test.js` (real
+OCCT: a tube's wall lost, not moved to its bore, named and imported; a note's leader to a disc not moved to the ring around it; a hole
+of two half faces given Ø), `tests/naming-marks.test.js` (no internal mark in a view's model table, a pick on it or a file), and the browser
 runners `npm run test:browser:drawing` (placing views with the pointer, Undo and panels, ids never reused, first angle, exports,
 save and open through a file, two document tabs, recovery after a reload, ten views of a 40-body assembly timed with pan and zoom
 while they compute, Stop, notes of a gone body, a failed step and a rolled-back timeline on screen and in the PDF, SVG and DXF, an

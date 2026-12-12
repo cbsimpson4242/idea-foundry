@@ -18,10 +18,12 @@
 //      table gives it: { b: body id, e: edge index | f: face index, n?: its persistent topology name (edge: topology-names.js
 //      { faces, index?, of?, axis?, full? }; face: face-names.js { faces, index?, of?, axis?, full? }), p?: 'a' | 'b' | 'c' (a point
 //      of the edge: its start, its end, a circle's centre), u?: 0..1 (a leader's place along a straight edge), g: the geometry it had
-//      when it was picked or last edited, model mm: an edge's { a, m, b, k, c?, x?, r? }, a face's { c, y?: { x, p, r } } }.
+//      when it was picked or last edited, model mm: an edge's { a, m, b, k, c?, x?, r? }, a face's { c, k?: 'plane' | 'cylinder' |
+//      'other', s?: its box's size, y?: { x, p, r } (a cylinder), pl?: { x: normal, p } (a plane) } (k and s left out only by
+//      references stored before they were) }.
 //      The name (stored as every picker stores it, its `full` mark included) finds it again after the model changes; the geometry is the
-//      fallback: an edge whose ends and middle are exactly the stored ones, a face at the stored centre (its stored index first).
-//      (drawing-measure.js).
+//      fallback: an edge whose ends and middle are exactly the stored ones on the same curve, a face at the stored centre on the same
+//      surface (its stored index first; any one such face only for a reference without a name) (drawing-measure.js).
 // dimStyle: { text: mm, arrow: mm, decimals: 0..6, units: 'mm' | 'cm' | 'm' | 'in' }   (the defaults: DIM_STYLE)
 import { validEdgeName } from './topology-names.js';
 import { validFaceName } from './face-names.js';
@@ -79,14 +81,26 @@ export function validateStyle(style, what = 'The dimension style') {
   return style;
 }
 
+const FACE_KINDS = ['plane', 'cylinder', 'other'];
 function validateGeometry(g, face, what) {
   if (!plain(g)) throw new Error(`${what} has no geometry to be found again by.`);
   if (face) {
-    only(g, ['c', 'y'], what);
+    only(g, ['c', 'k', 's', 'y', 'pl'], what);
     if (!vector3(g.c)) throw new Error(`${what} has an invalid face centre.`);
     if (g.y !== undefined) {
       if (!plain(g.y) || !direction3(g.y.x) || !vector3(g.y.p) || !size(g.y.r)) throw new Error(`${what} has an invalid cylinder.`);
       only(g.y, ['x', 'p', 'r'], what);
+    }
+    // Its surface's kind and box size (left out only by references stored before they were): a cylinder's axis and radius, a plane's
+    // normal and a point of it, with it.
+    if (g.k === undefined) { if (g.s !== undefined || g.pl !== undefined) throw new Error(`${what} has a face size or plane without its kind.`); return; }
+    if (!FACE_KINDS.includes(g.k)) throw new Error(`${what} has an invalid face kind.`);
+    if (!(vector3(g.s) && g.s.every((value) => value >= 0))) throw new Error(`${what} has an invalid face size.`);
+    if ((g.k === 'cylinder') !== (g.y !== undefined)) throw new Error(`${what} has ${g.k === 'cylinder' ? 'no' : 'a'} cylinder on a face ${g.k === 'cylinder' ? 'that is one' : 'that is not one'}.`);
+    if ((g.k === 'plane') !== (g.pl !== undefined)) throw new Error(`${what} has ${g.k === 'plane' ? 'no' : 'a'} plane on a face ${g.k === 'plane' ? 'that is flat' : 'that is not flat'}.`);
+    if (g.pl !== undefined) {
+      if (!plain(g.pl) || !direction3(g.pl.x) || !vector3(g.pl.p)) throw new Error(`${what} has an invalid plane.`);
+      only(g.pl, ['x', 'p'], what);
     }
     return;
   }

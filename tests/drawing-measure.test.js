@@ -207,3 +207,43 @@ test('a reference brought up to date keeps its stored name when the item it foun
   const face = { b: 'f1', f: 0, n: { faces: ['f1:+n'] }, g: { c: [15, 10, 10] } };
   assert.deepEqual(refreshedRef(face, resolveRef(faced, face)).n, face.n);
 });
+
+test('the fallback takes an edge only on the same curve: not a full circle of that diameter in another plane, nor a curve through its points', () => {
+  const circle = (x) => ({ a: [5, 0, 0], m: [-5, 0, 0], b: [5, 0, 0], k: 'circle', c: [0, 0, 0], x, r: 5 });
+  const table = (edges) => ({ curves: [], centres: [], model: { f1: { edges, faces: [] } }, anchor: [0, 0], extent: { min: [-5, -5], max: [5, 5] }, skipped: [], missing: [], stats: {} });
+  const flat = table([circle([0, 0, 1])]);
+  const stored = { b: 'f1', e: 0, g: structuredClone(flat.model.f1.edges[0]) };
+  assert.equal(resolveRef(flat, stored).by, 'coordinates', 'the same circle is found');
+  // The same two points (a full circle's ends are one point, its middle the opposite one) on a circle about another axis.
+  assert.equal(resolveRef(table([circle([0, 1, 0])]), stored).lost, 'its edge is gone from the model');
+  // A curve through a straight edge's three points.
+  const line = lineEdge([0, 0, 0], [10, 0, 0]);
+  const curve = { ...line, k: 'curve' };
+  assert.equal(resolveRef(table([curve]), { b: 'f1', e: 0, g: structuredClone(line) }).lost, 'its edge is gone from the model');
+  // A circle of another radius through the same three points cannot exist; one with another centre is not taken (stored data off).
+  assert.equal(resolveRef(table([{ ...circle([0, 0, 1]), c: [0, 0.01, 0] }]), stored).lost, 'its edge is gone from the model');
+});
+
+test('a face reference stores its surface: its kind, its box size and a cylinder\'s or plane\'s geometry, each checked', () => {
+  const { drawings, id } = sheetOf();
+  const face = (g) => ({ kind: 'note', view: 'v1', refs: [{ b: 'f1', f: 0, g }], at: [5, 5], text: 'Face' });
+  const plane = { c: [0, 0, 5], k: 'plane', s: [10, 10, 0], pl: { x: [0, 0, 1], p: [0, 0, 5] } };
+  const cylinder = { c: [0, 0, 5], k: 'cylinder', s: [20, 20, 10], y: { x: [0, 0, 1], p: [0, 0, 0], r: 10 } };
+  for (const g of [plane, cylinder, { c: [0, 0, 5], k: 'other', s: [1, 2, 3] }, { c: [0, 0, 5] }, { c: [0, 0, 5], y: cylinder.y }]) {
+    assert.doesNotThrow(() => addAnnotation(drawings, id, face(g)), JSON.stringify(g));
+  }
+  const refused = [
+    [{ ...plane, pl: undefined }, /no plane/], [{ ...plane, k: 'other' }, /a plane on a face that is not flat/], [{ ...cylinder, y: undefined }, /no cylinder/],
+    [{ ...plane, y: cylinder.y }, /a cylinder on a face that is not one/], [{ ...plane, s: undefined }, /face size/], [{ ...plane, s: [1, -1, 0] }, /face size/],
+    [{ ...plane, k: 'cone' }, /face kind/], [{ c: [0, 0, 5], s: [1, 1, 1] }, /without its kind/], [{ ...plane, pl: { x: [0, 0, 0], p: [0, 0, 5] } }, /invalid plane/],
+    [{ ...plane, pl: { ...plane.pl, q: 1 } }, /unknown setting/],
+  ];
+  for (const [g, message] of refused) assert.throws(() => addAnnotation(drawings, id, face(JSON.parse(JSON.stringify(g)))), message, JSON.stringify(g));
+});
+
+test('a face reference stored without its kind (before kinds were stored) is found only on a face of the same kind of cylinder or not', () => {
+  const result = boxResult();
+  result.model.f1.faces = [{ c: [0, 0, 5], k: 'cylinder', s: [10, 10, 10], y: { x: [0, 0, 1], p: [0, 0, 0], r: 5, w: 2 * Math.PI } }, { c: [0, 0, 5], k: 'cylinder', s: [20, 20, 10], y: { x: [0, 0, 1], p: [0, 0, 0], r: 10, w: 2 * Math.PI } }];
+  assert.equal(resolveRef(result, { b: 'f1', f: 0, g: { c: [0, 0, 5], y: { x: [0, 0, -1], p: [0, 0, 7], r: 10 } } }).index, 1, 'the cylinder of its radius and axis');
+  assert.equal(resolveRef(result, { b: 'f1', f: 0, g: { c: [0, 0, 5] } }).lost, 'its face is gone from the model', 'no face that is not a cylinder');
+});

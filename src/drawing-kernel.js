@@ -237,7 +237,7 @@ function sourceOf(body, frame) {
         const low = tuple(box.CornerMin()), high = tuple(box.CornerMax());
         const corners = [];
         for (const x of [low[0], high[0]]) for (const y of [low[1], high[1]]) for (const z of [low[2], high[2]]) corners.push(project([x, y, z]));
-        const record = { index, type, box: boxOf(corners), edges: records.filter((edge) => edge.faces.includes(index)).map((edge) => edge.index), center: low.map((value, axis) => (value + high[axis]) / 2) };
+        const record = { index, type, box: boxOf(corners), edges: records.filter((edge) => edge.faces.includes(index)).map((edge) => edge.index), center: low.map((value, axis) => (value + high[axis]) / 2), size: low.map((value, axis) => high[axis] - value) };
         // The face's names as the page sees them (the public view: topology-names.js, "Two views"; the kernel's marks never leave it).
         const shown = publicNames(faceNames?.[index] ?? null);
         if (shown) record.name = shown;
@@ -250,6 +250,16 @@ function sourceOf(body, frame) {
             const uv = face.UVBounds;
             record.cylinder = { axis: tuple(axis), at: tuple(location), r: cylinder.Radius(), sweep: Math.abs(uv.uMax - uv.uMin) };
             position.delete(); cylinder.delete();
+          } finally { surface.delete(); }
+        } else if (type === 'PLANE') {
+          // The plane the face lies in (its normal and a point of it), so a reference's fallback can tell two faces apart whose boxes
+          // share a centre.
+          const surface = face.surface;
+          try {
+            const plane = surface.wrapped.Plane();
+            const position = plane.Position(), axis = position.Direction(), location = position.Location();
+            record.plane = { normal: tuple(axis), at: tuple(location) };
+            position.delete(); plane.delete();
           } finally { surface.delete(); }
         }
         return record;
@@ -481,8 +491,10 @@ function mergeCentres(centres, tolerance) {
 //              centre, axis, radius and sweep, name?, priorName?: its names as the mesh's edge records have them (topology-names.js
 //              edgeRecordNames: what a pick stores, marked `full` where the release names it otherwise, and the release's name where
 //              it differs) }
-//   faces[i]: { c: centre of its box, name?, priorName?: as the mesh's face records have them (face-names.js faceRecordNames: its
-//              public names and order), y?: { x: axis, p: a point on it, r, w: the turn it covers about its axis } for a cylinder }
+//   faces[i]: { c: centre of its box, k: 'plane' | 'cylinder' | 'other' (its surface), s: its box's size along x, y and z, name?,
+//              priorName?: as the mesh's face records have them (face-names.js faceRecordNames: its public names and order),
+//              y?: { x: axis, p: a point on it, r, w: the turn it covers about its axis } for a cylinder,
+//              pl?: { x: normal, p: a point of it } for a plane }
 function modelTable(source) {
   const edges = source.edges.map((record) => {
     const item = { a: record.a3, m: record.m3, b: record.b3, k: record.line ? 'line' : record.circle ? 'circle' : 'curve' };
@@ -492,9 +504,10 @@ function modelTable(source) {
     return item;
   });
   const faces = source.faces.map((record) => {
-    const item = { c: record.center };
+    const item = { c: record.center, k: record.cylinder ? 'cylinder' : record.plane ? 'plane' : 'other', s: record.size };
     Object.assign(item, record.named);
     if (record.cylinder) item.y = { x: record.cylinder.axis, p: record.cylinder.at, r: record.cylinder.r, w: record.cylinder.sweep };
+    if (record.plane) item.pl = { x: record.plane.normal, p: record.plane.at };
     return item;
   });
   return { edges, faces };

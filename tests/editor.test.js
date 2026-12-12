@@ -629,6 +629,45 @@ test('a refused quiet preview leaves the draft at the preview on screen, not at 
   assert.equal(editor.state.draft.size, 2, 'with nothing on screen, the draft before the refused requests');
 });
 
+test('a quiet request refused before any build settles the preview: an older build still running is not shown over it', async () => {
+  const editor = editorWithRealKernel();
+  assert.equal(await create(editor, seed(40, 30, 20)), true);
+  const edge = editor.state.mesh.edges.find((item) => item.curve === 'LINE' && item.a[2] === 20 && item.b[2] === 20);
+  const round = (size) => ({ type: 'round', body: 'f1', edges: [{ a: edge.a, m: edge.m, b: edge.b }], kind: 'fillet', size });
+  assert.equal(editor.begin(round(2)), true);
+  const id = editor.state.draft.id;
+  assert.equal((await editor.preview({ ...round(2), id }, { quiet: true })).ok, true);
+  // 2 mm on screen; 3 mm is being built when a size that does not validate is asked for: refused at once, the draft goes back to
+  // 2 mm. The 3 mm build that finishes afterwards is older than that settled request and is not shown (it used to be, newer than the
+  // screen, leaving the draft at 2 mm while the screen showed 3 mm).
+  const building = editor.preview({ ...round(3), id }, { quiet: true });
+  const refused = await editor.preview({ ...round(Number.NaN), id }, { quiet: true });
+  assert.deepEqual([refused.ok, refused.stale, Boolean(refused.error)], [false, false, true]);
+  assert.equal(editor.state.draft.size, 2);
+  assert.deepEqual(await building, { ok: false, stale: true, error: '' }, 'superseded, and not shown');
+  assert.equal(editor.state.previewPending, false);
+  assert.equal(editor.state.previewFeature.size, 2, 'the screen stays at the settled preview');
+  assert.equal(editor.state.draft.size, 2, 'the draft is the feature on screen');
+});
+
+test('a quiet request refused while a normal request is unsettled and nothing is on screen puts the draft back to before both', async () => {
+  const editor = editorWithRealKernel();
+  assert.equal(await create(editor, seed(40, 30, 20)), true);
+  const edge = editor.state.mesh.edges.find((item) => item.curve === 'LINE' && item.a[2] === 20 && item.b[2] === 20);
+  const round = (size) => ({ type: 'round', body: 'f1', edges: [{ a: edge.a, m: edge.m, b: edge.b }], kind: 'fillet', size });
+  assert.equal(editor.begin(round(2)), true);
+  const id = editor.state.draft.id;
+  assert.equal(editor.state.previewFeature, null, 'nothing on screen yet');
+  // A typed 3 mm (a normal request) is being built when a drag asks quietly for a size that does not validate. Neither is ever
+  // shown: the draft goes back to 2 mm, not to the 3 mm that was only asked for.
+  const typed = editor.preview({ ...round(3), id });
+  const refused = await editor.preview({ ...round(Number.NaN), id }, { quiet: true });
+  assert.equal(refused.ok, false);
+  assert.equal(await typed, false, 'superseded');
+  assert.equal(editor.state.previewFeature, null);
+  assert.equal(editor.state.draft.size, 2, 'the draft before the unsettled requests');
+});
+
 test('only a new or changed round is evaluated as edited (the stricter Fillet / Chamfer checks); other steps\' options are unchanged', async () => {
   const asked = [];
   const editor = createEditor({ evaluate: async (resolved, options) => { asked.push(options ?? {}); return evaluateDocument(resolved); }, cancel() {} });

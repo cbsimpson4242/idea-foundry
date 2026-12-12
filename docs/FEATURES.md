@@ -1137,7 +1137,10 @@ as Fusion's Text does, so a label or part number can be engraved (Extrude **Cut*
   Italic, Bold Italic) and **B612 Mono** (monospaced, Regular). No system fonts and no network fonts are used. Characters the
   font lacks are refused with a message that names them (*The font Cantarell has no "क": remove them or choose another font.*).
   The font files are separate assets loaded on first use (the Text tool opens, or a document with text is shown or built), each
-  once per page; the engine workers get the page's bytes. A page with no text loads no font.
+  once per page; the engine workers get the page's bytes. A page with no text loads no font. A document with text is built only
+  once its font is there, never without its letters. A font that cannot be loaded is reported where the text is: *did not arrive
+  (nothing received for 20 s). Check the connection; it is tried again with the next change.*, or, when the server no longer has
+  the file (the app has been updated since the page was loaded), *… Save your work, then reload the page.*
 - **Editing**: double-click a text (in the Select tool), or right-click it and choose **Edit Text**, to reopen the panel;
   Delete removes a text with its baseline. A double-click on a text of a finished sketch (construction text included) opens the
   sketch with the panel on it.
@@ -1154,9 +1157,11 @@ as Fusion's Text does, so a label or part number can be engraved (Extrude **Cut*
   one letter region, and Ctrl/Shift add and remove as usual. An Extrude of the whole text
   stores `text:<id>`, so it follows the string when the text is edited later (Edit Sketch, change the string, Finish: the body
   follows). Revolve and Sweep pick the whole text the same way (Alt+click for one region); Loft takes one region per section.
-  A picked letter keeps its identity through string edits: in "AB" a picked "B" is still "B" after typing "X" in front. When
-  the picked letter (or counter) is deleted or replaced, the feature reports *The picked letter is no longer in this text:
-  select the letter again.* instead of using another letter. Text inside a closed profile makes holes in it (the plate around
+  A picked letter keeps its identity through string edits: in "AB" a picked "B" is still "B" after typing "X" in front. A picked
+  region also keeps its meaning through a change of font or style: the dot of an "i" stays the dot, the lower counter of a "B"
+  the lower counter. When the picked letter (or counter) is deleted or replaced, or the new font draws the letter without that
+  region (another number of holes or pieces, or a split counter such as "ø"'s, whose halves cannot be matched across fonts), the
+  feature reports *The picked letter is no longer in this text: select the letter again.* instead of using another region. Text inside a closed profile makes holes in it (the plate around
   engraved letters).
 - **Touching letters** (bold and italic pairs such as "fï", or a row of dashes) are united into one exact profile: the kernel fuses
   their faces (OCCT Boolean union, exact curves kept) when the profile is built, so they extrude as one region, and the plate
@@ -1175,10 +1180,11 @@ as Fusion's Text does, so a label or part number can be engraved (Extrude **Cut*
 Tests: `tests/sketch-text.test.js` (fonts, layout, exact outlines, holes, profiles, refusals, draft operations, constraints,
 parameters, file version), `tests/sketch-text-kernel.test.js` (engraved and embossed volumes against the real kernel, a changed
 string, the version-19 fixture, letter keys, united touching letters, Revolve of a text), `tests/sketch-text-edits.test.js`
-(letter identities, the baseline and the modify tools, touching letters, a few hundred characters in a circle, the worker's
-font requests), `tests/sketch-text-dependency.test.js` (the OpenType parser that comes with replicad) and the sketch tools
+(letter identities, regions through font and style changes, the baseline and the modify tools, touching letters, a few hundred
+characters in a circle, the worker's font requests), `tests/sketch-text-font-fetch.test.js` (stalls, 404, messages),
+`tests/sketch-text-dependency.test.js` (the OpenType parser that comes with replicad) and the sketch tools
 browser runner (`npm run test:browser:sketch-tools`: fonts loaded on first use, once; place, edit, engrave, change the string
-through Edit Sketch; a construction text opened by double-click).
+through Edit Sketch; a construction text opened by double-click; saved and opened in a cold page, first built with its text).
 
 ## Insert SVG and Insert DXF
 

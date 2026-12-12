@@ -335,6 +335,7 @@ function assemble(mesh, bodyId, surface) {
     volume: mesh.volume,
     cosmeticThreads: (mesh.cosmeticThreads ?? []).filter(thread => thread.body !== bodyId),
     ...(mesh.roundFrames ? { roundFrames: mesh.roundFrames } : {}),
+    ...(mesh.roundNotes ? { roundNotes: mesh.roundNotes } : {}),
     ...(mesh.patterns ? { patterns: mesh.patterns } : {}),
     interactive: true,
     provisional: true,

@@ -1,4 +1,5 @@
 import { featureEqual, featureName, isFaceEdit, isMove, isReferenceFeature, nextFeatureId } from './document.js';
+import { isRound, sameRoundStep } from './round.js';
 import { dropOverriddenExpressions, evaluateParameters, modelNames, prepareParameters, settleNames } from './parameters.js';
 import { isIdentityFaceEdit } from './face-edit.js';
 import { isIdentityMove } from './move-math.js';
@@ -41,6 +42,15 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
   // that step (kernel.js createDocumentEvaluator), and Apply or Cancel end it. A new step has no session: it is the last step.
   let sessionSerial = 0;
   const sessionOptions = (options, session = draft?.session, before = draft?.feature.id) => session ? { ...options, session: { id: session, before } } : options;
+  // The kernel checks a Fillet / Chamfer being edited more strictly than one rebuilt from the document (kernel.js editedFeatures):
+  // a round draft is edited when it is new or differs from the step it replaces. An unchanged re-edit, or one whose edges were only
+  // found again where an earlier step moved them (round.js sameRoundStep), is rebuilt as the document has it. Other steps' options
+  // are left as they are.
+  const editedOptions = (options, feature) => {
+    if (!draft || !isRound(feature)) return options;
+    const step = draft.index !== null ? features()[draft.index] : null;
+    return step && (featureEqual(step, feature) || sameRoundStep(step, feature)) ? options : { ...options, edited: [feature.id] };
+  };
   const endSession = (session) => { if (session) kernel.endSession?.(session); };
   let pending = false;
   let exporting = null; // what File > Export is doing while it meshes the model (a status line text), else null
@@ -523,7 +533,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         publish(); return Promise.resolve(quiet ? { ok: true, stale: false, error: '' } : true);
       }
       const waiters = [];
-      const job = { shown: draft.resolved, document, failures, limit: draftLimit(), revision, epoch, request, quiet, before, options: { ...sessionOptions(options), preview: true },
+      const job = { shown: draft.resolved, document, failures, limit: draftLimit(), revision, epoch, request, quiet, before, options: { ...editedOptions(sessionOptions(options), feature), preview: true },
         wait: () => new Promise((resolve) => waiters.push(resolve)), settle: (value) => { for (const resolve of waiters.splice(0)) resolve(value); } };
       queuedPreview = job;
       const result = job.wait();
@@ -564,7 +574,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         supersede(); activePreview = null; draft = null; clearPreview(); error = ''; endSession(session); if(!commitMetadata(nextMetadata))publish(); return true;
       }
       // A refused Apply keeps the command (and its session) open for another value.
-      const applied = await evaluate(document, null, limit, feature.id, nextMetadata, { options: sessionOptions(undefined, session, feature.id), operation: 'apply' });
+      const applied = await evaluate(document, null, limit, feature.id, nextMetadata, { options: editedOptions(sessionOptions(undefined, session, feature.id), feature), operation: 'apply' });
       if (applied) endSession(session);
       return applied;
     },
@@ -685,7 +695,10 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         try { if (!commitMetadata(metadata)) publish(); return Promise.resolve(true); }
         catch (cause) { error = message(cause); publish(); return Promise.resolve(false); }
       }
-      return evaluate(document, null, timelinePosition, requiredId, metadata, { strict: true, operation: 'parameters' });
+      // A round resized through a parameter (or any of its inputs changed here) is an edited round for the kernel's checks.
+      const steps = new Map(features().map((feature) => [feature.id, feature]));
+      const resized = ready.document.filter((feature) => isRound(feature) && steps.has(feature.id) && !featureEqual(steps.get(feature.id), feature)).map((feature) => feature.id);
+      return evaluate(document, null, timelinePosition, requiredId, metadata, { strict: true, operation: 'parameters', ...(resized.length ? { options: { edited: resized } } : {}) });
     },
     undo() { return state().canUndo ? moveHistory(cursor - 1) : Promise.resolve(false); },
     redo() { return state().canRedo ? moveHistory(cursor + 1) : Promise.resolve(false); },

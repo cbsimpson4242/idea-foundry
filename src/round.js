@@ -117,6 +117,17 @@ const sameEdges = (x, y) => x.length === y.length && x.every((edge, index) => sa
 const optionsOf = (round) => JSON.stringify([round.chamferType, round.angle, round.radiusType, round.endSize, round.chain, (round.sets ?? []).map((set) => [set.size, set.size2, set.endSize, set.angle, set.edges.length])]);
 export const roundEqual = (a, b) => Boolean(a && b) && a.body === b.body && a.kind === b.kind && a.size === b.size && a.size2 === b.size2 &&
   sameEdges(a.edges, b.edges) && optionsOf(a) === optionsOf(b) && (a.sets ?? []).every((set, index) => sameEdges(set.edges, b.sets[index].edges));
+// Is `draft` the round `step` with nothing changed but where its named edges are now? Re-editing a round whose edges an earlier step
+// moved finds each named edge again where it is (topology-names.js refreshEdgeRefs): the same edges by name (the same faces either
+// side, and the same one of several between them where both say which), the same sizes and options. Such a draft rebuilds the step
+// as the document has it; it is not an edited round (kernel.js).
+const sameEdge = (x, y) => (x.name?.faces && y.name?.faces ? JSON.stringify(x.name.faces) === JSON.stringify(y.name.faces) &&
+  (x.name.index === undefined || y.name.index === undefined || x.name.index === y.name.index)
+  : same(x.a, y.a) && same(x.m, y.m) && same(x.b, y.b) && JSON.stringify(x.name ?? null) === JSON.stringify(y.name ?? null));
+const sameEdgeList = (x, y) => x.length === y.length && x.every((edge, index) => sameEdge(edge, y[index]));
+export const sameRoundStep = (a, b) => isRound(a) && isRound(b) && a.id === b.id && a.body === b.body && a.kind === b.kind && a.size === b.size &&
+  a.size2 === b.size2 && optionsOf(a) === optionsOf(b) && sameEdgeList(a.edges, b.edges) &&
+  (a.sets ?? []).every((set, index) => sameEdgeList(set.edges, b.sets[index].edges));
 
 // A single signed number (inward a fillet, outward a chamfer): how the one-handle gizmo worked; kept for old callers.
 export const signedSize = (round) => (round.kind === 'chamfer' ? -round.size : round.size);

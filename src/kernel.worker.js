@@ -196,7 +196,8 @@ try {
     if (cacheFor(options)?.wanted(features, options)) {
       return cache.restore(features, { onProgress: progress }).catch(() => null).then((found) => {
         if (broken) return;
-        if (found?.failure) { self.postMessage({ id, featureId: found.failure.featureId, error: found.failure.error }); return; }
+        // The document's rebuild fails there; with a round being edited the stricter checks may refuse an earlier step instead.
+        if (found?.failure && !options.edited) { self.postMessage({ id, featureId: found.failure.featureId, error: found.failure.error }); return; }
         if (found?.kept && progress) progress({ phase: 'kept', steps: found.kept, of: features.length });
         evaluate(id, features, options, progress, found?.kept ?? 0);
       });

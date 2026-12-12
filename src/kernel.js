@@ -2886,20 +2886,23 @@ export function createDocumentEvaluator(limits = {}) {
   });
   const matches = (checkpoint, keys, limit) => checkpoint.keys.length <= limit && checkpoint.keys.every((key, index) => key === keys[index]);
   const exact = (keys) => [...entries, ...(session ? [session] : [])].find((checkpoint) => sameKeys(checkpoint.keys, keys)) ?? null;
-  // The longest retained prefix of `keys` (at most `limit` steps) that holds what the document's later patterns need.
-  const resumable = (keys, limit, features) => {
+  // The longest retained prefix of `keys` (at most `limit` steps) that holds what the document's later patterns need. One that
+  // holds a round being edited (`edited`) must have built it with the stricter checks (`strict`, the positions that did).
+  const strictFor = (checkpoint, features, edited) => !edited.size || features.slice(0, checkpoint.keys.length).every((feature, index) => !edited.has(feature.id) || checkpoint.strict?.has(index));
+  const resumable = (keys, limit, features, edited) => {
     let best = null;
     for (const checkpoint of [...entries, ...(session ? [session] : [])]) {
       if (best && checkpoint.keys.length <= best.keys.length) continue;
-      if (matches(checkpoint, keys, limit) && factsCover(checkpoint.facts, features, checkpoint.keys.length)) best = checkpoint;
+      if (matches(checkpoint, keys, limit) && factsCover(checkpoint.facts, features, checkpoint.keys.length) && strictFor(checkpoint, features, edited)) best = checkpoint;
     }
     return best;
   };
+  let strictOf = null;
   // A checkpoint of the replay's current state (or of `maps`, the reports as they were before a failed step).
   const snapshot = (keys, bodies, extra = {}, maps = null) => {
     const copied = cloneBodies(bodies);
     try {
-      return { keys, bodies: copied, projected: new Map(maps?.projected ?? projectedSketches), boundary: new Map(maps?.boundary ?? boundaryReports), joints: new Map(maps?.joints ?? jointReports), facts: copyFacts(stepFacts, keys.length), ...extra };
+      return { keys, bodies: copied, projected: new Map(maps?.projected ?? projectedSketches), boundary: new Map(maps?.boundary ?? boundaryReports), joints: new Map(maps?.joints ?? jointReports), facts: copyFacts(stepFacts, keys.length), ...(strictOf ? { strict: strictOf(keys.length) } : {}), ...extra };
     } catch (error) { free(copied.map((body) => body.shape)); throw error; }
   };
   // The estimate the memory bound uses, by kind: BRep shapes, drawn bodies (triangulation and display arrays), imported meshes.
@@ -3015,7 +3018,8 @@ export function createDocumentEvaluator(limits = {}) {
       const sessionIndex = sessionId === null ? -1 : features.findIndex((feature) => feature.id === options.session.before);
       const keepSession = sessionIndex > 0 && sessionIndex < lastIndex;
       const origin = options.preview === true ? 'preview' : 'model';
-      const cached = resumable(keys, inferIndex < 0 ? keys.length : inferIndex, features);
+      const edited = new Set([options.edited ?? []].flat());
+      const cached = resumable(keys, inferIndex < 0 ? keys.length : inferIndex, features, edited);
       if (cached) cached.used = ++clock;
       let bodies = cached ? cloneBodies(cached.bodies) : [];
       projectedSketches = new Map(cached?.projected ?? []);
@@ -3028,7 +3032,10 @@ export function createDocumentEvaluator(limits = {}) {
       let sessionPrefix = null;
       let published = false;
       carryDisplays = options.preview === true;
-      editedFeatures = new Set([options.edited ?? []].flat());
+      editedFeatures = edited;
+      // The positions a checkpoint of this evaluation holds that were built with the stricter checks: the edited rounds before it
+      // (each ran, or came from a checkpoint that had them strict) and those its source had.
+      strictOf = (length) => new Set([...(cached?.strict ?? []), ...features.slice(0, length).flatMap((feature, index) => (edited.has(feature.id) ? [index] : []))]);
       recordCache = records;
       records?.begin();
       timing = options.timing ? { steps: {}, phases: {}, rebuilt: [], cached: cached?.keys.length ?? 0, reused: 0 } : null;
@@ -3124,6 +3131,7 @@ export function createDocumentEvaluator(limits = {}) {
         reusing?.end();
         carryDisplays = false;
         editedFeatures = new Set();
+        strictOf = null;
         recordCache = null;
         timing = null;
         endFacts();

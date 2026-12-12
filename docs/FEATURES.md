@@ -1320,7 +1320,9 @@ Changed** (also in the command palette) turns this off, so a result can be check
 plain replay of every step: the setting is kept in the browser, every geometry engine of the page
 restarts (every tab's, and those building linked parts), and shapes kept on this PC with the
 setting on are never read with it off (each setting keeps its own). `?stepReuse=off` in the
-address does the same for one page load. See `docs/STEP_REUSE.md`.
+address does the same for one page load. A Fillet or Chamfer being edited is always built again
+with its stricter checks, never taken from an earlier result or from shapes kept on this PC. See
+`docs/STEP_REUSE.md`.
 
 Names, suppression, parameter edits and deletion are undoable transactions. Pattern instance
 suppression remains independent of whole-feature suppression. Names, suppression and the marker are saved with the project file.

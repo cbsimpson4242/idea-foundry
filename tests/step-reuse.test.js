@@ -195,6 +195,72 @@ test('a round being edited always runs, so its stricter checks refuse what a rec
   } finally { evaluator.dispose(); }
 });
 
+// Checkpoints too: one that holds a round being edited resumes past it only when it was built with the stricter checks (`strict`).
+// A retained result or kept shapes of the rebuilt document hold the fillet unchecked: the edit runs it, and refuses.
+test('a checkpoint or kept shapes holding a round being edited, built without the stricter checks, do not resume past it', async () => {
+  const project = parseProject(await readFile(new URL('./fixtures/rounds-each-kind-v7.foundry.json', import.meta.url), 'utf8'));
+  const document = [...project.features.slice(0, 3), box('z', 300, 0, 10, 10, 10)];
+  const refused = /an edge would be left without its blend/;
+  for (const stepReuse of [true, false]) {
+    const evaluator = kernel.createDocumentEvaluator({ stepReuse, rungSteps: 1, rungMinMs: 0 });
+    try {
+      check(evaluator, document, 'rebuilt: the fillet is kept');
+      const again = run(evaluator, document, { accepted: true });
+      assert.ok(again.cached === document.length && again.ran.size === 0, 'the result is retained');
+      for (const options of [{ preview: true, edited: 'f3' }, { accepted: true, edited: 'f3' }]) {
+        const edited = run(evaluator, document, options);
+        assert.match(edited.error?.message ?? '', refused, `stepReuse ${stepReuse}, ${JSON.stringify(options)}`);
+        assert.ok(edited.cached <= 1, 'resumed from before the fillet at most');
+      }
+      check(evaluator, document, 'rebuilt again: kept');
+    } finally { evaluator.dispose(); }
+  }
+  // Kept shapes (geometry-cache.js) of the rebuilt document, read back into a fresh engine.
+  const kept = kernel.createDocumentEvaluator();
+  const features = resolveFeatures(document);
+  kept.evaluate(structuredClone(features), { accepted: true });
+  const source = kept.cacheSource(features);
+  let entry;
+  try { entry = structuredClone(await entryOf(source, { engine: 'test-engine', brep: BREP, pause: async () => {} })); } finally { source.release(); kept.dispose(); }
+  const opened = kernel.createDocumentEvaluator();
+  try {
+    opened.seedCheckpoint(checkpointOf(entry, BREP));
+    assert.equal(run(opened, document).cached, document.length, 'the kept shapes cover the whole document');
+    const edited = run(opened, document, { preview: true, edited: 'f3' });
+    assert.match(edited.error?.message ?? '', refused);
+  } finally { opened.dispose(); }
+  // A checkpoint built with the stricter checks (the fixture's other fillet passes them) still resumes past the edited round.
+  const passing = [...project.features.slice(3, 5), box('z', 300, 0, 10, 10, 10)];
+  const strict = kernel.createDocumentEvaluator();
+  try {
+    const first = run(strict, passing, { preview: true, edited: 'f5' });
+    assert.ifError(first.error);
+    assert.ok(first.ran.has('f5'));
+    const apply = run(strict, passing, { accepted: true, edited: 'f5' });
+    assert.ok(apply.cached === passing.length && apply.ran.size === 0, `applying the previewed edit resumes: ${JSON.stringify({ cached: apply.cached, ran: [...apply.ran] })}`);
+    assert.deepEqual(apply.mesh, fresh(passing).mesh);
+  } finally { strict.dispose(); }
+});
+
+// The other direction: a round recorded while edited may stand in for it rebuilt. The stricter checks only refuse; a round they
+// pass is built exactly as without them, so its recording is what a plain replay makes.
+test('a round recorded while edited is reused once it is no longer edited, exactly as a plain replay', async () => {
+  const project = parseProject(await readFile(new URL('./fixtures/rounds-each-kind-v7.foundry.json', import.meta.url), 'utf8'));
+  const far = (height) => box('z', 300, 0, 10, 10, height);
+  const document = (height, size = 2) => [far(height), ...changed(project.features.slice(3, 5), 'f5', { size })];
+  for (const preview of [true, false]) {
+    const evaluator = kernel.createDocumentEvaluator();
+    try {
+      const edited = run(evaluator, document(10, 1.5), { preview, edited: 'f5' });
+      assert.ifError(edited.error);
+      assert.ok(edited.ran.has('f5'), 'the edited fillet ran');
+      assert.deepEqual(edited.mesh, fresh(document(10, 1.5)).mesh, 'and passed: as a plain replay');
+      const rebuilt = check(evaluator, document(12, 1.5), `preview ${preview}: no longer edited`);
+      assert.ok(!rebuilt.ran.has('f5') && rebuilt.reused >= 2, 'the recording made while edited is reused');
+    } finally { evaluator.dispose(); }
+  }
+});
+
 // A refused recording (the safety net: here two input bodies share an id, which the watcher cannot tell apart) leaves the step's
 // result as it ran, and a body it made gets a token of its own: the evaluation succeeds and is exactly a full replay.
 test('a refused recording of a step that makes a body: the evaluation succeeds, exactly as a full replay', () => {

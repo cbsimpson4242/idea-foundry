@@ -122,7 +122,14 @@ larger model, one process per seed, prints its own replay command and writes a f
   edited step once, as before; from then on edits reuse.
 - **The step a preview infers its operation for** (`inferProfileOperation`) is never recorded.
 - **A Fillet / Chamfer being edited** (`edited`, editor.js) always runs: it gets stricter checks than one rebuilt from the
-  document and may be refused where a recording made without them was kept. It is recorded as usual.
+  document and may be refused where a recording made without them was kept. It is recorded as usual, and that recording may
+  stand in for the round once it is no longer edited: the stricter checks only refuse, never build a round another way, so a
+  round that passes them is exactly what a plain replay builds. Checkpoints follow the same rule: a checkpoint remembers which
+  of its steps were edited rounds built with the stricter checks (`strict`), and an evaluation with a round being edited
+  resumes only from a checkpoint before that round or one that built it strictly. A retained result or kept shapes of the
+  rebuilt document therefore do not skip the edited round (its refusal is not missed), while applying a previewed edit still
+  resumes from the preview's result. Kept shapes never hold `strict`. A failure the geometry cache kept for the rebuilt
+  document does not answer an evaluation with a round being edited either: the stricter checks may refuse an earlier round.
 - **Inspect analyses** rebuild in their own worker (`analysis-client.js`) without recordings.
 
 ## Turning it off and checking it

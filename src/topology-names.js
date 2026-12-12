@@ -58,7 +58,11 @@ const BESIDE = /^[^#:]+:beside:/;
 // the face `root` names (several roots joined by `&` for a face offset from where faces meet, a rounded corner), `<shell id>:rim:<root>`
 // for the face a removed face leaves round the opening.
 const SHELL = /^[^#:]+:(?:inner|outer|rim):/;
-const rootOf = (name) => { let root = unmarked(name), last; do { last = root; root = withoutCopyPrefix(root).replace(BESIDE, '').replace(SHELL, ''); } while (root !== last); return root; };
+// A face edit's new faces (face-ops-names-kernel.js): `<step id>:wall:<root>&<root>` for a wall an Offset Face, Move Face or Replace
+// Face builds between a changed face and a coplanar neighbour it leaves (after both), `<step id>:front:<root>` / `<step id>:back:<root>`
+// for the pieces Split Face (or a two-sided Draft) cuts a face into, on the side of the tool its normal points to or the other side.
+const FACE_EDIT = /^[^#:]+:(?:wall|front|back):/;
+const rootOf = (name) => { let root = unmarked(name), last; do { last = root; root = withoutCopyPrefix(root).replace(BESIDE, '').replace(SHELL, '').replace(FACE_EDIT, ''); } while (root !== last); return root; };
 // The side's name as the version before stable side names chose it: after the first root in sorted order. -> the name, or null
 // (the face has no names, or the name would be too long). Kept for the earlier view (besideNames).
 export function besideName(featureId, set) {
@@ -103,11 +107,17 @@ export function shellName(featureId, role, roots) {
   const name = `${featureId}:${role}:${parts.join('&')}`;
   return name.length <= 200 ? `${name}${NEW_ONLY}` : null;
 }
+// A face edit's new face's name: `<step id>:<role>:<root>` (role `wall`, `front` or `back`), the roots joined as a Shell's are. Of the
+// public view alone: the version before it left a face-edited body unnamed. -> the name, or null.
+export const faceEditName = shellName;
 // Names that versions before stage 2's face names did not give: a copy's (they carried the source's names unchanged), a face
-// Extrude side's (they left the sides unnamed) and a Shell's (they left the shelled body unnamed).
-const isNewName = (name) => isCopyName(name) || BESIDE.test(name) || SHELL.test(name);
-// A face's names as those versions gave them: copy prefixes taken off, side and Shell names left out (null: the face had none).
-const earlier = (set) => nameSet(set.map(withoutCopyPrefix).filter((name) => !BESIDE.test(name) && !SHELL.test(name)));
+// Extrude side's (they left the sides unnamed), a Shell's (they left the shelled body unnamed) and a face edit's new faces' (they
+// left a face-edited body unnamed).
+const isRoleName = (name) => BESIDE.test(name) || SHELL.test(name) || FACE_EDIT.test(name);
+const isNewName = (name) => isCopyName(name) || isRoleName(name);
+// A face's names as those versions gave them: copy prefixes taken off, side, Shell and face edit names left out (null: the face had
+// none).
+const earlier = (set) => nameSet(set.map(withoutCopyPrefix).filter((name) => !isRoleName(name)));
 const earlierPair = (pair) => { const [a, b] = pair.map(earlier); return a && b ? edgePair(a, b) : null; };
 // A face's names as its edges are named by (edgeNames): its side names left out when it has a name of its own.
 const edgeFaceNames = (set) => { if (!set) return null; const own = set.filter((name) => !BESIDE.test(withoutCopyPrefix(name))); return own.length ? own : set; };

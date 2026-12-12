@@ -110,3 +110,17 @@ test('a name in a pattern\'s axis needs no file version; a name marked full: 23 
   const fillet = { id: 'f6', type: 'round', body: 'f4:1,0:f1', kind: 'fillet', size: 0.5, edges: [{ a: top.a, m: top.m, b: top.b, d: top.d, name: top.name }] };
   assert.equal(projectVersionFor([...copies, pattern, fillet]), 23);
 });
+
+test('an instance keeps its names whatever happens to the others: count, spacing and a suppressed instance', () => {
+  const box = { id: 'f1', type: 'box', operation: 'new', placement: XY, u: 0, v: 0, length: 10, width: 10, height: 10 };
+  const pattern = (options = {}) => ({ id: 'f2', type: 'pattern', kind: 'rectangular', objectType: 'bodies', objects: ['f1'], directions: [{ reference: { origin: 'X' }, count: options.count ?? 4, spacing: options.spacing ?? 20 }], ...(options.suppressed ? { suppressed: options.suppressed } : {}) });
+  const tops = (mesh) => Object.fromEntries(mesh.faces.filter((face) => face.normal === '+z').map((face) => [face.body, face.name.faces]));
+  const plain = tops(run([box, pattern()]));
+  assert.deepEqual(plain['f2:2,0:f1'], ['f2#2,0:f1:+n']);
+  for (const options of [{ count: 3 }, { count: 6 }, { spacing: 25 }, { suppressed: ['1,0'] }]) {
+    const now = tops(run([box, pattern(options)]));
+    assert.deepEqual(now['f2:2,0:f1'], ['f2#2,0:f1:+n'], JSON.stringify(options));
+    if (options.suppressed) assert.equal(now['f2:1,0:f1'], undefined, 'the suppressed instance is not made');
+    assert.deepEqual(now.f1, ['f1:+n'], 'the source keeps its own names');
+  }
+});

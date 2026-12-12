@@ -825,10 +825,17 @@ click where its profile lies over a face reaches the face; a new step sits at th
 Extrude, each stored exactly as such a step always was; the same holds when a timeline tile is reopened, so a pure step can
 gain items of the other kind. (A selection made before Extrude starts it as before: profiles or faces; the other kind is
 then picked in the open command.) One feature, one timeline tile, one Undo step. The rules:
-- A profile lying over a flat face of the model before the step (drawn on it, or over it as seen): while the Extrude has faces
-  and no profiles, a plain click takes the face under the profile and **Shift**+click the profile (as Shift puts the origin
-  planes before a face elsewhere); once it has a profile, as in a sketch-profile Extrude and the empty Extrude, a click takes
-  the profile. A profile over no flat face is taken either way. The hover shows what a click would take and follows Shift
+- A profile lying over a flat face of the model before the step, as seen: while the Extrude has faces and no profiles, a plain
+  click takes the face when the profile lies on it (drawn on it) or behind it, and the profile when it floats in front of it
+  (where the pointer's ray meets the profile's sketch plane nearer the camera than the face, beyond a small tolerance);
+  **Shift**+click takes the other one (as Shift puts the origin planes before a face elsewhere). Once the Extrude has a
+  profile, as in a sketch-profile Extrude and the empty Extrude, a click takes the profile. A profile over no flat face is
+  taken either way. Touch and pen have no Shift (and the app has no other way to ask for the other pick), so there a profile
+  lying on or behind a flat face cannot be added to a face Extrude that has faces and no profiles yet. The way round it: start
+  the Extrude from the profile (select it and press Extrude, or tap it in an empty Extrude), then add the faces; once the
+  Extrude has a profile, a tap on a profile takes the profile. Likewise a face behind a profile floating in front of it is
+  taken where the profile does not cover it. The hover shows what a click would take and follows Shift,
+  a pick that changes the rule (the last profile taken off) and the model before the step arriving, with the pointer at rest
   (`data-extrude-hover` on `#viewport`, the face; `data-hover-profile` on `#sketch-layer`, the profile).
 - Every item extrudes along its own normal by the same Distance and options: a face along its outward normal, a profile
   along its sketch plane's normal. Start (Profile Plane, Offset, From Object), Direction (One Side, Two Sides, Symmetric),
@@ -860,9 +867,11 @@ then picked in the open command.) One feature, one timeline tile, one Undo step.
 - A Thin Extrude of open sketch curves is not mixed: a face clicked in it is refused with a note in the panel. A face
   clicked before the model the Extrude picks on (the model before the step) has loaded is not picked: the panel says to
   click it again in a moment, and the note goes when that model arrives (in a face and a sketch-profile Extrude alike).
-  A sketch-profile Extrude makes that model a pick target for faces only once the pointer is over a face of the model (or a
-  face is clicked), so an Extrude of profiles alone builds no pick mesh for it (`bodyPickBuilds` among the `?timing`
-  counters).
+  A sketch-profile Extrude makes that model a pick target for faces only at the first click on the canvas (not on a profile
+  or the arrow) or when its Objects, To Object or From Object field picks on it, and keeps it for the rest of the Extrude (a
+  field opened again builds no pick mesh again): pointer moves over the model or the preview and arrow drags pick
+  nothing, as in an Extrude of profiles alone, which builds no pick mesh, no screen pick index and casts no ray
+  (`bodyPickBuilds`, `pickIndexBuilds` and `raycasts` among the `?timing` counters).
 - The limits: the profiles of one step come from one sketch (profiles of another sketch need a step of their own), and the
   arrow of a reopened mix is on its first face (above). Problems with the input (the Thin refusal, a tool that reaches no
   listed body) show in the Extrude panel's line only; a face that is gone after an upstream edit is a rebuild failure, on
@@ -880,7 +889,7 @@ then picked in the open command.) One feature, one timeline tile, one Undo step.
   on shelled and threaded bodies, the names it gives), `tests/drawing-mixed.test.js` (file versions beside drawing sheets, a
   drawing view) and `npm run test:browser:extrude-mixed` (also the inferred Objects of a new mix, × clearing it, where
   its messages show, stored steps of either kind gaining the other, Enter right after a pick, the field at the arrow, and a
-  negative Join taken down to one kind, a reopened step offering only the sketches before it, a face under a profile, the note on a face clicked before the model has loaded, and the pick mesh a profile Extrude builds).
+  negative Join taken down to one kind, a reopened step offering only the sketches before it, a face under a profile and a profile floating in front of one, the hover after a toggle and when the model arrives, the note on a face clicked before the model has loaded, and the pick work a profile Extrude does).
 
 Objects are picked on the model as it was before the extrude, and are stored as references
 (origin/construction planes by id, faces as guarded exact references like Split's), so they

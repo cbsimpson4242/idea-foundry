@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { recordInference, settleInference } from '../src/extrude-infer.js';
+import { commitOnce, recordInference, settleInference } from '../src/extrude-infer.js';
 
 // OK on a mixed Extrude whose Objects are still the default waits for the preview that works them out for the candidate it
 // commits (src/extrude-infer.js). Promises stand in for the previews.
@@ -73,4 +73,50 @@ test('a request that throws is dropped too', async () => {
   await assert.rejects(promise);
   await tick();
   assert.equal(session.inferring, null);
+});
+
+// OK commits a face or mixed Extrude once at a time (commitOnce): a second OK waits for the first; whatever the first does, a throw
+// included, a session still open takes OK again afterwards.
+test('a commit that throws leaves the session able to take OK again', async () => {
+  const session = {};
+  let settled = 0;
+  const options = { open: () => true, settled: () => { settled++; } };
+  const failing = commitOnce(session, async () => { await tick(); throw new Error('the candidate could not be read'); }, options);
+  assert.equal(session.confirming, true, 'confirming while the commit runs');
+  await assert.rejects(failing, /could not be read/, 'the error still reaches the caller');
+  assert.equal(session.confirming, false, 'confirming is cleared after a throw');
+  assert.equal(settled, 1, 'the panel is drawn again');
+  let ran = 0;
+  await commitOnce(session, async () => { ran++; }, options);
+  assert.equal(ran, 1, 'the next OK commits instead of waiting on the failed one');
+  assert.equal(session.confirming, false);
+});
+
+test('a commit that throws before its first await clears confirming too', async () => {
+  const session = {};
+  await assert.rejects(commitOnce(session, () => { throw new Error('at once'); }, { open: () => true, settled: () => {} }), /at once/);
+  assert.equal(session.confirming, false);
+});
+
+test('a second OK while the first commits waits for it and starts no other commit', async () => {
+  const session = {};
+  const gate = deferred();
+  let ran = 0;
+  const options = { open: () => true, settled: () => {} };
+  const first = commitOnce(session, async () => { ran++; await gate.promise; throw new Error('refused'); }, options);
+  const second = commitOnce(session, async () => { ran++; }, options);
+  await tick();
+  assert.equal(ran, 1, 'one commit runs');
+  gate.resolve();
+  await assert.rejects(first, /refused/);
+  await second; // (the waiting OK does not report the first one's error again)
+  assert.equal(ran, 1);
+  assert.equal(session.confirming, false);
+});
+
+test('a session that closed with its commit is left as it is', async () => {
+  const session = {};
+  let settled = 0;
+  await commitOnce(session, async () => {}, { open: () => false, settled: () => { settled++; } });
+  assert.equal(settled, 0, 'nothing is drawn for a session that is gone');
 });

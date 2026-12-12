@@ -72,10 +72,16 @@ async function clickAt(page, p, modifiers = []) {
   for (const key of modifiers.slice().reverse()) await page.keyboard.up(key);
 }
 // The closed profile drawn under a 3D point of its sketch plane, and a click on it.
+// (The pointer is moved there until the profile is under it: after a view change the sketch layer's targets take no pointer until
+// the view has been still for a frame or the pointer moves, sketch-ui.js data-view-moving.)
 async function clickProfile(page, p) {
-  const q = await at(page, p);
-  await page.mouse.move(q.x, q.y, { steps: 3 });
-  const key = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.dataset?.profile ?? null, q);
+  let q, key = null;
+  for (const end = Date.now() + 10000; !key && Date.now() <= end;) {
+    if (q) await frames(page, 2);
+    q = await at(page, p);
+    await page.mouse.move(q.x, q.y, { steps: 3 });
+    key = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.dataset?.profile ?? null, q);
+  }
   assert.ok(key, `a closed profile is under the pointer at ${p}`);
   await page.mouse.click(q.x, q.y);
   return key;
@@ -689,10 +695,24 @@ export async function exerciseExtrudeMixedConfirm(page, mode) {
 // later one is not. Runs on a fresh page.
 export async function exerciseExtrudeMixedOrder(page, mode) {
   const shot = (name) => page.screenshot({ path: `.cache/extrude-mixed-${mode}-${name}.png` });
-  // The sketch whose profile is the element under a 3D point (null: none takes the pointer there).
-  const profileSketchAt = async (p) => {
-    const q = await at(page, p);
-    return page.evaluate(({ x, y }) => { const node = document.elementFromPoint(x, y); return node?.dataset?.profile ? node.closest('[data-sketch]')?.dataset.sketch ?? null : null; }, q);
+  // The sketches whose profiles are the elements under 3D points, read in one frame (null: none takes the pointer there).
+  const profileSketchesAt = async (...points) => {
+    const project = await createProjector(page);
+    return page.evaluate((qs) => qs.map(({ x, y }) => { const node = document.elementFromPoint(x, y); return node?.dataset?.profile ? node.closest('[data-sketch]')?.dataset.sketch ?? null : null; }), points.map(project));
+  };
+  // Waits until the profile of sketch `expected` takes the pointer at `p`, then returns the sketches under `others` read in the same
+  // frame. After Finish Sketch (the camera restored, the canvas grown as the sketch panel closes) or a step reopened, the sketch
+  // layer's targets take no pointer until a frame has passed with the view still (sketch-ui.js, data-view-moving), so a read at
+  // once can find nothing there; a positive read first also makes a read of a sketch that must take no pointer mean something.
+  const profileSketchIs = async (p, expected, what, others = []) => {
+    let shown;
+    for (const end = Date.now() + 15000; ;) {
+      shown = await profileSketchesAt(p, ...others);
+      if (shown[0] === expected || Date.now() > end) break;
+      await frames(page, 2);
+    }
+    assert.equal(shown[0], expected, what);
+    return shown.slice(1);
   };
   const worldClick = async (p) => {
     const q = await at(page, p);
@@ -747,7 +767,7 @@ export async function exerciseExtrudeMixedOrder(page, mode) {
   const [, early, , , late] = stored.map((feature) => feature.id);
   const onLate = [8.5, 8.5, 30];
   const onEarly = [45, 5, 0];
-  assert.equal(await profileSketchAt(onLate), late, 'idle: the new sketch\'s profile takes the pointer');
+  await profileSketchIs(onLate, late, 'idle: the new sketch\'s profile takes the pointer');
 
   // ---- 3. Extrude1 reopened: the later sketch is not offered, the earlier one is; a click on the later profile reaches the face ----
   await page.locator('.timeline-feature').nth(3).dblclick();
@@ -756,8 +776,8 @@ export async function exerciseExtrudeMixedOrder(page, mode) {
   await ready(page);
   await page.mouse.move(8, 8);
   await frames(page);
-  assert.notEqual(await profileSketchAt(onLate), late, 'the sketch made after the step takes no pointer');
-  assert.equal(await profileSketchAt(onEarly), early, 'the sketch before the step (on XY, on nothing the step makes) is offered');
+  const [lateInFace] = await profileSketchIs(onEarly, early, 'the sketch before the step (on XY, on nothing the step makes) is offered', [onLate]);
+  assert.notEqual(lateInFace, late, 'the sketch made after the step takes no pointer');
   // The box's front wall added; then a click where the later profile lies over the top face takes the top face off.
   await clickAt(page, [15, 0, 10]);
   await waitChip(page, '2 faces');
@@ -782,8 +802,8 @@ export async function exerciseExtrudeMixedOrder(page, mode) {
   await ready(page);
   await page.mouse.move(8, 8);
   await frames(page);
-  assert.equal(await profileSketchAt(onEarly), early, 'its own sketch');
-  assert.notEqual(await profileSketchAt(onLate), late, 'not the sketch made after it');
+  const [lateInProfile] = await profileSketchIs(onEarly, early, 'its own sketch', [onLate]);
+  assert.notEqual(lateInProfile, late, 'not the sketch made after it');
   await page.keyboard.press('Escape');
   await panel(page).waitFor({ state: 'hidden' });
   assert.deepEqual(await features(page), stored);
@@ -802,7 +822,7 @@ export async function exerciseExtrudeMixedOrder(page, mode) {
   await ready(page);
   await page.mouse.move(8, 8);
   await frames(page);
-  assert.equal(await profileSketchAt(onEarly), early, 'the earlier sketch\'s profile lies under the pointer');
+  await profileSketchIs(onEarly, early, 'the earlier sketch\'s profile lies under the pointer');
   const q = await at(page, onEarly);
   await page.mouse.move(q.x - 3, q.y - 3);
   await page.mouse.move(q.x, q.y, { steps: 2 });
@@ -831,11 +851,31 @@ export async function exerciseExtrudeMixedOrder(page, mode) {
   await pickIs(page, 'faces');
   await waitChip(page, '1 face');
   assert.equal((await draft(page)).sketch, undefined, 'with a profile picked a plain click took the profile off');
+  // (The click was where the pointer rested: no pointer move since.)
+  await hoverIs({ face: true, profile: false }, 'the last profile off with no pointer move: the face is hovered, as the next click takes it');
   await shot('11-face-under-profile');
   await page.keyboard.press('Escape');
   await panel(page).waitFor({ state: 'hidden' });
   assert.deepEqual(await features(page), stored);
   console.log(`PASS ${mode}: a face under a profile: a plain click takes the face in a face Extrude, Shift the profile; with profiles picked, the profile`);
+
+  // ---- 5b. The same face Extrude reopened while the model before it has not come, the pointer resting over the profile: nothing is
+  // hovered (nothing can be picked yet); when the model arrives, with no pointer move, the face is ----------------------------------
+  await page.evaluate(() => { window.__holdMeshes = true; });
+  await page.locator('.timeline-feature').nth(3).dblclick();
+  await pickIs(page, 'faces');
+  await page.waitForFunction(() => window.__heldMeshes.length > 0, null, { timeout: 30000 });
+  await page.mouse.move(q.x - 3, q.y - 3);
+  await page.mouse.move(q.x, q.y, { steps: 2 });
+  await frames(page);
+  await hoverIs({ face: false, profile: false }, 'the model before the step not come: nothing hovered');
+  assert.ok(await releaseMeshes(page) > 0, 'the model was held');
+  await hoverIs({ face: true, profile: false }, 'the model come, the pointer resting: the face is hovered');
+  await ready(page);
+  await page.keyboard.press('Escape');
+  await panel(page).waitFor({ state: 'hidden' });
+  assert.deepEqual(await features(page), stored);
+  console.log(`PASS ${mode}: the hover over a face under a profile follows a toggle and the model's arrival without a pointer move`);
 
   // ---- 6. A face clicked in the block's profile Extrude before the model before it has come: the panel says to click again, and
   // the note goes when the model arrives -------------------------------------------------------------------------------------------
@@ -854,15 +894,92 @@ export async function exerciseExtrudeMixedOrder(page, mode) {
   await panel(page).waitFor({ state: 'hidden' });
   assert.deepEqual(await features(page), stored);
   console.log(`PASS ${mode}: a face clicked before the model has come says to click again, and the note clears when it comes`);
+
+  // ---- 7. A profile floating in front of a face (a sketch on a plane 40 above XY, over the box whose top is at 30) in a new face
+  // Extrude of the block's top: a plain click takes the profile, Shift the face behind it; a profile drawn on a face still lets the
+  // face take the plain click. The hover says the same. -----------------------------------------------------------------------------
+  await page.getByRole('button', { name: 'Offset Plane', exact: true }).click();
+  await page.locator('#plane-panel').waitFor({ state: 'visible' });
+  await originPlane(page, 'XY').click();
+  await page.locator('#plane-value').fill('40');
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#status').dataset.previewFeature || 'null')?.distance === 40, null, { timeout: 15000 });
+  await page.locator('#plane-value').press('Enter');
+  await page.locator('#plane-panel').waitFor({ state: 'hidden' });
+  await ready(page);
+  // The point of that plane seen in front of the top's centre (the camera is back where it is now after Finish Sketch).
+  const [eye] = JSON.parse(await page.locator('canvas').getAttribute('data-camera'));
+  const centre = [15, 10, 30];
+  const along = (40 - eye[2]) / (centre[2] - eye[2]);
+  const inFront = eye.map((value, axis) => value + (centre[axis] - value) * along);
+  await page.getByRole('button', { name: 'Create Sketch', exact: true }).click();
+  await page.locator('.cplane-row .plane-row').first().click();
+  await page.locator('#sketch-panel[data-phase="draw"]').waitFor();
+  await page.getByRole('button', { name: 'Rectangle', exact: true }).click();
+  await worldClick([inFront[0] - 4, inFront[1] - 4, 40]);
+  await worldClick([inFront[0] + 4, inFront[1] + 4, 40]);
+  await page.waitForFunction(() => /1 closed profile/.test(document.querySelector('#sketch-panel')?.textContent ?? ''), null, { timeout: 10000 });
+  await page.getByRole('button', { name: 'Finish Sketch', exact: true }).click();
+  await page.locator('#sketch-panel').waitFor({ state: 'hidden' });
+  await ready(page);
+  const floated = await features(page);
+  assert.deepEqual(floated.map((feature) => feature.type).slice(-2), ['plane', 'sketch']);
+  const front = floated.at(-1).id;
+  await page.mouse.move(8, 8);
+  await clickAt(page, [45, 5, 10]);
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#viewport').dataset.selection || '[]').length === 1, null, { timeout: 10000 });
+  await page.mouse.move(8, 8);
+  await page.keyboard.press('e');
+  await pickIs(page, 'faces');
+  await waitChip(page, '1 face');
+  await ready(page);
+  await profileSketchIs(inFront, front, 'the floating profile takes the pointer');
+  const f = await at(page, inFront);
+  await page.mouse.move(f.x - 3, f.y - 3);
+  await page.mouse.move(f.x, f.y, { steps: 2 });
+  await hoverIs({ face: false, profile: true }, 'a profile in front of the face shows on a plain hover');
+  await page.keyboard.down('Shift');
+  await hoverIs({ face: true, profile: false }, 'Shift shows the face behind it');
+  await page.keyboard.up('Shift');
+  await hoverIs({ face: false, profile: true }, 'Shift let go: the profile again');
+  await page.mouse.click(f.x, f.y);
+  await pickIs(page, 'mixed');
+  await waitChip(page, '1 sketch profile, 1 face');
+  assert.equal((await draft(page)).sketch, front, 'a plain click took the profile in front of the face');
+  // (Its prism, Joined, touches no body: the preview says so, and the next click still picks.)
+  await page.waitForFunction(() => !document.querySelector('#status').dataset.previewPending, null, { timeout: 30000 });
+  await page.mouse.click(f.x, f.y);
+  await pickIs(page, 'faces');
+  await waitChip(page, '1 face');
+  await ready(page);
+  await hoverIs({ face: false, profile: true }, 'the profile off again: still the profile in front');
+  await page.keyboard.down('Shift');
+  await page.mouse.click(f.x, f.y);
+  await page.keyboard.up('Shift');
+  await waitChip(page, '2 faces');
+  assert.equal((await draft(page)).sketch, undefined, 'Shift took the face behind the profile');
+  await ready(page);
+  // The later sketch's profile is drawn on the box's top: the face takes the plain hover (and click) there.
+  await profileSketchIs(onLate, late, 'the profile drawn on the top takes the pointer');
+  const o = await at(page, onLate);
+  await page.mouse.move(o.x - 3, o.y - 3);
+  await page.mouse.move(o.x, o.y, { steps: 2 });
+  await hoverIs({ face: true, profile: false }, 'a profile drawn on a face: the face on a plain hover');
+  await shot('12-profile-in-front-of-face');
+  await page.keyboard.press('Escape');
+  await panel(page).waitFor({ state: 'hidden' });
+  assert.deepEqual(await features(page), floated, 'Esc leaves the model as it was');
+  console.log(`PASS ${mode}: a profile in front of a face takes the plain click in a face Extrude, Shift the face; one drawn on a face lets the face take it`);
 }
 
 // What a sketch-profile Extrude costs on the page (opened with ?timing, frame-counters.js): the model before the step is made
-// pickable for faces (the body pick mesh) only once a face of the model is hovered or clicked, so a profile Extrude that never goes
-// near a face builds none, as before faces could join it. Then a face hovered builds it once, and a face clicked without a hover
-// first (the pointer already resting there when the Extrude opens) still joins. Runs on a fresh page.
+// pickable for faces (the body pick mesh) only when the canvas is clicked, so pointer moves, the arrow and an Extrude of profiles
+// alone do no face picking at all, as before faces could join it. Then a face clicked (hovered first or not) builds it once and
+// joins. Runs on a fresh page.
 export async function exerciseExtrudeMixedCost(page, mode) {
-  const builds = () => page.evaluate(() => globalThis.__frameCounters.bodyPickBuilds);
-  const zero = () => page.evaluate(() => { globalThis.__frameCounters.bodyPickBuilds = 0; });
+  const PICK_WORK = ['bodyPickBuilds', 'pickIndexBuilds', 'raycasts'];
+  const work = () => page.evaluate((names) => Object.fromEntries(names.map((name) => [name, globalThis.__frameCounters[name]])), PICK_WORK);
+  const builds = async () => (await work()).bodyPickBuilds;
+  const zero = () => page.evaluate((names) => { for (const name of names) globalThis.__frameCounters[name] = 0; }, PICK_WORK);
   // ---- 1. A base (30 x 20 x 10) and a rectangle beside it (x 40..50, y 0..10) ----------------------------------------------------
   await sketchRectangle(page, [0, 0], [30, 20]);
   await page.keyboard.press('e');
@@ -880,9 +997,11 @@ export async function exerciseExtrudeMixedCost(page, mode) {
   await page.getByRole('button', { name: 'Fit view' }).click().catch(() => {});
   await page.mouse.move(8, 8);
 
-  // ---- 2. Its profile Extrude from start to OK, the pointer on the profile and the panel: no body pick mesh is built ------------
-  await zero();
+  // ---- 2. Its profile Extrude from E to OK, the pointer over the profile, the model's faces and the preview, the arrow dragged: no
+  // pick work at all. (Main before faces could join a profile Extrude, measured with these steps: 0 screen pick index builds and 0
+  // raycasts, and it had no body pick mesh to build.) -------------------------------------------------------------------------------
   await clickProfile(page, [45, 5, 0]);
+  await zero();
   await page.keyboard.press('e');
   await pickIs(page, 'profiles');
   await ready(page);
@@ -892,15 +1011,41 @@ export async function exerciseExtrudeMixedCost(page, mode) {
   await ready(page);
   await page.locator('#extrude-operation').selectOption('new');
   await ready(page);
+  await waitPreview(page, 7000, 'the block\'s preview');
+  // The base's top and front, then the preview's top and front.
+  for (const p of [[15, 10, 10], [15, 0, 5], [5, 15, 10], [45, 5, 10], [45, 0, 5], [48, 8, 10]]) {
+    const r = await at(page, p);
+    await page.mouse.move(r.x, r.y, { steps: 4 });
+    await frames(page, 2);
+  }
+  assert.deepEqual(await work(), { bodyPickBuilds: 0, pickIndexBuilds: 0, raycasts: 0 }, 'pointer moves over the model and the preview pick nothing');
+  // The arrow dragged 4 mm up (profile-extrude-handle-browser.js dragDistance's grip).
+  const arrow = await page.locator('#profile-extrude-gizmo').evaluate((e) => {
+    const r = e.getBoundingClientRect(), p = e.querySelector('.profile-extrude-head').getPointAtLength(0), axis = JSON.parse(e.dataset.axis);
+    const at = { x: r.left + p.x - axis.x * 5, y: r.top + p.y - axis.y * 5 };
+    return { at, axis, owner: document.elementFromPoint(at.x, at.y)?.closest('[data-handle]')?.dataset.handle };
+  });
+  assert.equal(arrow.owner, 'distance', 'the arrow is under the grip');
+  await page.mouse.move(arrow.at.x - 5, arrow.at.y - 5);
+  await page.mouse.move(arrow.at.x, arrow.at.y, { steps: 2 });
+  await page.mouse.down();
+  const pull = 4 * arrow.axis.scale;
+  await page.mouse.move(arrow.at.x + pull * arrow.axis.x, arrow.at.y + pull * arrow.axis.y, { steps: 6 });
+  await frames(page, 2);
+  await page.mouse.up();
+  await ready(page);
+  const dragged = Number(await page.locator('#extrude-distance').inputValue());
+  assert.ok(dragged > 12, `the arrow was dragged (${dragged} mm)`);
+  await waitPreview(page, 6000 + 100 * dragged, 'the dragged preview');
   await page.locator('#extrude-ok').click();
   await panel(page).waitFor({ state: 'hidden' });
-  await waitVolume(page, 7000, 'the block');
-  assert.equal(await builds(), 0, 'a profile Extrude that goes near no face builds no body pick mesh');
+  await waitVolume(page, 6000 + 100 * dragged, 'the block');
+  assert.deepEqual(await work(), { bodyPickBuilds: 0, pickIndexBuilds: 0, raycasts: 0 }, 'a profile Extrude from E to OK, the pointer over the model and the preview and the arrow dragged, does no pick work');
   await page.locator('#undo').click();
   await waitVolume(page, 6000, 'undone');
-  console.log(`PASS ${mode}: a sketch-profile Extrude that goes near no face builds no body pick mesh`);
+  console.log(`PASS ${mode}: a sketch-profile Extrude with pointer moves over the model and the preview and an arrow drag does no pick work`);
 
-  // ---- 3. A face hovered builds it once; the click joins the face ----------------------------------------------------------------
+  // ---- 3. A face hovered builds nothing; the click builds the body pick mesh and joins the face ---------------------------------
   await page.mouse.move(8, 8);
   await clickProfile(page, [45, 5, 0]);
   await page.keyboard.press('e');
@@ -910,12 +1055,13 @@ export async function exerciseExtrudeMixedCost(page, mode) {
   const top = await at(page, [15, 10, 10]);
   await page.mouse.move(top.x - 6, top.y - 3);
   await page.mouse.move(top.x, top.y, { steps: 3 });
-  await page.waitForFunction(() => globalThis.__frameCounters.bodyPickBuilds > 0, null, { timeout: 10000 });
-  assert.equal(await builds(), 1, 'a face hovered builds it once');
+  await frames(page, 2);
+  assert.equal(await builds(), 0, 'a face hovered builds no body pick mesh');
   // (The click hands the Extrude over to the face Extrude, which picks on the same model.)
   await page.mouse.click(top.x, top.y);
   await pickIs(page, 'mixed');
   await waitChip(page, '1 sketch profile, 1 face');
+  assert.ok(await builds() > 0, 'the click built it');
   await page.keyboard.press('Escape');
   await panel(page).waitFor({ state: 'hidden' });
 
@@ -935,5 +1081,38 @@ export async function exerciseExtrudeMixedCost(page, mode) {
   await page.keyboard.press('Escape');
   await panel(page).waitFor({ state: 'hidden' });
   await waitVolume(page, 6000, 'the model as it was');
-  console.log(`PASS ${mode}: a face hovered or clicked in a sketch-profile Extrude builds the body pick mesh then, and joins`);
+  console.log(`PASS ${mode}: a face clicked in a sketch-profile Extrude, hovered first or not, builds the body pick mesh then, and joins`);
+
+  // ---- 5. To Object and Objects each opened and closed twice in one profile Extrude: the body pick mesh is built once and kept ----
+  await page.mouse.move(8, 8);
+  await clickProfile(page, [45, 5, 0]);
+  await page.keyboard.press('e');
+  await pickIs(page, 'profiles');
+  await ready(page);
+  await zero();
+  const objectActive = (active) => page.waitForFunction((want) => (document.querySelector('#extrude-object')?.dataset.active === 'true') === want, active, { timeout: 10000 });
+  const objectsPicking = (picking) => page.waitForFunction((want) => (document.querySelector('#viewport').dataset.extrudeObjects === 'picking') === want, picking, { timeout: 10000 });
+  for (let round = 0; round < 2; round++) {
+    await page.locator('#extrude-extent').selectOption('object');
+    await objectActive(true);
+    await frames(page, 2);
+    await page.locator('#extrude-extent').selectOption('distance');
+    await objectActive(false);
+    await frames(page, 2);
+  }
+  // (Objects shows for Join; this Join touches nothing, which the preview says, and the field still opens.)
+  await page.locator('#extrude-operation').selectOption('join');
+  for (let round = 0; round < 2; round++) {
+    await page.locator('#extrude-objects').click();
+    await objectsPicking(true);
+    await frames(page, 2);
+    await page.locator('#extrude-objects').click();
+    await objectsPicking(false);
+    await frames(page, 2);
+  }
+  assert.equal(await builds(), 1, 'the fields opened again reuse the body pick mesh');
+  await page.keyboard.press('Escape');
+  await panel(page).waitFor({ state: 'hidden' });
+  await waitVolume(page, 6000, 'the model as it was');
+  console.log(`PASS ${mode}: To Object and Objects opened again in a sketch-profile Extrude reuse its body pick mesh`);
 }

@@ -876,8 +876,15 @@ export async function exerciseExtrudeMixedOrder(page, mode) {
   await page.waitForFunction(() => window.__heldMeshes.length > 0, null, { timeout: 30000 });
   await page.mouse.move(q.x - 3, q.y - 3);
   await page.mouse.move(q.x, q.y, { steps: 2 });
-  await frames(page);
-  await hoverIs({ face: false, profile: false }, 'the model before the step not come: nothing hovered');
+  // Read in the frame in which the earlier sketch's profile takes the pointer there (the targets on, its hover worked out), so that
+  // "nothing" cannot come from the targets being off after the step was reopened.
+  const unloaded = await page.waitForFunction(({ x, y, sketch }) => {
+    const node = document.elementFromPoint(x, y);
+    if (!node?.dataset?.profile || node.closest('[data-sketch]')?.dataset.sketch !== sketch) return false;
+    return { face: document.querySelector('#viewport').dataset.extrudeHover ?? '', profile: document.querySelector('#sketch-layer').dataset.hoverProfile ?? '', held: window.__heldMeshes.length };
+  }, { x: q.x, y: q.y, sketch: early }, { timeout: 15000 }).then((handle) => handle.jsonValue());
+  assert.ok(unloaded.held > 0, 'read while the model before the step is still held');
+  assert.deepEqual({ face: unloaded.face, profile: unloaded.profile }, { face: '', profile: '' }, 'the model before the step not come: nothing hovered, with the profile under the pointer');
   assert.ok(await releaseMeshes(page) > 0, 'the model was held');
   await hoverIs({ face: true, profile: false }, 'the model come, the pointer resting: the face is hovered');
   await ready(page);
@@ -982,8 +989,8 @@ export async function exerciseExtrudeMixedOrder(page, mode) {
 
 // What a sketch-profile Extrude costs on the page (opened with ?timing, frame-counters.js): the model before the step is made
 // pickable for faces (the body pick mesh) only when the canvas is clicked, so pointer moves, the arrow and an Extrude of profiles
-// alone do no face picking at all, as before faces could join it. Then a face clicked (hovered first or not) builds it once and
-// joins. Runs on a fresh page.
+// alone do no face picking at all, as before faces could join it. Then a face clicked (hovered first or not) builds it exactly once
+// and joins (the hand-over to the face Extrude does not build it again). Runs on a fresh page.
 export async function exerciseExtrudeMixedCost(page, mode) {
   const PICK_WORK = ['bodyPickBuilds', 'pickIndexBuilds', 'raycasts'];
   const work = () => page.evaluate((names) => Object.fromEntries(names.map((name) => [name, globalThis.__frameCounters[name]])), PICK_WORK);
@@ -1066,11 +1073,13 @@ export async function exerciseExtrudeMixedCost(page, mode) {
   await page.mouse.move(top.x, top.y, { steps: 3 });
   await frames(page, 2);
   assert.equal(await builds(), 0, 'a face hovered builds no body pick mesh');
-  // (The click hands the Extrude over to the face Extrude, which picks on the same model.)
+  // The click builds it once: the profile Extrude needs it to pick the face, and hands the Extrude over to the face Extrude, which
+  // picks on the same model and keeps it (main.js extrudeHandoverPick), so nothing in between drops and rebuilds it.
   await page.mouse.click(top.x, top.y);
   await pickIs(page, 'mixed');
   await waitChip(page, '1 sketch profile, 1 face');
-  assert.ok(await builds() > 0, 'the click built it');
+  await ready(page);
+  assert.equal(await builds(), 1, 'the click built it once, kept through the hand-over to the face Extrude');
   await page.keyboard.press('Escape');
   await panel(page).waitFor({ state: 'hidden' });
 
@@ -1087,6 +1096,8 @@ export async function exerciseExtrudeMixedCost(page, mode) {
   await page.mouse.up();
   await pickIs(page, 'mixed');
   await waitChip(page, '1 sketch profile, 1 face');
+  await ready(page);
+  assert.equal(await builds(), 1, 'built once here too');
   await page.keyboard.press('Escape');
   await panel(page).waitFor({ state: 'hidden' });
   await waitVolume(page, 6000, 'the model as it was');

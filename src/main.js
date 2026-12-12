@@ -1025,6 +1025,9 @@ let faceGizmoCentre = null;
 let extrudeSession = null;
 // The Extrude's Objects field (participating bodies, extrude-targets.js) takes canvas and Browser body clicks while it is active.
 let extrudeObjectsPicking = false;
+// The model a sketch-profile Extrude picked a face on while it hands over to the face Extrude (extrudeFaceIntoProfiles): it stays
+// the body pick mesh through the renders in between, when neither Extrude is open, so the face Extrude finds it built.
+let extrudeHandoverPick = null;
 // The open Extrude's participating bodies, face or sketch-profile alike: { targets (null: every body, a step made before the list
 // existed), operation, auto (still the default) }, or null when no Extrude is open.
 const extrudeTargetsOf = () => sketchUI?.extrudeTargets ?? (extrudeSession ? { targets: extrudeSession.targets, operation: extrudeSession.operation, auto: extrudeSession.autoTargets } : null);
@@ -3040,9 +3043,9 @@ function render(state, { drag: dragging = false } = {}) {
   // displayed model: the viewport strips them from both and from every record list a pick is handed (hidden-pick.js).
   // (A sketch-profile Extrude's own model before the step only once the canvas has been clicked or its Objects, To Object or From
   // Object field has picked on it: sketch-ui.js extrudeFacePickMesh. It is then kept for the rest of the Extrude, so a field opened
-  // again builds no pick mesh again.)
+  // again builds no pick mesh again; a face picked there hands over to the face Extrude without dropping it: extrudeHandoverPick.)
   if (sketchUI?.extrusionPick && sketchUI.extrudeInputMesh && ((extrudePick && extrudePick.mesh === sketchUI.extrudeInputMesh) || (extrudeObjectsPicking && sketchUI.extrudeTargets))) sketchUI.wantFacePick();
-  const bodyPickSource = extrudePick ? extrudePick.mesh : extrudeObjectsPicking && sketchUI?.extrudeTargets ? sketchUI.extrudeInputMesh : sketchUI?.extrusionPick ? sketchUI.extrudeFacePickMesh : extrudingEdit ? extrudeSession.inputMesh : facingEdit ? faceSession.inputMesh : rounding ? roundSession.inputMesh : modifying ? modifyUI.pickMesh() : splitting ? splitUI.pickMesh() : panelUI ? panelUI.pickMesh() : shelling ? shellSession.inputMesh : threading ? threadUI.inputMesh : combining ? inputMesh : pattering ? patternUI.session.inputMesh : null;
+  const bodyPickSource = extrudePick ? extrudePick.mesh : extrudeObjectsPicking && sketchUI?.extrudeTargets ? sketchUI.extrudeInputMesh : sketchUI?.extrusionPick ? sketchUI.extrudeFacePickMesh : extrudingEdit ? extrudeSession.inputMesh : facingEdit ? faceSession.inputMesh : rounding ? roundSession.inputMesh : modifying ? modifyUI.pickMesh() : splitting ? splitUI.pickMesh() : panelUI ? panelUI.pickMesh() : shelling ? shellSession.inputMesh : threading ? threadUI.inputMesh : combining ? inputMesh : pattering ? patternUI.session.inputMesh : extrudeHandoverPick;
   viewport?.setHiddenBodies(hiddenPickBodies(assembly, state.mesh, mesh, bodyPickSource));
   const dragTarget = moveDragTarget(state);
   if (dragTarget && dragTarget.base === mesh) viewMesh = draggedMesh(viewMesh, dragTarget.ids, dragTarget.from, dragTarget.to);
@@ -3949,12 +3952,18 @@ function extrudeFaceIntoProfiles(event) {
   const face = viewport.pickInputFace(event.clientX, event.clientY);
   if (!face) return false;
   if (!face.plane) { sketchUI.extrusionNotice('Only flat faces can be extruded.'); return true; }
-  const handed = sketchUI.handOffExtrusion();
-  if (!handed || handed.error) return true;
-  const entry = flatFaceEntry(face, input, true);
-  const listed = handed.feature.targets ?? null;
-  const targets = handed.autoTargets ? [...new Set([entry.body, ...(listed ?? [])])] : listed && !listed.includes(entry.body) ? [...listed, entry.body] : listed;
-  beginExtrude(handed.index, mixedFromProfiles(handed.feature, [entry]), { targets, autoTargets: handed.autoTargets, handle: handed.handle?.plane ? handed.handle : null, inputMesh: handed.inputMesh });
+  extrudeHandoverPick = input;
+  try {
+    const handed = sketchUI.handOffExtrusion();
+    if (!handed || handed.error) return true;
+    const entry = flatFaceEntry(face, input, true);
+    const listed = handed.feature.targets ?? null;
+    const targets = handed.autoTargets ? [...new Set([entry.body, ...(listed ?? [])])] : listed && !listed.includes(entry.body) ? [...listed, entry.body] : listed;
+    beginExtrude(handed.index, mixedFromProfiles(handed.feature, [entry]), { targets, autoTargets: handed.autoTargets, handle: handed.handle?.plane ? handed.handle : null, inputMesh: handed.inputMesh });
+  } finally {
+    // (A hand-over that did not happen leaves no Extrude: the next render drops the pick mesh.)
+    extrudeHandoverPick = null;
+  }
   return true;
 }
 // The last face of a mixed Extrude taken away: it goes on as the sketch-profile Extrude of its profiles, in the same draft position.

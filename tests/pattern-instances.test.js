@@ -6,11 +6,18 @@
 import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
 import { readFile } from 'node:fs/promises';
-import { createDocumentEvaluator, evaluateDocument, initializeKernel } from '../src/kernel.js';
+import { isDeepStrictEqual } from 'node:util';
+import { getOC, makeBox, makeCompound, measureArea, measureVolume } from 'replicad';
+import { createDocumentEvaluator, evaluateDocument, initializeKernel, setPatternInstancing } from '../src/kernel.js';
 import { resolveFeatures } from '../src/document.js';
 import { createEditor } from '../src/editor.js';
 import { patternMaps } from '../src/moved-display.js';
 import { patternInstanceId } from '../src/pattern.js';
+import { readSTEP } from '../src/imported-brep.js';
+import { stepRequest } from '../src/step-export.js';
+import { featureFromStl } from '../src/stl-transfer.js';
+import { readExactBodies } from '../src/brep-transfer.js';
+import { dividedTrayStl } from './asset-fixtures.js';
 
 before(async () => initializeKernel({ wasmBinary: await readFile(new URL(import.meta.resolve('replicad-opencascadejs/wasm'))) }));
 
@@ -182,6 +189,211 @@ test('typed quantities coalesce: a quantity typed while one builds runs once, an
   assert.deepEqual(asked, [3, 36]);
   assert.equal(editor.state.previewFeature.count, 36);
   assert.equal(editor.state.previewMesh.bodies.length, 37);
+  evaluator.dispose();
+});
+
+// ---- Sources with a kind: `kind: 'solid'` bodies (imported STEP / BRep solids, converted meshes, fasteners) ----------------------
+// They are exact solids drawn by the same displayBody path as any other, so their copies are drawn from the source's record too. The
+// reference is the same document with every copy tessellated by OCCT (setPatternInstancing(false), what these copies were drawn
+// with before): the whole drawn model must agree with it, every string and flag exactly (face and edge names, kinds, sources, face
+// references, round marks) and every number to the rounding of the single-precision display mesh.
+
+// The filleted, drilled box of source() written by File > Export STEP and read back by Insert > Import STEP (readSTEP and an import
+// step), as an imported body `f1` (an exact solid with `kind: 'solid'` and a `source`).
+function importedSource() {
+  const features = source().filter((feature) => feature.id !== 'f4');
+  const evaluator = createDocumentEvaluator();
+  try {
+    const resolved = resolveFeatures(features);
+    const shown = evaluator.evaluate(resolved, { accepted: true });
+    const bytes = evaluator.evaluate(resolved, { export: stepRequest(shown, { title: 'Source' }).request }).step.bytes;
+    return { id: 'f1', type: 'import', name: 'Imported', geometry: [readSTEP(bytes).serialized], source: { format: 'STEP', file: 'source.step' } };
+  } finally { evaluator.dispose(); }
+}
+const tessellated = (features) => { setPatternInstancing(false); try { return run(features); } finally { setPatternInstancing(true); } };
+const timedRun = (features) => { const evaluator = createDocumentEvaluator(); try { return evaluator.evaluate(resolveFeatures(features), { timing: true }); } finally { evaluator.dispose(); } };
+
+// Every vertex of a face's triangles (world xyz) with its normal, and the face's mesh area.
+function faceMesh(mesh, face) {
+  const points = [];
+  let area = 0;
+  for (let t = face.start; t < face.start + face.count; t++) {
+    const corners = [0, 1, 2].map((k) => mesh.triangles[t * 3 + k]);
+    const p = corners.map((v) => [0, 1, 2].map((axis) => mesh.vertices[v * 3 + axis]));
+    for (const [i, v] of corners.entries()) points.push({ p: p[i], n: [0, 1, 2].map((axis) => mesh.normals[v * 3 + axis]) });
+    const u = p[1].map((x, i) => x - p[0][i]), w = p[2].map((x, i) => x - p[0][i]);
+    area += Math.hypot(u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]) / 2;
+  }
+  return { points, area };
+}
+// Model `carried` (copies drawn from their source's record) against `fresh` (every copy tessellated), for the copies `ids`.
+function sameDrawing(carried, fresh, ids) {
+  // Everything but the merged mesh arrays: bodies (kind, source, name, volume), face records (names, surfaces, planes, centres,
+  // cylinders, axes, bounds, round marks, face references), edge and selection-edge records (keys, names, ends, frames), patterns.
+  const { vertices: _v, normals: _n, triangles: _t, ...rest } = carried;
+  const { vertices: _fv, normals: _fn, triangles: _ft, ...freshRest } = fresh;
+  // A converted mesh reports how long its conversion took, which differs between any two runs.
+  for (const body of [...rest.bodies, ...freshRest.bodies]) if (body.conversion) body.conversion = { ...body.conversion, elapsedMs: 0 };
+  near(rest, freshRest, 1e-5, 'model');
+  assert.equal(carried.triangles.length, fresh.triangles.length, 'triangle count');
+  assert.equal(carried.vertices.length, fresh.vertices.length, 'vertex count');
+  for (const id of ids) {
+    const faces = (m) => m.faces.filter((face) => face.body === id);
+    const [x, y] = [faces(carried), faces(fresh)];
+    assert.ok(x.length > 0, `${id} is drawn`);
+    let checked = 0;
+    x.forEach((face, i) => {
+      const twin = y[i];
+      assert.equal(face.count, twin.count, `${id} face ${face.index} triangle count`);
+      // OCCT may order a face's triangles differently on the moved copy: the same mesh points and normals, the same mesh area.
+      const [a, b] = [faceMesh(carried, face), faceMesh(fresh, twin)];
+      assert.ok(Math.abs(a.area - b.area) <= 1e-5 * Math.max(1, b.area), `${id} face ${face.index} mesh area ${a.area} vs ${b.area}`);
+      const grid = new Map();
+      const cell = (p) => p.map((value) => Math.round(value * 100)).join();
+      for (const other of b.points) { const key = cell(other.p); if (!grid.has(key)) grid.set(key, []); grid.get(key).push(other); }
+      const close = (other, point) => other.p.every((value, axis) => Math.abs(value - point.p[axis]) <= 1e-4);
+      for (const point of a.points) {
+        const match = (grid.get(cell(point.p)) ?? []).find((other) => close(other, point)) ?? b.points.find((other) => close(other, point));
+        assert.ok(match, `${id} face ${face.index}: mesh point ${point.p} is a point of the tessellated copy`);
+        near(point.n, match.n, 1e-5, `${id} face ${face.index} normal`);
+        checked++;
+      }
+    });
+    assert.ok(checked > 0);
+  }
+}
+// The exact copies are the same shapes either way (only how they are drawn changes): volume, area and optimal bounding box.
+function exactMeasures(features, ids) {
+  const evaluator = createDocumentEvaluator();
+  const resolved = resolveFeatures(features);
+  evaluator.evaluate(resolved, { accepted: true });
+  const bodies = readExactBodies(evaluator.exactBodies(resolved).bodies);
+  const oc = getOC();
+  try {
+    return ids.map((id) => {
+      const shape = bodies.find((body) => body.id === id).shape;
+      const box = new oc.Bnd_Box();
+      try {
+        oc.BRepBndLib.AddOptimal(shape.wrapped, box, false, false);
+        const min = box.CornerMin(), max = box.CornerMax();
+        try { return { volume: measureVolume(shape), area: measureArea(shape), box: [min.X(), min.Y(), min.Z(), max.X(), max.Y(), max.Z()] }; } finally { min.delete(); max.delete(); }
+      } finally { box.delete(); }
+    });
+  } finally { bodies.forEach((body) => body.shape?.delete()); evaluator.dispose(); }
+}
+const copyIds = (mesh) => mesh.patterns.find((p) => p.id === 'p1').instances.filter((item) => !item.seed).map((item) => patternInstanceId('p1', item.key, 'f1'));
+
+test('copies of an imported STEP body are drawn from its record, exactly as tessellating each copy draws them', () => {
+  const imported = importedSource();
+  for (const pattern of [circular(5), rectangular]) {
+    const features = [imported, pattern];
+    const carried = timedRun(features);
+    const fresh = tessellated(features);
+    const ids = copyIds(carried);
+    assert.equal(carried.bodies.find((body) => body.id === 'f1').kind, 'solid');
+    assert.ok(ids.every((id) => carried.bodies.find((body) => body.id === id).kind === 'solid' && carried.bodies.find((body) => body.id === id).source?.format === 'STEP'));
+    // Every copy is drawn from the source's record; the reference tessellates every copy.
+    assert.equal(carried.timing.instanced, ids.length, `${pattern.kind}: instanced copies`);
+    assert.deepEqual(carried.timing.rebuilt, ['f1'], `${pattern.kind}: only the source is tessellated`);
+    delete carried.timing;
+    sameDrawing(carried, fresh, ids);
+    // And against a Move with Create Copy of the imported body by the same rigid motion, as the exact-solid copies above are.
+    if (pattern.kind === 'circular') {
+      for (let k = 1; k < 5; k++) {
+        const moved = run([imported, { id: 'm1', type: 'move', bodies: ['f1'], copy: true, t: [0, 0, 0], r: axisAngleEuler(tilted, 72 * k), pivot: [5, -3, 0] }]);
+        compare(carried, patternInstanceId('p1', String(k), 'f1'), moved, 'm1:copy:f1');
+      }
+    }
+  }
+  // The exact copies themselves do not change.
+  const features = [imported, circular(5)];
+  const ids = copyIds(run(features));
+  const exact = exactMeasures(features, ids);
+  setPatternInstancing(false);
+  try { near(exact, exactMeasures(features, ids), 0, 'exact copies'); } finally { setPatternInstancing(true); }
+});
+
+test('a Fillet on an edge picked on a copy of an imported body is the same whether the copy was carried or tessellated', () => {
+  const imported = importedSource();
+  const copy = patternInstanceId('p1', '1,0', 'f1');
+  const carried = run([imported, rectangular]);
+  const fresh = tessellated([imported, rectangular]);
+  // The edge a pick on the copy gives: a top edge of the copy, read from its carried record (the same in the tessellated one).
+  const top = Math.max(...carried.edges.filter((edge) => edge.body === copy).map((edge) => edge.m[2]));
+  const picked = carried.edges.filter((edge) => edge.body === copy && Math.abs(edge.a[2] - top) < 1e-6 && Math.abs(edge.b[2] - top) < 1e-6 && edge.curve === 'LINE');
+  assert.ok(picked.length >= 4);
+  for (const edge of picked) assert.ok(fresh.edges.some((other) => other.key === edge.key && other.name === edge.name), `edge ${edge.key} is in the tessellated record`);
+  const round = { id: 'r1', type: 'round', body: copy, kind: 'fillet', size: 1, edges: picked.map(ref) };
+  const features = [imported, rectangular, round];
+  const rounded = run(features);
+  const volume = (m, id) => m.bodies.find((body) => body.id === id).volume;
+  assert.ok(volume(rounded, copy) < volume(carried, copy) - 1e-3, 'the copy is filleted');
+  const ids = copyIds(rounded).filter((id) => id !== copy);
+  sameDrawing(rounded, tessellated(features), ids);
+});
+
+test('copies of a converted mesh and of a fastener (solids with a kind) are drawn from their source record too', async () => {
+  const { feature } = featureFromStl(await dividedTrayStl(), { name: 'Divided tray' });
+  const tray = [{ ...feature, id: 'f1' }, { id: 'f2', type: 'mesh-convert', body: 'f1', tolerance: 1e-6 }];
+  const bolt = [{ id: 'f1', type: 'fastener', name: 'Custom M4 bolt', spec: { kind: 'bolt', diameter: 4, pitch: 0.7, length: 12, threadLength: 10, headDiameter: 8, headHeight: 3, minimumEngagement: 3, minimumProtrusion: 1 } }];
+  for (const [label, prefix] of [['converted mesh', tray], ['fastener', bolt]]) {
+    const features = [...prefix, circular(4)];
+    const carried = timedRun(features);
+    const ids = copyIds(carried);
+    assert.equal(carried.bodies.find((body) => body.id === 'f1').kind, 'solid', label);
+    assert.equal(carried.timing.instanced, ids.length, `${label}: instanced copies`);
+    delete carried.timing;
+    sameDrawing(carried, tessellated(features), ids);
+  }
+});
+
+test('surface and mesh bodies are still refused by a pattern, and a Mirror of an imported body still tessellates its copy', () => {
+  const solid = makeBox([0, 0, 0], [10, 10, 10]), faces = solid.faces, quilt = makeCompound(faces.slice(0, 5).map((face) => face.clone()));
+  let serialized;
+  try { serialized = quilt.serialize(); } finally { quilt.delete(); faces.forEach((face) => face.delete()); solid.delete(); }
+  const surface = { id: 'f1', type: 'import', name: 'Open quilt', geometry: [serialized], source: { format: 'STEP' } };
+  assert.equal(run([surface]).bodies[0].kind, 'surface');
+  assert.throws(() => run([surface, rectangular]), /exact solid/);
+  const triangle = { id: 'f1', type: 'mesh', name: 'Triangle', vertices: [0, 0, 20, 10, 0, 20, 0, 10, 20], triangles: [0, 1, 2], groupAngle: 30 };
+  assert.throws(() => run([triangle, rectangular]), /exact solid/);
+  // Mirror is not a rigid motion: its copy is tessellated, as for any other solid.
+  const mirrored = timedRun([importedSource(), { id: 'f4', type: 'mirror', objectType: 'bodies', objects: ['f1'], plane: { kind: 'plane', ref: { origin: 'YZ' } }, operation: 'new' }]);
+  assert.equal(mirrored.bodies.length, 2);
+  assert.equal(mirrored.timing.instanced ?? 0, 0);
+  assert.equal(mirrored.timing.rebuilt.length, 2);
+});
+
+test('an imported body\'s copies: preview, Apply, a cached and a cold replay agree bit for bit, and a Move preview\'s carried record is rebuilt', () => {
+  const imported = importedSource();
+  // isDeepStrictEqual: on a mismatch assert.deepStrictEqual spends minutes describing two whole models.
+  const same = (a, b, label) => assert.ok(isDeepStrictEqual(a, b), label);
+  const evaluator = createDocumentEvaluator();
+  evaluator.evaluate(resolveFeatures([imported]));
+  for (const count of [3, 6]) evaluator.evaluate(resolveFeatures([imported, circular(count)]), { preview: true, session: { id: 's1', before: 'p1' } });
+  same(evaluator.evaluate(resolveFeatures([imported, circular(6)]), { accepted: true }), run([imported, circular(6)]), 'Apply is a cold replay');
+  // A later step that consumes a copy (Combine joins it into the source), resumed from the pattern's checkpoint.
+  // Three overlapping copies 15 mm apart; the first joined into the source.
+  const row = { id: 'p1', type: 'pattern', kind: 'rectangular', objectType: 'bodies', objects: ['f1'], directions: [{ reference: { origin: 'Y' }, count: 4, spacing: 15 }] };
+  const join = { id: 'c1', type: 'combine', target: 'f1', tools: [patternInstanceId('p1', '1,0', 'f1')], operation: 'join', keep: false };
+  const later = [imported, row, join];
+  const joined = evaluator.evaluate(resolveFeatures(later), { accepted: true, timing: true });
+  assert.deepEqual(joined.bodies.map((body) => body.id), ['f1', patternInstanceId('p1', '2,0', 'f1'), patternInstanceId('p1', '3,0', 'f1')]);
+  assert.equal(joined.timing.instanced, 2, 'the consumed copy is never drawn');
+  delete joined.timing;
+  same(joined, run(later), 'a later step is a cold replay');
+  sameDrawing(run(later), tessellated(later), [patternInstanceId('p1', '2,0', 'f1'), patternInstanceId('p1', '3,0', 'f1')]);
+  // A Move of the imported source before the pattern, previewed: the Move carries the source's record (provisional, `carried`), and
+  // the copies are drawn from it.
+  const move = { id: 'm1', type: 'move', bodies: ['f1'], t: [4, -2, 1], r: [10, 0, 25], pivot: [0, 0, 0] };
+  const features = [imported, move, circular(6)];
+  const preview = evaluator.evaluate(resolveFeatures(features), { preview: true, session: { id: 's2', before: 'm1' }, timing: true });
+  assert.equal(preview.timing.instanced, 5);
+  // Apply rebuilds every carried record. The copies of that provisional record are tessellated (instanceDisplay), where a cold replay
+  // draws them from the tessellated source, as for any exact solid: the two agree to the rounding of the display mesh.
+  const after = evaluator.evaluate(resolveFeatures(features), { accepted: true });
+  const ids = copyIds(after);
+  sameDrawing(after, run(features), ids);
+  sameDrawing(after, tessellated(features), ids);
   evaluator.dispose();
 });
 

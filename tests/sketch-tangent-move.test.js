@@ -2,6 +2,8 @@
 // `drag`) keeps the side of the line it was on where the drag began, as a point dragged through dragPoint does: a free line is
 // pushed ahead of it, a circle or arc of set size slides along a fixed line and never jumps across it, and one whose size is
 // free crosses a fixed line as it did before (the move holds its size, so only where the pointer puts it one radius beyond).
+// All of that only where the pointer would put the centre on the other side of the line: a move that crosses nothing is
+// exactly what it is without `drag`.
 // The sketch UI starts every pointer move of a drag again from the sketch where the drag began (`drag.initial`) and shows the
 // last move that was accepted; `drag` below does the same.
 import assert from 'node:assert/strict';
@@ -36,6 +38,14 @@ const drag = (initial, id, action, targets, options = { drag: true }) => {
     if (r.ok) shown = draft.sketch;
     return { target, ok: r.ok, sketch: shown };
   });
+};
+// One pointer move of a handle from `initial`, through the draft as the UI calls it.
+const handle = (initial, id, action, target, options = { drag: true }) => createSketchDraft(initial).handle(id, action, target, options);
+// The move handle keeps the side only where the pointer would put the centre on the other side of the line in space (below
+// v = 0 here, where the line is): elsewhere the move is exactly what it is without `drag`.
+const crosses = (target) => target[1] < 0;
+const asWithout = (s0, id, action, targets) => {
+  for (const target of targets.filter((t) => !crosses(t))) assert.deepEqual(handle(s0, id, action, target), handle(s0, id, action, target, {}), `to (${target}): crosses nothing, as without drag`);
 };
 // A pointer path from `from` to `to` in `n` moves, each on the grid (`grid`) or not.
 const path = (from, to, n, grid = 0) => Array.from({ length: n }, (_, k) => {
@@ -73,11 +83,14 @@ test('a circle of set radius moved by its centre against a fixed line slides alo
   // Down through the line and on below it, back and forth across the snapped row one radius below the line (v = -5), on
   // and off the grid.
   const targets = [...path([0, 5], [4, -12], 20, 1), ...path([4, -12], [-6, -5], 10, 0.5), [-6, -5], [-6, -5.3], [-2, -5], [-2, -4.7], [3, -5], ...path([3, -5], [7, 9], 9)];
+  asWithout(s0, 'K', 'move', targets);
+  // Where the pointer crosses nothing, the move is refused unless the circle is exactly one radius above the line (as without
+  // `drag`), and what was shown last stays: still one radius above the line.
   for (const { target, ok: accepted, sketch: s } of drag(s0, 'K', 'move', targets)) {
     const what = `to (${target})`;
-    assert.equal(accepted, true, `${what}: accepted`);
+    if (crosses(target)) assert.equal(accepted, true, `${what}: accepted`);
     assert.deepEqual([P(s, 'a'), P(s, 'b')], [[-20, 0], [20, 0]], `${what}: the fixed line has not moved`);
-    close(P(s, 'c')[0], target[0], STORED, `${what}: the centre follows the pointer along the line`);
+    if (accepted) close(P(s, 'c')[0], target[0], STORED, `${what}: the centre follows the pointer along the line`);
     close(P(s, 'c')[1], 5, STORED, `${what}: and stays one radius above it`);
     assert.equal(entityOf(s, 'K').r, 5);
     assert.equal(sideOf(s, 'L', 'K'), 1, `${what}: above the line`);
@@ -87,11 +100,15 @@ test('a circle of set radius moved by its centre against a fixed line slides alo
 
 test('a circle moved by its centre across a free line pushes the line ahead of it', () => {
   const s0 = lineAndCircle();
-  const moves = drag(s0, 'K', 'move', [...path([0, 5], [0, -8], 13, 1), [3, -5], [0, -5], [2, 3]]);
+  const targets = [...path([0, 5], [0, -8], 13, 1), [3, -5], [0, -5], [2, 3]];
+  asWithout(s0, 'K', 'move', targets);
+  // Moved towards the line without crossing it, the circle cannot keep its size touching a line that does not move with it,
+  // so it is refused (as without `drag`); across it, the line is pushed ahead.
+  const moves = drag(s0, 'K', 'move', targets);
   for (const { target, ok: accepted, sketch: s } of moves) {
     const what = `to (${target})`;
-    assert.equal(accepted, true, `${what}: accepted`);
-    assert.deepEqual(P(s, 'c'), target, `${what}: the centre is at the pointer`);
+    assert.equal(accepted, crosses(target), `${what}: accepted only across the line`);
+    if (accepted) assert.deepEqual(P(s, 'c'), target, `${what}: the centre is at the pointer`);
     assert.equal(entityOf(s, 'K').r, 5, `${what}: the move keeps the size`);
     assert.equal(sideOf(s, 'L', 'K'), 1, `${what}: above the line`);
     touches(s, 'L', 'K', what);
@@ -126,12 +143,13 @@ test('an arc moved by its centre keeps its side: a free line is pushed, a fixed 
   }
   // A fixed line, the arc's radius set: it slides along the line, moved whole (to where the solve brought its centre, within
   // the solver's tolerance).
-  const SOLVED = 1e-7;
-  for (const { target, ok: accepted, sketch: s } of drag(lineAndArc({ fixLine: true, radius: true }), 'K', 'move', [[1, -8], [3, -5], [0, -5], [-2, 7], [2, 3]])) {
+  const SOLVED = 1e-7, fixedArc = lineAndArc({ fixLine: true, radius: true }), arcTargets = [[1, -8], [3, -5], [0, -5], [-2, 7], [2, 3]];
+  asWithout(fixedArc, 'K', 'move', arcTargets);
+  for (const { target, ok: accepted, sketch: s } of drag(fixedArc, 'K', 'move', arcTargets)) {
     const what = `fixed line, to (${target})`;
-    assert.equal(accepted, true, what);
+    if (crosses(target)) assert.equal(accepted, true, what);
     const c = P(s, 'c');
-    close(c[0], target[0], SOLVED, `${what}: the centre follows the pointer along the line`);
+    if (accepted) close(c[0], target[0], SOLVED, `${what}: the centre follows the pointer along the line`);
     close(c[1], 5, SOLVED, `${what}: one radius above it`);
     close(P(s, 's')[0], c[0] + 5, STORED, `${what}: start moved with it`); close(P(s, 's')[1], c[1], STORED, what);
     close(P(s, 'e')[0], c[0] - 5, STORED, `${what}: end moved with it`); close(P(s, 'e')[1], c[1], STORED, what);

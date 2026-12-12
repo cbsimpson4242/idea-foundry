@@ -1,6 +1,6 @@
 import { coordinates, entityOf, entityPointIds, curveOf, MIN_SIZE } from './sketch-model.js';
 import { distance, circumcircle, curveSamples, ellipseAxes } from './sketch-geometry.js';
-import { constraintResidual, dragPoint, fixedPoints, readsSide, solveSketch, validateSketch } from './sketch-solver.js';
+import { changesSide, constraintResidual, dragPoint, fixedPoints, solveSketch, validateSketch } from './sketch-solver.js';
 import { splineModel } from './sketch-curves.js';
 
 // Recover rectangular intent from the existing four-edge H/V loop; no new saved geometry.
@@ -124,9 +124,10 @@ export function editHandle(sketch,id,action,value,{editDimension=false,drag=fals
    for(const p of placed.points)if(held.includes(p.id)){p.u=Math.round((p.u+shift[0])*1e9)/1e9+0;p.v=Math.round((p.v+shift[1])*1e9)/1e9+0;}
    return attempt(placed,before);
   };
-  // Only where the points the handle moved can change which side of a line a Tangent circle or arc is read to be on.
-  const sides=drag&&readsSide(sketch,s.points.filter(p=>{const q=coordinates(sketch,p.id);return !q||q[0]!==p.u||q[1]!==p.v;}).map(p=>p.id));
-  const done=(sides&&settle(sketch))||settle(null);
+  // Only where the handle's geometry would put a Tangent circle or arc on the other side of its line in space, or the edit
+  // without `drag` would: elsewhere the edit is what it was without `drag`, solve for solve.
+  const sides=drag&&changesSide(sketch,s),plain=sides?null:settle(null);
+  const done=sides?settle(sketch)||settle(null):plain&&drag&&changesSide(sketch,plain)?settle(sketch)||plain:plain;
   if(!done)throw new Error('locked');
   validateSketch(done);
   return {ok:true,sketch:done};

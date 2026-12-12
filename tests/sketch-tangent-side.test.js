@@ -7,6 +7,8 @@
 // Where it cannot stay on its side (its size is free and the line cannot move), the drag reads the side with the target
 // written, as drags did before they read it from `before`, and the circle comes out on the other side (dragPoint). That
 // is tried only after every side-keeping attempt (the hard path, the point moved alone, the fallback) has failed.
+// Side-keeping is tried only where the target written, or the drag as it was before, would put a circle on the other side
+// of its line in space (a line whose ends change order is the same line); any other drag is exactly what it was before.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { addConstraint, constraintResidual, dragPoint, fixedPoints, solveCount, solveSketch } from '../src/sketch-solver.js';
@@ -45,8 +47,9 @@ const steps = (s, id, target, n = 60, { kept = false } = {}) => {
   return { sketch: s, refused };
 };
 // What a drag's side-keeping solves give: dragPoint's hard solve, then the point moved alone with the rest of the sketch
-// held (taken if that brings it nearer the target), then the fallback, all with the side read from before the target. A
-// drag that returns exactly this (and this succeeded) did not need the retry that reads the side with the target written.
+// held, every other point and every size (taken if that brings it nearer the target), then the fallback, all with the side
+// read from before the target. A drag that returns exactly this (and this succeeded) did not need the retry that reads the
+// side with the target written.
 const keepingSide = (s, id, target) => {
   const hard = solveSketch(s, { fixed: { [id]: target }, before: s });
   if (hard.ok || hard.code !== 'conflict') return hard;
@@ -54,7 +57,7 @@ const keepingSide = (s, id, target) => {
   Object.assign(moved.points.find((p) => p.id === id), { u: target[0], v: target[1] });
   const fixed = fixedPoints(s), hold = Object.fromEntries(s.points.filter((p) => p.id !== id && !fixed.has(p.id)).map((p) => [p.id, [p.u, p.v]]));
   if (Object.keys(hold).length) {
-    const alone = solveSketch(moved, { fixed: hold, mobility: { [id]: 1e-3 }, before: s });
+    const alone = solveSketch(moved, { fixed: hold, mobility: { [id]: 1e-3 }, before: s, holdRadii: true });
     const gap = (t) => len(sub(P(t, id), target));
     if (alone.ok && gap(alone.sketch) < gap(s) - 1e-7) return alone;
   }
@@ -283,6 +286,15 @@ const geometricSide = (s, s0, L, round) => {
   const e = entityOf(s, L), r = entityOf(s0, L), d = sub(P(s, e.b), P(s, e.a)), d0 = sub(P(s0, r.b), P(s0, r.a));
   return sideOf(s, L, round) * (d[0] * d0[0] + d[1] * d0[1] < 0 ? -1 : 1);
 };
+// Whether writing a drag's target changes which side of its line in space a Tangent circle is on: only then does the drag
+// try keeping the side.
+const sideChanges = (s0, id, target, pairs = [['L', 'K']]) => pairs.some(([L, round]) => geometricSide(written(s0, id, target), s0, L, round) !== sideOf(s0, L, round));
+// Point a fixed at (-20, 0), the line L from a to b 40 long, Tangent to a free circle of radius 5 about (0, 5) above it.
+const fixedEndWithLength = () => {
+  let s = sketchOf({ points: { a: [-20, 0], b: [20, 0], c: [0, 5] }, lines: { L: ['a', 'b'] }, circles: { K: ['c', 5] } });
+  for (const spec of [{ type: 'fix', points: ['a'] }, { type: 'length', line: 'L', value: 40 }, { type: 'tangent', entities: ['L', 'K'] }]) s = ok(addConstraint(s, spec));
+  return s;
+};
 
 test('a Horizontal line Tangent to a fixed circle: its end dragged above the circle leaves the line where it is, below it', () => {
   const s0 = horizontalUnderFixedCircle();
@@ -308,21 +320,29 @@ test('a Horizontal line Tangent to a fixed circle: its end dragged above the cir
   below([15, 10], 'snapped row (15, 10)');
   below([15, 10.5], 'unsnapped (15, 10.5)');
   // A sweep of targets, on snapped rows and between them, through and beyond the far side of the circle.
-  let refused = 0;
+  // Past a and up (u < -20, v near 10) the drag as it was before turned the line end for end and put it above the circle,
+  // though the target itself crossed nothing.
+  let refused = 0, refusedBefore = 0, crossings = 0;
   // Past a (u < -20) the line's ends change order: it stays where it is all the same.
   for (const u of [-35, -25, -5, 5, 15, 25]) {
     for (let k = -12; k <= 32; k++) {
       for (const v of [k / 2, k / 2 + 0.37]) {
         const what = `(${u}, ${v})`, r = dragPoint(s0, 'b', [u, v]);
-        // Far above the circle, nothing near the target can be reached on either side and the drag is refused (the line stays
-        // where the last accepted step left it), as it was before drags kept the side.
+        // Where the target crosses nothing the drag is as it was before, refused where it was (the line stays where the last
+        // accepted step left it); far above the circle nothing near the target can be reached on either side.
+        if (!asBefore(s0, 'b', [u, v]).ok) refusedBefore++;
         if (!r.ok) { assert.equal(asBefore(s0, 'b', [u, v]).ok, false, `${what}: refused, as before`); refused++; continue; }
         check(r.sketch, what);
-        assert.deepEqual(r, keepingSide(s0, 'b', [u, v]), `${what}: the side-keeping solve`);
+        // Where the target, or the drag as it was before, would put the circle on the other side of the line, the side-keeping
+        // solve; elsewhere as before.
+        const was = asBefore(s0, 'b', [u, v]), crossedBefore = was.ok && geometricSide(was.sketch, s0, 'L', 'K') !== 1;
+        if (crossedBefore) crossings++;
+        assert.deepEqual(r, sideChanges(s0, 'b', [u, v]) || crossedBefore ? keepingSide(s0, 'b', [u, v]) : was, `${what}: the side-keeping solve, or as before`);
       }
     }
   }
-  assert.ok(refused < 12, `${refused} of 540 refused`);
+  assert.ok(refused < refusedBefore, `${refused} of 540 refused, ${refusedBefore} before`);
+  assert.ok(crossings > 0, 'the drag as before crossed the circle somewhere');
   // The other end is held where it was: the dragged end slides along v = 0.
   assert.deepEqual(P(ok(dragPoint(s0, 'b', [15, 10])), 'a'), [-20, 0]);
 });
@@ -335,10 +355,13 @@ test('drags compared with how they were before drags kept the side: everything t
     'free line, arc': lineAndArc(),
     'fixed line, arc': lineAndArc({ fixLine: true }),
     'Horizontal line, fixed circle': horizontalUnderFixedCircle(),
+    'Horizontal line, free circle': lineUnderCircle({ horizontal: true }),
+    'free line, fixed circle': lineUnderCircle({ fixCircle: true }),
+    'fixed end, length 40, free circle': fixedEndWithLength(),
   };
-  // The last ones take b past a (and a past b), along the line or off it.
-  const targets = [[0, -8], [3, -12], [2, 3], [6, 9], [-6, -2], [15, 10], [15, 10.5], [25, -4], [-30, 0], [-30, 0.3], [-30, -3], [30, 2]];
-  let count = 0, allowedBefore = 0, keptSide = 0, crossedAsBefore = 0;
+  // The last ones take b past a (and a past b), along the line or off it, and b far beyond its reach.
+  const targets = [[0, -8], [3, -12], [2, 3], [6, 9], [-6, -2], [15, 10], [15, 10.5], [25, -4], [-30, 0], [-30, 0.3], [-30, -3], [30, 2], [60, 10]];
+  let count = 0, allowedBefore = 0, keptSide = 0, crossedAsBefore = 0, same = 0;
   for (const [name, s0] of Object.entries(sketches)) {
     for (const id of ['c', 'b', 'a']) {
       if (fixedPoints(s0).has(id)) continue;
@@ -347,6 +370,8 @@ test('drags compared with how they were before drags kept the side: everything t
         const r = dragPoint(s0, id, target), was = asBefore(s0, id, target), kept = keepingSide(s0, id, target);
         count++;
         if (was.ok) { allowedBefore++; assert.equal(r.ok, true, `${what}: allowed before, allowed now`); }
+        // A target that changes no side, dragged as before without changing one either: the drag is exactly what it was.
+        if (!sideChanges(s0, id, target) && !(was.ok && geometricSide(was.sketch, s0, 'L', 'K') !== sideOf(s0, 'L', 'K'))) { same++; assert.deepEqual(r, was, `${what}: no side changes, so exactly as before`); continue; }
         if (kept.ok) {
           keptSide++;
           assert.deepEqual(r, kept, `${what}: the side-keeping solve`);
@@ -359,10 +384,10 @@ test('drags compared with how they were before drags kept the side: everything t
       }
     }
   }
-  assert.equal(count, 132);
-  // Both kinds occur.
-  assert.ok(keptSide > 40 && crossedAsBefore > 5, `${keptSide} kept, ${crossedAsBefore} as before`);
-  assert.ok(allowedBefore > 40);
+  assert.equal(count, 234);
+  // Every kind occurs.
+  assert.ok(keptSide > 40 && crossedAsBefore > 5 && same > 40, `${keptSide} kept, ${crossedAsBefore} as before, ${same} changing no side`);
+  assert.ok(allowedBefore > 80);
 });
 
 // The sketch UI's drag: every pointer move starts again from the sketch where the drag began (`initial`), and a refused move
@@ -505,4 +530,24 @@ test('a Tangent line of no length where the drag begins, or made of no length by
   // main.
   const flat = sketchOf({ points: { a: [0, 0], b: [0, 0], c: [0, 5] }, lines: { L: ['a', 'b'] }, circles: { K: ['c', 5] }, constraints: [{ type: 'tangent', entities: ['L', 'K'] }] });
   for (const target of [[10, 0], [10, 8], [-10, 3]]) assert.deepEqual(dragPoint(flat, 'b', target), asBefore(flat, 'b', target), `from no length, b to (${target})`);
+});
+
+test('a drag whose target changes no side is exactly what it was: free sizes do not absorb it', () => {
+  // b dragged far beyond the 40 it may be from the fixed a, to (60, 10): the line through a and (60, 10) still has the circle
+  // above it, so nothing is kept and the drag is as before: the hard solve conflicts and the fallback moves the circle up
+  // with its radius near 5, rather than the circle held and shrunk to let b come nearer.
+  const s0 = fixedEndWithLength();
+  assert.equal(sideChanges(s0, 'b', [60, 10]), false);
+  const r = dragPoint(s0, 'b', [60, 10]);
+  assert.deepEqual(r, asBefore(s0, 'b', [60, 10]), 'as before');
+  const s = ok(r);
+  assert.ok(P(s, 'c')[1] > 7, `the circle moved up: ${P(s, 'c')}`);
+  assert.ok(radiusOf(s, 'K') > 4.5, `its radius stays near 5: ${radiusOf(s, 'K')}`);
+  // Taken where it would change the side, (60, 25), the point moved alone holds the circle's size too, so it cannot bring b
+  // nearer by shrinking the circle; the fallback keeps the circle above the line.
+  assert.equal(sideChanges(s0, 'b', [60, 25]), true);
+  const crossing = ok(dragPoint(s0, 'b', [60, 25]));
+  assert.deepEqual(crossing, ok(keepingSide(s0, 'b', [60, 25])), 'the side-keeping solve');
+  assert.equal(geometricSide(crossing, s0, 'L', 'K'), 1, 'the circle above the line');
+  touches(crossing, 'L', 'K', '(60, 25)');
 });

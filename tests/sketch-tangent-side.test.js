@@ -577,3 +577,49 @@ test('an end of a Horizontal line under a fixed circle, dragged where the line c
     }
   }
 });
+
+test('solves per pointer move: as many as before where no side changes, at most 5 (a point) or 4 (the move handle) where one does', () => {
+  const counted = (run) => { const start = solveCount(); const result = run(); return { result, solves: solveCount() - start }; };
+  // Before drags kept the side, a point dragged solved at most twice (the hard path, the fallback) and the move handle once.
+  const sketches = [lineAndCircle(), lineAndCircle({ fixLine: true }), lineAndCircle({ fixLine: true, radius: true }), lineAndArc(), horizontalUnderFixedCircle(), lineUnderCircle({ horizontal: true }), lineUnderCircle({ fixCircle: true }), fixedEndWithLength()];
+  const targets = [[0, -8], [3, -12], [2, 3], [6, 9], [15, 10], [25, -4], [-30, 0], [-30, 0.3], [-30, -3], [-35, 10], [60, 10]];
+  let most = 0, changing = 0, plain = 0;
+  for (const s0 of sketches) {
+    for (const id of ['c', 'b', 'a']) {
+      if (fixedPoints(s0).has(id)) continue;
+      for (const target of targets) {
+        const now = counted(() => dragPoint(s0, id, target)), was = counted(() => asBefore(s0, id, target));
+        const crossedBefore = was.result.ok && geometricSide(was.result.sketch, s0, 'L', 'K') !== sideOf(s0, 'L', 'K');
+        if (!sideChanges(s0, id, target) && !crossedBefore) { plain++; assert.equal(now.solves, was.solves, `(${target}): as many solves as before`); continue; }
+        changing++;
+        most = Math.max(most, now.solves);
+        assert.ok(now.solves <= 5, `${id} to (${target}): ${now.solves} solves`);
+      }
+    }
+  }
+  assert.ok(plain > 50 && changing > 50, `${plain} plain, ${changing} changing a side`);
+  // The worst case for a point: the hard path, the point moved alone (not nearer), the fallback all fail keeping the side,
+  // and the drag as before takes the hard path and the fallback. A circle with its centre On a fixed vertical line u = 5,
+  // Tangent to a Horizontal line with a fixed end (its other end free), dragged by its centre across the line and off u = 5.
+  let s0 = sketchOf({ points: { a: [-20, 0], b: [20, 0], c: [5, 5], m1: [5, -20], m2: [5, 20] }, lines: { L: ['a', 'b'], M: ['m1', 'm2'] }, circles: { K: ['c', 5] } });
+  for (const spec of [{ type: 'fix', points: ['a'] }, { type: 'horizontal', line: 'L' }, { type: 'fix', entity: 'M' }, { type: 'tangent', entities: ['L', 'K'] }, { type: 'coincident', points: ['c'], entity: 'M' }]) s0 = ok(addConstraint(s0, spec));
+  const worst = counted(() => dragPoint(s0, 'c', [0, -8]));
+  assert.deepEqual(worst.result, asBefore(s0, 'c', [0, -8]), 'the side cannot be kept: as before');
+  assert.equal(worst.solves, 5);
+  assert.ok(most <= 5);
+  // The move handle: keeping the side, the handle's geometry (1), the shape slid (2) and moved there (3), then, that failing,
+  // the edit as it is without `drag` (4); before drags kept the side, at most 1. A move that crosses nothing (the centre
+  // put above the line, v >= 0) solves as often as without `drag`.
+  const handle = (s, target, options) => counted(() => createSketchDraft(s).handle('K', 'move', target, options));
+  let handleMost = 0;
+  for (const s of [lineAndCircle(), lineAndCircle({ fixLine: true }), lineAndCircle({ fixLine: true, radius: true }), lineAndArc(), lineAndArc({ fixLine: true }), lineAndArc({ fixLine: true, radius: true })]) {
+    for (const target of [[0, 4], [2, 9], [-3, 5], [0, -5], [3, -8], [-2, -1], [6, -12]]) {
+      const now = handle(s, target, { drag: true }), was = handle(s, target, {});
+      assert.ok(was.solves <= 1);
+      if (target[1] >= 0) { assert.deepEqual(now.result, was.result); assert.equal(now.solves, was.solves, `move to (${target})`); continue; }
+      handleMost = Math.max(handleMost, now.solves);
+      assert.ok(now.solves <= 4, `move to (${target}): ${now.solves} solves`);
+    }
+  }
+  assert.equal(handleMost, 4, "the worst case is reached");
+});

@@ -190,3 +190,27 @@ test('every name a pick stores finds its record: a pattern of a face-edited body
   const halves = { id: 'b4', type: 'pattern', kind: 'rectangular', objectType: 'bodies', objects: ['f1'], directions: [{ reference: { origin: 'Y' }, count: 2, spacing: 20 }] };
   checkPicks([...blocks(), halves], 'pattern of the two blocks');
 });
+
+// ---- A name the release saved, on a body a face edit inserted upstream leaves unnamed there --------------------------------------
+test('a Fillet the release stored on a box, with an Offset Face inserted before it: by its name here, by coordinates there', () => {
+  // The release (the version before the face edits) stores the Fillet on the box's top-front edge by its name, `f1:+n` and `f1:-v`.
+  // An Offset Face of the box's back inserted before the Fillet leaves the box unnamed in that release, which then finds the edge by
+  // its stored coordinates alone; here the box keeps its names (this version's alone, marked), so the name finds it: the same edge
+  // the coordinates give at that moment, and after a further edit upstream (the box 2 mm taller) the edge where it is now, where that
+  // release finds nothing at the stored coordinates and gives the repairable error (docs/TOPOLOGY_NAMING.md, "The prior view").
+  const box = (height = 10) => ({ id: 'f1', type: 'box', operation: 'new', placement: XY, u: 0, v: 0, length: 20, width: 10, height });
+  const mesh = run([box()]);
+  const edge = topFrontEdge(mesh, 10);
+  assert.deepEqual(edge.name, { faces: [['f1:+n'], ['f1:-v']] }, 'the name the release stores too');
+  const fillet = { id: 'f2', type: 'round', body: 'f1', kind: 'fillet', size: 1, edges: [edgeReferenceOf(edge)] };
+  const back = mesh.faces.find((face) => face.normal === '+y');
+  // As the interface stores it on a primitive's face: its `source` follows the box (the release does the same).
+  const offset = { id: 'f3', type: 'offset-face', body: 'f1', faces: [{ index: back.index, center: back.center, plane: back.plane, source: back.ref }], distance: 2 };
+  const inserted = run([box(), offset]);
+  const records = inserted.edges.filter((item) => item.body === 'f1');
+  const byCoordinates = records.filter((record) => edgeMatches(record, fillet.edges[0]));
+  assert.equal(byCoordinates.length, 1);
+  assert.equal(refreshEdgeRefs(fillet.edges, records, edgeMatches)[0], fillet.edges[0], 'found where it was stored');
+  assert.deepEqual(blendSpans(run([box(), offset, fillet])), [[[0, 0, 9], [20, 1, 10]]], 'the edge the coordinates give');
+  assert.deepEqual(blendSpans(run([box(12), offset, fillet])), [[[0, 0, 11], [20, 1, 12]]], 'the edge where it is now');
+});

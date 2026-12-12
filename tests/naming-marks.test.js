@@ -164,7 +164,7 @@ function faceEdited(width = 30) {
 test('no string the page receives or a pick stores carries a mark after face edits', async () => {
   const features = faceEdited();
   noMarks(features, 'the picked steps');
-  assert.deepEqual(features.find((step) => step.id === 'f10').edges[0].name, { faces: [['f2:end', 'f3:back:f2:end'], ['f2:side:e2']] });
+  assert.deepEqual(features.find((step) => step.id === 'f10').edges[0].name, { faces: [['f2:end', 'f3:back:f2:end'], ['f2:side:e2']], full: true });
   noMarks(serializeProject({ name: 'Marks', features, metadata: {}, timelinePosition: features.length }), 'the project file');
   const evaluator = createDocumentEvaluator();
   const drawer = createDocumentEvaluator();
@@ -246,7 +246,7 @@ function otherFaceEdited(width = 30) {
 test('no string the page receives or a pick stores carries a mark after Delete Face, Replace Face, a two-body Move Face and a two-sided Draft', async () => {
   const features = otherFaceEdited();
   noMarks(features, 'the picked steps');
-  assert.deepEqual(features.find((step) => step.id === 'f25').edges[0].name, { faces: [['f24:front:f2:side:e3', 'f2:side:e3'], ['f2:end']] });
+  assert.deepEqual(features.find((step) => step.id === 'f25').edges[0].name, { faces: [['f24:front:f2:side:e3', 'f2:side:e3'], ['f2:end']], full: true });
   noMarks(serializeProject({ name: 'Marks', features, metadata: {}, timelinePosition: features.length }), 'the project file');
   const evaluator = createDocumentEvaluator();
   const drawer = createDocumentEvaluator();

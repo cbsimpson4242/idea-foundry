@@ -1,7 +1,7 @@
-// The name a pick stores is one the two-way match finds the picked edge or face by (docs/TOPOLOGY_NAMING.md, "The pick-time check"):
-// where a body has names the version before the face edits did not give, a record whose name that match would resolve to another
-// edge or face (it decides among the names that version gave, and there another item has exactly the name) carries no name, or the
-// name that version gave it where that one finds it, so a reference picked on it is never moved to the other at once.
+// The name a pick stores finds the picked edge or face by name (docs/TOPOLOGY_NAMING.md, "Which names a reference was stored
+// against"): where an item's names differ from those the release (the version before the face edits) gives it, a pick stores all of
+// its names marked `full`, matched against all of the names; elsewhere the release's name, matched as the release matches it. And
+// after an upstream edit, every stored reference finds the same item (told by its geometry) or none, never another.
 import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
 import { readFile } from 'node:fs/promises';
@@ -9,11 +9,14 @@ import { fileURLToPath } from 'node:url';
 import { createDocumentEvaluator, evaluateDocument, initializeKernel } from '../src/kernel.js';
 import { resolveFeatures } from '../src/document.js';
 import { exactFaceReference } from '../src/face-reference.js';
-import { faceCandidates, faceNameIndex, pickCandidate, storedFaceName } from '../src/face-names.js';
-import { edgeNames, priorEdgeNames, refreshEdgeRefs, resolveEdge } from '../src/topology-names.js';
+import { faceCandidates, faceNameIndex, storedFaceName } from '../src/face-names.js';
+import { findNamedFace } from '../src/face-names-kernel.js';
+import { readExactBodies } from '../src/brep-transfer.js';
+import { edgeNames, priorEdgeNames, refreshEdgeRefs, resolveEdge, sameEdgeName } from '../src/topology-names.js';
 import { edgeMatches } from '../src/round.js';
 import { canonicalPlane, frameOf } from '../src/frames.js';
 import { parseProject } from '../src/project.js';
+import { laterJoin, threeBlocks } from './naming-models.js';
 
 before(async () => initializeKernel({ wasmBinary: await readFile(fileURLToPath(import.meta.resolve('replicad-opencascadejs/wasm'))) }));
 
@@ -57,18 +60,20 @@ const topFrontEdge = (mesh, x) => {
 };
 const blendSpans = (mesh) => mesh.faces.filter((face) => face.name?.faces.some((name) => name.includes(':blend:'))).map((face) => [face.bounds.min, face.bounds.max].map((point) => point.map((value) => Math.round(value * 1e6) / 1e6 + 0)));
 
-test('the two blocks: A\'s top-front edge carries B\'s names, which the version before the face edits gave B\'s edge alone', () => {
+test('the two blocks: A\'s and B\'s top-front edges are stored against all of their names, in order', () => {
   const mesh = run(blocks());
   assert.deepEqual(mesh.bodies.map((body) => body.id), ['f1'], 'one body');
   const [a, b] = [topFrontEdge(mesh, 4.5), topFrontEdge(mesh, 15.5)];
+  // The release names B's edge `f1:+n` and `f1:-v` alone, A's not at all. B's name is the release's (an edge the earlier view names
+  // keeps the name it gives, topology-names.js edgeNames): stored unmarked, found among the release's names, where it is alone. A's
+  // is, as the names are, the first of two: stored marked, found among all of the names by its order.
+  assert.equal(a.priorName, null, 'the release gives A\'s edge no name');
+  assert.equal(b.priorName, undefined, 'B\'s name is the release\'s');
+  assert.deepEqual(a.name, { faces: [['f1:+n'], ['f1:-v']], index: 0, of: 2, axis: 0, full: true });
   assert.deepEqual(b.name, { faces: [['f1:+n'], ['f1:-v']] });
-  assert.equal(a.priorName, null, 'that version gave A\'s edge no name');
-  // As the names are, A's edge is the first of two of these names; that name the two-way match finds on B's edge (the names that
-  // version gave have it exactly there, and decide), so a pick on A's edge stores no name.
-  assert.equal(a.name, undefined, 'a pick on A\'s edge stores no name');
 });
 
-test('a Fillet picked on A\'s top-front edge rounds A\'s edge, and the re-edit does not move it to B\'s', () => {
+test('a Fillet picked on A\'s top-front edge rounds A\'s edge and follows it by its name', () => {
   const steps = blocks();
   const mesh = run(steps);
   const edge = topFrontEdge(mesh, 4.5);
@@ -76,11 +81,8 @@ test('a Fillet picked on A\'s top-front edge rounds A\'s edge, and the re-edit d
   assert.deepEqual(blendSpans(run([...steps, fillet])), [[[0, 0, 14], [9, 1, 15]]], 'A\'s edge, x 0 to 9 at the top of the push');
   const records = mesh.edges.filter((item) => item.body === 'f1');
   assert.equal(refreshEdgeRefs(fillet.edges, records, edgeMatches)[0], fillet.edges[0], 'the re-edit leaves it where it is');
-  // An upstream edit that moves A's edge (the push 3 mm higher): the Fillet stored by coordinates alone does not find it, and gives
-  // the repairable error, as an unnamed edge does (the version before the face edits left A's faces unnamed: the same there). It is
-  // never taken to B's edge.
-  const higher = blocks({ push: 8 });
-  assert.throws(() => run([...higher, fillet]), /An edge this rounding sits on no longer exists/);
+  // An upstream edit that moves A's edge (the push 3 mm higher): its name, the first of two, finds it where it is now.
+  assert.deepEqual(blendSpans(run([...blocks({ push: 8 }), fillet])), [[[0, 0, 17], [9, 1, 18]]]);
   // An upstream edit that leaves A's edge where it is (B's half longer) keeps the Fillet on A's edge.
   const wider = blocks().map((step) => (step.id === 'f1' ? { ...step, length: 24 } : step));
   assert.deepEqual(blendSpans(run([...wider, fillet])), [[[0, 0, 14], [9, 1, 15]]]);
@@ -90,22 +92,21 @@ test('a Fillet picked on B\'s top-front edge follows it by its name', () => {
   const steps = blocks();
   const edge = topFrontEdge(run(steps), 15.5);
   const fillet = { id: 'f5', type: 'round', body: 'f1', kind: 'fillet', size: 1, edges: [edgeReferenceOf(edge)] };
-  assert.deepEqual(edge.name, { faces: [['f1:+n'], ['f1:-v']] });
+  assert.deepEqual(edge.name, { faces: [['f1:+n'], ['f1:-v']] }, 'the release\'s name, unmarked');
   assert.deepEqual(blendSpans(run([...steps, fillet])), [[[11, 0, 9], [20, 1, 10]]]);
   // The slot 1 mm further right: B's edge now runs from x 12.
   assert.deepEqual(blendSpans(run([...blocks({ slot: 10 }), fillet])), [[[12, 0, 9], [20, 1, 10]]]);
 });
 
-test('a pick on A\'s top stores no name, a pick on B\'s top the name that version gave it, which follows B\'s top', () => {
+test('a pick on A\'s top or B\'s stores all of its names, in order, and follows that top', () => {
   const steps = blocks();
   const mesh = run(steps);
   const tops = mesh.faces.filter((face) => face.normal === '+z' && face.center[2] > 5).sort((x, y) => x.center[0] - y.center[0]);
   assert.deepEqual(tops.map((face) => Math.round(face.center[2])), [15, 10]);
-  // As the names are, both tops are `f1:+n` (A's first of two); that version named B's top alone. A's name (the first of two) would
-  // be found among that version's names, where one face has it: the reference would be held at its stored centre (guarded), never
-  // following A's top, and a plane reference would not be found at all. So A's top carries no name; B's the name that version gave it.
-  assert.equal(tops[0].name, undefined, 'A\'s top');
-  assert.deepEqual(tops[1].name, { faces: ['f1:+n'] }, 'B\'s top');
+  // As the names are, both tops are `f1:+n` (A's first of two); the release names B's top alone so, A's not at all.
+  assert.deepEqual(tops[0].name, { faces: ['f1:+n'], index: 0, of: 2, axis: 0, full: true }, 'A\'s top');
+  assert.deepEqual(tops[1].name, { faces: ['f1:+n'], index: 1, of: 2, axis: 0, full: true }, 'B\'s top');
+  assert.deepEqual(tops[1].priorName, { faces: ['f1:+n'] }, 'the release\'s name for B\'s top');
   // A face Extrude of B's top as a new body follows B's top when the box is made taller (B's top at 12, A's pushed top at 17).
   const push = { id: 'f5', type: 'extrude', body: 'f1', plane: tops[1].plane, pivot: [...tops[1].center], faceRef: exactFaceReference(tops[1], { named: true }), distance: 3, operation: 'new' };
   const taller = run([...blocks({ height: 12 }), push]);
@@ -117,11 +118,12 @@ test('a pick on A\'s top stores no name, a pick on B\'s top the name that versio
 
 // ---- The property -------------------------------------------------------------------------------------------------------------
 // For every face and edge record a model hands the page, the name a pick on it stores, resolved on the same model by the kernel's own
-// rules (its face name index and two-way match; its edge names and prior edge names, recomputed here from the body's face name sets
-// as the kernel computes them for a Fillet), finds that record: or the record carries no name.
+// rules (its face name index; its edge names and prior edge names, recomputed here from the body's face name sets as the kernel
+// computes them for a Fillet), finds that record by its name (never by the coordinates or the guard): or the record carries no name.
+// The name is marked `full` exactly where it is not the name the release gives the item.
 function checkPicks(features, what) {
   const evaluator = createDocumentEvaluator();
-  let counts = { faces: 0, edges: 0, unnamed: 0 };
+  let counts = { faces: 0, edges: 0, unnamed: 0, marked: 0 };
   try {
     const resolved = resolveFeatures(features);
     const mesh = evaluator.evaluate(resolved);
@@ -137,32 +139,98 @@ function checkPicks(features, what) {
       for (const face of faces) {
         if (!face.name) { counts.unnamed++; continue; }
         counts.faces++;
+        if (face.name.full) counts.marked++;
+        const release = face.priorName !== undefined ? face.priorName : storedFaceName({ ...face.name, full: undefined });
+        assert.equal(Boolean(face.name.full), JSON.stringify(release) !== JSON.stringify(storedFaceName({ ...face.name, full: undefined })), `${what}: ${body.id} face ${face.index} is marked where it differs from the release's`);
         const name = storedFaceName(face.name);
         const candidates = faceCandidates(name, index, (at) => centre.get(at));
         assert.ok(candidates, `${what}: ${body.id} face ${face.index} ${JSON.stringify(name)} finds a face`);
-        const items = candidates.faces.map((at) => ({ index: at, center: centre.get(at) }));
-        const found = pickCandidate(items, { index: face.index, center: face.center }, { guarded: Boolean(candidates.guarded) });
-        assert.equal(found?.index, face.index, `${what}: ${body.id} face ${face.index} ${JSON.stringify(name)}`);
-        assert.ok(!candidates.guarded && candidates.faces.length === 1, `${what}: ${body.id} face ${face.index} ${JSON.stringify(name)} is found by its name alone`);
+        assert.ok(!candidates.guarded && candidates.faces.length === 1 && candidates.faces[0] === face.index, `${what}: ${body.id} face ${face.index} ${JSON.stringify(name)} is found by its name alone`);
       }
       const named = edgeNames(edges, sets);
       const prior = priorEdgeNames(edges, sets);
       edges.forEach((edge, at) => {
         if (!edge.name) { counts.unnamed++; return; }
         counts.edges++;
+        if (edge.name.full) counts.marked++;
+        assert.equal(Boolean(edge.name.full), Boolean(prior) && !sameEdgeName(prior[at] ?? null, named[at]), `${what}: ${body.id} edge at ${edge.m} is marked where it differs from the release's`);
         const found = resolveEdge(edgeReferenceOf(edge), edges, named, edgeMatches, prior);
-        assert.equal(found?.index, at, `${what}: ${body.id} edge at ${edge.m} ${JSON.stringify(edge.name)}`);
+        assert.deepEqual(found, { index: at, by: 'name' }, `${what}: ${body.id} edge at ${edge.m} ${JSON.stringify(edge.name)}`);
       });
     }
   } finally { evaluator.dispose(); }
   return counts;
 }
 
+// After an upstream edit (`after`, the same steps with an earlier one changed), every reference a pick stored on `before` finds the
+// same item or none (the repairable error, or today's guard for a face), never another. The same item is told by geometry: `map`
+// carries a point of the model before onto the model after (the coordinates the edit moves; straight edges and flat faces only): an
+// edge is the one after that lies on the mapped line and holds the mapped midpoint, a face the one after facing the same way whose
+// box holds the mapped centre on its plane. Edges are resolved as the kernel resolves a Fillet's (resolveEdge on the body of the
+// same id); faces as the kernel resolves a face reference (findNamedFace on the exact bodies).
+const close = (p, q, tolerance = 1e-6) => p.every((value, axis) => Math.abs(value - q[axis]) <= tolerance);
+const onLine = (point, a, b) => {
+  const d = b.map((value, axis) => value - a[axis]), length = Math.hypot(...d);
+  const t = d.reduce((sum, value, axis) => sum + value * (point[axis] - a[axis]), 0) / (length * length);
+  return close(a.map((value, axis) => value + t * d[axis]), point) ? t : null;
+};
+function sameEdgeAfter(edge, map, after) {
+  const [a, b, m] = [map(edge.a), map(edge.b), map(edge.m)];
+  return after.flatMap((other, at) => {
+    if (onLine(other.a, a, b) === null || onLine(other.b, a, b) === null) return [];
+    const t = onLine(m, other.a, other.b);
+    return t !== null && t > 1e-9 && t < 1 - 1e-9 ? [at] : [];
+  });
+}
+// (Faces square to an axis only: `normal` is '+x' ... '-z'.)
+const sameFaceAfter = (face, map, after) => {
+  const c = map(face.center), axis = 'xyz'.indexOf(face.normal[1]);
+  return after.filter((other) => other.normal === face.normal && Math.abs(c[axis] - other.center[axis]) <= 1e-6
+    && c.every((value, at) => value >= other.bounds.min[at] - 1e-6 && value <= other.bounds.max[at] + 1e-6));
+};
+function checkEdit(beforeFeatures, afterFeatures, map, what) {
+  const counts = { same: 0, refused: 0 };
+  const before = run(beforeFeatures);
+  const evaluator = createDocumentEvaluator();
+  let bodies = [];
+  try {
+    const resolved = resolveFeatures(afterFeatures);
+    const after = evaluator.evaluate(resolved);
+    bodies = readExactBodies(evaluator.exactBodies(resolved).bodies);
+    for (const body of new Set(before.edges.map((edge) => edge.body))) {
+      const mine = before.edges.filter((edge) => edge.body === body && edge.name);
+      const now = bodies.find((item) => item.id === body);
+      const records = after.edges.filter((edge) => edge.body === body);
+      const sets = now?.names?.faces ?? null;
+      for (const edge of mine) {
+        // Every edge here is straight (its midpoint on the line of its ends): the geometry below tells the same edge.
+        assert.ok(onLine(edge.m, edge.a, edge.b) !== null, `${what}: a straight edge`);
+        const found = now && sets ? resolveEdge(edgeReferenceOf(edge), records, edgeNames(records, sets), edgeMatches, priorEdgeNames(records, sets)) : null;
+        if (!found) { counts.refused++; continue; }
+        const same = sameEdgeAfter(edge, map, records);
+        assert.ok(same.length === 1 && same[0] === found.index, `${what}: ${body} edge at ${edge.m} ${JSON.stringify(edge.name)} found ${found.by} at ${records[found.index].m}, the same edge is ${same.map((at) => records[at].m).join(' / ') || 'gone'}`);
+        counts.same++;
+      }
+    }
+    for (const face of before.faces.filter((item) => item.name && typeof item.normal === 'string' && Number.isInteger(item.index))) {
+      const found = findNamedFace(bodies, face.body, storedFaceName(face.name), 'face', { index: face.index, center: face.center });
+      if (!found) { counts.refused++; continue; }
+      const record = after.faces.find((item) => item.body === found.body && item.index === found.index);
+      const same = sameFaceAfter(face, map, after.faces.filter((item) => item.body === found.body));
+      assert.ok(same.length === 1 && same[0] === record, `${what}: ${face.body} face ${face.index} ${JSON.stringify(face.name)} found at ${record?.center}, the same face is ${same.map((item) => item.center).join(' / ') || 'gone'}`);
+      counts.same++;
+    }
+  } finally { bodies.forEach((body) => body.shape?.delete()); evaluator.dispose(); }
+  return counts;
+}
+// A point carried by an edit that moves the coordinate `axis` from `from` to `to` (a face of the model moved along its normal).
+const moving = (axis, from, to) => (point) => point.map((value, at) => (at === axis && Math.abs(value - from) < 1e-9 ? to : value));
+
 const fixture = async (path) => parseProject(await readFile(new URL(`./fixtures/${path}.foundry.json`, import.meta.url), 'utf8')).features;
 
 test('every name a pick stores finds its record: the two blocks', () => {
   const counts = checkPicks(blocks(), 'blocks');
-  assert.ok(counts.faces >= 12 && counts.edges >= 20 && counts.unnamed >= 2, JSON.stringify(counts));
+  assert.ok(counts.faces >= 12 && counts.edges >= 20 && counts.marked >= 10 && counts.unnamed === 0, JSON.stringify(counts));
 });
 
 test('every name a pick stores finds its record: the shell notch models', async () => {
@@ -191,13 +259,33 @@ test('every name a pick stores finds its record: a pattern of a face-edited body
   checkPicks([...blocks(), halves], 'pattern of the two blocks');
 });
 
+test('every name a pick stores finds its record: three blocks and a later join, before and after their upstream edits', () => {
+  for (const [model, what] of [[threeBlocks(), 'three blocks'], [threeBlocks({ length: 40 }), 'three blocks, 40 long'], [laterJoin(), 'a later join'], [laterJoin({ reach: 15 }), 'a later join, joined']]) {
+    const counts = checkPicks(model, what);
+    assert.ok(counts.faces > 10 && counts.edges > 20 && counts.marked > 10, `${what}: ${JSON.stringify(counts)}`);
+  }
+});
+
+test('after an upstream edit every reference a pick stored finds the same face or edge, or none', () => {
+  const cases = [
+    [threeBlocks(), threeBlocks({ length: 40 }), moving(0, 20, 40), 'three blocks, the box 40 long'],
+    [laterJoin(), laterJoin({ reach: 15 }), moving(0, 7, 15), 'a later join, the join reaching B'],
+    [blocks(), blocks({ push: 8 }), moving(2, 15, 18), 'two blocks, the push 3 mm higher'],
+    [blocks(), blocks().map((step) => (step.id === 'f1' ? { ...step, length: 24 } : step)), moving(0, 20, 24), 'two blocks, B 4 mm longer'],
+  ];
+  for (const [before, after, map, what] of cases) {
+    const counts = checkEdit(before, after, map, what);
+    assert.ok(counts.same > 20, `${what}: ${JSON.stringify(counts)}`);
+  }
+});
+
 // ---- A name the release saved, on a body a face edit inserted upstream leaves unnamed there --------------------------------------
-test('a Fillet the release stored on a box, with an Offset Face inserted before it: by its name here, by coordinates there', () => {
+test('a Fillet the release stored on a box, with an Offset Face inserted before it, resolves as the release resolves it', () => {
   // The release (the version before the face edits) stores the Fillet on the box's top-front edge by its name, `f1:+n` and `f1:-v`.
-  // An Offset Face of the box's back inserted before the Fillet leaves the box unnamed in that release, which then finds the edge by
-  // its stored coordinates alone; here the box keeps its names (this version's alone, marked), so the name finds it: the same edge
-  // the coordinates give at that moment, and after a further edit upstream (the box 2 mm taller) the edge where it is now, where that
-  // release finds nothing at the stored coordinates and gives the repairable error (docs/TOPOLOGY_NAMING.md, "The prior view").
+  // An Offset Face of the box's back inserted before the Fillet leaves the box unnamed in the release, which then finds the edge by
+  // its stored coordinates alone. A name without the `full` mark is read against the names the release gives, so here too: the edge
+  // the coordinates give, and after a further edit upstream (the box 2 mm taller) the repairable error, as in the release. A re-edit
+  // of the Fillet that finds the edge takes the name a pick on it stores now (marked), which follows the edge from then on.
   const box = (height = 10) => ({ id: 'f1', type: 'box', operation: 'new', placement: XY, u: 0, v: 0, length: 20, width: 10, height });
   const mesh = run([box()]);
   const edge = topFrontEdge(mesh, 10);
@@ -210,7 +298,12 @@ test('a Fillet the release stored on a box, with an Offset Face inserted before 
   const records = inserted.edges.filter((item) => item.body === 'f1');
   const byCoordinates = records.filter((record) => edgeMatches(record, fillet.edges[0]));
   assert.equal(byCoordinates.length, 1);
-  assert.equal(refreshEdgeRefs(fillet.edges, records, edgeMatches)[0], fillet.edges[0], 'found where it was stored');
   assert.deepEqual(blendSpans(run([box(), offset, fillet])), [[[0, 0, 9], [20, 1, 10]]], 'the edge the coordinates give');
-  assert.deepEqual(blendSpans(run([box(12), offset, fillet])), [[[0, 0, 11], [20, 1, 12]]], 'the edge where it is now');
+  assert.throws(() => run([box(12), offset, fillet]), /An edge this rounding sits on no longer exists/, 'by the release\'s names and coordinates: gone');
+  // The re-edit: found by its coordinates where it was stored, it takes the name a pick there stores now.
+  const [refreshed] = refreshEdgeRefs(fillet.edges, records, edgeMatches);
+  assert.deepEqual(refreshed, { ...fillet.edges[0], name: { faces: [['f1:+n'], ['f1:-v']], full: true } });
+  const edited = { ...fillet, edges: [refreshed] };
+  assert.deepEqual(blendSpans(run([box(), offset, edited])), [[[0, 0, 9], [20, 1, 10]]]);
+  assert.deepEqual(blendSpans(run([box(12), offset, edited])), [[[0, 0, 11], [20, 1, 12]]], 'by its name: the edge where it is now');
 });

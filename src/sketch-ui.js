@@ -1894,10 +1894,9 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   // The profiles of a face Extrude whose last face was taken away (main.js): it continues as this profile Extrude, in the same draft
   // position, with the operation and Objects as they were.
   continueExtrusion(feature,index,carried){if(phase)return false;beginExtrusion(clone(feature),index,carried);return phase==='extrude';},get extrudeInputMesh(){return phase==='extrude'?extrudeInput:null;},
-  // The model before the step as a pick target for faces, built only once a face is hovered or clicked (main.js asks with
-  // wantFacePick, which says whether that is new), so an Extrude of profiles alone costs no pick mesh.
+  // The model before the step as a pick target for faces, built only once the canvas is clicked (main.js asks with wantFacePick,
+  // which says whether that is new), so pointer moves and an Extrude of profiles alone cost no pick mesh.
   get extrudeFacePickMesh(){return phase==='extrude'&&facePick?extrudeInput:null;},
-  get extrudeFacePicking(){return phase==='extrude'&&facePick;},
   wantFacePick(){if(phase!=='extrude'||facePick)return false;facePick=true;return true;},
   // The profile Extrude as its instant preview needs it (main.js): the candidate, the sketch plane and profiles, whether the
   // operation was chosen (else the kernel infers it), whether Objects is still the default (inferred too), the model before the step. Null outside a solid profile Extrude.

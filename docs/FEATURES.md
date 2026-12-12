@@ -859,9 +859,10 @@ then picked in the open command.) One feature, one timeline tile, one Undo step.
 - A Thin Extrude of open sketch curves is not mixed: a face clicked in it is refused with a note in the panel. A face
   clicked before the model the Extrude picks on (the model before the step) has loaded is not picked: the panel says to
   click it again in a moment, and the note goes when that model arrives (in a face and a sketch-profile Extrude alike).
-  A sketch-profile Extrude makes that model a pick target for faces only once the pointer is over a face of the model (or a
-  face is clicked), so an Extrude of profiles alone builds no pick mesh for it (`bodyPickBuilds` among the `?timing`
-  counters).
+  A sketch-profile Extrude makes that model a pick target for faces only at the first click on the canvas (not on a profile
+  or the arrow), and keeps it for the rest of the Extrude: pointer moves over the model or the preview and arrow drags pick
+  nothing, as in an Extrude of profiles alone, which builds no pick mesh, no screen pick index and casts no ray
+  (`bodyPickBuilds`, `pickIndexBuilds` and `raycasts` among the `?timing` counters).
 - The limits: the profiles of one step come from one sketch (profiles of another sketch need a step of their own), and the
   arrow of a reopened mix is on its first face (above). Problems with the input (the Thin refusal, a tool that reaches no
   listed body) show in the Extrude panel's line only; a face that is gone after an upstream edit is a rebuild failure, on

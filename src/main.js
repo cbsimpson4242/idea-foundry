@@ -3037,7 +3037,7 @@ function render(state, { drag: dragging = false } = {}) {
   let viewMesh = mesh === state.mesh ? acceptedView : filterMeshBodies(mesh, hiddenBodySet(assembly, shownIds));
   // The model a command picks its input on (before the command), or null. Hidden bodies are never pickable, in it as on the
   // displayed model: the viewport strips them from both and from every record list a pick is handed (hidden-pick.js).
-  // (A sketch-profile Extrude's own model before the step only once a face has been hovered or clicked: sketch-ui.js
+  // (A sketch-profile Extrude's own model before the step only once the canvas has been clicked: sketch-ui.js
   // extrudeFacePickMesh.)
   const bodyPickSource = extrudePick ? extrudePick.mesh : extrudeObjectsPicking && sketchUI?.extrudeTargets ? sketchUI.extrudeInputMesh : sketchUI?.extrusionPick ? sketchUI.extrudeFacePickMesh : extrudingEdit ? extrudeSession.inputMesh : facingEdit ? faceSession.inputMesh : rounding ? roundSession.inputMesh : modifying ? modifyUI.pickMesh() : splitting ? splitUI.pickMesh() : panelUI ? panelUI.pickMesh() : shelling ? shellSession.inputMesh : threading ? threadUI.inputMesh : combining ? inputMesh : pattering ? patternUI.session.inputMesh : null;
   viewport?.setHiddenBodies(hiddenPickBodies(assembly, state.mesh, mesh, bodyPickSource));
@@ -3924,7 +3924,8 @@ function extrudeFaceIntoProfiles(event) {
     if (viewport.pickFace(event.clientX, event.clientY)) sketchUI.extrusionNotice(EXTRUDE_INPUT_LOADING, { untilInput: true });
     return true;
   }
-  // A click with no hover before it (a touch, or the pointer resting there when the Extrude opened) makes the model pickable first.
+  // The model before the step becomes a face pick target at the first click on the canvas (pointer moves pick nothing, as in an
+  // Extrude of profiles alone), and stays one for the rest of the Extrude.
   if (sketchUI.wantFacePick()) render(editor.state);
   const face = viewport.pickInputFace(event.clientX, event.clientY);
   if (!face) return false;
@@ -7903,9 +7904,6 @@ if (viewport) {
   const canvas = viewport.canvas;
   container.addEventListener('pointermove', (event) => {
     if (event.target !== canvas && !event.target.closest?.('#sketch-layer')) return;
-    // A sketch-profile Extrude takes a flat face too (a mixed Extrude): the model before the step becomes a pick target once the
-    // pointer is over the model (not over a profile), so an Extrude of profiles alone never builds it.
-    if (sketchUI?.extrusionPick && !sketchUI.extrudeFacePicking && !event.buttons && event.target === canvas && viewport.pickFace(event.clientX, event.clientY) && sketchUI.wantFacePick()) render(editor.state);
     if (sketchUI?.active) return;
     pointer = relativePoint(event);
     if (solidAnalysisUI?.active) {

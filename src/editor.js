@@ -1,10 +1,12 @@
 import { featureEqual, featureName, isFaceEdit, isMove, isReferenceFeature, nextFeatureId } from './document.js';
+import { isRound, sameRoundStep } from './round.js';
 import { dropOverriddenExpressions, evaluateParameters, modelNames, prepareParameters, settleNames } from './parameters.js';
 import { isIdentityFaceEdit } from './face-edit.js';
 import { isIdentityMove } from './move-math.js';
 import { assetNameRequired } from './asset-features.js';
 import { deletionImpact, timelinePlan } from './timeline.js';
 import { deepFreeze, jsonEqual, stateFreezing } from './immutable.js';
+import { nameBodies } from './body-mention.js';
 import { withTargets } from './extrude-targets.js';
 
 // Undo/Redo visits document transactions. The timeline marker is an independent view
@@ -40,6 +42,15 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
   // that step (kernel.js createDocumentEvaluator), and Apply or Cancel end it. A new step has no session: it is the last step.
   let sessionSerial = 0;
   const sessionOptions = (options, session = draft?.session, before = draft?.feature.id) => session ? { ...options, session: { id: session, before } } : options;
+  // The kernel checks a Fillet / Chamfer being edited more strictly than one rebuilt from the document (kernel.js editedFeatures):
+  // a round draft is edited when it is new or differs from the step it replaces. An unchanged re-edit, or one whose edges were only
+  // found again where an earlier step moved them (round.js sameRoundStep), is rebuilt as the document has it. Other steps' options
+  // are left as they are.
+  const editedOptions = (options, feature) => {
+    if (!draft || !isRound(feature)) return options;
+    const step = draft.index !== null ? features()[draft.index] : null;
+    return step && (featureEqual(step, feature) || sameRoundStep(step, feature)) ? options : { ...options, edited: [feature.id] };
+  };
   const endSession = (session) => { if (session) kernel.endSession?.(session); };
   let pending = false;
   let exporting = null; // what File > Export is doing while it meshes the model (a status line text), else null
@@ -61,8 +72,27 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
   let previewStates = null;
   let activePreview = null;
   let queuedPreview = null;
-  const message = (cause) => cause instanceof Error ? cause.message : String(cause);
+  const rawMessage = (cause) => cause instanceof Error ? cause.message : String(cause);
   const features = () => history[cursor];
+  // A failure as the views show it: a body the kernel mentions (body-mention.js) gets the name the Browser shows for it now, the
+  // position of that body in the accepted model's mesh, or else the step that made it. Step states keep the kernel's mention and
+  // are named as they are handed out (state()), so that they follow the model on screen.
+  const stepOf = (id) => {
+    const document = features();
+    const maker = document.filter((feature) => id === feature.id || id.startsWith(`${feature.id}.`)).sort((a, b) => b.id.length - a.id.length)[0];
+    return maker ? maker.name || featureName(document, maker.id) : '';
+  };
+  const named = (text) => nameBodies(text, mesh?.bodies, stepOf);
+  const message = (cause) => named(rawMessage(cause));
+  const namedLists = new WeakMap();
+  const namedStates = (states) => {
+    if (!Array.isArray(states) || !states.some((item) => typeof item?.error === 'string' && item.error.includes('{body:'))) return states;
+    const kept = namedLists.get(states);
+    if (kept && kept.mesh === mesh && kept.features === features()) return kept.list;
+    const list = states.map((item) => (typeof item?.error === 'string' && item.error.includes('{body:') ? { ...item, error: named(item.error) } : item));
+    namedLists.set(states, { mesh, features: features(), list });
+    return list;
+  };
   const metadataCopy = value => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Document metadata must be an object.');
     const seen = new Set();
@@ -126,10 +156,10 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
   let shown = null;
   const state = () => {
     const next = {
-      features: features(), metadata: metadataHistory[cursor], documentId: entryIds[cursor], timelinePosition, activeFeatures, featureStates,
+      features: features(), metadata: metadataHistory[cursor], documentId: entryIds[cursor], timelinePosition, activeFeatures, featureStates: namedStates(featureStates),
       mesh, draft: draft?.feature ?? null, draftIndex: draft ? draft.index : null,
       draftResolved: draft?.resolved ?? null, pending, exporting, operation: pending ? operation : '', error,
-      previewMesh, previewFeature, previewPending, previewStates,
+      previewMesh, previewFeature, previewPending, previewStates: namedStates(previewStates),
       canUndo: cursor > 0 && !pending && !draft,
       canRedo: cursor < history.length - 1 && !pending && !draft,
     };
@@ -179,7 +209,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         const id = cause?.featureId;
         if (!id || id === requiredId || failures.has(id) || !plan.active.some((feature) => feature.id === id)) throw cause;
         if (!retry()) return null;
-        failures.set(id, message(cause));
+        failures.set(id, rawMessage(cause));
       }
     }
   }
@@ -295,7 +325,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
   }
 
   // Failed steps of a built plan, for reports ({ id, error } in document order).
-  const failedSteps = (document, states) => document.flatMap((feature, index) => states[index]?.status === 'error' ? [{ id: feature.id, error: states[index].error }] : []);
+  const failedSteps = (document, states) => document.flatMap((feature, index) => states[index]?.status === 'error' ? [{ id: feature.id, error: named(states[index].error) }] : []);
 
   return {
     get state() { return state(); },
@@ -368,7 +398,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
       const token = revision;
       // Steps already known to fail (before the marker) fail in the complete document too: the export starts without them.
       const failures = prepared(document).failures;
-      for (const step of failedSteps(document, featureStates)) if (!failures.has(step.id)) failures.set(step.id, step.error);
+      document.forEach((feature, index) => { if (featureStates[index]?.status === 'error' && !failures.has(feature.id)) failures.set(feature.id, featureStates[index].error); });
       const options = list ? { export: { format: 'step-bodies' } }
         : step ? { export: { ...step, format: 'step' } }
         : quality ? { export: { tolerance: quality.tolerance, angularTolerance: quality.angularTolerance, ...(Array.isArray(quality.bodies) ? { bodies: [...quality.bodies] } : {}) } } : undefined;
@@ -503,7 +533,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         publish(); return Promise.resolve(quiet ? { ok: true, stale: false, error: '' } : true);
       }
       const waiters = [];
-      const job = { shown: draft.resolved, document, failures, limit: draftLimit(), revision, epoch, request, quiet, before, options: { ...sessionOptions(options), preview: true },
+      const job = { shown: draft.resolved, document, failures, limit: draftLimit(), revision, epoch, request, quiet, before, options: { ...editedOptions(sessionOptions(options), feature), preview: true },
         wait: () => new Promise((resolve) => waiters.push(resolve)), settle: (value) => { for (const resolve of waiters.splice(0)) resolve(value); } };
       queuedPreview = job;
       const result = job.wait();
@@ -544,7 +574,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         supersede(); activePreview = null; draft = null; clearPreview(); error = ''; endSession(session); if(!commitMetadata(nextMetadata))publish(); return true;
       }
       // A refused Apply keeps the command (and its session) open for another value.
-      const applied = await evaluate(document, null, limit, feature.id, nextMetadata, { options: sessionOptions(undefined, session, feature.id), operation: 'apply' });
+      const applied = await evaluate(document, null, limit, feature.id, nextMetadata, { options: editedOptions(sessionOptions(undefined, session, feature.id), feature), operation: 'apply' });
       if (applied) endSession(session);
       return applied;
     },
@@ -665,7 +695,10 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         try { if (!commitMetadata(metadata)) publish(); return Promise.resolve(true); }
         catch (cause) { error = message(cause); publish(); return Promise.resolve(false); }
       }
-      return evaluate(document, null, timelinePosition, requiredId, metadata, { strict: true, operation: 'parameters' });
+      // A round resized through a parameter (or any of its inputs changed here) is an edited round for the kernel's checks.
+      const steps = new Map(features().map((feature) => [feature.id, feature]));
+      const resized = ready.document.filter((feature) => isRound(feature) && steps.has(feature.id) && !featureEqual(steps.get(feature.id), feature)).map((feature) => feature.id);
+      return evaluate(document, null, timelinePosition, requiredId, metadata, { strict: true, operation: 'parameters', ...(resized.length ? { options: { edited: resized } } : {}) });
     },
     undo() { return state().canUndo ? moveHistory(cursor - 1) : Promise.resolve(false); },
     redo() { return state().canRedo ? moveHistory(cursor + 1) : Promise.resolve(false); },

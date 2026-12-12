@@ -20,11 +20,14 @@ import { describeFace, movedDisplay, patternMaps, transformedDisplay } from './m
 import { chamferTypeOf, edgeKey, edgeMatches, radiusTypeOf, roundSets } from './round.js';
 import { buildEllipticTool, ellipticEnds, ellipticSupport, reachMessage } from './round-elliptic.js';
 import { filletOpenEnds, sizeLimitMessage } from './round-ends.js';
+import { arcPastAxis, blendOverlap, roundCheck } from './round-check.js';
+import { SweepUnsupported, sweepRound, sweepSetbacks } from './round-sweep.js';
 import { unit as unit3 } from './round-section.js';
 import { faceEditNormal } from './face-edit.js';
 import { extrudeBodies, extrudeFaceList, isExtrude } from './extrude.js';
-import { extrusionTools, openThinWall, resolveObject } from './extrude-kernel.js';
+import { distance, extrusionTools, openThinWall, resolveObject } from './extrude-kernel.js';
 import { participatesIn } from './extrude-targets.js';
+import { bodyMention } from './body-mention.js';
 import { chainSegments } from './thin-chain.js';
 import { isRibOrWeb } from './rib.js';
 import { ribTool } from './rib-kernel.js';
@@ -243,9 +246,60 @@ function reachBox(shape) {
 // Two boxes with a gap between them on some axis: the shapes they enclose cannot share any material.
 const apart = (a, b) => Boolean(a && b) && [0, 1, 2].some((axis) => a[1][axis] < b[0][axis] || b[1][axis] < a[0][axis]);
 
+// Why a body is not a sound solid a Boolean can be trusted with, or '' when it is. A solid without positive volume (empty or inside
+// out), or one OpenCascade's checker finds faults in (BRepCheck_Analyzer: a reversed face, faces that do not close it up), gives a
+// Cut undefined results: a piece of no or negative volume, a body that vanishes, a wrong volume. Kept per shape.
+const soundness = new WeakMap();
+function unsoundReason(shape, volume) {
+  if (soundness.has(shape)) return soundness.get(shape);
+  const reason = !Number.isFinite(volume) || volume <= EMPTY_VOLUME ? 'its faces enclose no volume (it is empty or inside out)'
+    : !isValidShape(shape) ? 'OpenCascade finds faults in its faces or edges (for example a reversed face, or faces that do not close it up)' : '';
+  soundness.set(shape, reason);
+  return reason;
+}
+// The least and the greatest value of `direction` · point over a shape, from its exact bounding box (turned so the direction is +Z
+// when it is not a world axis). `boxes` keeps the world-axis boxes of the shapes already measured.
+function extentAlong(shape, direction, boxes) {
+  const axis = direction.findIndex((component) => Math.abs(Math.abs(component) - 1) < 1e-12);
+  if (axis >= 0) {
+    if (!boxes.has(shape)) boxes.set(shape, exactBounds(shape));
+    const [min, max] = boxes.get(shape);
+    return direction[axis] > 0 ? [min[axis], max[axis]] : [-max[axis], -min[axis]];
+  }
+  const turn = [direction[1], -direction[0], 0]; // direction × Z
+  const turned = shape.clone().rotate(Math.atan2(Math.hypot(...turn), direction[2]) * 180 / Math.PI, [0, 0, 0], turn);
+  try { const [min, max] = exactBounds(turned); return [min[2], max[2]]; } finally { turned.delete(); }
+}
+// Whether the tool can share no material with a shape, decided without a Boolean (which cannot be trusted with an unsound body).
+// Either the plane of one of the tool's flat faces separates them: the whole tool lies on one side of it and the shape on the other,
+// so they at most touch on it (as a rod hanging from the face a cut starts on does). The plane of a face of a tool that is not convex
+// (two profiles fused into one tool, a counterbore's shoulder) does not do so, as the tool reaches past it, so the whole tool is
+// measured, never only the face. Or the exact distance between them is positive.
+const TOUCH = 1e-6;
+function cannotShareMaterial(tool, shape) {
+  const faces = tool.faces;
+  const boxes = new Map();
+  try {
+    for (const face of faces) {
+      if (face.geomType !== 'PLANE') continue;
+      const normal = (() => { const vector = face.normalAt(); try { return vector.toTuple(); } finally { vector.delete(); } })();
+      const point = (() => { const vector = face.center; try { return vector.toTuple(); } finally { vector.delete(); } })();
+      const level = dot3(normal, point);
+      const [toolLow, toolHigh] = extentAlong(tool, normal, boxes);
+      if (toolHigh <= level + TOUCH && extentAlong(shape, normal, boxes)[0] >= level - TOUCH) return true;
+      if (toolLow >= level - TOUCH && extentAlong(shape, normal, boxes)[1] <= level + TOUCH) return true;
+    }
+  } finally { free(faces); }
+  return distance(tool, shape) > TOUCH;
+}
+
 // Cut removes the tool from every body it reaches and leaves the rest alone. A body
 // fully consumed disappears; one split in two becomes two bodies. A body whose box is apart from the tool's is left as it is without
-// a Boolean (one would remove nothing from it).
+// a Boolean (one would remove nothing from it). Pieces with no volume to speak of (EMPTY_VOLUME) are not bodies and are dropped. A
+// body that is not a sound solid (unsoundReason) is left as it is when the tool can only touch it; when the tool reaches into it the
+// Cut is refused, naming the body (body-mention.js bodyMention: the app writes the name the Browser shows) and why, as it is when
+// OpenCascade returns pieces that cannot be the rest of a body (no or negative volume, more than the body had). `participates`
+// (Extrude Objects): only the bodies it accepts are cut.
 function cut(feature, tool, bodies, allIds = bodies.map(body => body.id), toolNames = null, participates = null) {
   const next = [];
   const used = new Set(allIds);
@@ -255,32 +309,52 @@ function cut(feature, tool, bodies, allIds = bodies.map(body => body.id), toolNa
       if (!used.has(id)) { used.add(id); return id; }
     }
   };
-  let changed = false;
+  // The bodies the cut changes keep their shapes until every body has been cut, so that a refusal leaves the step's input whole.
+  const replaced = [];
+  const made = [];
   const toolBox = reachBox(tool);
-  for (const body of bodies) {
-    if (participates && !participates(body)) { next.push(body); continue; }
-    const bodyBox = reachBox(body.shape);
-    if (apart(toolBox, bodyBox)) { next.push(body); continue; }
-    const before = measureVolume(body.shape);
-    const result = namedBoolean('cut', body.shape, namesOf(body), tool, toolNames);
-    const solids = result.shape.solids;
-    const after = solids.reduce((sum, solid) => sum + measureVolume(solid), 0);
-    if (Math.abs(before - after) <= SAME_VOLUME * Math.max(1, before)) {
-      free(solids);
-      result.shape.delete();
-      next.push(body);
-      continue;
+  try {
+    for (const body of bodies) {
+      if (participates && !participates(body)) { next.push(body); continue; }
+      const bodyBox = reachBox(body.shape);
+      if (apart(toolBox, bodyBox)) { next.push(body); continue; }
+      const before = measureVolume(body.shape);
+      const unsound = unsoundReason(body.shape, before);
+      if (unsound) {
+        if (cannotShareMaterial(tool, body.shape)) { next.push(body); continue; }
+        throw failure(feature, `Cut cannot remove material from ${bodyMention(body.id)}: it is not a sound solid, because ${unsound}. Repair or replace that body, or change the cut so it does not reach into it.`);
+      }
+      const result = namedBoolean('cut', body.shape, namesOf(body), tool, toolNames);
+      try {
+        const solids = result.shape.solids;
+        const volumes = solids.map((solid) => measureVolume(solid));
+        const after = volumes.reduce((sum, volume) => sum + volume, 0);
+        if (volumes.some((volume) => !Number.isFinite(volume) || volume < -EMPTY_VOLUME) || !(after <= before + Math.max(EMPTY_VOLUME, SAME_VOLUME * before))) {
+          free(solids);
+          throw failure(feature, `Cut could not be computed for ${bodyMention(body.id)}: OpenCascade returned pieces that cannot be what is left of it (no or negative volume, or more than the body had). Try a slightly different size or position.`);
+        }
+        if (Math.abs(before - after) <= SAME_VOLUME * Math.max(1, before)) {
+          free(solids);
+          next.push(body);
+          continue;
+        }
+        replaced.push(body);
+        let kept = 0;
+        solids.forEach((solid, index) => {
+          if (!(volumes[index] > EMPTY_VOLUME)) { solid.delete(); return; }
+          // namedSolid reads the faces of result.shape, so it is freed only after every piece is named.
+          const { shape, names } = namedSolid(solid, result.shape, result.names);
+          made.push(shape);
+          // What a sound body leaves after a Boolean with a sound tool, with sane volumes, is sound: a run of cuts checks it once.
+          soundness.set(shape, '');
+          if (bodyBox) reachBoxes.set(shape, bodyBox);
+          next.push({ id: kept++ ? splitId(body.id) : body.id, shape, moved: body.moved, marks: body.marks, lineage: [...new Set([...(body.lineage ?? []), body.id])], ...(names ? { names } : {}) });
+        });
+      } finally { result.shape.delete(); }
     }
-    changed = true;
-    body.shape.delete();
-    try {
-      solids.forEach((solid, index) => {
-        const { shape, names } = namedSolid(solid, result.shape, result.names);
-        if (bodyBox) reachBoxes.set(shape, bodyBox);
-        next.push({ id: index ? splitId(body.id) : body.id, shape, moved: body.moved, marks: body.marks, lineage: [...new Set([...(body.lineage ?? []), body.id])], ...(names ? { names } : {}) });
-      });
-    } finally { result.shape.delete(); }
-  }
+  } catch (error) { free(made); throw error; }
+  const changed = replaced.length > 0;
+  replaced.forEach((body) => body.shape.delete());
   if (!changed) throw failure(feature, participates ? 'Cut does not remove material from any of the bodies in Objects.' : 'Cut does not remove material from any body.');
   return next;
 }
@@ -359,6 +433,12 @@ const carriedPose = (body, move) => composeTransform(transformOfMove(move), body
 // preview. The carried record agrees with a rebuild to rounding, not bit for bit, so any other evaluation (Apply, Undo, open,
 // export) rebuilds a carried record and its result stays exactly what a fresh replay gives. `id` is the moved body's id.
 let carryDisplays = false;
+// The Fillet / Chamfer steps being edited (`evaluate(..., { edited: [ids] })`: a round draft's preview and its Apply when it differs
+// from the step it replaces in more than refreshed edge references, and the rounds Change Parameters resizes; editor.js). Only
+// those get the stricter per-blend checks of round-check.js; a step rebuilt from the document keeps OpenCascade's result whenever
+// it is one solid that OpenCascade's analyser finds valid and whose volume moves the right way, exactly as before those checks
+// existed, so an existing project rebuilds as it did (roundAccepts).
+let editedFeatures = new Set();
 // Where an evaluation's time goes (`evaluate(..., { timing: true })`, used by the benchmarks): milliseconds per replayed step and
 // per display phase of each body that had to be (re)built. Null when not asked for; nothing else reads it.
 let timing = null;
@@ -1100,6 +1180,14 @@ function collectMarks(feature, list, marks) {
   list.delete();
 }
 
+// The faces the builder made from an edge (a list it hands over), as Faces the caller frees.
+function generatedFaces(list) {
+  const faces = [];
+  while (list.Size() > 0) { const generated = cast(list.First()); if (generated instanceof Face) faces.push(generated); else generated.delete(); list.RemoveFirst(); }
+  list.delete();
+  return faces;
+}
+
 // What the interface needs to put the two handles of an edge back on the model later (see roundFrames).
 const frameMark = (feature, index, item) => ({
   round: feature.id, type: 'edge-frame', center: item.m, edge: index,
@@ -1194,6 +1282,15 @@ function ellipticRound(feature, target, picked) {
     tools.forEach(({ tool }) => tool.delete());
     if (bodyFaces) free(bodyFaces);
   }
+  // As on every route, the result must be sound (round-check.js): one solid, material removed on outside edges and added on inside
+  // ones, valid blend faces (they are followed through the cuts above, not told apart per edge).
+  const why = timed('round:check', () => roundCheck(target.shape, current, { items: picked }))
+    ?? (blends.every((face) => isValidShape(face)) ? null : roundAccepts(feature, 'OpenCascade made an invalid blend face', target.shape, current, picked));
+  if (why) {
+    current.delete();
+    const mm = (value) => String(Math.round(value * 1000) / 1000);
+    throw failure(feature, `Radius A (${mm(feature.size)} mm) with Radius B (${mm(feature.size2)} mm) is too large for ${picked.length === 1 ? 'this edge' : 'these edges'}: ${why}.`);
+  }
   const marks = blends.map((face) => ({ round: feature.id, type: face.geomType, center: face.center.toTuple() }));
   if (!marks.length) {
     current.delete();
@@ -1247,6 +1344,14 @@ function chordRadius(feature, item, chord) {
 // Which end of the OCCT edge is the stored end `a` (a variable radius starts there).
 const startsAtA = (item) => { const start = item.edge.startPoint.toTuple(); return Math.hypot(...start.map((value, axis) => value - item.a[axis])) <= Math.hypot(...start.map((value, axis) => value - item.b[axis])); };
 
+// A round result the stricter checks fail (`why`): on a step rebuilt from the document it is kept when it is one solid, valid for
+// OpenCascade's analyser on the whole body, with its volume moved the right way (no reason left); on the step being edited the
+// reason stands. `items`: the picked edges. -> the reason, or null.
+function roundAccepts(feature, why, before, result, items) {
+  if (!why || editedFeatures.has(feature.id)) return why;
+  return timed('round:check', () => roundCheck(before, result, { items, full: true })) ? why : null;
+}
+
 function roundBodies(feature, bodies) {
   const target = bodies.find((body) => body.id === feature.body);
   if (!target) throw failure(feature, `Body ${feature.body} no longer exists.`);
@@ -1271,6 +1376,21 @@ function roundBodies(feature, bodies) {
     const plain = all.filter((group) => !elliptic(group.set));
     const total = all.reduce((sum, group) => sum + group.picked.length, 0);
     const crowd = total === 1 ? 'this edge' : 'these edges';
+    const tooLarge = (why) => failure(feature, `The ${word} is too large for ${crowd}: ${why}${/[.!?]$/.test(why) ? '' : '.'}`);
+    // Sizes no route can make sound (round-check.js): fillets whose blends would overlap across a face, or whose arc would cross the
+    // axis of a circular edge.
+    if (feature.kind === 'fillet' && radiusTypeOf(feature) !== 'variable') {
+      const sized = all.flatMap(({ set, picked }) => picked.map((item) => {
+        const r = radiusTypeOf(feature) === 'chord' ? chordRadius(feature, item, set.size) : set.size;
+        const r2 = elliptic(set) ? set.size2 : r;
+        return { item, radius: r, plain: !elliptic(set), setbacks: [r * item.frame.k, r2 * item.frame.k], per: [item.frame.k, item.frame.k * r2 / r] };
+      }));
+      // Plain sets only: two-size fillets are cut one set at a time by ellipticRound, which can make a sound body where their
+      // blends cross (a ridge), and a round that built before must still build.
+      const plainSized = sized.filter((entry) => entry.plain);
+      const refused = timed('round:precheck', () => blendOverlap(plainSized) ?? plainSized.map((entry) => arcPastAxis(entry.item, entry.radius)).find(Boolean));
+      if (refused) throw tooLarge(refused.message);
+    }
     if (plain.length) {
       const oc = getOC();
       const chamfer = chamferTypeOf(feature), radius = radiusTypeOf(feature);
@@ -1281,9 +1401,10 @@ function roundBodies(feature, bodies) {
       let builtNames = null;
       // Constant (or chord) fillets can be rebuilt by round-ends.js when OpenCascade only fails to close an open end.
       const entries = [];
-      for (const { set, picked } of plain) for (const item of picked) entries.push({ item, set });
+      for (const { set, picked, labels } of plain) picked.forEach((item, at) => entries.push({ item, set, name: `${feature.id}:blend:${labels[at]}` }));
       const radiusOf = ({ item, set }) => (radius === 'chord' ? chordRadius(feature, item, set.size) : set.size);
       let recovered = null;
+      let unsound = null;
       try {
         for (const { set, picked } of plain) {
           for (const item of picked) {
@@ -1304,6 +1425,17 @@ function roundBodies(feature, bodies) {
         }
         built = cast(builder.Shape());
         if (!builder.IsDone()) throw new Error('not done');
+        // OpenCascade's word that it is done is not enough: the result must be sound (round-check.js).
+        const items = entries.map((entry) => entry.item);
+        const blends = items.map((item) => generatedFaces(builder.Generated(item.edge.wrapped)));
+        try { unsound = timed('round:check', () => roundCheck(shape, built, { items, blends })); } finally { blends.flat().forEach((face) => face.delete()); }
+        // Only the stricter checks failed: a rebuilt step keeps the result (unsound becomes null); the edited step is refused with
+        // the reason, not rerouted, so what it commits is what every later rebuild of it gives.
+        if (unsound && !timed('round:check', () => roundCheck(shape, built, { items, full: true }))) {
+          if (editedFeatures.has(feature.id)) throw tooLarge(unsound);
+          unsound = null;
+        }
+        if (unsound) throw new Error('unsound');
         for (const { picked } of plain) for (const item of picked) collectMarks(feature, builder.Generated(item.edge.wrapped), marks);
         // The faces' names through the round, and each blend named after the stored edge it rounds.
         try {
@@ -1329,9 +1461,29 @@ function roundBodies(feature, bodies) {
             point.delete();
           }
         } catch { faulty = []; }
-        if (sized && !contours && faulty.length) {
+        if (sized && !unsound && !contours && faulty.length) {
           try { recovered = filletOpenEnds(shape, found, sized, faulty, feature); } catch { recovered = null; }
+          if (recovered) {
+            const why = roundCheck(shape, recovered.shape, { items: sized.map((entry) => entry.item) });
+            if (why) { recovered.shape.delete(); recovered = null; }
+          }
         }
+        // Built another exact way where the geometry allows it (round-sweep.js): a chamfer that runs on past a neighbouring face, a
+        // full round, a fillet whose contact line leaves a face.
+        if (!recovered && (constant || chamfer)) {
+          const bodyFaces = shape.faces;
+          try {
+            const swept = entries.map((entry) => ({ item: entry.item, name: entry.name, ...sweepSetbacks(feature, entry.item, entry.set, radiusOf(entry)) }));
+            recovered = timed('round:sweep', () => sweepRound(shape, swept, { faces: bodyFaces, feature, names: faceNames }));
+          } catch (failed) {
+            if (failed instanceof SweepUnsupported) { /* OpenCascade's answer stands */ } else {
+              let measured = null;
+              try { measured = failed?.faceWidth && sized ? sizeLimitMessage(sized, word, bodyFaces, { most: true }) : null; } catch { measured = null; }
+              throw tooLarge(measured || failed?.message || 'it cannot be built');
+            }
+          } finally { free(bodyFaces); }
+        }
+        if (!recovered && unsound) throw tooLarge(unsound);
         if (!recovered) {
           let limit = null;
           const bodyFaces = shape.faces;
@@ -1344,11 +1496,14 @@ function roundBodies(feature, bodies) {
         builder.delete();
       }
       if (recovered) {
-        // Already checked in round-ends.js: one valid solid, every picked blend present, no completion blend left.
-        // Its faces are not followed by name (yet): the body is unnamed after it.
+        // Checked in round-ends.js (one valid solid, every picked blend present, no completion blend left) or round-sweep.js, and above.
+        // round-sweep.js names the faces through its Booleans (the blends after their edges); round-ends.js does not name them (yet):
+        // the body is unnamed after it.
         shape = recovered.shape;
         marks.push(...recovered.marks);
-        faceNames = null;
+        // A fillet run past a face beside its edge ends at a sharp edge there: the round panel says so while this size is shown.
+        if (recovered.cliff) marks.push({ round: feature.id, type: 'round-note', note: 'cliff', center: entries[0].item.m });
+        faceNames = recovered.names ?? null;
       } else {
         const solids = built.solids;
         if (solids.length !== 1 || !(measureVolume(solids[0]) > EMPTY_VOLUME)) {
@@ -2108,11 +2263,14 @@ function meshBodies(bodies, features) {
   const selectionEdges = [];
   const summary = [];
   const roundFrames = {};
+  const roundNotes = {};
   let volume = 0;
   for (const [at, body] of bodies.entries()) {
     const display = displays[at];
     // Where each rounded edge's two faces ran, so the editor can put the two handles back on the model.
     for (const mark of body.marks ?? []) if (mark.type === 'edge-frame') (roundFrames[mark.round] ??= [])[mark.edge] = mark.frame;
+    // What a round's panel says about its result (a fillet that ends at a sharp edge past a face: 'cliff').
+    for (const mark of body.marks ?? []) if (mark.type === 'round-note' && !(roundNotes[mark.round] ??= []).includes(mark.note)) roundNotes[mark.round].push(mark.note);
     const { mesh, volume: bodyVolume } = display;
     const vertexOffset = vertexLength / 3;
     const triangleOffset = triangleLength / 3;
@@ -2147,6 +2305,7 @@ function meshBodies(bodies, features) {
     faces, edges, selectionEdges, bodies: summary, volume,
     cosmeticThreads: bodies.flatMap(b=>(b.threads??[]).filter(t=>!t.modeled).map(t=>({body:b.id,id:t.id,segments:cosmeticThreadSegments(t)}))),
     ...(Object.keys(roundFrames).length ? { roundFrames } : {}),
+    ...(Object.keys(roundNotes).length ? { roundNotes } : {}),
     ...(bodies.some(b => b.patterns?.length) ? { patterns: [...new Map(bodies.flatMap(b => b.patterns ?? []).map(p => [p.id, p])).values()] } : {}),
   };
 }
@@ -2789,6 +2948,7 @@ export function createDocumentEvaluator(limits = {}) {
       let sessionPrefix = null;
       let published = false;
       carryDisplays = options.preview === true;
+      editedFeatures = new Set([options.edited ?? []].flat());
       recordCache = records;
       records?.begin();
       timing = options.timing ? { steps: {}, phases: {}, rebuilt: [], cached: cached?.keys.length ?? 0 } : null;
@@ -2857,6 +3017,7 @@ export function createDocumentEvaluator(limits = {}) {
         throw error;
       } finally {
         carryDisplays = false;
+        editedFeatures = new Set();
         recordCache = null;
         timing = null;
         endFacts();

@@ -3727,15 +3727,35 @@ function previewFaceExtrude() {
 }
 // The exact preview of the face Extrude. A mixed one whose Objects are still the default has them worked out by the kernel with
 // every preview, as a sketch-profile Extrude has: the faces' own bodies, then the shown bodies its tools reach.
+// The request that works the Objects out is kept on the session (`inferring`: the candidate it is for, without its Objects, and its
+// promise), so that OK waits for it (settleInferredObjects).
+const inferredObjects = (session, feature) => Boolean(session.profiles.length) && session.autoTargets && TARGET_OPERATIONS.includes(feature.operation);
+const inferenceKey = (feature) => { const { targets: _targets, ...rest } = feature; return JSON.stringify(rest); };
 function requestFaceExtrude() {
   const session = extrudeSession;
   const feature = candidateExtrude();
-  if (!session.profiles.length || !session.autoTargets || !TARGET_OPERATIONS.includes(feature.operation)) return editor.preview(feature);
-  return editor.preview(feature, { inferProfileOperation: feature.id, keepOperation: true, inferTargets: { hidden: hiddenExtrudeBodies() } }).then((ok) => {
+  if (!inferredObjects(session, feature)) return editor.preview(feature);
+  const promise = editor.preview(feature, { inferProfileOperation: feature.id, keepOperation: true, inferTargets: { hidden: hiddenExtrudeBodies() } }).then((ok) => {
     const shown = editor.state.previewFeature;
     if (ok && extrudeSession === session && session.autoTargets && shown?.id === feature.id && Array.isArray(shown.targets)) { session.targets = [...shown.targets]; render(editor.state); }
     return ok;
   });
+  session.inferring = { key: inferenceKey(feature), promise };
+  return promise;
+}
+// OK on a mix whose Objects are still the default: the list must be the one worked out for the candidate being committed, not one
+// left from before the last pick (a profile that reaches another body). Waits for the inferring preview of the current candidate
+// (asking for it when none is on its way), again if the candidate changed meanwhile. False when the session ended or the
+// preview failed (its message is shown): nothing is committed then, as a sketch-profile Extrude commits only after its preview.
+async function settleInferredObjects(session) {
+  for (;;) {
+    const feature = candidateExtrude();
+    if (!inferredObjects(session, feature)) return true;
+    const key = inferenceKey(feature);
+    const ok = await (session.inferring?.key === key ? session.inferring.promise : requestFaceExtrude());
+    if (extrudeSession !== session || !editor.state.draft || editor.state.pending) return false;
+    if (inferenceKey(candidateExtrude()) === key) return ok;
+  }
 }
 const hiddenExtrudeBodies = () => { const ids = [...new Set([...(editor.state.mesh?.bodies ?? []), ...(extrudeSession?.inputMesh?.bodies ?? []), ...(sketchUI?.extrudeInputMesh?.bodies ?? [])].map(({ id }) => id))]; return [...hiddenBodySet(assemblyOf(editor.state.metadata), ids)]; };
 function faceExtrudeOptionChanged(name) {
@@ -6656,7 +6676,7 @@ async function confirm() {
     extrudeGizmo2?.release();
     extrudeCommand.pacer.cancel();
     extrudeOptions.stopPicking();
-    if (extrudeSession) { const feature = candidateExtrude(); if (await editor.apply(feature, newComponentMetadata(feature))) { extrudeSession = null; render(editor.state); } }
+    if (extrudeSession && await settleInferredObjects(extrudeSession)) { const feature = candidateExtrude(); if (await editor.apply(feature, newComponentMetadata(feature))) { extrudeSession = null; render(editor.state); } }
     if (committing && extrudeSession === committing) { committing.confirming = false; render(editor.state); }
     return;
   }

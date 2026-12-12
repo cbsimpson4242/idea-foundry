@@ -527,3 +527,94 @@ export async function exerciseExtrudeMixedHandover(page, mode) {
   console.log(`PASS ${mode}: a stored face Extrude gains a profile: Esc leaves it, Enter replaces it, Undo, Redo and reopening follow`);
 }
 
+// Two checks on a mix whose profile was picked first, so that its arrow stands on the profile (sketch plane XY, normal Z) while its
+// first face is a side wall (normal -Y): the Distance typed in the field at the arrow is the arrow's (its axis letter is Z), and
+// Enter pressed at once after a click on another profile (before that pick's preview has come back) commits the Objects worked out
+// for the candidate with that profile, not the list from before it. Runs on a fresh page.
+export async function exerciseExtrudeMixedConfirm(page, mode) {
+  const shot = (name) => page.screenshot({ path: `.cache/extrude-mixed-${mode}-${name}.png` });
+  const waitTargets = (value) => page.waitForFunction((want) => document.querySelector('[data-extrude-targets]')?.dataset.extrudeTargets === want, value, { timeout: 30000 })
+    .catch(async (error) => { throw new Error(`Objects ${await page.locator('#viewport').evaluate((node) => node.dataset.extrudeTargets ?? null).catch(() => null)} (expected ${value}): ${error.message}`); });
+  const block = async (a, b, operation) => {
+    await sketchRectangle(page, a, b);
+    await page.keyboard.press('e');
+    await pickIs(page, 'profiles');
+    await ready(page);
+    await page.locator('#extrude-distance').fill('10');
+    await ready(page);
+    if (operation) { await page.locator('#extrude-operation').selectOption(operation); await ready(page); }
+    await page.locator('#extrude-distance').press('Enter');
+    await panel(page).waitFor({ state: 'hidden' });
+  };
+
+  // ---- 1. A base A (30 x 20 x 10) and blocks B (x 40..50, y 0..10) and C (x 40..50, y 20..30), 10 high; a sketch on XY with two
+  // rectangles across their right walls (x 48..55), y 2..8 (B) and y 22..28 (C) --------------------------------------------------
+  await block([0, 0], [30, 20]);
+  await waitVolume(page, 6000, 'A');
+  await block([40, 0], [50, 10], 'new');
+  await waitVolume(page, 7000, 'B');
+  await block([40, 20], [50, 30], 'new');
+  await waitVolume(page, 8000, 'C');
+  const [a, b, c] = (await features(page)).filter((feature) => feature.type === 'profile-extrude').map((feature) => feature.id);
+  await sketchRectangle(page, [48, 2], [55, 8]);
+  await page.getByRole('button', { name: 'Rectangle', exact: true }).click();
+  await sketchClick(page, [48, 22]);
+  await sketchClick(page, [55, 28]);
+  await page.waitForFunction(() => /2 closed profiles/.test(document.querySelector('#sketch-panel')?.textContent ?? ''), null, { timeout: 10000 });
+  await page.getByRole('button', { name: 'Finish Sketch', exact: true }).click();
+  await page.locator('#sketch-panel').waitFor({ state: 'hidden' });
+  await ready(page);
+  await page.getByRole('button', { name: 'Fit view' }).click().catch(() => {});
+
+  // ---- 2. The profile across B first (Join, 10), then A's front wall: the mix, Objects A then B, the arrow on the profile -----------
+  await page.mouse.move(8, 8);
+  await page.keyboard.press('e');
+  await pickIs(page, 'none');
+  await clickProfile(page, [52, 5, 0]);
+  await pickIs(page, 'profiles');
+  await ready(page);
+  await page.locator('#extrude-operation').selectOption('join');
+  await ready(page);
+  await page.locator('#extrude-distance').fill('10');
+  await waitTargets(JSON.stringify([b]));
+  await page.mouse.move(8, 8);
+  await frames(page);
+  await clickAt(page, [15, 0, 5]);
+  await pickIs(page, 'mixed');
+  await waitChip(page, '1 sketch profile, 1 face');
+  await waitTargets(JSON.stringify([a, b]));
+  assert.equal((await draft(page)).plane.axis, 'y', 'the first face is A\'s front wall');
+  // A 10 longer towards -Y (3000), the 5 x 6 x 10 tab out of B (300).
+  await waitPreview(page, 8000 + 3000 + 300, 'the mix');
+
+  // ---- 3. The Distance typed at the arrow: the field is the arrow's (axis Z, the profile's normal), and the value lands -------------
+  const field = page.locator('.gizmo-field .gf-slot:not([hidden]) input').first();
+  await field.waitFor({ state: 'visible', timeout: 15000 });
+  assert.equal(await page.locator('.gizmo-field .gf-slot:not([hidden]) .gf-axis').first().getAttribute('data-axis'), '2', 'the field at the arrow takes the arrow\'s plane (Z), not the first face\'s (Y)');
+  await field.fill('8');
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#status').dataset.extrudeDraft || 'null')?.distance === 8, null, { timeout: 15000 });
+  assert.equal(await page.locator('#extrude-distance').inputValue(), '8', 'the panel shows the typed value');
+  await waitPreview(page, 8000 + 2400 + 240, 'typed 8 at the arrow');
+  await shot('9-field-at-arrow');
+  console.log(`PASS ${mode}: the Distance typed at a mix's arrow on a profile is the arrow's (its axis), and both items follow it`);
+
+  // ---- 4. The profile across C clicked and Enter pressed at once: committed with C in Objects -----------------------------------
+  const before = (await features(page)).length;
+  const q = await at(page, [52, 25, 0]);
+  await page.mouse.move(q.x, q.y, { steps: 3 });
+  assert.ok(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.dataset?.profile ?? null, q), 'the profile across C is under the pointer');
+  await page.mouse.click(q.x, q.y);
+  await page.keyboard.press('Enter');
+  await panel(page).waitFor({ state: 'hidden', timeout: 30000 }).catch(async (error) => {
+    throw new Error(`Enter did not commit (${await page.locator('#extrude-error').textContent()}): ${error.message}`);
+  });
+  // A, B and C each with its tab (240 each at 8 mm): every tool fused, nothing refused.
+  await waitVolume(page, 8000 + 2400 + 240 + 240, 'committed with both profiles');
+  const list = await features(page);
+  assert.equal(list.length, before + 1, 'one step');
+  const made = list.at(-1);
+  assert.equal(made.profiles.length, 2, 'both profiles');
+  assert.deepEqual(made.targets, [a, b, c], 'the Objects worked out with the second profile: A, B and C');
+  assert.ok((await states(page)).every((item) => item.status === 'active'), 'every step builds');
+  console.log(`PASS ${mode}: Enter at once after a pick commits the Objects worked out for that pick`);
+}

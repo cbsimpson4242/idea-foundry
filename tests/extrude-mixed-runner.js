@@ -1,6 +1,6 @@
 import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
-import { exerciseExtrudeMixed, exerciseExtrudeMixedHandover, exerciseExtrudeMixedPanel } from './extrude-mixed-browser.js';
+import { exerciseExtrudeMixed, exerciseExtrudeMixedConfirm, exerciseExtrudeMixedHandover, exerciseExtrudeMixedPanel } from './extrude-mixed-browser.js';
 import { browserModes } from './browser-modes.js';
 
 // Sketch profiles and flat faces in one Extrude (a mixed Extrude), in the development server and the
@@ -30,6 +30,10 @@ try {
       await page.goto(`http://127.0.0.1:${server.httpServer.address().port}`);
       await page.waitForSelector('#status[data-state="ready"]', { timeout: 120000 });
       await exerciseExtrudeMixedHandover(page, mode);
+      // A fresh page for the field at a mix's arrow and Enter pressed at once after a pick.
+      await page.goto(`http://127.0.0.1:${server.httpServer.address().port}`);
+      await page.waitForSelector('#status[data-state="ready"]', { timeout: 120000 });
+      await exerciseExtrudeMixedConfirm(page, mode);
       if (errors.length) throw new Error(errors.join('\n'));
       console.log(`PASS ${mode}: sketch profiles and flat faces extrude together in one step`);
     } catch (error) {

@@ -730,6 +730,28 @@ all four views and each name copied by `structuredClone`. Now every difference i
 Features pattern was run six times for that reason: medians 3038 and 3122 ms). The Bodies pattern still draws its copies from the
 source's display record (`pattern:instances`, 106 to 139 ms either way): naming a copy reads none of its faces.
 
+Copies of copies keep every prefix (*Propagation*, Patterns and Mirror): `instanceNames` now adds one prefix to each name (no prefix
+is looked for or taken off, and a too long name drops its face's set at once), so it does no more work than before.
+`tests/pattern-naming-benchmark.js` (the preview in a session, then Apply, through `createDocumentEvaluator` as the worker runs it;
+the branch before this change against it, alternated, three runs each unless said; Node, one machine without a GPU, shared with other
+work, so the times are indicative):
+
+| Case (faces of the result) | Preview, before | Preview, after | Apply, before | Apply, after |
+| --- | --- | --- | --- | --- |
+| 10 x 10 Bodies pattern of a filleted box (1000) | 480, 429, 381 / 512, 418, 396 ms | 509, 545, 410 / 508, 472, 397 ms | 100 to 132 ms | 94 to 122 ms |
+| 50-instance Features pattern of a cylinder cut, one Boolean each (56) | 4719, 4222, 4024 / 4439, 3377, 4067 ms | 4613, 3920, 3246 / 4465, 4079, 4044 ms | 8 to 14 ms | 9 to 14 ms |
+| the same, Combined (56) | 1165, 1242, 1332 / 1422, 1296, 1097 ms | 1357, 1289, 1342 / 1318, 1356, 1391 ms | 8 to 12 ms | 10 to 15 ms |
+| Bodies pattern, 50 copies of a plate with a 10 x 10 Features pattern of 19-sided holes (95300; 1906 a copy) | 106, 209, 801 / 102, 1344 s | 81, 93, 91 / 63, 66 s | 131, 11, 67 / 13, 688 s | 12, 12, 11 / 9, 9 s |
+
+The first three are within the spread of runs of the same code. In the last, before this change every copy's 100 holes carried the
+same names (`p9#1,0:h1:side:e3`, the Features pattern's prefix taken off), so each copy's records held 100-strong groups of one name
+told apart by their order; the meshing of the records (`meshRecords`: 14 to 16 s on a first run) then grew to 572 and 1247 s on later
+runs as the process's heap filled (about 5.7 GB). Now each hole keeps its own names (`p9#1,0:p1#3,4:h1:side:e3`), meshing takes 9 to 13
+s and no run grew. The names: 666500 in the records of either; the longest 19 characters before, 26 now (one more prefix). The
+nested cases of the tests are as short: `m1#1:p1#2,0:b2:+n` (17), `p2#1,0:m1#1:b2:-v` (17), `f5:copy#p1#1,0:b2:+n` (20); each copying
+step adds its prefix (`<id>#<key>:`, 5 to 10 characters), so a name passes 200 characters only after some twenty nested copying steps,
+where its face is left unnamed in the copy.
+
 ## Stage 2: the other references
 
 Done (first group, *Face references (stage 2)* above, Shell and Thread, the face edits, and patterns and Mirror):

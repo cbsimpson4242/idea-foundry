@@ -318,6 +318,8 @@ test('no string the page receives or a pick stores carries a mark: patterns and 
     noMarks(mesh, 'the mesh');
     const shown = new Set(mesh.faces.flatMap((face) => face.name?.faces ?? []));
     for (const name of ['f42#1,0:f41:-n', 'f43#1:f41:-n', 'f44#1:f40:+n', 'f44#2:f41:-n']) assert.ok(shown.has(name), `${name} is shown`);
+    // The circular pattern's copies keep the Combined pattern's and the Mirror's prefixes under their own (nested copies).
+    for (const name of ['f44#1:f42#1,0:f41:-n', 'f44#2:f42#2,0:f41:-n', 'f44#1:f43#1:f41:-n']) assert.ok(shown.has(name), `${name} is shown`);
     noMarks(evaluator.inspect(resolved, { op: 'topology' }), 'Inspect\'s topology');
     const longer = features.map((step) => (step.id === 'f40' ? { ...step, length: 44 } : step));
     const edited = evaluator.evaluate(resolveFeatures(longer), { accepted: true });

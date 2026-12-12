@@ -183,9 +183,11 @@ const zoomFrames = (page, untilCurrent, limit) => page.evaluate(async ({ untilCu
   const box = canvas.getBoundingClientRect();
   const times = [];
   let last = performance.now();
-  for (let i = 0; times.length < most && !done(); i++) {
+  const began = performance.now();
+  for (let i = 0; times.length < most && !done() && performance.now() - began < 300000; i++) {
     if (i % 2) canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: i % 40 < 20 ? -30 : 30, clientX: box.x + box.width * 0.4, clientY: box.y + box.height * 0.4, bubbles: true, cancelable: true }));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    // The next frame (a page that produces no frame for a second still ends the wait: that second is recorded as it is).
+    await new Promise((resolve) => { requestAnimationFrame(resolve); setTimeout(resolve, 1000); });
     const now = performance.now();
     times.push(now - last);
     last = now;

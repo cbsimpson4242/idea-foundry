@@ -168,22 +168,22 @@ export async function exerciseDrawings(page, { shot = null } = {}) {
   await page.waitForFunction((x) => Math.abs(Number(/translate\(([-0-9.e]+)/.exec(document.querySelector('#drawing-canvas .dw-view').getAttribute('transform'))[1]) - x) < 1e-6, before[base].at[0]);
 
   // A view placed after the highest-numbered one was deleted gets a new id, and never shows the deleted view's lines: until its own
-  // result is in, it has no lines at full strength (recorded every frame from the moment it appears).
+  // result is in, it has no lines at full strength (recorded on every change of the sheet's DOM from the moment it appears).
   const topAt = (await views(page))[top].screen;
   await page.mouse.click(topAt.x + topAt.width / 2, topAt.y + topAt.height / 2);
   await page.keyboard.press('Delete');
   await page.waitForFunction(() => document.querySelector('#drawing-canvas').dataset.views === '2');
   await page.evaluate((known) => {
     window.__drawingSeen = [];
-    const tick = () => {
+    const look = () => {
       for (const group of document.querySelectorAll('#drawing-canvas .dw-view')) {
         if (known.includes(group.dataset.view)) continue;
         const full = [...group.querySelectorAll('path')].some((path) => Number(getComputedStyle(path).opacity) >= 0.999);
         window.__drawingSeen.push({ id: group.dataset.view, state: group.dataset.state, full });
       }
-      if (!window.__drawingStop) requestAnimationFrame(tick);
     };
-    requestAnimationFrame(tick);
+    window.__drawingWatch = new MutationObserver(look);
+    window.__drawingWatch.observe(document.querySelector('#drawing-canvas'), { subtree: true, childList: true, attributes: true, attributeFilter: ['data-state', 'd', 'class'] });
   }, [base, right]);
   await page.locator('#drawing-tool-projected-view').click();
   await page.waitForSelector('#drawing-panel[aria-label="Projected View"]');
@@ -193,7 +193,7 @@ export async function exerciseDrawings(page, { shot = null } = {}) {
   await page.waitForFunction(() => document.querySelectorAll('#drawing-canvas .dw-view').length === 3);
   await page.keyboard.press('Enter');
   await allCurrent(page, 3);
-  const seen = await page.evaluate(() => { window.__drawingStop = true; return window.__drawingSeen; });
+  const seen = await page.evaluate(() => { window.__drawingWatch.disconnect(); return window.__drawingSeen; });
   const placed = [...new Set(seen.map((item) => item.id))];
   assert.equal(placed.length, 1, JSON.stringify(placed));
   assert.notEqual(placed[0], top, 'the deleted view\'s id is not handed out again');

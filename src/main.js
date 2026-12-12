@@ -9,6 +9,7 @@ import { createViewport } from './viewport.js';
 import { createEditor } from './editor.js';
 import { expressionRecorder, fieldExpression, fieldNumber, fieldText, installExpressionFields, refreshExpressionFields, updateParameterContext } from './expression-field.js';
 import { CRASHED, createKernelClient } from './kernel-client.js';
+import { restartEngines, stepReuseEnabled } from './step-reuse-setting.js';
 import { createPrimitiveTool } from './primitive-tool.js';
 import { DEFAULT_HEIGHT, formatMm, rectBetween, rectCorners, snapPoint } from './box-params.js';
 import { SNAP_PIXELS, handlePerPixel, handleSnapStep, snapDrag, snapFrom, snapStep } from './drag-snap.js';
@@ -2403,6 +2404,7 @@ function whenReady(doc) {
 }
 // A document no tab shows (linked parts build a store project's save in one, parts-ui.js): its own engine and editor, never drawn,
 // never in the document list or the recovery copies, and disposed by its user.
+const hiddenDocuments = new Set(); // live, for the step reuse switch
 function createHiddenDocument() {
   let engine = 'loading';
   const waiters = [];
@@ -2410,12 +2412,14 @@ function createHiddenDocument() {
   // part built in the background must not push out the kept shapes of the documents the user has open (geometry-cache.js).
   const own = createKernelClient((next) => { engine = next; if (next === 'ready' || next === 'error') for (const resolve of waiters.splice(0)) resolve(next === 'ready'); }, { cacheWrites: false });
   const hidden = createEditor(own, () => {});
-  return {
+  const handle = {
     editor: hidden, kernel: own,
     ready: () => (engine === 'ready' ? Promise.resolve(true) : engine === 'error' ? Promise.resolve(false) : new Promise((resolve) => waiters.push(resolve))),
     stop() { hidden.abort(); },
-    dispose() { own.dispose(); for (const resolve of waiters.splice(0)) resolve(false); },
+    dispose() { hiddenDocuments.delete(handle); own.dispose(); for (const resolve of waiters.splice(0)) resolve(false); },
   };
+  hiddenDocuments.add(handle);
+  return handle;
 }
 // The page's first document: its engine starts now, as the one engine always did; it is shown once the rest of the app exists.
 const firstDocument = createDocument();
@@ -2579,6 +2583,18 @@ function rebuildFromScratch() {
 stopButton.addEventListener('click', () => { stopOperation(); });
 restartButton.addEventListener('click', restartKernel);
 $('#restart-kernel').addEventListener('click', restartKernel);
+// Engine > Rebuild Only What Changed (step-reuse-setting.js): either way every engine of the page restarts (every document's, and the
+// hidden ones building linked parts), so none keeps checkpoints or kept-shape writes of the other setting.
+const stepReuseToggle = $('#step-reuse-toggle');
+const showStepReuse = () => stepReuseToggle.setAttribute('aria-checked', String(stepReuseEnabled()));
+showStepReuse();
+stepReuseToggle.addEventListener('click', () => {
+  restartEngines(!stepReuseEnabled(), [...documentList.docs.map((doc) => ({ kernel: doc.kernel, abort: () => doc.editor.abort() })), ...[...hiddenDocuments].map((hidden) => ({ kernel: hidden.kernel, abort: () => hidden.stop() }))]);
+  showStepReuse();
+  unexpectedError = '';
+  notice = stepReuseEnabled() ? 'Rebuild Only What Changed is on.' : 'Rebuild Only What Changed is off: every change now rebuilds every step.';
+  render(editor.state);
+});
 $('#rebuild-from-scratch').addEventListener('click', rebuildFromScratch);
 
 // The last safety net: an error that nothing else handled shows one plain message (the app's own messages keep priority) and is

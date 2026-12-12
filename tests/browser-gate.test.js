@@ -21,6 +21,7 @@ const NOT_IN_GATE = new Map([
   ['tests/geometry-share-benchmark.js', 'benchmark (bench:geometry-share) of a large generated project shared through a project store'],
   ['tests/project-open-benchmark.js', 'kernel-only benchmark (bench:project-open) on a project file given by hand'],
   ['tests/kernel-reuse-benchmark.js', 'kernel-only benchmark (bench:kernel-reuse), run by hand with node'],
+  ['tests/step-reuse-benchmark.js', 'kernel-only benchmark (bench:step-reuse), run by hand with node'],
   ['tests/pattern-preview-benchmark.js', 'benchmark (bench:pattern-preview)'],
   ['tests/pattern-speed-benchmark.js', 'kernel-only benchmark (bench:pattern-speed), run by hand with node'],
   ['tests/pattern-speedup-benchmark.js', 'kernel-only benchmark (bench:pattern-speedup), run by hand with node'],

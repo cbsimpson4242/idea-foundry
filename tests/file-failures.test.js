@@ -59,8 +59,12 @@ test('a failure about no document (an open that failed) is said once, never as a
   assert.equal(store.current('d1').docId, null, 'closing the tab made for it does not attach it to another');
   store.report('recovery', 'd1', { text: 'Recovered' });
   assert.ok(store.current('d1'), 'another source leaves it');
-  store.report('project', 'd1', { text: 'Opened "Other"' });
-  assert.equal(store.current('d1'), null, 'the same source\'s next message ends it');
+  store.report('project', 'd2', { text: '', saved: true, shownId: 'd1' });
+  assert.ok(store.current('d1'), 'a tab that finishes loading behind the shown one leaves it');
+  store.report('project', 'd2', { text: 'Opened "Behind"', shownId: 'd1' });
+  assert.ok(store.current('d1'), 'a message about another document leaves it');
+  store.report('project', 'd1', { text: 'Opened "Other"', shownId: 'd1' });
+  assert.equal(store.current('d1'), null, 'the same source\'s next message about the shown document ends it');
   store.report('project', null, failed('Could not open "X": gone'));
   store.dismiss(store.current('d1').key);
   assert.equal(store.current('d1'), null);

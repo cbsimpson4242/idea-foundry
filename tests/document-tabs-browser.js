@@ -25,7 +25,13 @@ export const tabsInitScript = () => {
     async getFile() { return new File([window.__files.get(name) ?? ''], name, { type: 'application/json' }); },
     async createWritable() {
       // A write held by the test (window.__writeGate) fails once it is let through: a Save that fails while another tab is shown.
-      if (window.__writeGate) { const gate = window.__writeGate; window.__writeGate = null; window.__writing = true; await gate; window.__writing = false; throw new Error('the disk is full'); }
+      // Its error counts the reads of its words (window.__failureRead): the save reads them only where it reports the failure.
+      if (window.__writeGate) {
+        const gate = window.__writeGate; window.__writeGate = null; window.__writing = true; await gate; window.__writing = false;
+        const failure = new Error('the disk is full');
+        Object.defineProperty(failure, 'message', { get() { window.__failureRead = (window.__failureRead ?? 0) + 1; return 'the disk is full'; } });
+        throw failure;
+      }
       // A write that fails at once with the given words (window.__writeFail), once.
       if (window.__writeFail) { const words = window.__writeFail; window.__writeFail = null; throw new Error(words); }
       let buffer = [];
@@ -407,8 +413,9 @@ export async function exerciseDocumentTabs(page, { mode, dialogs }) {
   await page.waitForFunction(() => window.__writing === true, null, { timeout: 10000 });
   await tab(page, gamma.id).click();
   await showing(page, gamma.id);
-  await page.evaluate(() => window.__letWrite());
-  await page.waitForFunction(() => window.__writing === false, null, { timeout: 10000 });
+  await page.evaluate(() => { window.__failureRead = 0; window.__letWrite(); });
+  // Beta's failed save has been reported (its words read where the save reports it) before it is looked for.
+  await page.waitForFunction(() => window.__failureRead > 0, null, { timeout: 10000 });
   await onlyIn(page, '#canvas-notice', /^Could not save the project: the G disk is full/, { timeout: 10000 });
   await nowhere(page, /In "Beta"/, { timeout: 2000 });
   await page.locator('#canvas-notice button[data-action="dismiss"]').click();

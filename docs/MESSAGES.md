@@ -80,10 +80,11 @@ kernel's raw words), and a failed save or open lived only in the status line, wh
    other failure about a document goes with the next message of the same source about it, Dismiss, or its tab
    closing. A closed tab's failures go with it and never become the failure of the tab shown next; a save that fails
    after its tab was closed keeps no entry: it is a failure about no document, said once, naming the file ("Could not
-   save "Beta.foundry.json": … · its tab is closed"). A file opened into a reused, untouched tab clears what that tab
-   held before, a failed save included. An open that
+   save "Beta.foundry.json": … · its tab is closed"). A file opened into a reused, untouched tab clears that tab's
+   project-file and store failures (a failed save included); a failure of recovery, linked parts or a drawing export stays. An open that
    failed is about the file, not a tab: the tab made for it is closed again and the failure, naming the file or
-   project, is said once (until Dismiss or that source's next message). A message from one source never clears
+   project, is said once (until Dismiss, or that source's next message about no document or about the tab shown; a tab
+   that finishes loading behind the shown one leaves it). A message from one source never clears
    another's: a source that moves what it says to its own bar (`notify('')` in `parts-ui.js` and `store-ui.js`)
    clears only its own earlier message about that document.
    **Dismiss** is kept, per document tab, for as long as that failure lasts unchanged: through commands opened and
@@ -136,7 +137,9 @@ bar for prompts.
   `notify(text, failed)`; `failed` makes it a refusal for the canvas notice. `messageField` maps Fillet, Shell and
   Extrude failures to their inputs (`fieldOf`). Shell's field is told by the failure's first sentence only, since its kernel
   adds the same advice ("Try a smaller thickness, …") after most failures: a removed face that no longer exists is placed
-  under no field, not under Inside Thickness.
+  under no field, not under Inside Thickness. A failure about the thickness that names no side (the offset walls cross or split
+  the body, OpenCascade and the exact construction both refuse the offset, the result is not a valid solid) goes under the
+  thickness field the panel shows, Inside Thickness when both are.
 - Every panel that shows the editor's error in its own line says so through `panelMessage(state)`: the command modules
   above and the asset panel (Convert Mesh, STEP import, fasteners), Appearance and Physical Material; only while that
   panel is shown (a hidden panel's `panelMessage` is empty, so the notice says it). The asset status line never shows
@@ -163,8 +166,9 @@ bar for prompts.
   command says it, as on the modeling ribbon. Views of the open sheet that failed are `failureText()`, a canvas notice of kind
   `drawing` in the app's failures after the refusal. An export that writes nothing is `fileNotify` (owner `drawing`) with the
   document it was started in; one that works clears it. The canvas notice, the store's bar and the linked parts' bar are drawn
-  above the sheet (`drawing.css`), so their results and actions stay visible in the Drawing workspace; the notice keeps clear of
-  the open drawing panel as of the bars. A panel's OK with nothing to change (edits that cancel each other out) closes it with
+  above the sheet (`drawing.css`), so their results and actions stay visible in the Drawing workspace. None of them covers an open
+  drawing panel: the notice keeps clear of it (`avoid`) and so do the bars (`src/bar-layout.js`: beside a panel at the side, above
+  one along the bottom of a narrow window), so its fields, OK and Cancel can always be pressed. A panel's OK with nothing to change (edits that cancel each other out) closes it with
   no message; a refusal by the editor is the panel's only when that edit raised it (an error already there is not reported as
   the panel's). The sheet's
   notes are drawn on it and exported with it; the status line counts the views with a note, and the export's message counts them.

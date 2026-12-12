@@ -2152,7 +2152,8 @@ Design choices, line work rules and file formats are in [DRAWINGS.md](DRAWINGS.m
 - **Messages** (docs/MESSAGES.md, docs/DRAWINGS.md): the status line is information only. A problem with a drawing panel's input
   shows in that panel's own line; a command that cannot run now says why when pressed (the open panel's line, else the status line,
   until the next action); a refused action with no panel open, views of the open sheet that failed, and a failed step are the canvas
-  notice, shown above the sheet and clear of an open drawing panel; the store's and linked parts' bars also show above the sheet.
+  notice, shown above the sheet and clear of an open drawing panel; the store's and linked parts' bars also show above the sheet, and
+  keep clear of an open drawing panel too.
   OK in a drawing panel with nothing to change closes it with no message. An export or print that writes nothing is a file failure of its document (*Could not export the
   drawing as PDF: … Nothing was exported.*), kept until one of its exports works, Dismiss or its tab closing. The notes on a sheet
   are its content: the status line only counts views with a note, and the message after an export how many notes it carries.

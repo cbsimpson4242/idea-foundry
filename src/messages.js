@@ -32,9 +32,11 @@ export function messageText(raw, { command = '' } = {}) {
 const FIELD_RULES = {
   round: [[/^\s*(?:OCCT round failed:\s*)?Radius B\b|\bRadius B \(/, 'size2'], [/\bEnd Radius\b/, 'end'], [/\bangle\b/i, 'angle'],
     [/\b(?:radius|distance|sizes?|Radius A)\b[^.]*too large/i, 'size']],
-  // The kernel's own words for an offset that crossed itself or split the body are about the thickness (kernel-failure.js says so).
-  shell: [[/^\s*(?:OCCT shell failed:\s*)?(?:invalid or split solid|offset failed)\b/, 'inside'], [/\bOutside Thickness\b|\boutward\b/, 'outside'],
-    [/\bInside Thickness\b|\bthickness\b|leaves no room/i, 'inside']],
+  // `thickness`: a failure about the thickness that does not say which side (the kernel's own words for an offset that crossed itself
+  // or split the body, an offset OpenCascade and the exact construction both refused, a result that is not a valid solid): usually
+  // cured by another thickness, it goes under the thickness field the panel shows (main.js, Inside first).
+  shell: [[/^\s*(?:OCCT shell failed:\s*)?(?:invalid or split solid|offset failed)\b/, 'thickness'], [/\bOutside Thickness\b|\boutward\b/, 'outside'],
+    [/\bInside Thickness\b|leaves no room/i, 'inside'], [/\bthickness\b|\bcannot offset this body by\b|\bnot a valid solid\b/i, 'thickness']],
   extrude: [[/\btaper\b/i, 'taper'], [/\bdistance\b/i, 'distance']],
 };
 const FIELD_COMMAND = { fillet: 'round', chamfer: 'round', round: 'round', shell: 'shell', extrude: 'extrude', face: 'extrude' };
@@ -276,6 +278,7 @@ export function createCanvasNotice(element, { above = [], avoid = [] } = {}) {
   editButton.addEventListener('click', () => { if (current?.step) handlers.edit?.(current.step); });
   dismissButton.addEventListener('click', () => { if (current) handlers.dismiss?.(current); });
   return {
+    place, // again, once the bars it stacks above have moved (bar-layout.js)
     show(notice, nextHandlers = {}) {
       handlers = nextHandlers;
       current = notice;

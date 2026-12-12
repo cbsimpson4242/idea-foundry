@@ -6,7 +6,8 @@
 // - `other`: any other failure about the document (a rename, a restore, an insert). It goes with the next message of the same source
 //   about that document, Dismiss, or the tab closing.
 // A failure about no open document (an open that failed: the tab made for it is closed again) is `loose`: it is said once, until
-// Dismiss or the same source's next message, and never becomes another tab's own failure.
+// Dismiss or the same source's next message about no document or about the shown one (not a tab loading behind it), and never
+// becomes another tab's own failure.
 // A document's failure shows over its own tab. Over another tab it is named only while it is news: it happened while another tab was
 // shown, and it is said there once. A shown tab's own failure comes first; another document's news is said, named, after it (when
 // the own one is dismissed or cleared). News that has been said (`announce`: the notice showed it) ends with the next tab switch
@@ -27,7 +28,9 @@ export function createFileFailures() {
   const newest = (entry) => slots.map((slot) => entry[slot] && { slot, ...entry[slot] }).filter(Boolean).sort((a, b) => b.n - a.n)[0] ?? null;
   return {
     report(owner, docId, { text = '', failed = false, save = false, saved = false, shownId = null } = {}) {
-      if (loose?.owner === owner) loose = null;
+      // A loose failure goes with that source's next word in front of the user: about no document, or about the tab shown. A message
+      // about another document (a tab loading behind the shown one) or one without words (a tab now holds its file) leaves it.
+      if (loose?.owner === owner && (docId == null || (text && docId === shownId))) loose = null;
       if (failed && text) {
         const item = { text, owner, n: ++serial, news: docId != null && docId !== shownId };
         if (docId == null) { loose = item; return; }

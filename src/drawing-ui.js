@@ -248,9 +248,11 @@ export function createDrawingUI({
     if (!editor.setMetadata(next)) {
       if (busy) { fail('The drawing could not be changed now; try again when the model has finished updating.'); return false; }
       // Idle and refused: the editor could not take these sheets and says why in its error (set by this call). main.js routes it: the
-      // open panel's line, else the canvas notice. An error the editor had before is not taken for this refusal.
-      if (!editor.state.error) { message = ''; return true; }
-      if (session) { session.editorError = editor.state.error; panelError = ''; showPanelLine(); }
+      // open panel's line, else the canvas notice. An error the editor had before is not taken for this refusal, and a refusal with no
+      // error of its own still says it failed: a refusal is never silent.
+      const raised = editor.state.error && editor.state.error !== state.error ? editor.state.error : '';
+      if (!raised) { fail('The drawing could not be changed; nothing was changed. Try again.'); return false; }
+      if (session) { session.editorError = raised; panelError = ''; showPanelLine(); }
       changed();
       return false;
     }

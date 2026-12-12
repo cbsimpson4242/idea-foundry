@@ -34,7 +34,7 @@ try {
         } catch (error) {
           console.error(`FAILED ${mode} ${name}:`, error.stack || error);
           try { console.error('STATUS', JSON.stringify(await page.locator('#status').evaluate((el) => ({ text: el.textContent, data: { ...el.dataset } }), { timeout: 5000 }))); } catch { /* the page is stuck */ }
-          try { console.error('PANEL', await page.locator('#dimension-error').innerText({ timeout: 2000 })); } catch { /* no panel */ }
+          try { console.error('PANEL', await page.locator('#box-error').innerText({ timeout: 2000 })); } catch { /* no panel */ }
           await page.screenshot({ path: `.cache/cut-bodies-${mode}-${name}-failure.png`, timeout: 10000 }).catch(() => {});
           throw error;
         } finally {

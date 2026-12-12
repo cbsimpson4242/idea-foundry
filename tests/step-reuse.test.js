@@ -195,6 +195,21 @@ test('a round being edited always runs, so its stricter checks refuse what a rec
   } finally { evaluator.dispose(); }
 });
 
+// A refused recording (the safety net: here two input bodies share an id, which the watcher cannot tell apart) leaves the step's
+// result as it ran, and a body it made gets a token of its own: the evaluation succeeds and is exactly a full replay.
+test('a refused recording of a step that makes a body: the evaluation succeeds, exactly as a full replay', () => {
+  const twins = [box('a', 0, 0, 10, 10, 10), box('a', 30, 0, 10, 10, 10)];
+  const document = (height) => [...twins, box('z', 60, 0, 10, 10, height), cylinder('k', 'cut', 65, 5, 2, 30)];
+  const evaluator = kernel.createDocumentEvaluator();
+  try {
+    const first = check(evaluator, document(10), 'first');
+    assert.ifError(first.error);
+    assert.ok(evaluator.retainedDetail().steps.refused > 0, 'the steps after the twins were refused');
+    check(evaluator, document(12), 'the made body edited');
+    check(evaluator, document(10), 'and back');
+  } finally { evaluator.dispose(); }
+});
+
 test('a body the Cut reached but left whole is read: changing it replays the Cut', () => {
   const evaluator = kernel.createDocumentEvaluator();
   // The cutter's reach box overlaps A's but the cutter misses A's material; it cuts the corner of B.

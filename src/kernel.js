@@ -288,7 +288,7 @@ function markShape(shape, marks) {
 function cloneShape(shape) {
   if (!shape) return shape;
   const copy = shape.clone();
-    if (reachBoxes.has(shape)) reachBoxes.set(copy, reachBoxes.get(shape));
+  if (reachBoxes.has(shape)) reachBoxes.set(copy, reachBoxes.get(shape));
   if (soundness.has(shape)) soundness.set(copy, soundness.get(shape));
   return copy;
 }
@@ -3069,7 +3069,7 @@ export function createDocumentEvaluator(limits = {}) {
               // The step's recorded result when its own inputs are unchanged; otherwise it runs (and is recorded).
               const input = bodies;
               // A round being edited (`edited`) always runs: its stricter checks may refuse what a recording kept.
-              const step = reusing.step({ features, index, bodies: input, history, historyIds, key: keys[index], run: () => replayStep(features, index, input, history), fresh: editedFeatures.has(feature.id) });
+              const step = reusing.step({ features, index, bodies: input, history, historyIds, key: keys[index], run: () => replayStep(features, index, input, history), force: editedFeatures.has(feature.id) });
               bodies = step.bodies;
               if (step.reused) { reusedMs = step.ms ?? 0; lastReused++; }
               reusing.bound(recordingRoom.limit, recordingRoom.held);

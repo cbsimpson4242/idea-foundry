@@ -35,7 +35,9 @@
 // is full, the cache is quietly off (or the write is dropped). Restart geometry engine deletes the whole cache (kernel-client.js).
 
 export const CACHE_DATABASE = 'idea-foundry-geometry';
-export const CACHE_FORMAT = 1;
+// 2: a body's record may carry `shapeMarks` (kernel.js shapeMarks: its shape's inherited reach box and sound mark); entries of
+// format 1 lack them and are rebuilt.
+export const CACHE_FORMAT = 2;
 export const WORTH_MS = 3000;
 export const LOOKUP_MS = 1000;
 export const WRITE_IDLE_MS = 1000;

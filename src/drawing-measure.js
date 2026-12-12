@@ -124,10 +124,10 @@ const sameCylinder = (y, z) => Boolean(y && z) && sameNumber(y.r, z.r) && parall
 const samePlane = (pl, ql) => Boolean(pl && ql) && parallel3(pl.x, ql.x) && Math.abs(dot3(sub3(ql.p, pl.p), pl.x)) / norm3(pl.x) <= SAME * Math.max(1, ...pl.p.map(Math.abs), ...ql.p.map(Math.abs));
 // Is the table's face `face` on the surface a stored face geometry `g` names: the same kind of surface; a cylinder the same radius
 // and axis line; a plane the same plane, and any face but a cylinder the same size of box (two faces of one plane about one centre:
-// a disc and the ring around it). A geometry stored without its kind (stored before kinds were) tells only a cylinder from any other
-// face.
+// a disc and the ring around it). Every face reference stores its kind and size (drawing-annotations.js validateGeometry); one without
+// them (data that bypassed validation) is on no face.
 export function sameSurface(face, g) {
-  if (g.k === undefined) return Boolean(face.y) === Boolean(g.y) && (!g.y || sameCylinder(face.y, g.y));
+  if (g.k === undefined) return false;
   const kind = face.k ?? (face.y ? 'cylinder' : undefined);
   if (kind !== g.k) return false;
   if (g.k === 'cylinder') return sameCylinder(face.y, g.y);

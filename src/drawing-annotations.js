@@ -93,9 +93,9 @@ function validateGeometry(g, face, what) {
       if (!plain(g.y) || !direction3(g.y.x) || !vector3(g.y.p) || !size(g.y.r)) throw new Error(`${what} has an invalid cylinder.`);
       only(g.y, ['x', 'p', 'r'], what);
     }
-    // Its surface's kind and box size (left out only by references stored before they were): a cylinder's axis and radius, a plane's
-    // normal and a point of it, with it.
-    if (g.k === undefined) { if (g.s !== undefined || g.pl !== undefined) throw new Error(`${what} has a face size or plane without its kind.`); return; }
+    // Its surface's kind and box size (every face reference stores them: a cylinder's axis and radius, a plane's normal and a point of
+    // it, with it).
+    if (g.k === undefined) throw new Error(`${what} has no face kind.`);
     if (!FACE_KINDS.includes(g.k)) throw new Error(`${what} has an invalid face kind.`);
     if (!(vector3(g.s) && g.s.every((value) => value >= 0))) throw new Error(`${what} has an invalid face size.`);
     if ((g.k === 'cylinder') !== (g.y !== undefined)) throw new Error(`${what} has ${g.k === 'cylinder' ? 'no' : 'a'} cylinder on a face ${g.k === 'cylinder' ? 'that is one' : 'that is not one'}.`);

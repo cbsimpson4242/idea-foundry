@@ -144,7 +144,10 @@ larger model, one process per seed, prints its own replay command and writes a f
   a suspected wrong result against a plain replay.
 - Kept shapes (`geometry-cache.js`) are kept apart by the setting: an engine with reuse off has its own engine key (`plain`), so
   it never reads or writes shapes kept by engines with reuse on, and the other way round. The switch leaves the kept shapes
-  in place (Restart Geometry Engine still deletes them all).
+  in place (Restart Geometry Engine still deletes them all). Shapes shared through the project store (`geometry-share.js`) are
+  indexed by the same engine key, so an entry uploaded with the other setting (or by another build) is never fetched, and an
+  entry of the cache format before marks (1) is not either. The marks of a kept shape (its reach box and sound mark) are part
+  of the entry, so they travel with a shared one (`tests/step-reuse-share.test.js`).
 - `?stepReuse=off` (or `?stepReuse=on`) in the page address overrides the setting for that page load; tests use it.
 - In development builds, `?stepReuseCheck` (or `idea-foundry.step-reuse-check` set to `on`) makes the worker, once it is idle,
   rebuild every result that reused steps with a plain `evaluateDocument` and compare the two meshes. A difference is reported to

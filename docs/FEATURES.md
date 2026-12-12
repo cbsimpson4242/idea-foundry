@@ -1381,7 +1381,7 @@ step that makes a body replays everything after it, as before. **Engine > Rebuil
 Changed** (also in the command palette) turns this off, so a result can be checked against a
 plain replay of every step: the setting is kept in the browser, every geometry engine of the page
 restarts (every tab's, and those building linked parts), and shapes kept on this PC with the
-setting on are never read with it off (each setting keeps its own). `?stepReuse=off` in the
+setting on, or shared through the project store with it on, are never read with it off (each setting keeps its own). `?stepReuse=off` in the
 address does the same for one page load. A Fillet or Chamfer being edited is always built again
 with its stricter checks, never taken from an earlier result or from shapes kept on this PC. See
 `docs/STEP_REUSE.md`.

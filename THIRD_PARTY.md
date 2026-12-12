@@ -28,12 +28,12 @@ using [OpenCascade.js](https://github.com/donalffons/opencascade.js) and
 Replicad also depends on OpenType.js (MIT) and Flatbush (ISC); all resolved
 transitive dependencies are recorded in `package-lock.json`. Their original
 license texts are installed alongside the packages in `node_modules/`.
-Sketch text (`src/sketch-text-fonts.js`) uses that pinned OpenType.js 2.0.0
-directly to read the bundled fonts below; it adds no package. It is a
-transitive dependency (Replicad pins `opentype.js` at exactly 2.0.0), not one of
-the app's own: `tests/sketch-text-dependency.test.js` fails with a plain message
-if it is ever missing or no longer major version 2, so a Replicad update that
-drops or changes it is noticed before text breaks.
+Sketch text (`src/sketch-text-fonts.js`) reads the bundled fonts below with
+the OpenType.js 2.0 parser that Replicad carries inside its own bundle, through
+Replicad's `loadFont` / `getFont`; it adds no package and imports no second
+copy of the parser. `tests/sketch-text-dependency.test.js` fails with a plain
+message if a Replicad update changes that contract or the parser's API, so it
+is noticed before text breaks.
 
 The fonts are separate files in the build (hashed assets, fetched only when a
 document with text is shown or the Text tool opens), not inlined into scripts.

@@ -1,5 +1,6 @@
-// The fonts of sketch text (sketch-text.js): the bundled TrueType files, parsed with OpenType.js (the parser Replicad pins,
-// already installed with it; no further dependency) and their glyph outlines read back exactly.
+// The fonts of sketch text (sketch-text.js): the bundled TrueType files, parsed with the OpenType.js 2 parser that Replicad carries
+// inside its own bundle (replicad loadFont / getFont: already in the page's and the engine's code, so sketch text adds no second
+// copy of it; tests/sketch-text-dependency.test.js checks that contract), and their glyph outlines read back exactly.
 //
 // Fonts are bundled, never taken from the system or the network: src/fonts/ holds the unmodified files and their licences
 // (THIRD_PARTY.md). In the browser a file's bytes are registered when they have been loaded (sketch-text-font-loader.js on the page,
@@ -12,11 +13,19 @@
 // p: [a, b, c, d] }; zero-length pieces are dropped and a quadratic whose control point lies on its chord, between the ends, is the
 // straight line it is. A glyph is { index, advance, contours: [{ segments, box }], box, overlapping }: `overlapping` says that
 // two of its contours (or one with itself) cross or touch, so its outline is not a set of nested simple loops (text-geometry.js).
-import * as opentypeModule from 'opentype.js';
+import { getFont, loadFont } from 'replicad';
 import { segmentsMeet } from './text-geometry.js';
 import { DEFAULT_FONT, FONTS, FONT_FILES, familyOf, fontFile, hasStyle, styleKey } from './sketch-text-model.js';
 
-const opentype = typeof opentypeModule.parse === 'function' ? opentypeModule : opentypeModule.default;
+// Parses a font file with Replicad's parser. Replicad's loadFont reads an ArrayBuffer before its first await, so the font is in its
+// register (getFont) when the call returns; a file it cannot read is not, and its rejection is dropped here.
+function parseFont(file, buffer) {
+  const family = `idea-foundry/${file}`;
+  loadFont(buffer, family, true).catch(() => {});
+  const font = getFont(family);
+  if (!font) throw new Error(`The font file ${file} could not be read.`);
+  return font;
+}
 
 export { FONTS, DEFAULT_FONT, FONT_FILES, familyOf, fontFile, hasStyle, styleKey };
 
@@ -92,7 +101,7 @@ export function fontFace(family, bold = false, italic = false) {
     requester?.(file);
     throw new FontLoading(family, file);
   }
-  const font = opentype.parse(toArrayBuffer(data));
+  const font = parseFont(file, toArrayBuffer(data));
   const hhea = font.tables.hhea, os2 = font.tables.os2;
   face = { file, family, font, unitsPerEm: font.unitsPerEm, ascender: hhea.ascender, descender: hhea.descender, linePitch: hhea.ascender - hhea.descender + (hhea.lineGap ?? 0), glyphs: new Map() };
   // The height of a capital letter: what a text's Height measures.

@@ -1,44 +1,38 @@
-// Sketch text reads its fonts with OpenType.js, which is not one of the app's own dependencies: the pinned Replicad brings it
-// (THIRD_PARTY.md). These checks fail with a plain message if a dependency change ever drops it or moves it to another major
-// version, before any font is misread.
+// Sketch text reads its fonts with the OpenType.js 2 parser that the pinned replicad carries inside its own bundle, through replicad's
+// loadFont / getFont (src/sketch-text-fonts.js parseFont), so the app ships one copy of the parser. These checks fail with a plain
+// message if a replicad update changes that contract or the parser's API, before any font is misread.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { existsSync, readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import * as replicad from 'replicad';
 
-const require = createRequire(import.meta.url);
-// The package.json of the package `name` as Node resolves it from `from` (found above its entry file: packages with an `exports`
-// map do not export their package.json), or null when it is not installed.
-const packageOf = (name, from = import.meta.url) => {
-  let entry;
-  try { entry = createRequire(from).resolve(name); } catch { return null; }
-  for (let dir = dirname(entry); dir !== dirname(dir); dir = dirname(dir)) {
-    const file = join(dir, 'package.json');
-    if (!existsSync(file)) continue;
-    const json = JSON.parse(readFileSync(file, 'utf8'));
-    if (json.name === name) return json;
-  }
-  return null;
-};
+const bytes = (file) => { const b = readFileSync(new URL(`../src/fonts/${file}`, import.meta.url)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
 
-test('opentype.js is installed (through the pinned replicad) at major version 2', () => {
-  const own = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  const opentype = packageOf('opentype.js');
-  assert.ok(opentype, 'opentype.js is missing from node_modules. Sketch text (src/sketch-text-fonts.js) reads the bundled fonts with the OpenType parser that the pinned replicad installs; if replicad no longer brings it, sketch text needs another way to read TrueType outlines.');
-  assert.equal(Number(opentype.version.split('.')[0]), 2, `opentype.js is version ${opentype.version}, not 2.x. src/sketch-text-fonts.js is written against the OpenType.js 2 API (parse, glyphs.get, path.commands, getKerningValue, tables.hhea / os2); check it against the new version before relying on it.`);
-  assert.equal(own.dependencies?.['opentype.js'], undefined, 'opentype.js is now a direct dependency: update THIRD_PARTY.md and this test.');
-  // It is replicad's dependency, at the version the lock file pins.
-  const replicad = packageOf('replicad');
-  assert.ok(replicad, 'replicad is missing from node_modules.');
-  assert.ok(replicad.dependencies?.['opentype.js'], `replicad ${replicad.version} no longer depends on opentype.js: sketch text would lose its font parser on the next clean install.`);
-  assert.match(replicad.dependencies['opentype.js'], /^[\^~]?2\./, `replicad ${replicad.version} asks for opentype.js ${replicad.dependencies['opentype.js']}, not 2.x.`);
-  const fromReplicad = packageOf('opentype.js', require.resolve('replicad'));
-  assert.equal(fromReplicad?.version, opentype.version, 'The app and replicad resolve different copies of opentype.js.');
+test('replicad parses a font from an ArrayBuffer at once: the font is in its register when loadFont returns', async () => {
+  assert.equal(typeof replicad.loadFont, 'function', 'replicad no longer exports loadFont: src/sketch-text-fonts.js parseFont cannot read the bundled fonts.');
+  assert.equal(typeof replicad.getFont, 'function', 'replicad no longer exports getFont: src/sketch-text-fonts.js parseFont cannot read the bundled fonts.');
+  const pending = replicad.loadFont(bytes('Cantarell-Regular.ttf'), 'dependency-test/regular', true);
+  const font = replicad.getFont('dependency-test/regular');
+  assert.ok(font, 'replicad loadFont no longer registers a font from an ArrayBuffer before it returns (it awaits first): src/sketch-text-fonts.js parseFont needs the font synchronously and must be changed.');
+  assert.equal(await pending, font, 'loadFont resolves to the font it registered');
+  // A file it cannot read is not registered (and its promise rejects).
+  const bad = replicad.loadFont(new ArrayBuffer(16), 'dependency-test/bad', true);
+  assert.equal(replicad.getFont('dependency-test/bad'), undefined);
+  await assert.rejects(bad);
 });
 
-test('the parser loads and exposes what sketch text uses', async () => {
-  const module = await import('opentype.js');
-  const opentype = typeof module.parse === 'function' ? module : module.default;
-  assert.equal(typeof opentype?.parse, 'function', 'opentype.js no longer exports parse(): src/sketch-text-fonts.js cannot read fonts.');
+test('the parsed font has the OpenType.js 2 API that sketch text uses', () => {
+  void replicad.loadFont(bytes('B612Mono-Regular.ttf'), 'dependency-test/mono', true);
+  const font = replicad.getFont('dependency-test/mono');
+  const api = 'the OpenType.js 2 API that src/sketch-text-fonts.js uses';
+  assert.equal(font.unitsPerEm, 2000, `unitsPerEm: ${api}`);
+  assert.ok(font.tables?.hhea && Number.isFinite(font.tables.hhea.ascender), `tables.hhea: ${api}`);
+  assert.ok(font.tables?.os2 && Number.isFinite(font.tables.os2.sCapHeight), `tables.os2: ${api}`);
+  const index = font.charToGlyphIndex('B');
+  assert.ok(index > 0, `charToGlyphIndex: ${api}`);
+  const glyph = font.glyphs.get(index);
+  assert.ok(Number.isFinite(glyph.advanceWidth), `glyphs.get(i).advanceWidth: ${api}`);
+  const commands = glyph.path.commands;
+  assert.ok(Array.isArray(commands) && commands.length && commands.every((c) => 'MLQCZ'.includes(c.type)), `glyph.path.commands (M, L, Q, C, Z): ${api}`);
+  assert.equal(typeof font.getKerningValue(font.glyphs.get(font.charToGlyphIndex('A')), font.glyphs.get(font.charToGlyphIndex('V'))), 'number', `getKerningValue: ${api}`);
 });

@@ -126,6 +126,18 @@ export function faceCandidates(name, index, centreOf) {
     const sequence = along(exact.map((at) => ({ index: at, c: centreOf(at) })), name.axis);
     return { faces: [sequence[name.index].index], exact: true };
   }
+  // Fewer faces than stored have exactly the stored names, and others' names contain them (a face that has since taken more names:
+  // a Shell face over several kept faces of one surface, which the version before named after one of them, carries all their
+  // names; a face-edited face merged into it carries its own): those are faces of the stored name too, and with them, as many as
+  // when it was picked give the stored one in order, as it was found then. Otherwise, as below.
+  if (ordered && exact.length < name.of) {
+    const covers = (set) => Boolean(set) && name.faces.every((value) => set.includes(value));
+    const covering = meeting.filter((at) => covers(sets[at]) || covers(earlier?.[at]));
+    if (covering.length && exact.length + covering.length === name.of) {
+      const sequence = along([...exact, ...covering].map((at) => ({ index: at, c: centreOf(at) })), name.axis);
+      return { faces: [sequence[name.index].index], exact: true };
+    }
+  }
   const faces = exact.length ? exact : meeting;
   if (!faces.length) return null;
   return { faces, exact: Boolean(exact.length), ...(ordered ? { guarded: true } : {}) };

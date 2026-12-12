@@ -38,16 +38,24 @@ const isCopyName = (name) => COPY_PREFIX.test(name);
 // the B-rep hand-over) exactly as the names do, and a face merged from a marked and an unmarked face keeps both.
 export const NEW_ONLY = '\u001d';
 export const EARLIER_ONLY = '\u001e';
-const isMarked = (name) => name.endsWith(NEW_ONLY) || name.endsWith(EARLIER_ONLY);
+// A third mark, for a name of the public view alone that the version before the face edits did not give the face either, where that
+// version gave it other names: a Shell face covering several kept faces of one surface carries the names of all of them, where that
+// version named it after the one face under a point inside it (shell-kernel.js coveredAlso). Such a name is shown, stored and found
+// as any public name, but it does not choose the root a later step names a face after (stableRoot), so a face Extrude's side, a
+// later Shell's wall or rim beside that face is named as that version named it, and a name it stored there finds the same face.
+export const JOINED_ONLY = '\u001c';
+const isMarked = (name) => name.endsWith(NEW_ONLY) || name.endsWith(EARLIER_ONLY) || name.endsWith(JOINED_ONLY);
 const unmarked = (name) => (isMarked(name) ? name.slice(0, -1) : name);
 export const hasMarks = (set) => Boolean(set) && set.some(isMarked);
 // The public view of one face's names (null: none).
 export const publicNames = (set) => (!set ? null : hasMarks(set) ? nameSet(set.filter((name) => !name.endsWith(EARLIER_ONLY)).map(unmarked)) : set);
 // The earlier view of one face's names (null: none).
-export const earlierNames = (set) => (!set ? null : hasMarks(set) ? nameSet(set.filter((name) => !name.endsWith(NEW_ONLY)).map(unmarked)) : set);
+export const earlierNames = (set) => (!set ? null : hasMarks(set) ? nameSet(set.filter((name) => !name.endsWith(NEW_ONLY) && !name.endsWith(JOINED_ONLY)).map(unmarked)) : set);
 // The names of a face that a step the earlier version did not name through (a Shell, a modeled Thread) carries on: every name of
-// the public view, now of that view alone (that version left the face unnamed).
-export const newOnly = (set) => (set ? nameSet(set.filter((name) => !name.endsWith(EARLIER_ONLY)).map((name) => `${unmarked(name)}${NEW_ONLY}`)) : null);
+// the public view, now of that view alone (that version left the face unnamed). A JOINED_ONLY name keeps its mark.
+export const newOnly = (set) => (set ? nameSet(set.filter((name) => !name.endsWith(EARLIER_ONLY)).map((name) => (name.endsWith(JOINED_ONLY) ? name : `${unmarked(name)}${NEW_ONLY}`))) : null);
+// Names of the public view alone that do not choose a root (JOINED_ONLY), as a set; the names `given` already has are left out.
+export const joinedOnly = (names, given = []) => { const have = new Set((given ?? []).map(unmarked)); return nameSet((names ?? []).map(unmarked).filter((name) => !have.has(name)).map((name) => `${name}${JOINED_ONLY}`)); };
 
 // A face Extrude's side face: `<face Extrude id>:beside:<root>`, after the face beside the edge of the source face it was swept
 // from. `root` is one name of that face once copy prefixes, earlier side names (`<id>:beside:`) and Shell prefixes (`<id>:inner:`,
@@ -76,7 +84,9 @@ export function besideName(featureId, set) {
 // that merges a face into it (a Join of a coplanar face) adds names of a later step, which do not change the choice, as the first
 // in sorted order would. -> the root, or null.
 export function stableRoot(set, rank = () => undefined) {
-  const roots = nameSet((publicNames(set) ?? []).map(rootOf));
+  // A JOINED_ONLY name chooses no root while the face has another name (that version chose among those).
+  const own = set?.some((name) => !name.endsWith(JOINED_ONLY) && !name.endsWith(EARLIER_ONLY)) ? set.filter((name) => !name.endsWith(JOINED_ONLY)) : set;
+  const roots = nameSet((publicNames(own) ?? []).map(rootOf));
   if (!roots) return null;
   const order = (root) => { const at = rank(root.slice(0, root.indexOf(':') < 0 ? root.length : root.indexOf(':'))); return Number.isInteger(at) ? at : Infinity; };
   return roots.reduce((best, root) => (order(root) < order(best) ? root : best));
@@ -138,6 +148,9 @@ export function edgePair(first, second) {
 }
 const pairKey = (pair) => pair.map((names) => names.join('\u0001')).join('\u0000');
 const samePair = (x, y) => (sameSet(x[0], y[0]) && sameSet(x[1], y[1])) || (sameSet(x[0], y[1]) && sameSet(x[1], y[0]));
+// Does pair `x` contain pair `y` (each name set of `y` within one of `x`'s, the two crosswise or straight)?
+const within = (outer, inner) => inner.every((value) => outer.includes(value));
+const coveringPair = (x, y) => (within(x[0], y[0]) && within(x[1], y[1])) || (within(x[0], y[1]) && within(x[1], y[0]));
 const meetingPair = (x, y) => (meets(x[0], y[0]) && meets(x[1], y[1])) || (meets(x[0], y[1]) && meets(x[1], y[0]));
 
 // The axis along which points spread the most (ties: the lower axis).
@@ -219,14 +232,33 @@ export function resolveEdge(ref, candidates, names, matches) {
     // names as those versions gave them (copy prefixes off, face Extrude side names left out), so a round saved then is found among
     // the same edges, by the same stored order, as it was then; any other name with the names as they are.
     const plain = plainPair(wanted);
-    const exact = [], meeting = [];
+    const exact = [], meeting = [], seen = [];
     names.forEach((name, index) => {
       if (!name) return;
       const faces = plain ? earlierPair(name.faces) : name.faces;
       if (!faces) return;
+      seen[index] = faces;
       if (samePair(faces, wanted)) exact.push(index);
       else if (meetingPair(faces, wanted)) meeting.push(index);
     });
+    // Stored with an order among `of` edges and fewer of them now have exactly the stored names, while other edges' names contain
+    // them: a face of the pair has since taken more names (a Shell face over several kept faces of one surface, which the version
+    // before named after one of them, carries all their names; a face-edited face merged into it carries its own). Those edges are
+    // the stored pair's edges too: with them, as many as when it was picked give the stored one in order, as it was found then.
+    // Otherwise an edge left with exactly the stored names is not taken alone: of them all, the one at the stored coordinates, else
+    // the clearly nearest, else the coordinates below. (With none left exactly, the rules below, as before.)
+    if (ref.name.of !== undefined && exact.length < ref.name.of) {
+      const covering = meeting.filter((index) => coveringPair(seen[index], wanted));
+      const pool = [...exact, ...covering];
+      if (covering.length && pool.length === ref.name.of) return { index: along(pool.map((index) => ({ index, m: candidates[index].m })), ref.name.axis)[ref.name.index].index, by: 'name' };
+      if (covering.length && exact.length) {
+        const exactly = pool.filter((index) => matches(candidates[index], ref));
+        if (exactly.length === 1) return { index: exactly[0], by: 'name' };
+        const near = nearest(pool, candidates, ref.m);
+        if (near !== null) return { index: near, by: 'name-near' };
+        return coordinatesOf(ref, candidates, matches);
+      }
+    }
     if (exact.length === 1) return { index: exact[0], by: 'name' };
     if (exact.length > 1 && ref.name.of === exact.length) {
       const ordered = along(exact.map((index) => ({ index, m: candidates[index].m })), ref.name.axis);
@@ -241,6 +273,10 @@ export function resolveEdge(ref, candidates, names, matches) {
       if (near !== null) return { index: near, by: 'name-near' };
     }
   }
+  return coordinatesOf(ref, candidates, matches);
+}
+// Today's exact match of a reference's ends and midpoint over all candidates: -> { index, by: 'coordinates' } or null.
+function coordinatesOf(ref, candidates, matches) {
   const found = [];
   candidates.forEach((candidate, index) => { if (matches(candidate, ref)) found.push(index); });
   return found.length === 1 ? { index: found[0], by: 'coordinates' } : null;

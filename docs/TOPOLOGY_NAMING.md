@@ -109,7 +109,8 @@ sides had none), as those versions counted it; any other pair among edges of the
 that passes through such a step, and a face Extrude side whose name it chose otherwise). So that every edge name and face name that
 version stored is still read as it gave it, a body's names keep both views (`topology-names.js`): the names as they are (the
 *public* view: what a face record of the mesh shows and a reference picked now stores) and the names that version gave (the
-*earlier* view). A name of one view only carries a mark at its end inside the kernel (`NEW_ONLY`, `EARLIER_ONLY`); the marks are
+*earlier* view). A name of one view only carries a mark at its end inside the kernel (`NEW_ONLY`, `EARLIER_ONLY`; and `JOINED_ONLY`
+for a name of the public view that chooses no root, *File format* below); the marks are
 part of the name string, so they travel through every step that carries names (Booleans, rounds, Moves, copies, the B-rep
 hand-over) exactly as names do, and they never leave the kernel: the mesh, a drawing view's line sources (a silhouette names its
 face by its public names, `drawing-kernel.js`), Inspect's answers, the refresh patches and every reference get the views. Only
@@ -147,7 +148,9 @@ source, and on a face a face Extrude's side has merged into since. A pair with a
 as they are.
 
 1. **Name.** The edges whose pair of name sets equals the stored one. One: that edge. Several and the same count as when it was
-   picked: the stored `index` along `axis`.
+   picked: the stored `index` along `axis`. Stored with an order and fewer now, while other edges' pairs contain the stored one
+   (a face of it has taken more names since, *File format* below): among both, by the stored order when as many as when it was
+   picked, else by rule 3 (the one left with exactly the stored pair is not taken alone).
 2. If no edge has exactly the stored names, the edges whose faces each share a name with the stored ones (a merged face split again,
    or two faces merged since). One: that edge.
 3. Several candidates by name: the one at the stored coordinates exactly; otherwise the one whose midpoint is clearly the nearest to
@@ -233,9 +236,11 @@ today's guard decides; it is never moved onto another face.
    Combine keeps no names (its results are unnamed), so a face of a body combined into another is not followed: today's guard.
 2. **Name.** The faces of that body whose name set is the stored one, otherwise those whose names meet the stored ones (a merged face
    split again, or two faces merged since). Stored with an order (`index` / `of` / `axis`) and as many as when it was picked: the
-   stored one in order along the stored axis. Stored with an order and another count now (one of the faces removed, or one more
-   split off): whichever is left is **not** taken; a plane reference keeps its stored plane, a face reference takes only a face whose
-   exact centre is still the stored one (today's geometric guard).
+   stored one in order along the stored axis. Stored with an order and fewer now, while other faces' names contain the stored ones
+   (a face that has taken more names since, *File format* below): with them, as many as when it was picked give the stored one in
+   order. Stored with an order and another count now otherwise (one of the faces removed, or one more split off): whichever is left
+   is **not** taken; a plane reference keeps its stored plane, a face reference takes only a face whose exact centre is still the
+   stored one (today's geometric guard).
 3. **One face or several.** One face: that face, wherever an earlier step has moved it. Several (the face was split since it was
    picked): a plane reference takes them when they all lie in one plane (a face cut in two is still one plane); a face reference
    takes the face still at its stored index and exact centre, otherwise only the piece on which its stored point lies (a Hole's
@@ -330,14 +335,36 @@ saves them, value for value, against what that version gives). The marks of the 
 saved.
 
 A Shell face covering two kept faces of one surface was named after one of them (the one under a point inside it) by the version
-before the face edits, and after both now. A file that version saved with picks on such a face (`tests/fixtures/shell-merged-main.foundry.json`:
-a closed Shell of a block whose front is two faces of one plane, a fillet on two edges of the merged front and a boss sketched on it)
-rebuilds value for value as that version gives it, nothing is brought up to date and it saves the same bytes: the stored face name
-meets the face's names now (*Resolution*, rule 2) and each stored edge name meets exactly one edge's (`resolveEdge`'s second rule).
-`resolveEdge` keeps its first rule as stage 1 gave it (one edge with exactly the stored names is taken, whatever count was stored):
-taking it only at its stored coordinates when the count differs, as a face reference does, makes a file saved before copies were
-prefixed fail (`tests/topology-naming.test.js`), and a renaming that leaves one of several edges of a stored pair with its old names
-does not arise here, since a Boolean before the Shell already merges the two faces (with both names, in that version too).
+before the face edits, and after both now (`shell-kernel.js coveredAlso`). So a face that version named keeps its name and takes
+more, and another face may still carry exactly that name with no Boolean before the Shell: a front of the sketch lines e1 and e5 in
+one line, crossed by a notch, extruded (both e5 pieces are `side:e5`) and shelled closed has a face F over e1 and the first e5 piece
+(that version: `side:e5`; now both names) and a face G over the second (`side:e5`). The top edges of F and G had the same pair, so a
+pick stored its order among them; now one of them has exactly that pair. Taken alone, a Fillet stored on F's top edge would round
+G's. Three rules keep every name that version stored meaning what it meant:
+
+- An edge name stored with an order among `of` edges, of which fewer now have exactly the stored pair, while other edges' pairs
+  contain it (each stored set within one of theirs), is looked for among both: as many as when it was picked give the stored one in
+  order, as it was found then; otherwise the one left with exactly the pair is not taken alone (the stored coordinates exactly, else
+  the clearly nearest, else coordinates over all edges: rule 4). A face name stored with an order is found the same way (*Face
+  references*, rule 2). Each face of such an edge now carries the names that version gave it and perhaps more, never fewer, so where
+  as many edges contain the stored pair as had it, they are the edges that version counted.
+- The names a face takes beyond those of the face under its point are marked inside the kernel (`JOINED_ONLY`, a third mark of the
+  public view, never shown or stored, as the other two): they are shown and stored as any public name, but choose no root
+  (`stableRoot`), so a face Extrude's side, a later Shell's wall or rim, or a face edit's wall beside F is named after the name that
+  version gave F (`f4:beside:f2:side:e5` beside F and G both), and a name it stored there finds the same face.
+- An edge or face name picked now on F stores F's names (`[['f2:end'], ['f2:side:e1', 'f2:side:e5']]`, no order needed), which do
+  not change when an upstream edit moves F's middle point onto e1 (that version then named F `side:e1`, and found G for a name stored
+  on F); a name that version stored on F is found on F then too (the order among the edges containing it).
+
+The same holds where a face-edited body is joined into a face of a shelled body: that version left the face-edited body unnamed,
+so the merged face had only the shelled body's names, and now carries the face-edited face's too (`f1:-v` beside `f4:side:e5`); its
+edge and face names stored with an order are found as above. Files that version saved
+(`tests/fixtures/shell-merged-main.foundry.json`: a closed Shell of a block whose front is two faces of one plane, a fillet on two
+edges of the merged front and a boss sketched on it; `tests/fixtures/shell-notch-main-*.foundry.json`: the notched front with a
+Fillet on F's top edge, on G's and on both, a boss sketched on F, the top pushed out as a new body with a Fillet on the side beside
+F, and the face-edited box joined into F) rebuild value for value as that version gives them (each Fillet's blend faces where it
+put them), nothing is brought up to date, they save the same bytes, and after an upstream edit the Fillets and the sketches follow
+as they do in that version (`tests/shell-thread-naming.test.js`).
 
 The face edits follow it too: an older app reads a face edit's face index, centre, plane and `source`, a face tool's body, index and
 centre, and a Draft's `pull`, and ignores `name` and `pullName` (none of their validations rejects a field it does not know; this

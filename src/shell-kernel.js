@@ -12,7 +12,7 @@ import { findNamedFace } from './face-names-kernel.js';
 import { shellNameUsable } from './face-names.js';
 import { namedRecord, namesOf } from './topology-names-kernel.js';
 import { analyticSurface, boxDistance, exactBox, innerPoints, surfaceDistance } from './face-sample-kernel.js';
-import { nameSet, newOnly, shellName, stableRoot, timelineRank } from './topology-names.js';
+import { joinedOnly, nameSet, newOnly, publicNames, shellName, stableRoot, timelineRank } from './topology-names.js';
 const free = items => items.forEach(item => { try { item?.delete(); } catch {} });
 const close = (a, b) => a.every((x, i) => Math.abs(x - b[i]) <= 1e-5 * Math.max(1, Math.abs(x), Math.abs(b[i])));
 const center = face => { const point = face.center; try { return point.toTuple(); } finally { point.delete(); } };
@@ -524,7 +524,13 @@ function shellNamesOf(featureId, input, sets, removedIndices, result, inside, ou
       // The input faces it lies on: those whose surface passes through `p` (or is not analytic) and whose box holds it.
       const on = within(p, 10 * onTolerance).filter((index) => (surfaceDistance(surfaces[index], p) ?? 0) <= 10 * onTolerance && lies(index, p, onTolerance));
       const keptOn = on.filter((index) => !removed.has(index));
-      if (keptOn.length) return newOnly(nameSet([...keptOn, ...coveredAlso(face, onFace, keptOn, onTolerance)].flatMap((index) => sets[index] ?? [])));
+      // The names of the kept faces its point lies on are the names the version before gave it; those of the other kept faces it
+      // covers are added as names that choose no root (JOINED_ONLY), so a step that names a face after it names it as that version did.
+      if (keptOn.length) {
+        const own = newOnly(nameSet(keptOn.flatMap((index) => sets[index] ?? [])));
+        const more = coveredAlso(face, onFace, keptOn, onTolerance).flatMap((index) => publicNames(sets[index]) ?? []);
+        return nameSet([...(own ?? []), ...(joinedOnly(more, publicNames(own)) ?? [])]);
+      }
       if (on.length) return rim(on[0]);
       // A wall offset from one face, settled at once when the face lies on the offset of the surface of exactly the input face
       // nearest to its point, at the thickness of the side the point lies on, and no other input face is as near.

@@ -839,17 +839,27 @@ then picked in the open command.) One feature, one timeline tile, one Undo step.
   Intersect: overlap), worked out with every preview until the list is edited; a Join keeps the first face's body. A tool
   that reaches no listed body is refused, as a profile that reaches none is.
 - The arrow stands on the item picked first (the profiles' centre or the first face) and drags every item; the typed
-  Distance is the same value. The instant preview draws a mix whose items all lie in one plane facing one way with the
+  Distance is the same value. Which item was picked first is not stored: a mix reopened from its timeline tile has the
+  arrow on its first face. The instant preview draws a mix whose items all lie in one plane facing one way with the
   model under them (a sketch on the face, say); anything else previews exactly, as several faces on several planes do.
 - A Thin Extrude of open sketch curves is not mixed: a face clicked in it is refused with a note in the panel.
+- The limits: the profiles of one step come from one sketch (profiles of another sketch need a step of their own), and the
+  arrow of a reopened mix is on its first face (above). Problems with the input (the Thin refusal, a tool that reaches no
+  listed body) show in the Extrude panel's line only; a face that is gone after an upstream edit is a rebuild failure, on
+  the timeline step and in the canvas notice (`docs/MESSAGES.md`).
+- Step reuse (`docs/STEP_REUSE.md`) treats a mix as a face Extrude: an edit of a step it does not read reuses it; an edit of
+  its sketch, of a body its faces are on or of a body in its Objects rebuilds it.
 - The faces are stored as a face Extrude's are, with their persistent names (`docs/TOPOLOGY_NAMING.md`), so they follow
   upstream edits; a face that is really gone turns the step into the face Extrude's repairable error (the step is never
   built from the remaining items), a profile that is gone or a deleted sketch into the profile Extrude's.
 - Stored as a face Extrude with the profiles beside its faces: `{ type: 'extrude', body, plane, pivot, faceRef?,
   extraFaces?, sketch, profiles, distance, operation, targets?, …options }` (`src/extrude.js` `isMixedExtrude`). Projects
-  with one are file version 21 (version 20 is reserved for drawing sheets); others keep their version, and an older app
+  with one are file version 21, with drawing sheets (version 20) or without; others keep their version, and an older app
   refuses version 21 as newer. Tests: `tests/extrude-mixed.test.js` (each rule against two steps, exact volumes, face counts
-  and boxes), `tests/extrude-mixed-ui.test.js` (chip, instant preview) and `npm run test:browser:extrude-mixed`.
+  and boxes), `tests/extrude-mixed-ui.test.js` (chip, instant preview), `tests/step-reuse-mixed.test.js` (step reuse, faces
+  on shelled and threaded bodies, the names it gives), `tests/drawing-mixed.test.js` (file versions beside drawing sheets, a
+  drawing view) and `npm run test:browser:extrude-mixed` (also the inferred Objects of a new mix, × clearing it, and where
+  its messages show).
 
 Objects are picked on the model as it was before the extrude, and are stored as references
 (origin/construction planes by id, faces as guarded exact references like Split's), so they

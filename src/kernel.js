@@ -3056,7 +3056,8 @@ export function createDocumentEvaluator(limits = {}) {
             else if (reusing) {
               // The step's recorded result when its own inputs are unchanged; otherwise it runs (and is recorded).
               const input = bodies;
-              const step = reusing.step({ features, index, bodies: input, history, historyIds, key: keys[index], run: () => replayStep(features, index, input, history) });
+              // A round being edited (`edited`) always runs: its stricter checks may refuse what a recording kept.
+              const step = reusing.step({ features, index, bodies: input, history, historyIds, key: keys[index], run: () => replayStep(features, index, input, history), fresh: editedFeatures.has(feature.id) });
               bodies = step.bodies;
               if (step.reused) { reusedMs = step.ms ?? 0; lastReused++; }
               reusing.bound(recordingRoom.limit, recordingRoom.held);

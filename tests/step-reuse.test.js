@@ -161,6 +161,25 @@ test('reused and resumed pieces keep their reach box and sound mark: a later Cut
   } finally { kernel.setSoundnessCheck(null); reusing.dispose(); resuming.dispose(); }
 });
 
+// A Fillet / Chamfer being edited (`edited`, editor.js) gets stricter checks than one rebuilt from the document (kernel.js
+// roundAccepts): a recording made without them must not stand in for it. The fixture's variable fillet passes rebuilt, fails edited.
+test('a round being edited always runs, so its stricter checks refuse what a recording of it kept', async () => {
+  const project = parseProject(await readFile(new URL('./fixtures/rounds-each-kind-v7.foundry.json', import.meta.url), 'utf8'));
+  const far = (height) => box('z', 300, 0, 10, 10, height);
+  const document = (height) => [far(height), ...project.features.slice(0, 3)];
+  const evaluator = kernel.createDocumentEvaluator();
+  try {
+    check(evaluator, document(10), 'rebuilt: the fillet is kept');
+    const kept = run(evaluator, document(12));
+    assert.ok(kept.reused >= 3 && !kept.ran.has('f3'), 'an unrelated earlier change reuses the fillet');
+    const edited = run(evaluator, document(14), { preview: true, edited: 'f3' });
+    assert.ok(edited.ran.has('f3') || edited.error, 'the edited fillet ran');
+    assert.match(edited.error?.message ?? '', /an edge would be left without its blend/);
+    assert.throws(() => kernel.createDocumentEvaluator({ stepReuse: false }).evaluate(resolveFeatures(document(14)), { preview: true, edited: 'f3' }), /an edge would be left without its blend/, 'as a full replay of it');
+    check(evaluator, document(16), 'rebuilt again: kept');
+  } finally { evaluator.dispose(); }
+});
+
 test('a body the Cut reached but left whole is read: changing it replays the Cut', () => {
   const evaluator = kernel.createDocumentEvaluator();
   // The cutter's reach box overlaps A's but the cutter misses A's material; it cuts the corner of B.

@@ -479,10 +479,11 @@ export function createStepReuse(access, limits = {}) {
     },
     // One step of a replay: the recorded result when its inputs are unchanged, otherwise `run()` (kernel.js replayStep), recorded.
     // `historyIds`: the ids of every feature before the step. -> { bodies, reused }
-    step({ features, index, bodies, history, historyIds, key, run }) {
+    // `fresh`: run the step even when a recording matches (it is recorded all the same).
+    step({ features, index, bodies, history, historyIds, key, run, fresh = false }) {
       const reach = stepReach(features[index]);
       const { base, declared, wants, shell } = baseOf(features, index, bodies, history, key, reach);
-      for (const entry of memo.get(base) ?? []) {
+      if (!fresh) for (const entry of memo.get(base) ?? []) {
         if (matches(entry, bodies, historyIds)) return { bodies: reuse(entry, index, bodies), reused: true, ms: entry.ms };
       }
       const { next, entry } = record({ features, index, bodies, reach, base, declared, wants, shell, run });

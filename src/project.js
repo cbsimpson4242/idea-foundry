@@ -57,8 +57,8 @@
 // 19: sketch text (sketch-text.js): a text entity kept as text, with its font, height, alignment and owned baseline; an older app
 // would refuse it as an unknown sketch entity. Profile keys of text regions and of a whole text (`text:<id>`) in an Extrude, Revolve
 // or Sweep come only with text, so they need nothing more. A text's optional `charIds` / `nextCharId` (letter identities that follow
-// string edits, keying a region as `text:<id>:<identity>.<contour>`) are part of the same version; without them the identities are
-// the character positions.
+// string edits, keying a region as `text:<id>:<identity>.<path>`, sketch-text.js regionKeys) are part of the same version; without
+// them the identities are the character positions.
 import { validateFeature } from './document.js';
 import { usesAssemblyVersion12 } from './joint-math.js';
 import { hasExtrudeOptions, usesThin } from './extrude-options.js';

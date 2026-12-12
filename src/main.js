@@ -3822,9 +3822,17 @@ function extrudeFaceRecords(session) {
 const extrudeHoverRecord = (session) => (session?.hover && session.inputMesh ? session.inputMesh.faces.find((face) => face.body === session.hover.body && face.index === session.hover.index) ?? null : null);
 // Inside a face Extrude a click on a flat face of the model before the extrude adds it to the extrude, or removes it again
 // (the last face stays). Removing the first face moves the gizmo to the next one.
+// A face clicked before the model the Extrude picks on (the model before the step, editor.inputMesh) has come: nothing can be
+// picked yet, and the panel's line says so (a click on empty space still changes nothing). A click during a commit is not
+// answered here: the status line says the Extrude is being confirmed, and the panel closes with it.
+const EXTRUDE_INPUT_LOADING = 'The model before this Extrude is still loading: click the face again in a moment.';
 function extrudePickFace(event) {
   const session = extrudeSession;
-  if (!session?.inputMesh || !editor.state.draft || editor.state.pending || session.drag) return;
+  if (!session || !editor.state.draft || editor.state.pending || session.drag) return;
+  if (!session.inputMesh) {
+    if (viewport.pickFace(event.clientX, event.clientY)) { session.notice = EXTRUDE_INPUT_LOADING; render(editor.state); }
+    return;
+  }
   const face = viewport.pickInputFace(event.clientX, event.clientY);
   if (!face) return;
   if (!face.plane) { session.notice = 'Only flat faces can be extruded.'; render(editor.state); return; }
@@ -3889,7 +3897,10 @@ function extrudeProfileSource(session) {
 function extrudeFaceIntoProfiles(event) {
   if (!sketchUI?.extrusionPick || editor.state.pending || kernelState !== 'ready') return false;
   const input = sketchUI.extrudeInputMesh;
-  if (!input) return true;
+  if (!input) {
+    if (viewport.pickFace(event.clientX, event.clientY)) sketchUI.extrusionNotice(EXTRUDE_INPUT_LOADING);
+    return true;
+  }
   const face = viewport.pickInputFace(event.clientX, event.clientY);
   if (!face) return false;
   if (!face.plane) { sketchUI.extrusionNotice('Only flat faces can be extruded.'); return true; }
@@ -7076,7 +7087,12 @@ function beginExtrude(index, initial, carried = null) {
   if (!extrudeSession) return;
   // To Object / From Object are picked on the model before this extrude.
   const session = extrudeSession;
-  void editor.inputMesh().then((mesh) => { if (extrudeSession === session) { session.inputMesh = mesh; session.inputRevision = ++extrudeInputSerial; render(editor.state); } });
+  void editor.inputMesh().then((mesh) => {
+    if (extrudeSession !== session) return;
+    session.inputMesh = mesh; session.inputRevision = ++extrudeInputSerial;
+    if (session.notice === EXTRUDE_INPUT_LOADING) session.notice = '';
+    render(editor.state);
+  });
   if (!carried) previewFaceExtrude();
   // The Distance is ready to type: in the field at the arrow when it opened there (openGizmoField focuses it just after this),
   // otherwise (a step that later steps move: no gizmo) in the panel.

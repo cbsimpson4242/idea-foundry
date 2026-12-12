@@ -39,7 +39,14 @@ stored before face Extrude sides were named (`[['b:+u'], ['x:end']]`) still find
   face's names are a sorted set). The tool's faces bring the tool's names (a Cut's pocket floor is `<cut id>:end`).
 - Fillet and Chamfer: the trimmed faces keep their names (Modified), the blend faces get their `blend:` name (Generated from the
   rounded edge), so a fillet picked on an earlier fillet's blend also follows upstream edits.
-- Move (and Create Copy, joints): a rigid motion keeps every face and the face order, so the names are carried over unchanged.
+- Move (and joints): a rigid motion keeps every face and the face order, so the names are carried over unchanged.
+- Create Copy: the copy's faces take the source's names prefixed with the copy's id, `<copy id>#<name>` (`f4:copy:f2#f2:end`;
+  `topology-names.js copyNames`), so a copy never carries the names of the faces it was copied from, and a copy joined back onto
+  its source does not carry the same names twice. Edge references stored on a copy before copies were prefixed (stage 1 kept the
+  source's names) still resolve: when no edge has the stored names exactly or in part, and the stored names have no copy prefix,
+  the edges are compared by their names with the copy prefix taken off (`resolveEdge`).
+- Combine records only its target in the result's lineage and keeps no face names: its results are unnamed until a later stage
+  (see the table at the end).
 
 **Edges.** An edge is named by the unordered pair of its two faces' name sets. Where several edges of the body have the same pair
 (a rib whose top meets a cylinder on both sides of the cylinder's seam, a face split in two), the edge also stores its order among
@@ -89,7 +96,7 @@ reference does not name its body itself.
 | --- | --- | --- |
 | Sketch (or primitive) placed on a face | `placement: { frame, name }` (`name` with `body`); a primitive's face keeps `{ face }` with no name, as it already follows its primitive | a fixed plane `frame` |
 | Construction plane on a face (Offset, Angle, Midplane, Perpendicular) | `faceNames: { [slot]: name }` beside `{ frame }` slot references (with `body`; the slot references keep their strict one-key shapes) | the same as a placement |
-| Face Extrude (each face) | `faceRef: { index, center, name }` | the face index, its exact centre and the stored plane |
+| Face Extrude (each face) | `faceRef: { index, center, name, bounds }` (`bounds`: the face's exact box when picked, `[[min], [max]]`) | the face index, its exact centre and the stored plane |
 | Extrude From / To Object face, Hole face, Hole To object face | `{ kind: 'face', body, index, center, planar, source?, name }` | the face index and its exact centre (or the primitive face `source`) |
 
 The interface copies the name from the picked face record: the kernel adds `name` to each face record of the mesh from the body's
@@ -100,11 +107,17 @@ names (`kernel.js meshBodies`, `face-names.js faceNameRecords`), as it does for 
 today's guard decides; it is never moved onto another face.
 
 1. **Which body.** The body the reference names, while a body of that id exists, and only that body: a face gone from it is not
-   looked for elsewhere. Only when no body has that id any more (it went into another body: a Join that kept the other body's id, a
-   Combine) is the name looked for on the bodies that it went into, those whose lineage names it, and it must be found on exactly
-   one. Never on a copy (Create Copy keeps the source's names on the copy and its lineage names the source; a body whose id, or an id
-   in its lineage, is `<move>:copy:<the referenced body>` is skipped), nor on a sibling body made by the same step (separate profiles
-   made as New Bodies, `<step>.2`, all carry `<step>:start` / `<step>:end`; their lineage does not name each other).
+   looked for elsewhere. Only when no body has that id any more (it went into another body: a Join that kept the other body's id)
+   is the name looked for on the bodies that it went into, those whose lineage names it, and it must be found on exactly one (found
+   on several: only the one whose face the reference's stored point lies on). Never on a copy: a copy's faces are named under the
+   copy (`<copy id>#<name>`, see Propagation), so neither a copy of the referenced body nor a copy of a body it went into, nor
+   anything made from such a copy later, carries the name, although its lineage names the referenced body. A piece split off the
+   body (a Cut or Split cut it in two: one piece keeps the id, the other is `<id>.2`, whose lineage names `<id>`; the piece that kept
+   the id went on into another body since) is a sibling of the face's body rather than its continuation: its face is taken only
+   where the reference's stored point (a Hole's point, else the stored centre) lies on it, and never for a plane reference, which
+   stores no point. Separate profiles made as New Bodies by one step (`<step>`, `<step>.2`) all carry `<step>:start` /
+   `<step>:end`, and their lineage does not name each other: a reference to one is never looked for on the other while it exists.
+   Combine keeps no names (its results are unnamed), so a face of a body combined into another is not followed: today's guard.
 2. **Name.** The faces of that body whose name set is the stored one, otherwise those whose names meet the stored ones (a merged face
    split again, or two faces merged since). Stored with an order (`index` / `of` / `axis`) and as many as when it was picked: the
    stored one in order along the stored axis. Stored with an order and another count now (one of the faces removed, or one more
@@ -114,19 +127,25 @@ today's guard decides; it is never moved onto another face.
    picked): a plane reference takes them when they all lie in one plane (a face cut in two is still one plane); a face reference
    takes the face still at its stored index and exact centre, otherwise only the piece on which its stored point lies (a Hole's
    placed point, an object face's stored centre, taken onto the piece's plane; exact, BRepExtrema), never the nearest; no such piece,
-   and today's guard decides. A face Extrude of a face that is now in several pieces extrudes **every piece** that carries the name:
-   the user chose that face, and every piece of it is that face. The pieces are stored as the Extrude's face and more `extraFaces`
-   with the same name (each found again at its own stored index and centre next time); when they merge back into one face, the
-   Extrude takes it once.
+   and today's guard decides. A face Extrude of a face that is now in several pieces extrudes **every piece** of it: the user chose
+   that face, and every piece of it is that face. The pieces are the faces carrying the name that are a stored face (a stored
+   centre lies on it, so stored pieces stay pieces when an earlier edit makes the part larger) or lie inside what the picked face
+   covered: the piece's exact box, seen in the face's plane (its two in-plane axes, frames.js), within the stored `bounds` of the
+   face (or of the faces stored), with a tolerance of a micrometre plus a millionth of its size (`face-names.js insideExtent`). A
+   face of the same name that is not a piece of it (a sibling body's top, Joined on since; a face of another New Body of the same
+   step) lies outside it: then none is taken and today's guard decides, which gives the repairable error where the face is gone,
+   never the other face. The pieces are stored as the Extrude's face and more `extraFaces` with the same name and their own
+   `bounds` (each found again at its own stored index and centre next time); when they merge back into one face, the Extrude takes
+   it once and `extraFaces` is removed from the recipe.
 4. **Guard.** Not found: nothing changes, and today's guard decides as it always did (the fixed plane, the primitive face, the index
    and centre); a face that was really removed still gives the repairable error (*The selected face no longer matches this body*,
    *The picked face no longer exists*), and is never replaced by another face.
 
-**Copies keep their names.** A Create Copy does not prefix the copy's names (as `<pattern>#<instance>:` is planned for pattern
-instances below): stage 1's edge names stored on copies keep resolving, and a reference names its body anyway, so rule 1 tells the
-copy from its source by body, and by the `:copy:` id where the source's id is gone. A copy joined back onto its source carries the
-same names twice on one body; its faces are told apart by their stored order or point as any faces of the same names, else today's
-guard decides.
+**Copies are prefixed.** Earlier, a copy kept its source's names, and rule 1 told a copy from its source by its `:copy:` id. That
+did not hold for copies of the bodies a face went into, nor for bodies made from them later (their ids are not copy ids, their
+lineage names the referenced body), nor for a copy joined back onto its source (the same names twice on one body). Naming a copy's
+faces under the copy settles all of them at the name: a copy is a new part of the model whose faces no reference picked on the
+source means. A reference picked on the copy stores the prefixed names and follows the copy.
 
 When the face is found and it is no longer where the stored values say (its plane, for a plane reference; its index and exact
 centre, for a face reference), the step's stored values are **brought up to date** with the face as it is now (`face-names.js
@@ -139,7 +158,8 @@ The planes agree when they face the same way and their offsets are within 0.1 µ
 face's exact plane agree far better; an upstream edit moves a face far more), so a document whose upstream steps were not edited
 is never brought up to date and rebuilds exactly as before.
 
-The kernel reports what it brought up to date as `mesh.faceRefresh` (step id → the recipe fields that changed), and the editor
+The kernel reports what it brought up to date as `mesh.faceRefresh` (step id → the recipe fields that changed, and under
+`$removed` the names of fields removed, as `extraFaces` when a face Extrude's pieces merge back into one face), and the editor
 stores it (`editor.js`, `face-names.js applyFaceRefresh`): in the new history entry of a commit (one Undo step with the edit that
 moved the face), in place in a history entry it revisits, and in a project it opens. So the recipe always says what the model is:
 the pure resolver (the sketch on the canvas, picking, snapping, construction planes drawn) agrees with the kernel, and the

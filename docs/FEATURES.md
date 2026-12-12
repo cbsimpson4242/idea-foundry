@@ -246,9 +246,10 @@ changes and its engine's reports only update its tab (an Open can finish in the 
 handled as for the shown one and reported when you return to it. The selection, hover, the open command panel and the
 temporary analyses (Section Analysis, Measure, Interference…) belong to the session: switching tabs first accepts the open
 command or sketch, as starting another command does (an input that cannot be applied keeps you on the tab and the status line
-says why), then clears the selection and closes the analyses. A failed save, open or export stays with its document: while
-another tab is shown the canvas notice names that document, and switching tabs does not clear it (docs/MESSAGES.md). Each open
-tab costs the memory of one geometry engine.
+says why), then clears the selection and closes the analyses. Each document keeps its own file failures: while another tab
+is shown the canvas notice names that document, and switching tabs, an edit or an Undo does not clear them; a failed save lasts
+until a save of that document works, Dismiss, or its tab closing, and a closed tab's failures go with it (docs/MESSAGES.md). Each
+open tab costs the memory of one geometry engine.
 
 ## Inspect > Measure
 

@@ -383,8 +383,9 @@ export function createProjectUI({ documents, kernelReady, canRun, nameBodies, re
   }
 
   // ---- Commands ---------------------------------------------------------------------------------------------------------
-  // A failure about `doc`: it stays with that document (main.js fileNotify), also when another tab is shown by the time it is said.
-  const fail = (text, doc) => notify(text, true, doc);
+  // A failure about `doc` (null: about no document, as an open that failed): it stays with that document (main.js fileNotify), also
+  // when another tab is shown by the time it is said. `flags.save`: a failed save, kept until a save of `doc` works.
+  const fail = (text, doc, flags) => notify(text, true, doc, flags);
   // Every command reads the document it acts on once, at its start, and finishes on that document even if another tab is shown by
   // the time a picker, a dialog or a load returns.
   async function save({ as = false, doc = active() } = {}) {
@@ -403,7 +404,7 @@ export function createProjectUI({ documents, kernelReady, canRun, nameBodies, re
       const open = doc === active() ? openWork() : null; // what the file will not contain
       let prepared;
       try { prepared = prepareProject({ features: state.features, metadata: state.metadata, timelinePosition: state.timelinePosition }); }
-      catch (cause) { fail(`Could not save the project: ${cause.message}`, doc); return false; }
+      catch (cause) { fail(`Could not save the project: ${cause.message}`, doc, { save: true }); return false; }
       let chosen = p.name;
       // Where the browser has no Save picker, ask for the name here so the download is not called "Untitled" by accident.
       if (!pickers() && (as || !p.named)) {
@@ -421,11 +422,11 @@ export function createProjectUI({ documents, kernelReady, canRun, nameBodies, re
       paint();
       const saved = result.via === 'download' ? `Saved "${result.name}" to your downloads · reopen it with File ▸ Open Project` : `Saved ${result.name} · ${prepared.steps} ${prepared.steps === 1 ? 'step' : 'steps'}`;
       // The status line shows a note even while a command owns it; the open input is still only in this page (and its recovery copy).
-      if (open) notify(`${saved} · the open ${open === 'sketch' ? 'sketch is' : 'command is'} not in the file until you finish it`, 'note', doc);
-      else notify(saved, false, doc);
+      if (open) notify(`${saved} · the open ${open === 'sketch' ? 'sketch is' : 'command is'} not in the file until you finish it`, 'note', doc, { saved: true });
+      else notify(saved, false, doc, { saved: true });
       return true;
     } catch (cause) {
-      fail(`Could not save the project: ${cause?.message || cause}`, doc);
+      fail(`Could not save the project: ${cause?.message || cause}`, doc, { save: true });
       return false;
     } finally { busy = false; }
   }
@@ -445,13 +446,13 @@ export function createProjectUI({ documents, kernelReady, canRun, nameBodies, re
       let chosen = p.name;
       if (!pickers()) {
         const typed = await askName({ title: 'Save a copy to a file', action: 'Save', note: 'A copy downloads as a .foundry.json file. The project itself is not changed.', doc, value: p.name });
-        if (typed === null) { notify('Save a Copy cancelled.'); return false; }
+        if (typed === null) { notify('Save a Copy cancelled.', false, doc); return false; }
         chosen = typed;
       }
       const result = await saveFile({ data: () => prepared.write(p.name), fileName: projectFileName(chosen), mime: 'application/json', description: 'Idea Foundry project', extensions: ['.json'], handle: null, saveAs: true });
-      if (result.cancelled) { notify('Save a Copy cancelled.'); return false; }
+      if (result.cancelled) { notify('Save a Copy cancelled.', false, doc); return false; }
       const where = result.via === 'download' ? `"${result.name}" to your downloads` : result.name;
-      notify(`Saved a copy of "${p.name}" to ${where} · ${prepared.steps} ${prepared.steps === 1 ? 'step' : 'steps'} · the project itself is not changed${isDirty(doc) ? ' and still has unsaved changes' : ''}`);
+      notify(`Saved a copy of "${p.name}" to ${where} · ${prepared.steps} ${prepared.steps === 1 ? 'step' : 'steps'} · the project itself is not changed${isDirty(doc) ? ' and still has unsaved changes' : ''}`, false, doc);
       return true;
     } catch (cause) {
       fail(`Could not save a copy: ${cause?.message || cause}`, doc);
@@ -505,7 +506,7 @@ export function createProjectUI({ documents, kernelReady, canRun, nameBodies, re
   async function adopt(doc, project, fromHandle, label) {
     const result = await loadInto(doc, project, (p) => { p.name = project.name; p.named = true; p.handle = fromHandle; p.savedId = doc.editor.state.documentId; p.savedName = p.name; });
     if (result.closed) return false;
-    if (!result.ok) { fail(`Could not open ${label}: ${result.error}`); return false; }
+    if (!result.ok) { fail(`Could not open ${label}: ${result.error}`, null); return false; } // about the file, not a tab
     const steps = project.features.length;
     // A document opened in a tab that is not shown (the user moved on while it loaded) says nothing over the shown one: its tab
     // shows it is open.
@@ -556,11 +557,11 @@ export function createProjectUI({ documents, kernelReady, canRun, nameBodies, re
         return switched.ok;
       }
       try { project = parseProject(await readFileText(picked.file, MAX_PROJECT_BYTES)); }
-      catch (cause) { fail(`Could not open ${picked.file.name}: ${cause.message}`); return false; }
+      catch (cause) { fail(`Could not open ${picked.file.name}: ${cause.message}`, null); return false; }
       target = await targetTab();
       if (!target) return false;
     } catch (cause) {
-      fail(`Could not open the project: ${cause?.message || cause}`);
+      fail(`Could not open the project: ${cause?.message || cause}`, null);
       return false;
     } finally { busy = false; }
     // The load runs outside `busy`: a long rebuild in this tab never holds up Save or Open in another one.

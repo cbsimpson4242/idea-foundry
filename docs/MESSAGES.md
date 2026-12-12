@@ -66,13 +66,17 @@ kernel's raw words), and a failed save or open lived only in the status line, wh
    bar, the wheel, a modifier key alone, Tab and Shift+Tab (how a keyboard user reaches Dismiss), and presses and
    keys inside the notice itself. An interaction that ends by itself (a joint drag, on release) does not count as a
    command closing, so a refusal raised inside it outlives it.
-   A file failure (save, open, export, recovery, the store, linked parts) belongs to the document it is about. It
-   stays when another tab is shown: over another tab the notice names its document ("In "Gamma": Could not save the
-   project: …"), over its own tab it says it plainly. It goes with Dismiss, the next message of the same source
-   about the same document (a save that then works), a change of that document, or its tab closing (a tab made for a
-   project that then did not arrive closes again, and its failure stays with the tab the user is back on). A message
-   from one source never clears another's: a source that moves what it says to its own bar (`notify('')` in
-   `parts-ui.js` and `store-ui.js`) clears only its own earlier message about that document.
+   A file failure (save, open, export, recovery, the store, linked parts) belongs to the document it is about: each
+   document keeps its own (one entry per document, by its id), so a failure in one tab never replaces another tab's.
+   Over another tab the notice names its document ("In "Gamma": Could not save the project: …"); over its own tab it
+   says it plainly; switching tabs, an edit or an Undo does not clear it. A failed save lasts until a save of that
+   document works (also one the store confirms later, whichever tab is shown then), Dismiss, or its tab closing. Any
+   other failure about a document goes with the next message of the same source about it, Dismiss, or its tab
+   closing. A closed tab's failures go with it and never become the failure of the tab shown next. An open that
+   failed is about the file, not a tab: the tab made for it is closed again and the failure, naming the file or
+   project, is said once (until Dismiss or that source's next message). A message from one source never clears
+   another's: a source that moves what it says to its own bar (`notify('')` in `parts-ui.js` and `store-ui.js`)
+   clears only its own earlier message about that document.
    **Dismiss** is kept, per document tab, for as long as that failure lasts unchanged: through commands opened and
    closed, other edits and Undo/Redo that keep it. It is forgotten when the failure goes away (a rebuild without it,
    an Undo before it) or changes (another step fails, other words), and the notice then shows what is there now.
@@ -131,9 +135,11 @@ bar for prompts.
   never brings up the other. A panel drops it only while it is open and shows the line: a result that arrives after
   its panel was closed (a parameter change still computing when Parameters is closed) keeps the editor's copy, and
   the canvas notice says it. A refused hide of bodies is the editor's error alone.
-- File sources report through `notify(text, kind, doc)` (`main.js` `fileNotify`, one per source: project files and
-  the store, recovery, linked parts). `doc` is the document the message is about (the shown one unless the caller
-  says otherwise: every save, rename and restore of the store and of project files passes its own).
+- File sources report through `notify(text, kind, doc, { save, saved })` (`main.js` `fileNotify`, one per source:
+  project files and the store, recovery, linked parts). `doc` is the document the message is about (the shown one
+  unless the caller says otherwise: every save, rename and restore of the store and of project files passes its own;
+  null for an open that failed); `save` marks a failed save, `saved` a save that worked (or a tab that now holds the
+  store's content). `src/file-failures.js` keeps them, one entry per document id, released by `closeDocumentTab`.
 - A dialog only where there is a choice: the store that cannot be reached asks whether to save a copy to a file (Save)
   or open a file (Open); the dialog is then the one place that says so, and the canvas notice does not repeat it. The
   document's save state line keeps saying "Store unreachable".
@@ -158,7 +164,7 @@ bar for prompts.
 | Fillet input notes ("Chamfer angle · set a distance first", "… pick edges of the same body") | The Fillet panel's line | The next pick or value, the command ends |
 | Insert Part of a save whose steps could not all be rebuilt, after the user confirmed the "is incomplete" dialog | The status line, as the result of that decision | The next message |
 | Engine, 3D view, updated page, unexpected error | The canvas notice (Restart stays in the status bar) | Engine ready, Restart, switching documents, Dismiss |
-| File and store failures (other than a store that cannot be reached, above) | The canvas notice, attached to its document: named with it while another tab is shown, plain over its own tab | The next message of the same source about that document, a change of that document, its tab closing, Dismiss; not a tab switch, nor another source's message |
+| File and store failures (other than a store that cannot be reached, above) | The canvas notice, kept per document: plain over its own tab, named with it over another; an open that failed (its tab closed again) once, naming the file | A failed save: a save of that document that works (whichever tab is shown), Dismiss, its tab closing. Another failure: the next message of the same source about that document, Dismiss, its tab closing. Not a tab switch, an edit, an Undo, another document's failure or another source's message |
 | A save the user stopped ("Save of … stopped · nothing was saved") | The status line, as information (Save as Part already said it so) | The next message |
 | Failed steps (open, recovery, upstream edit, Undo/Redo, Get Latest) | The timeline step (marker, tooltip in the shared wording; its live detail line says only "Error") and one canvas notice with Edit and Dismiss | A rebuild without the failure; Dismiss until it changes or goes away |
 | Information and progress | The status line | As before |

@@ -74,8 +74,12 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
   const per = new WeakMap(); // doc -> its store session state (below)
   const { documents } = host;
   const record = (doc) => host.record(doc);
-  // A failure about `doc`: it stays with that document (main.js fileNotify), also when another tab is shown by the time it is said.
-  const fail = (text, doc) => host.notify(text, true, doc);
+  // A failure about `doc` (null: about no document, as an open that failed): it stays with that document (main.js fileNotify), also
+  // when another tab is shown by the time it is said. `flags.save`: a failed save, kept until a save of `doc` works.
+  const fail = (text, doc, flags) => host.notify(text, true, doc, flags);
+  const failedSave = (text, doc) => fail(text, doc, { save: true });
+  // `doc` is saved (or holds the store's content now): its failed save goes, whichever tab is shown; `text` is said over its own tab.
+  const savedNow = (doc, text, kind = false) => host.notify(doc === documents.active ? text : '', doc === documents.active ? kind : false, doc, { saved: true });
 
   function stateOf(doc) {
     let entry = per.get(doc);
@@ -542,7 +546,7 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
     if (stateOf(doc).waiting) { fail(`"${p.name}" is not loaded yet: the project store cannot be reached. It loads by itself when the store is back.`, doc); return false; }
     // Store-expected mode, or a store that stopped answering: said plainly, with the way to keep the work now.
     if (!reachable && !await ensureReachable()) return cannotSave(doc);
-    if (!as && p.store && !host.isDirty(doc) && !stateOf(doc).doubt) { host.notify(`"${p.name}" is saved · save ${p.store.save}`); return true; }
+    if (!as && p.store && !host.isDirty(doc) && !stateOf(doc).doubt) { savedNow(doc, `"${p.name}" is saved · save ${p.store.save}`); return true; }
     const snap = snapshot(doc);
     if (!as && p.store) return saveBound(doc, snap, { base: p.store.save });
     const suggested = as ? p.name : (p.named || p.name !== DEFAULT_PROJECT_NAME ? p.name : '');
@@ -620,8 +624,8 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
       entry.doubt = null;
       const p = record(doc);
       if (found && adoptOwnSave(doc, found, doubt)) {
-        if (doc === documents.active) host.notify(`The save of "${p.name}" had reached the store · save ${found.save}${host.isDirty(doc) ? ' · changes made since are not saved yet' : ''}`);
-      } else fail(`The save of "${doubt.name}" did not reach the store · your changes are not saved yet; save again`, doc);
+        savedNow(doc, `The save of "${p.name}" had reached the store · save ${found.save}${host.isDirty(doc) ? ' · changes made since are not saved yet' : ''}`);
+      } else failedSave(`The save of "${doubt.name}" did not reach the store · your changes are not saved yet; save again`, doc);
     } catch (error) {
       noteFailure(error); // still in doubt: asked again when the store answers
     } finally { doubt.checking = false; host.paint(); }
@@ -629,7 +633,7 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
   // A save that went wrong after it was sent: kept in doubt and checked.
   function doubtSave(doc, { id, base, written, snap, name, startedAt, error }) {
     stateOf(doc).doubt = { id, base, sha256: written.sha256, documentId: snap.documentId, name, startedAt };
-    fail(`The save of "${name}" ${error.kind === 'timeout' ? 'timed out' : 'was stopped'} after it was sent: it may not have been saved. The store is being asked; your changes are kept in this browser.`, doc);
+    fail(`The save of "${name}" ${error.kind === 'timeout' ? 'timed out' : 'was stopped'} after it was sent: it may not have been saved. The store is being asked; your changes are kept in this browser.`, doc, { save: true });
     void settleDoubt(doc);
   }
 
@@ -664,7 +668,7 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
           entry.failed = unreachableKind(error);
           entry.unconfirmed = unconfirmedKind(error);
           if (error.kind === 'aborted') host.notify(`Save of "${name}" stopped · nothing was saved; your changes are kept in this browser`); // asked for: information, as Save as Part says it
-          else fail(savedNothing(name, error), doc);
+          else failedSave(savedNothing(name, error), doc);
         }
       }
       return false;
@@ -680,8 +684,7 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
     await dropAdopted(doc);
     showNotice();
     observe(doc);
-    if (doc === documents.active) host.notify(`Saved "${made.name}" to the store · save 1 · ${plural(snap.steps, 'step', 'steps')}${as && previous ? ` · "${previous.name}" is unchanged` : ''}${openNote(doc)}`, openWork(doc) ? 'note' : false, doc);
-    else host.notify('', false, doc); // its earlier failure goes; the tab says it is saved
+    savedNow(doc, `Saved "${made.name}" to the store · save 1 · ${plural(snap.steps, 'step', 'steps')}${as && previous ? ` · "${previous.name}" is unchanged` : ''}${openNote(doc)}`, openWork(doc) ? 'note' : false);
     pollSoon(1500);
     follow();
     tell({ kind: 'saved', doc, id: made.id, save: made.save, name: made.name, documentId: snap.documentId, created: true });
@@ -727,14 +730,14 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
         if (error.kind === 'deleted' || error.kind === 'gone') {
           // The store says the project went while this tab had it open: keep the work, unbound, and say how to keep it.
           if (p.store === binding) { p.store = null; p.savedId = null; entry.doubt = null; }
-          fail(`Could not save "${name}": ${storeFailure(error)}. Your changes are kept in this tab; save again to put them in the store as a new project.`, doc);
+          fail(`Could not save "${name}": ${storeFailure(error)}. Your changes are kept in this tab; save again to put them in the store as a new project.`, doc, { save: true });
         } else if (doubtful(error) && written) doubtSave(doc, { id: binding.id, base: base === 'force' ? binding.save : base, written, snap, name, startedAt, error });
         else {
           entry.failed = unreachableKind(error);
           entry.unconfirmed = unconfirmedKind(error);
           if (error.kind === 'uncertain' && written) entry.uncertain = { id: binding.id, sha256: written.sha256, documentId: snap.documentId };
           if (error.kind === 'aborted') host.notify(`Save of "${name}" stopped · nothing was saved; your changes are kept in this browser`); // asked for: information, as Save as Part says it
-          else fail(savedNothing(name, error), doc);
+          else failedSave(savedNothing(name, error), doc);
         }
       }
       return false;
@@ -753,9 +756,7 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
       await dropAdopted(doc);
       showNotice();
       observe(doc);
-      if (doc === documents.active) {
-        host.notify(result.unchanged ? `"${name}" is saved · it already matched save ${result.save}${openNote(doc)}` : `Saved "${name}" · save ${result.save} · ${plural(snap.steps, 'step', 'steps')}${openNote(doc)}`, openWork(doc) ? 'note' : false, doc);
-      } else host.notify('', false, doc); // its earlier failure goes; the tab says it is saved
+      savedNow(doc, result.unchanged ? `"${name}" is saved · it already matched save ${result.save}${openNote(doc)}` : `Saved "${name}" · save ${result.save} · ${plural(snap.steps, 'step', 'steps')}${openNote(doc)}`, openWork(doc) ? 'note' : false);
       pollSoon(1500);
       if (!result.unchanged) tell({ kind: 'saved', doc, id: binding.id, save: result.save, name: binding.name, documentId: snap.documentId, created: false });
     }
@@ -770,7 +771,7 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
     const p = record(doc);
     const entry = stateOf(doc);
     // The project was deleted meanwhile (a change that waited for this save): the work stays as unsaved work, as for any deletion.
-    if (!p.store || (binding && p.store !== binding)) { fail(`Could not save "${p.name}": its project was deleted from the store, or this tab was linked to another one meanwhile. Your changes are kept in this tab.`, doc); return false; }
+    if (!p.store || (binding && p.store !== binding)) { fail(`Could not save "${p.name}": its project was deleted from the store, or this tab was linked to another one meanwhile. Your changes are kept in this tab.`, doc, { save: true }); return false; }
     // Saves this tab sent that may be in the store: one in doubt, one the store could not confirm.
     const sentBefore = [entry.doubt, entry.uncertain].filter((item) => item?.id === p.store.id);
     const mine = [written?.sha256, ...sentBefore.map((item) => item.sha256)].filter(Boolean);
@@ -786,7 +787,7 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
           if (same) {
             p.savedId = snap.documentId; if (p.name === name) p.savedName = name;
             entry.backup = backupAfterSave(); entry.scheduler.savedAs(null); observe(doc); host.paint();
-            if (doc === documents.active) host.notify(`"${p.name}" is saved · save ${own.save} (an earlier save of this tab had reached the store)`);
+            savedNow(doc, `"${p.name}" is saved · save ${own.save} (an earlier save of this tab had reached the store)`);
             return true;
           }
           // This tab's own save is the newest: what changed since goes on top of it, without a question.
@@ -811,7 +812,7 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
       valid: () => !doc.closed && p.store?.id === id,
     });
     if (doc.closed) return false;
-    if (choice !== 'cancel' && p.store?.id !== id) { fail(`"${p.name}" was deleted from the store meanwhile · your changes are kept in this tab; save again to put them in the store as a new project`, doc); return false; }
+    if (choice !== 'cancel' && p.store?.id !== id) { fail(`"${p.name}" was deleted from the store meanwhile · your changes are kept in this tab; save again to put them in the store as a new project`, doc, { save: true }); return false; }
     if (choice === 'force') return saveBound(doc, snap, { base: 'force', note: `Saved over save ${latest.save} from save ${base}` });
     if (choice === 'new') {
       const typed = await host.askName({ title: `Save "${p.name}" as a new project`, action: 'Save', doc, value: `${p.name} (mine)`, note: `"${p.name}" stays as it is, with save ${latest.save} as its newest.` });
@@ -863,7 +864,6 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
   // is loaded: with `retarget()` (another tab to use, as targetTab gives) the project goes there instead, else it resolves 'refused'.
   // `onOpened(doc)`: called with the tab it opened in.
   async function downloadInto(doc, { id, name, save = null, draft = null, asCopy = false, copyName = null, expected = 0, label, guard = null, retarget = null, onOpened = null }) {
-    lastOpenFailure = null;
     const p = record(doc);
     const entry = stateOf(doc);
     const controller = new AbortController();
@@ -963,8 +963,8 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
       host.notify(asCopy && draft ? `Opened the unsaved work of "${name}" as a copy, "${storeName}" · it is not in the store until you save it`
         : asCopy ? `Opened save ${save} of "${name}" as a copy, "${storeName}" · it is not in the store until you save it`
           : draft ? `Opened the unsaved work of "${storeName}" · not saved yet`
-            : `Opened "${storeName}" · save ${got.save} · ${plural(steps, 'step', 'steps')}${keptWords(result)}${got.deleted ? ' · it is in Deleted Projects' : ''}`);
-    }
+            : `Opened "${storeName}" · save ${got.save} · ${plural(steps, 'step', 'steps')}${keptWords(result)}${got.deleted ? ' · it is in Deleted Projects' : ''}`, false, doc, { saved: true });
+    } else host.notify('', false, doc, { saved: true }); // the tab holds the store's content now: what failed before in it is over
     onOpened?.(doc);
     host.paint();
     applyDeferred(doc);
@@ -973,15 +973,10 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
     if (!asCopy && record(doc).store) void checkLatest(doc);
     return true;
   }
-  // Why the last open failed, so it can be said again once the tab made for it is closed (closing it shows the tab before, which
-  // clears the status line).
-  let lastOpenFailure = null;
-  const failOpen = (text) => { lastOpenFailure = text; fail(text); };
-  async function dropAndSay(target) {
-    const text = lastOpenFailure;
-    await host.dropTarget(target);
-    if (text) fail(text);
-  }
+  // An open that failed is about the file, not a tab: it is said once (main.js fileNotify), also after the tab made for it is
+  // closed again, and never becomes the failure of the tab shown then.
+  const failOpen = (text) => fail(text, null);
+  const dropAndSay = (target) => host.dropTarget(target);
   async function checkLatest(doc) {
     const binding = bound(doc);
     if (!binding) return;

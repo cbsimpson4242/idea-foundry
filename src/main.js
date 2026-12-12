@@ -145,6 +145,7 @@ import { tally } from './frame-counters.js';
 import { axialFacesJson, bodyBounds, bodyBoundsJson, bodyVolumesJson, modelFocus } from './mesh-bounds.js';
 import { plainFailure } from './kernel-failure.js';
 import { createCanvasNotice, failedSteps, fieldOf, routeMessages, showPanelMessage } from './messages.js';
+import { createFileFailures } from './file-failures.js';
 import { VIEW_PREFERENCES_KEY, committedTexts, createRemembered } from './remembered.js';
 import { createBrowserPanel } from './browser-panel-ui.js';
 import './panels.css';
@@ -1057,11 +1058,11 @@ let notice = '';
 let refusal = null;
 // A transient note of the open command's own panel (a refused pick inside Fillet): { kind, text }, cleared by the next click or typing.
 let commandNote = null;
-// A failed file operation (Save, Open, Export, recovery, the store, linked parts): { text, doc, at, owner }. It belongs to the
-// document it is about (`doc`, at its `documentId` `at`) and to the source that said it (`owner`, see fileNotify). The canvas notice
-// shows it whichever tab is shown, named with its document when that is not the one shown; a tab switch does not clear it. It goes
-// on Dismiss, with the next message of the same source about the same document, when that document changes or when its tab closes.
-let projectError = null;
+// Failed file operations (Save, Open, Export, recovery, the store, linked parts), one entry per document (file-failures.js): the
+// canvas notice shows the shown document's own, or names another's; a tab switch or an edit does not clear them, the tab closing
+// does. `shownFileFailure`: the key of the one the notice shows now (Dismiss removes that one).
+const fileFailures = createFileFailures();
+let shownFileFailure = null;
 // A project note the status line shows even while a command owns it (a Save that leaves an open sketch out, recovery copies off),
 // and the source that said it; cleared by that source's next message or any change of the shown document.
 let projectNote = '';
@@ -2545,7 +2546,7 @@ function repairStep(step) {
 // changes.
 function dismissNotice(item) {
   if (item.kind === 'editor') editor.dismissError?.();
-  else if (item.kind === 'project') projectError = null;
+  else if (item.kind === 'project') fileFailures.dismiss(shownFileFailure);
   else if (item.kind === 'unexpected') unexpectedError = '';
   else if (item.kind === 'refused') refusal = null;
   else noticeDismissed().add(item.key);
@@ -5861,29 +5862,27 @@ function applyView(view) {
   sketchUI?.setHidden?.(view?.hiddenSketches ?? []);
   componentUI?.restoreViewState?.(view?.tree ?? null);
 }
-// The notify(text, kind, doc) of a file source (`owner`: 'project' for files and the store, 'recovery', 'parts'). `kind`: true for
-// a failure, 'note' for a note shown even while a command is open, false for information; `doc`: the document it is about (the
-// shown one unless said). A message replaces only that source's own earlier one: '' clears it, and never another source's failure or
-// a failure about another document (docs/MESSAGES.md).
+// The notify(text, kind, doc, { save, saved }) of a file source (`owner`: 'project' for files and the store, 'recovery', 'parts').
+// `kind`: true for a failure, 'note' for a note shown even while a command is open, false for information; `doc`: the document it
+// is about (the shown one unless said; null: none, as for an open that failed); `save`: the failure is a failed save of `doc`;
+// `saved`: `doc` was saved (its failed save goes). A message replaces only that source's own earlier one: '' clears it, and never
+// another source's failure or a failure about another document (docs/MESSAGES.md).
 function fileNotify(owner) {
-  return (text, kind = false, doc = activeDoc) => {
-    if (kind === true && text) projectError = { text, doc, at: doc?.editor?.state.documentId, owner };
-    else if (projectError?.owner === owner && projectError.doc === doc) projectError = null;
+  return (text, kind = false, doc = activeDoc, { save = false, saved = false } = {}) => {
+    fileFailures.report(owner, doc ? doc.id : null, { text, failed: kind === true, save, saved });
     if (kind === 'note' && text) { projectNote = text; projectNoteOwner = owner; } else if (projectNoteOwner === owner) projectNote = '';
     if (!kind && text) { notice = text; noticeFrom = { owner, text, doc }; } else if (noticeFrom?.owner === owner && noticeFrom.doc === doc && notice === noticeFrom.text) notice = '';
     render(editor.state);
   };
 }
-// The file failure for the notice: gone once its document changed or closed; named with its document when another tab is shown.
+// The file failure for the notice: the shown document's own as it is; another document's named with it.
 function fileErrorText() {
-  const item = projectError;
+  const item = fileFailures.current(activeDoc?.id ?? null);
+  shownFileFailure = item?.key ?? null;
   if (!item) return '';
-  // A tab made for a project that then did not arrive is closed again: its failure stays with the tab the user is back on (as does
-  // one said before any tab was shown).
-  if ((!item.doc || item.doc.closed) && activeDoc) Object.assign(item, { doc: activeDoc, at: activeDoc.editor.state.documentId });
-  if (item.doc && item.doc.editor?.state.documentId !== item.at) { projectError = null; return ''; }
-  if (!item.doc || item.doc === activeDoc) return item.text;
-  const name = projectUI?.nameOf(item.doc) ?? '';
+  if (item.docId === null || item.docId === activeDoc?.id) return item.text;
+  const doc = documentList.docs.find((candidate) => candidate.id === item.docId);
+  const name = doc ? projectUI?.nameOf(doc) ?? '' : '';
   return !name || item.text.includes(`"${name}"`) ? `In another tab: ${item.text}` : `In "${name}": ${item.text}`;
 }
 // The session state that belongs to the document on screen: selection, hover, notices and the analyses of the Browser.
@@ -5974,6 +5973,7 @@ async function closeDocumentTab(doc) {
   }
   documentList.remove(doc);
   doc.closed = true;
+  fileFailures.release(doc.id); // its failures go with it; none becomes the shown tab's own
   for (const resolve of doc.readyWaiters.splice(0)) resolve(false);
   doc.kernel.dispose();
   projectUI?.documentChanged();

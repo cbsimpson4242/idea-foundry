@@ -26,6 +26,8 @@ export const tabsInitScript = () => {
     async createWritable() {
       // A write held by the test (window.__writeGate) fails once it is let through: a Save that fails while another tab is shown.
       if (window.__writeGate) { const gate = window.__writeGate; window.__writeGate = null; window.__writing = true; await gate; window.__writing = false; throw new Error('the disk is full'); }
+      // A write that fails at once with the given words (window.__writeFail), once.
+      if (window.__writeFail) { const words = window.__writeFail; window.__writeFail = null; throw new Error(words); }
       let buffer = [];
       return { async write(data) { buffer.push(data); }, async close() { window.__files.set(name, new Blob(buffer)); }, async abort() { buffer = []; } };
     },
@@ -353,6 +355,46 @@ export async function exerciseDocumentTabs(page, { mode, dialogs }) {
   await tab(page, gamma.id).click();
   await showing(page, gamma.id);
   await nowhere(page, /Could not save the project/, { timeout: 5000 });
+  // An edit and its Undo do not make a failed save untrue: it stays until a save works, Dismiss, or the tab closes.
+  const failSave = async (words) => { await page.evaluate((text) => { window.__writeFail = text; }, words); await page.keyboard.press('Control+s'); };
+  await failSave('the G disk is full');
+  await onlyIn(page, '#canvas-notice', /^Could not save the project: the G disk is full/, { timeout: 10000 });
+  await addBox(page, [-12, 0], [-4, 6], 2);
+  await page.locator('#undo').click();
+  await idle(page, 1);
+  await onlyIn(page, '#canvas-notice', /Could not save the project: the G disk is full/, { timeout: 10000 });
+  // Each document keeps its own: B's failed save does not erase G's.
+  await tab(page, beta.id).click();
+  await showing(page, beta.id);
+  await failSave('the B disk is full');
+  await onlyIn(page, '#canvas-notice', /^Could not save the project: the B disk is full/, { timeout: 10000 });
+  await tab(page, gamma.id).click();
+  await showing(page, gamma.id);
+  await onlyIn(page, '#canvas-notice', /^Could not save the project: the G disk is full/, { timeout: 10000 });
+  // A tab closed with a failed save takes it along: it does not become the failure of the tab shown next.
+  await page.locator('#file-menu-button').click();
+  await page.locator('#file-new').click();
+  await page.waitForFunction(() => document.querySelectorAll('#doc-tabs .doc-tab').length === 3);
+  const scratch = await shown(page);
+  await idle(page, 0);
+  await page.evaluate(() => { window.__next = 'Scratch.foundry.json'; });
+  await failSave('the scratch disk is full');
+  await onlyIn(page, '#canvas-notice', /^Could not save the project: the scratch disk is full/, { timeout: 10000 });
+  await page.locator(`#doc-tabs .doc-tab[data-doc="${scratch.id}"] .doc-tab-close`).click();
+  await waitTabs(page, ['Beta', 'Gamma'], 'the clean tab closes');
+  await nowhere(page, /scratch disk/, { timeout: 5000 });
+  assert.equal((await shown(page)).id, gamma.id);
+  await onlyIn(page, '#canvas-notice', /^Could not save the project: the G disk is full/, { timeout: 10000 });
+  // A save that works clears that document's failed save; Dismiss clears the other.
+  await page.locator('#canvas-notice button[data-action="dismiss"]').click();
+  await tab(page, beta.id).click();
+  await showing(page, beta.id);
+  await onlyIn(page, '#canvas-notice', /^Could not save the project: the B disk is full/, { timeout: 10000 });
+  await page.keyboard.press('Control+s');
+  await nowhere(page, /disk is full/, { timeout: 10000 });
+  await tab(page, gamma.id).click();
+  await showing(page, gamma.id);
+  await nowhere(page, /disk is full/, { timeout: 5000 });
 
   // ---- 10. A crash of a background tab's engine restarts that engine by itself -------------------------------------------------
   await addBox(page, [-12, 0], [-4, 6], 2);

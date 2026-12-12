@@ -6,6 +6,10 @@ import { createProjector } from './projection.js';
 import { planePoint } from '../src/frames.js';
 import { originPlane } from './origin-pick.js';
 import { analyzeSketch } from '../src/sketch-profiles.js';
+import { armFileChooser } from './file-chooser.js';
+import { mkdtemp, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const draft = (page) => page.locator('#viewport').getAttribute('data-sketch-draft').then(JSON.parse);
 const ready = (page) => page.waitForFunction(() => document.querySelector('#status').dataset.state === 'ready', null, { timeout: 60000 });
@@ -209,4 +213,52 @@ async function scenario(page, mode, fonts) {
   assert.ok(counts['Cantarell-Regular'], 'the font of the text is loaded');
   assert.deepEqual(Object.keys(counts).filter((name) => !['B612Mono-Regular', 'Cantarell-Regular'].includes(name)), [], 'only the fonts in use are loaded');
   console.log(`PASS ${mode}: fonts load on first use, once each: ${Object.keys(counts).join(', ')}`);
+
+  // ---- Saved, then opened in a cold page (a new browser context: no font, no HTTP cache, no geometry cache) ---------------------------
+  await coldOpen(page, mode, { text: text.id, volume: 12000 - 2 * changed.area, inside: changed.inside });
+}
+
+// Save the document (File > Save, as a download), open a fresh page in a new browser context and open the file there. The first
+// evaluation of the opened document must already hold the engraved text: the engine waits for the font instead of building (or
+// keeping) a model without it, and the page's profiles of the text are not kept from before the font came.
+async function coldOpen(page, mode, { text, volume: engraved, inside }) {
+  await page.evaluate(() => { delete window.showSaveFilePicker; delete window.showOpenFilePicker; });
+  // The first Save of a document asks for its name (no file picker here), then downloads it.
+  await page.locator('#file-menu-button').click(); await page.locator('#file-save').click();
+  const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#project-dialog-ok').click()]);
+  const path = join(await mkdtemp(join(tmpdir(), 'foundry-text-')), 'text.foundry.json');
+  await download.saveAs(path);
+  const saved = JSON.parse(await readFile(path, 'utf8'));
+  assert.equal(saved.version, 19, 'a document with text is saved as version 19');
+  const context = await page.context().browser().newContext({ viewport: page.viewportSize() });
+  try {
+    const cold = await context.newPage();
+    const fonts = [];
+    cold.on('request', (request) => { if (request.resourceType() !== 'script' && /\.ttf(\?|$)/.test(new URL(request.url()).pathname)) fonts.push(request.url()); });
+    // Every volume the status shows, from the very first one.
+    await cold.addInitScript(() => {
+      window.__volumes = [];
+      new MutationObserver((records) => { for (const record of records) if (record.target.id === 'status' && record.target.dataset.volume !== undefined) window.__volumes.push(record.target.dataset.volume); })
+        .observe(document, { subtree: true, attributes: true, attributeFilter: ['data-volume'] });
+    });
+    await cold.goto(page.url()); await ready(cold);
+    assert.deepEqual(fonts, [], 'the empty document of a fresh page loads no font');
+    await cold.evaluate(() => { delete window.showSaveFilePicker; delete window.showOpenFilePicker; window.__volumes = []; });
+    await armFileChooser(cold);
+    const chooser = cold.waitForEvent('filechooser');
+    await cold.locator('#file-menu-button').click(); await cold.locator('#file-open').click();
+    await (await chooser).setFiles(path);
+    await volume(cold, engraved, 1e-4);
+    await ready(cold);
+    const shown = (await cold.evaluate(() => window.__volumes)).map(Number);
+    assert.ok(shown.length >= 1, 'the opened document was evaluated');
+    assert.ok(shown.every((v) => Math.abs(v - engraved) < 1e-4), `every model shown holds the engraving, the first one included (${shown.join(', ')})`);
+    assert.equal(fonts.length, 1, `the font is fetched once, for the page and the engine (${fonts.join(', ')})`);
+    // The page's own profiles of the text (drawn, picked) came with the font: one click on a letter picks the whole text.
+    await click(cold, inside, { alt: false });
+    const picked = JSON.parse(await cold.locator('#viewport').getAttribute('data-profile-selection'));
+    assert.deepEqual(picked.keys, [`text:${text}`], 'a click on a letter of the opened text picks it');
+    await cold.close();
+  } finally { await context.close(); }
+  console.log(`PASS ${mode}: saved and opened in a cold page: the first model shown is the engraved one (volume ${engraved}); the font loads once`);
 }

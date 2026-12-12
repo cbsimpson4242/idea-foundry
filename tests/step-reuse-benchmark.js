@@ -8,7 +8,8 @@
 // LIMITS (JSON evaluator limits), BENCH_OUT (default .cache/step-reuse), BENCH_FILE (default results-<reuse>.json).
 // FUZZ=<operations> runs the randomized equivalence check (tests/step-reuse-fuzz.js) instead, longer than the unit test's: FUZZ_SEED
 // (default 1; FUZZ_SEEDS=<n> runs seeds FUZZ_SEED .. FUZZ_SEED+n-1, each in its own process) on a generated assembly of FUZZ_PARTS
-// parts (3). About 300 operations per seed keep the heap well inside WebAssembly's 4 GiB.
+// parts (3). About 300 operations per seed keep the heap well inside WebAssembly's 4 GiB. A failure prints the command that replays
+// it (this model; the unit test, tests/step-reuse-fuzz.test.js, has a smaller one and prints its own).
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -47,6 +48,7 @@ if (process.env.FUZZ) {
       // The failing document and the documents before it, to replay the case alone.
       await mkdir(OUT, { recursive: true });
       if (error.features) await writeFile(join(OUT, `fuzz-${seed}.json`), JSON.stringify({ seed, features: error.features, history: error.history }));
+      console.error(`replay it: FUZZ=${error.operation ?? operations} FUZZ_SEED=${seed} FUZZ_PARTS=${model.parts}${reuse ? '' : ' REUSE=off'} node tests/step-reuse-benchmark.js`);
       throw error;
     } finally { evaluator.dispose(); }
     console.log(`seed ${seed}: ${operations} operations, ${stats.checked} documents checked (${stats.failures} failing as cold), ${stats.ran} steps ran, ${stats.reused} reused, ${Math.round(performance.now() - started)} ms, heap ${heapMiB()} MiB`);

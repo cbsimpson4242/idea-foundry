@@ -1,10 +1,12 @@
 // A seeded random run for step reuse (docs/STEP_REUSE.md): starting from a generated assembly (tests/assembly-model.js), a sequence
 // of random edits, inserted steps, deletions, suppressions, reorders, Undo and Redo, each evaluated incrementally by one evaluator and
-// compared with a fresh full rebuild (the whole mesh, or the same error). Used by tests/step-reuse.test.js (short) and
-// tests/step-reuse-benchmark.js (FUZZ=<operations>, long).
+// compared with a fresh full rebuild (the whole mesh, or the same error). The inserted steps include cuts that sever a block in two,
+// Moves of the pieces (some carried onto another part, into the reach of the Cuts after them), Moves with Create Copy, Bodies
+// patterns, Mirrors, Intersects and Extrudes limited to listed bodies (Objects), on the bodies the current document really has.
+// Used by tests/step-reuse-fuzz.test.js (short) and tests/step-reuse-benchmark.js (FUZZ=<operations>, long).
 //
-// fuzzSteps({ kernel, resolveFeatures, seed, operations, model, evaluator, onStep }) -> { checked, reused, ran, failures }
-// Throws an Error naming the seed and the operation when a result differs from the fresh rebuild.
+// fuzzSteps({ kernel, resolveFeatures, seed, operations, model, evaluator, onStep }) -> { checked, reused, ran, failures, kinds }
+// Throws an Error naming the seed and the operation when a result differs from the fresh rebuild (`error.operation`).
 import { isDeepStrictEqual } from 'node:util';
 import { assemblyModel, partOrigin } from './assembly-model.js';
 
@@ -22,14 +24,75 @@ export function random(seed) {
 }
 
 const xy = { origin: 'XY' };
-const DIMENSIONS = ['u', 'v', 'length', 'width', 'height', 'diameter'];
+const DIMENSIONS = ['u', 'v', 'length', 'width', 'height', 'diameter', 'distance'];
 // The bodies that exist just before `index`: every new-body step's id before it, and the moves' targets. Good enough to name
 // plausible bodies (a wrong one is simply a document that fails, compared like any other).
 const bodiesBefore = (features, index) => features.slice(0, index).filter((feature) => !feature.timelineSuppressed && feature.operation === 'new').map((feature) => feature.id);
+// The part a body belongs to (its block `b<part>`, a piece `b<part>.2`, ...), or null.
+const partOf = (id) => { const found = /^b(\d+)(\.|$)/.exec(id); return found ? Number(found[1]) : null; };
+// Where in `features` a body of `part` (a piece of its block) surely exists: after the last step that severed it (`sv<n>p<part>`).
+const afterSever = (features, part) => { let at = -1; features.forEach((feature, index) => { if (feature.id.endsWith(`p${part}`) && feature.id.startsWith('sv')) at = index; }); return at + 1; };
+const KINDS = ['edit', 'edit', 'edit', 'insert-move', 'insert-cut', 'insert-box', 'delete', 'suppress', 'reorder',
+  'sever', 'sever', 'move-piece', 'move-piece', 'copy', 'bodies-pattern', 'mirror', 'intersect', 'extrude-objects'];
 
-// One random change of `features` -> [description, next features] (null when nothing applies).
-function mutate(rng, features, serial, parts) {
-  const kind = rng.pick(['edit', 'edit', 'edit', 'insert-move', 'insert-cut', 'insert-box', 'delete', 'suppress', 'reorder']);
+// One random change of `features` -> [description, next features] (null when nothing applies). `bodies`: the ids the current
+// document's result has.
+function mutate(rng, features, serial, parts, bodies = []) {
+  const kind = rng.pick(KINDS);
+  const insert = (at, step, what) => [what, [...features.slice(0, at), step, ...features.slice(at)], kind];
+  const later = (from) => from + rng.int(features.length - from + 1);
+  if (kind === 'sever') {
+    // A slab through a block (and anything on it): the block becomes two pieces, `b<part>` and `b<part>.2`.
+    const part = rng.int(parts);
+    const [u, v] = partOrigin(part);
+    const at = features.findIndex((feature) => feature.id === `b${part}`) + 1 + rng.int(8);
+    if (at <= 0) return null;
+    const step = { id: `sv${serial}p${part}`, type: 'box', operation: 'cut', placement: { origin: 'XY', offset: -1 }, u: u + 10 + rng.int(20), v: v - 5, length: 1 + rng.int(2), width: 50, height: 30 };
+    return insert(Math.min(at, features.length), step, `sever b${part} with ${step.id} at ${at}`);
+  }
+  if (kind === 'move-piece') {
+    const pieces = bodies.filter((id) => partOf(id) !== null && id.includes('.'));
+    if (!pieces.length) return null;
+    const piece = rng.pick(pieces);
+    const part = partOf(piece);
+    // Half the time onto another part, where its cuts (and the late cuts on its block) reach the piece.
+    const onto = rng.chance(0.5) ? partOrigin(rng.int(parts)) : null;
+    const [u, v] = partOrigin(part);
+    const t = onto ? [onto[0] - u + rng.int(11) - 5, onto[1] - v + rng.int(11) - 5, 0] : [rng.int(41) - 20, rng.int(41) - 20, 0];
+    const move = { id: `m${serial}`, type: 'move', bodies: [piece], t, r: [0, 0, 0], pivot: [0, 0, 0] };
+    return insert(later(afterSever(features, part)), move, `move piece ${piece} by ${t}${onto ? ' onto another part' : ''}`);
+  }
+  if (kind === 'copy' || kind === 'bodies-pattern' || kind === 'mirror' || kind === 'extrude-objects') {
+    const blocks = bodies.filter((id) => partOf(id) !== null);
+    if (!blocks.length) return null;
+    const body = rng.pick(blocks);
+    const part = partOf(body);
+    const [u, v] = partOrigin(part);
+    const at = later(body.includes('.') ? afterSever(features, part) : features.findIndex((feature) => feature.id === `b${part}`) + 1);
+    if (kind === 'copy') {
+      const move = { id: `m${serial}`, type: 'move', bodies: [body], t: [rng.int(81) - 40, rng.int(81) - 40, rng.chance(0.5) ? 20 : 0], r: [0, 0, 0], pivot: [0, 0, 0], copy: true };
+      return insert(at, move, `copy ${body} at ${at}`);
+    }
+    if (kind === 'bodies-pattern') {
+      const pattern = { id: `q${serial}`, type: 'pattern', kind: 'circular', objectType: 'bodies', objects: [body], compute: 'identical', suppressed: [], axis: { vector: [0, 0, 1], point: [u + 20 + rng.int(60) - 30, v - 60 - rng.int(40), 0] }, count: 2 + rng.int(3), angle: 360 };
+      return insert(at, pattern, `bodies pattern of ${body} at ${at}`);
+    }
+    if (kind === 'mirror') {
+      const mirror = { id: `r${serial}`, type: 'mirror', objectType: 'bodies', objects: [body], plane: { kind: 'plane', ref: { origin: rng.pick(['YZ', 'XZ']) } }, operation: 'new' };
+      return insert(at, mirror, `mirror of ${body} at ${at}`);
+    }
+    // The top of the block pushed up (Join) or into it (Cut), taking only the listed bodies.
+    const listed = rng.chance(0.5) ? [body] : [body, rng.pick(blocks)];
+    const extrude = { id: `e${serial}`, type: 'extrude', body, plane: { axis: 'z', sign: 1, offset: 10 }, pivot: [u + 20, v + 20, 10], distance: rng.chance(0.5) ? 3 + rng.int(5) : -(2 + rng.int(5)), operation: 'join', targets: [...new Set(listed)] };
+    if (extrude.distance < 0) extrude.operation = 'cut';
+    return insert(at, extrude, `extrude ${extrude.operation} of ${body} (Objects ${extrude.targets}) at ${at}`);
+  }
+  if (kind === 'intersect') {
+    const part = rng.int(parts);
+    const [u, v] = partOrigin(part);
+    const step = { id: `i${serial}`, type: 'cylinder', operation: 'intersect', placement: xy, u: u + 20 + rng.int(11) - 5, v: v + 20 + rng.int(11) - 5, diameter: 20 + rng.int(40), height: 30 };
+    return insert(later(1), step, `intersect ${step.id} near part ${part}`);
+  }
   const index = rng.int(features.length);
   const feature = features[index];
   const replace = (at, value) => features.map((item, i) => (i === at ? value : item));
@@ -77,8 +140,9 @@ export function fuzzSteps({ kernel, resolveFeatures, seed = 1, operations = 100,
   evaluator ??= kernel.createDocumentEvaluator();
   // The document history: Undo and Redo move through it as the editor's do.
   const history = [assemblyModel(model)];
+  const bodies = [[]]; // the body ids of each document's result
   let cursor = 0;
-  const stats = { checked: 0, reused: 0, ran: 0, failures: 0 };
+  const stats = { checked: 0, reused: 0, ran: 0, failures: 0, kinds: {} };
   const active = (features) => features.filter((feature) => !feature.timelineSuppressed);
   // Fresh rebuilds of documents seen before (Undo and Redo come back to them), by their resolved JSON; a few dozen kept.
   const rebuilt = new Map();
@@ -105,7 +169,7 @@ export function fuzzSteps({ kernel, resolveFeatures, seed = 1, operations = 100,
     return { mine, theirs, mineError, theirsError, timing };
   };
   const compare = (features, what, operation) => {
-    try { return compareOnce(features, what, operation); } catch (error) { error.features ??= features; error.history ??= history.slice(0, cursor + 1); throw error; }
+    try { return compareOnce(features, what, operation); } catch (error) { error.features ??= features; error.history ??= history.slice(0, cursor + 1); error.operation ??= operation; throw error; }
   };
   const compareOnce = (features, what, operation) => {
     const result = evaluate(features);
@@ -118,7 +182,7 @@ export function fuzzSteps({ kernel, resolveFeatures, seed = 1, operations = 100,
       if (mineError.message !== theirsError.message) throw new Error(`${where}: "${mineError.message}" instead of "${theirsError.message}"`);
       stats.failures++;
       stats.checked++;
-      return 'failed';
+      return { state: 'failed' };
     } else if (!isDeepStrictEqual(mine, theirs)) {
       const ids = (mesh) => mesh.bodies.map((body) => `${body.id}:${body.volume}`).join(' ');
       throw new Error(`${where}: the result differs from a fresh rebuild\n  evaluator: ${ids(mine)}\n  fresh:     ${ids(theirs)}`);
@@ -127,19 +191,23 @@ export function fuzzSteps({ kernel, resolveFeatures, seed = 1, operations = 100,
     stats.reused += timing?.reused ?? 0;
     stats.ran += Object.keys(timing?.steps ?? {}).length;
     onStep?.({ operation, what, timing });
-    return 'built';
+    return { state: 'built', bodies: mine.bodies.map((body) => body.id) };
   };
   try {
-    compare(history[0], 'the generated document', 0);
+    bodies[0] = compare(history[0], 'the generated document', 0)?.bodies ?? [];
     for (let operation = 1; operation <= operations; operation++) {
       if (cursor > 0 && rng.chance(0.1)) { cursor--; compare(history[cursor], 'undo', operation); continue; }
       if (cursor + 1 < history.length && rng.chance(0.3)) { cursor++; compare(history[cursor], 'redo', operation); continue; }
-      const change = mutate(rng, history[cursor], operation, model.parts ?? 40);
+      const change = mutate(rng, history[cursor], operation, model.parts ?? 40, bodies[cursor]);
       if (!change) continue;
       const [what, next] = change;
+      const kind = change[2] ?? what.split(' ')[0];
       // A document that fails is compared, then refused (as the editor refuses such an Apply): it never becomes the current one.
-      if (compare(next, what, operation) !== 'built') continue;
+      const result = compare(next, what, operation);
+      stats.kinds[kind] = (stats.kinds[kind] ?? 0) + 1;
+      if (result?.state !== 'built') continue;
       history.splice(cursor + 1, Infinity, next);
+      bodies.splice(cursor + 1, Infinity, result.bodies);
       cursor++;
     }
   } finally { if (own) evaluator.dispose(); }

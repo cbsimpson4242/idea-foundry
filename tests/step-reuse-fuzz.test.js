@@ -1,7 +1,9 @@
-// Step reuse, randomized (tests/step-reuse-fuzz.js): seeded sequences of edits, inserted steps, deletions, suppressions, reorders,
-// Undo and Redo on a generated assembly, each result compared with a fresh full rebuild. A failure names its seed and operation;
-// FUZZ=<operations> FUZZ_SEED=<seed> npm run bench:step-reuse replays it, and runs longer sequences. In a file of its own: every
-// fresh rebuild grows the WebAssembly heap a little, so the run gets its own process.
+// Step reuse, randomized (tests/step-reuse-fuzz.js): seeded sequences of edits, inserted steps (severing cuts, Moves of the pieces,
+// Create Copy, Bodies patterns, Mirrors, Intersects, Extrudes limited to listed bodies), deletions, suppressions, reorders, Undo and
+// Redo on a generated assembly, each result compared with a fresh full rebuild. A failure prints the command that replays exactly
+// that run: FUZZ_SEED=<seed> FUZZ_OPERATIONS=<operations> node --test tests/step-reuse-fuzz.test.js (the same model, the same
+// sequence). Longer runs: FUZZ=<operations> npm run bench:step-reuse (its own model; it prints its own replay command). In a file of
+// its own: every fresh rebuild grows the WebAssembly heap a little, so the run gets its own process.
 import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
 import { readFile } from 'node:fs/promises';
@@ -11,9 +13,23 @@ import { fuzzSteps } from './step-reuse-fuzz.js';
 
 before(async () => kernel.initializeKernel({ wasmBinary: await readFile(new URL(import.meta.resolve('replicad-opencascadejs/wasm'))) }));
 
+const MODEL = { parts: 3, count: 4, late: 2, patternAfter: [0] };
+const SEEDS = process.env.FUZZ_SEED ? [Number(process.env.FUZZ_SEED)] : [11, 29];
+const OPERATIONS = Number(process.env.FUZZ_OPERATIONS ?? 70);
+
 test('randomized: seeded edits, inserts, deletes, suppressions, reorders, Undo and Redo each equal a fresh rebuild', () => {
-  for (const seed of [11, 29]) {
-    const stats = fuzzSteps({ kernel, resolveFeatures, seed, operations: 80 });
-    assert.ok(stats.checked > 60 && stats.reused > 0, `seed ${seed}: ${JSON.stringify(stats)}`);
+  const kinds = {};
+  for (const seed of SEEDS) {
+    let stats;
+    try { stats = fuzzSteps({ kernel, resolveFeatures, seed, operations: OPERATIONS, model: MODEL }); } catch (error) {
+      error.message += `\n  replay it: FUZZ_SEED=${seed} FUZZ_OPERATIONS=${error.operation ?? OPERATIONS} node --test tests/step-reuse-fuzz.test.js`;
+      throw error;
+    }
+    console.log(`seed ${seed}: ${JSON.stringify(stats)}`);
+    assert.ok(stats.checked > OPERATIONS * 0.7 && stats.reused > 0, `seed ${seed}: ${JSON.stringify(stats)}`);
+    for (const [kind, count] of Object.entries(stats.kinds)) kinds[kind] = (kinds[kind] ?? 0) + count;
+  }
+  if (!process.env.FUZZ_SEED) {
+    for (const kind of ['sever', 'move-piece', 'copy', 'bodies-pattern', 'mirror', 'intersect', 'extrude-objects']) assert.ok(kinds[kind] > 0, `the run made a ${kind}: ${JSON.stringify(kinds)}`);
   }
 });

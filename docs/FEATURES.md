@@ -600,7 +600,8 @@ SOLID. The right panel contains options and properties only.
 - Live on-canvas controls appear on the shape being drawn (handles; its sizes are the typed fields above) and on
   placed/selected/reopened geometry: circle center and rim, rectangle corners/edges with Width/Height,
   line endpoints/Length, and arc center/endpoints/radius/curvature. Circle movement
-  preserves radius; resizing preserves center. Rectangles remain rectangular.
+  preserves radius; resizing preserves center. Rectangles remain rectangular. A circle or arc Tangent to a line keeps
+  its side of the line while its handles are dragged (see Tangent below).
   Type into a canvas size field and press Enter to resize, **not** finish the sketch.
   Existing driving dimensions can be intentionally edited there; incompatible handle
   drags are explicitly locked/refused rather than silently breaking constraints.
@@ -646,11 +647,18 @@ SOLID. The right panel contains options and properties only.
   over the sketch geometry and does not modify it.
 - **Constraints** (SKETCH ribbon, CONSTRAINTS group and menu): Coincident (two points, or a point
   on a line, circle, arc or ellipse), Collinear, Concentric, Midpoint (line or arc), Fix/Unfix,
-  Horizontal, Vertical, Parallel, Perpendicular, Tangent (line–circle/arc, the circle or arc keeping the side of the
-  line it is on while a point is dragged, however far one drag step goes: a free line is pushed ahead of it, against a
-  fixed line a circle of set size stops there, and a line end dragged to where the line could only be on the circle's
-  other side slides along the line instead; it crosses to the other side only where it cannot stay, its size being free
-  and the line unable to move; circle/arc–circle/arc,
+  Horizontal, Vertical, Parallel, Perpendicular, Tangent (line–circle/arc; while the pointer drags geometry, the circle
+  or arc keeps the side of the line it was on when the drag began, however far the pointer goes: a dragged point (a
+  centre, a line end) and a dragged handle (a circle's or arc's centre handle, a rectangle's corner or edge, an arc's
+  radius or curvature). A free line is pushed ahead of it; against a fixed line a dragged centre point of a circle of set
+  size stops there, and a circle or arc of set size moved by its centre handle slides along the line; a line end dragged
+  to where the line could only be on the circle's other side slides along the line instead. It goes to the other side
+  only where it cannot stay: a circle or arc of free size whose centre point is dragged across a line that cannot move;
+  and moved by its centre handle, which keeps its size, one of free size goes to the far side of such a line only where
+  the pointer puts it exactly one radius beyond, as before. A handle that holds its geometry at the pointer (a corner,
+  an edge, a radius) keeps the side where that can be solved, and otherwise reads the side where it puts the geometry, as
+  before. Typed edits (a typed Sketch Move, a text's typed angle, a typed size or dimension) read the side where they put
+  the geometry; circle/arc–circle/arc,
   inside or outside; where an end of one is held on the other by a point-on-curve Coincident, tangent at that point,
   inside or outside as they touch, which follows the curves while they are dragged; deleting the Coincident leaves a
   Tangent of the kind they touch with at that moment, even in a sketch saved by an older version),

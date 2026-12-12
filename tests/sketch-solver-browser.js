@@ -287,6 +287,56 @@ export async function exerciseSketchSolver(page, mode) {
   await finish(page);
   console.log(`PASS ${mode}: Project face and edge, upstream change followed (extrude rebuilt), Break Link with undo`);
 
+  // ---- A circle Tangent to a line, dragged by its centre handle across the line: it keeps its side ----------------------
+  // Real pointer events on the circle's move handle (every pointer move solves again from where the drag began). Against a
+  // free line the line is pushed ahead of the circle; against a fixed line a circle of set size slides along it, also where
+  // the pointer is exactly one radius beyond the line (where the circle used to jump across).
+  await fresh(page); await create(page);
+  await tool(page, 'Line'); await typedPoint(page, -20, 0); await typedSize(page, 40, 0); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+  await tool(page, 'Circle'); await typedPoint(page, 0, 5); await typedSize(page, 10);
+  s = await draft(page);
+  const tl = s.entities.find((e) => e.kind === 'line'), tc = s.entities.find((e) => e.kind === 'circle');
+  await tool(page, 'Tangent'); await click(page, [12, 0], { alt: false }); await click(page, [0, 10], { alt: false });
+  s = await draft(page); assert.equal(s.constraints.at(-1).type, 'tangent'); tangencyHolds(s);
+  // Which side of the line the circle's centre is on, against the line's direction.
+  const side = (s) => { const d = lineDir(s, entity(s, tl.id)), a = pt(s, entity(s, tl.id).a), c = pt(s, entity(s, tc.id).c); return Math.sign(d[0] * (c[1] - a[1]) - d[1] * (c[0] - a[0])); };
+  assert.equal(side(s), 1);
+  const dragCentre = async (to) => {
+    s = await draft(page);
+    await tool(page, 'Select'); await click(page, [pt(s, tc.c)[0] + entity(s, tc.id).r, pt(s, tc.c)[1]], { alt: false });
+    const box = await boxOf(page.locator('[data-sketch-handle="move"] .sk-handle-hit'));
+    const from = await at(page, pt(s, tc.c)), dest = await at(page, to), x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + dest.x - from.x, y + dest.y - from.y, { steps: 12 }); await page.mouse.up();
+    return draft(page);
+  };
+  // The pointer is rounded to the visible grid (src/view-orientation.js: gridLevel(distance).scale / 2).
+  const grid = await page.evaluate(() => {
+    const [position, target] = JSON.parse(document.querySelector('#viewport canvas').dataset.camera);
+    return 10 ** Math.floor(Math.log10(Math.hypot(...position.map((v, i) => v - target[i])) / 6)) / 2;
+  });
+  const snapped = (p) => p.map((v) => Math.round(v / grid) * grid);
+  assert.ok(grid <= 5, `grid ${grid}`);
+  s = await dragCentre(snapped([0, -10]));
+  assert.deepEqual(pt(s, tc.c), snapped([0, -10]), 'the centre followed the pointer below where the line was');
+  assert.equal(side(s), 1, 'free line: the circle is still above the line');
+  tangencyHolds(s);
+  assert.ok(pt(s, tl.a)[1] < -12 && pt(s, tl.b)[1] < -12, 'free line: pushed down ahead of the circle');
+  assert.equal(entity(s, tc.id).r, 5);
+  await page.getByRole('button', { name: 'Draft Undo', exact: true }).click();
+  s = await draft(page); assert.deepEqual(pt(s, tc.c), [0, 5], 'the drag is one draft step');
+  // Fix the line and set the circle's size.
+  await tool(page, 'Fix/Unfix'); await click(page, [12, 0], { alt: false });
+  const size = await dimensionAt(page, [[5, 5]], [12, 12], 10);
+  assert.ok(['radius', 'diameter'].includes(size.type));
+  // One radius below the line, on the grid: the pointer row where the circle used to jump across.
+  s = await dragCentre([5, -5]);
+  assert.deepEqual([pt(s, tl.a), pt(s, tl.b)], [[-20, 0], [20, 0]], 'the fixed line has not moved');
+  assert.deepEqual(pt(s, tc.c), [5, 5], 'fixed line: the circle slid along it with the pointer, one radius above it');
+  assert.equal(side(s), 1, 'fixed line: still above it');
+  tangencyHolds(s);
+  await page.keyboard.press('Escape'); await finish(page);
+  console.log(`PASS ${mode}: a circle Tangent to a line, dragged by its centre across it, keeps its side (free line pushed, fixed line slid along)`);
+
   // ---- A project saved before this change opens and rebuilds identically ---------------------------------
   await page.evaluate(() => { delete window.showSaveFilePicker; delete window.showOpenFilePicker; });
   page.once('dialog', (dialog) => dialog.accept());

@@ -1106,8 +1106,9 @@ export function dragPoint(sketch, pointId, target) {
   return drag(null);
 }
 
-export function constraintResidual(sketch) {
-  const m = buildModel(sketch);
+// `before`: as for solveSketch, the circles and arcs Tangent to a line are measured on the side of it they were on there.
+export function constraintResidual(sketch, { before = null } = {}) {
+  const m = buildModel(sketch, new Map(), before);
   const x = Float64Array.from(m.values);
   return maxAbs(m.rows.map((row) => row.f(x)));
 }

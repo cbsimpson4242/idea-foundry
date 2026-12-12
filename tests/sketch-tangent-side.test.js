@@ -362,3 +362,33 @@ test('drags compared with how they were before drags kept the side: everything t
   assert.ok(keptSide > 40 && crossedAsBefore > 5, `${keptSide} kept, ${crossedAsBefore} as before`);
   assert.ok(allowedBefore > 40);
 });
+
+// The sketch UI's drag: every pointer move starts again from the sketch where the drag began (`initial`), and a refused move
+// leaves what the last accepted one showed. (`steps` above chains each step from the last result instead.)
+const fromStart = (initial, id, targets) => {
+  let shown = initial;
+  return targets.map((target) => { const r = dragPoint(initial, id, target); if (r.ok) shown = r.sketch; return { target, ok: r.ok, sketch: shown }; });
+};
+const pointerPath = (from, to, n, grid) => Array.from({ length: n }, (_, k) => [from[0] + (to[0] - from[0]) * (k + 1) / n, from[1] + (to[1] - from[1]) * (k + 1) / n].map((v) => Math.round(v / grid) * grid + 0));
+
+test('pointer drags as the sketch UI makes them, each move from where the drag began, keep the side all the way', () => {
+  // A free line: the centre dragged down through it and back up, on a 0.5 grid. The line is pushed ahead of the circle.
+  const free = lineAndCircle();
+  for (const { target, ok: accepted, sketch: s } of fromStart(free, 'c', [...pointerPath([0, 5], [3, -12], 17, 0.5), ...pointerPath([3, -12], [-4, 6], 18, 0.5)])) {
+    assert.equal(accepted, true, `(${target})`);
+    assert.deepEqual(P(s, 'c'), target, `(${target}): the centre is at the pointer`);
+    assert.equal(sideOf(s, 'L', 'K'), 1, `(${target}): above the line`);
+    touches(s, 'L', 'K', `(${target})`);
+  }
+  // A fixed line, the circle's radius set: pressed against the line, never across it.
+  for (const { target, sketch: s } of fromStart(lineAndCircle({ fixLine: true, radius: true }), 'c', [...pointerPath([0, 5], [4, -10], 15, 1), [4, -5], [-3, -5]])) {
+    assert.equal(sideOf(s, 'L', 'K'), 1, `(${target}): above the line`);
+    close(P(s, 'c')[1], 5, STORED, `(${target}): one radius above the line`);
+  }
+  // The Horizontal line under a fixed circle, its end dragged up past the circle and back, between snapped rows and off them.
+  for (const { target, sketch: s } of fromStart(horizontalUnderFixedCircle(), 'b', [...pointerPath([20, 0], [15, 12], 24, 0.5), [15, 10], [15, 10.5], [15, 10], [15, 9.7]])) {
+    close(P(s, 'a')[1], 0, STORED, `(${target}): the line stays on v = 0`);
+    close(P(s, 'b')[1], 0, STORED, `(${target}): the line stays on v = 0`);
+    assert.equal(sideOf(s, 'L', 'K'), 1, `(${target}): below the circle`);
+  }
+});

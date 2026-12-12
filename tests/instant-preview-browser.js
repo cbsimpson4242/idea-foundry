@@ -191,11 +191,20 @@ export async function exerciseBoxFillet(page, part, shots) {
   assert.equal(draft.kind, 'fillet');
   assert.ok(draft.size > 1, `the drag set a radius (${draft.size})`);
   assert.ok(changed < 0.03, `the proxy and the exact preview of the same radius look alike (${(changed * 100).toFixed(2)}% of pixels differ)`);
-  // A refused size: drawn at once, then the kernel's refusal shows and the proxy goes.
+  // 25 mm runs past the 20 mm front face: the arc stays tangent to the 30 mm top and ends where it leaves the body at the bottom
+  // (round-sweep.js); the corner it cuts is 25·20 less the circle's area between w = 5 and w = 25 from its centre, along 40 mm.
   await page.locator('#round-size').fill('25');
+  const circle = (w) => (w * Math.sqrt(625 - w * w) + 625 * Math.asin(w / 25)) / 2;
+  const past = 40 * 30 * 20 - 40 * (25 * 20 - (circle(25) - circle(5)));
+  await page.waitForFunction((volume) => {
+    const s = document.querySelector('#status');
+    return s.dataset.state === 'ready' && JSON.parse(s.dataset.roundDraft || 'null')?.size === 25 && Math.abs(Number(s.dataset.previewVolume) - volume) < 1e-6 * volume;
+  }, past, { timeout: 30000 });
+  // A refused size (40 mm would touch neither face): drawn at once, then the kernel's refusal shows and the proxy goes.
+  await page.locator('#round-size').fill('40');
   await page.waitForFunction(() => document.querySelector('#status').dataset.state === 'error', null, { timeout: 30000 });
   assert.equal(await instant(page), '', 'no proxy implies the refused size worked');
-  assert.match(await status(page).innerText(), /OCCT|fit|large|fillet/i);
+  assert.match(await status(page).innerText(), /no longer touch either face/);
   // Variable radius has no proxy: it previews exactly, as before ("Updating preview…").
   await page.locator('#round-size').fill('3');
   await exactShown(page);

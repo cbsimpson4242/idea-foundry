@@ -181,7 +181,11 @@ test('sizes that do not fit are refused with a message, not rounded off to somet
   // The message says which size is too large and how large it can be there, and that size does build.
   assert.throws(() => run([box, round('fillet', 2, 40, [topEdge(base)])]), /OCCT round failed: Radius B \(40 mm\) is too large for this edge: the fillet would run past the face beside it\. Radius B fits up to 10 mm there\.$/);
   assert.doesNotThrow(() => run([box, round('fillet', 2, 10, [topEdge(base)])]));
-  assert.throws(() => run([box, round('chamfer', 2, 40, [topEdge(base)])]), /OCCT round failed: The distance is too large/);
+  // A chamfer is a plane: past the 10 mm face it carries on and cuts the corner wedge (round-sweep.js): 2 mm along the top, 40 mm
+  // down the side, of which the 10 mm box keeps the part above its bottom (a trapezoid 2 mm to 1.5 mm wide, 10 mm deep).
+  near(run([box, round('chamfer', 2, 40, [topEdge(base)])]).volume, 1000 - 10 * (2 + 1.5) / 2 * 10, 1e-9);
+  // Until nothing would be left.
+  assert.throws(() => run([box, round('chamfer', 30, 30, [topEdge(base)])]), /OCCT round failed: The distance is too large for this edge: nothing would be left of the body\.$/);
   const cyl = run([cylinder]);
   assert.throws(() => run([cylinder, round('fillet', 6, 2, [rim(cyl, 10)])]), /OCCT round failed: Radius A \(6 mm\) is too large for this edge: the fillet would reach the axis the edge turns about\. Radius A fits up to 4\.99 mm there\.$/);
   assert.doesNotThrow(() => run([cylinder, round('fillet', 4.99, 2, [rim(cyl, 10)])]));

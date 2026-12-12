@@ -291,6 +291,9 @@ export function resolveEdge(ref, candidates, names, matches, prior = null, resol
 // storedEdgeNames), and `priorName`, the release's name for it (null: it gives none), only where that differs. `edges`: [{ m, faces }]
 // (face indices of the body), `sets`: the body's face name sets by face index with the kernel's marks (null: no names).
 // -> a list parallel to `edges` of { name?, priorName? }.
+// (One of the four places a drawing view's model table and its references depend on the naming scheme: edgeRecordNames,
+// face-names.js faceRecordNames, edgeResolver with resolveEdgeIn, face-names.js faceRecordIndex. A change to how names are read or
+// stored extends these, and the drawing code follows.)
 export function edgeRecordNames(edges, sets) {
   if (!sets) return edges.map(() => ({}));
   const { names, prior } = edgeNamesWithPrior(edges, sets);
@@ -305,6 +308,9 @@ export function edgeRecordNames(edges, sets) {
 // `name`; the names the release gives, a record's `priorName` where it has one), each indexed by face name when first asked. Build it
 // once per body's records and resolve every reference on it: a resolution then costs the edges that share a name with the stored
 // one, not every edge of the body.
+// (One of the four places a drawing view's model table and its references depend on the naming scheme: edgeRecordNames,
+// face-names.js faceRecordNames, edgeResolver with resolveEdgeIn, face-names.js faceRecordIndex. A change to how names are read or
+// stored extends these, and the drawing code follows.)
 export function edgeResolver(records) {
   const names = records.map((record) => record.name ?? null);
   const prior = records.some((record) => record.priorName !== undefined) ? records.map((record, index) => (record.priorName !== undefined ? record.priorName : names[index])) : null;

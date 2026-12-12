@@ -236,7 +236,15 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
   name exactly as every other picker stores it (an edge's record name, a face's through `storedFaceName`), the `full` mark included
   where the item's names differ from the release's (`docs/TOPOLOGY_NAMING.md`, *Which names a reference was stored against*), the
   index and the geometry (`g`): the name finds it again after the model changes, the geometry is the fallback, and it also gives the
-  value a dimension had when its geometry is gone. The kernel's internal marks never reach the table, a reference or a file
+  value a dimension had when its geometry is gone. The table's names are the mesh records' names as far as the name sets go; a name's
+  order among items of the same names (`index` and `of` along `axis`) is counted in the table's own lists and can differ from the
+  mesh's for the same item: faces are ordered by the centres of their boxes (the mesh's by OpenCascade's centre of each face), and the
+  edges are every edge of the body between two faces (the mesh's only the roundable ones). A drawing reference is only ever made from
+  the table (`drawing-measure.js refFromSource`, `refreshedRef`) and resolved on a table (`resolveRef`), so its stored order is always
+  counted in the same kind of list it was stored from; it is never resolved on the mesh's records, nor a mesh pick's on the table.
+  The drawing code depends on the naming scheme in four places only, which a change to the names extends: `topology-names.js
+  edgeRecordNames` and `face-names.js faceRecordNames` (the table's names) and `topology-names.js edgeResolver` / `resolveEdgeIn` and
+  `face-names.js faceRecordIndex` (resolving on it). The kernel's internal marks never reach the table, a reference or a file
   (`tests/naming-marks.test.js`). `p` is a point of an edge (its start, its end, a circle's
   centre); `u` a note leader's place along a straight edge. ids are unique on their sheet and never reused while a document is open.
 - **Positions** are sheet millimetres, so they keep their size on paper: a dimension's label (`at`) from the point it is placed

@@ -488,11 +488,14 @@ function mergeCentres(centres, tolerance) {
 // model and find their edges and faces again after the model changes, by name first (topology-names.js resolveEdge, face-names.js
 // faceCandidates on the names here), without another kernel request (docs/DRAWINGS.md, Dimensions and notes).
 //   edges[i] (the body's edge index i): { a, m, b: start, middle and end, k: 'line' | 'circle' | 'curve', c?, x?, r?, w?: a circle's
-//              centre, axis, radius and sweep, t?: the sweep of all of the body's arcs of that circle together, name?, priorName?: its names as the mesh's edge records have them (topology-names.js
-//              edgeRecordNames: what a pick stores, marked `full` where the release names it otherwise, and the release's name where
-//              it differs) }
+//              centre, axis, radius and sweep, t?: the sweep of all of the body's arcs of that circle together, name?, priorName?: its
+//              names as the mesh's edge records have them (topology-names.js edgeRecordNames: what a pick stores, marked `full` where
+//              the release names it otherwise, and the release's name where it differs; its order among edges of the same names
+//              counted among this table's edges, every edge between two faces, where the mesh counts only the roundable ones) }
 //   faces[i]: { c: centre of its box, k: 'plane' | 'cylinder' | 'other' (its surface), s: its box's size along x, y and z, name?,
-//              priorName?: as the mesh's face records have them (face-names.js faceRecordNames: its public names and order),
+//              priorName?: as the mesh's face records have them (face-names.js faceRecordNames: its public names, and its order among
+//              faces of the same names counted by these box centres: the mesh counts by OpenCascade's face centres, so the order can
+//              differ; a reference stored from this table is resolved on this table),
 //              y?: { x: axis, p: a point on it, r, w: the turn it covers about its axis, t: the turn all of the body's faces of that
 //              cylinder cover together } for a cylinder,
 //              pl?: { x: normal, p: a point of it } for a plane }

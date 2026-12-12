@@ -18,6 +18,7 @@ import { featureOfSession, pickFace, pickPull, pickTool, planeRefOfFace, pullNam
 import { faceEditNamingCost } from '../src/face-ops-names-kernel.js';
 import { canonicalPlane, frameOf } from '../src/frames.js';
 import { parseProject, serializeProject } from '../src/project.js';
+import { fieldOf, messageText } from '../src/messages.js';
 import { multi, rectParts, rectangle, sketchOf } from './sketch-fixtures.js';
 
 before(async () => initializeKernel({ wasmBinary: await readFile(fileURLToPath(import.meta.resolve('replicad-opencascadejs/wasm'))) }));
@@ -171,6 +172,12 @@ test('a face that is really gone gives the step\'s repairable error, never anoth
   for (const [kind, cut] of Object.entries(gone)) {
     const picked = KINDS[kind](run(before_(kind)));
     assert.throws(() => run([...before_(kind), cut, picked]), (error) => error.featureId === 'f3' && MESSAGES[kind].test(error.message), kind);
+    // A selection problem, not a size: the message names no input field (docs/MESSAGES.md: the panel shows it below the last field
+    // while the step is edited, the timeline and one notice after a rebuild), and it is shown in the kernel's own words.
+    let failure = null;
+    try { run([...before_(kind), cut, picked]); } catch (error) { failure = error; }
+    assert.equal(fieldOf(picked.type, failure.message), '', kind);
+    assert.match(messageText(failure.message, { command: picked.type }), MESSAGES[kind], kind);
   }
   // Delete Face of a blend whose fillet is taken out upstream: the blend is gone.
   const picked = KINDS['Delete Face'](run(before_('Delete Face')));

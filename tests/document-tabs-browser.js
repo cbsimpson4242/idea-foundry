@@ -385,7 +385,9 @@ export async function exerciseDocumentTabs(page, { mode, dialogs }) {
   await page.locator('#file-new').click();
   await page.waitForFunction(() => document.querySelectorAll('#doc-tabs .doc-tab').length === 3);
   const scratch = await shown(page);
-  await idle(page, 0);
+  // Not `idle`: over the new tab the notice names the newest failure of another tab (Beta's), so #status says "error".
+  await page.waitForFunction(() => { const s = document.querySelector('#status'); return !['working', 'loading'].includes(s.dataset.state) && s.dataset.tool === 'idle' && JSON.parse(s.dataset.features || '[]').length === 0; }, null, { timeout: 120000 });
+  await onlyIn(page, '#canvas-notice', /In "Beta": Could not save the project: the B disk is full/, { timeout: 10000 });
   await page.evaluate(() => { window.__next = 'Scratch.foundry.json'; });
   await failSave('the scratch disk is full');
   await onlyIn(page, '#canvas-notice', /^Could not save the project: the scratch disk is full/, { timeout: 10000 });

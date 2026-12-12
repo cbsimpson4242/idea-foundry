@@ -9,10 +9,11 @@
 // is tried only after every side-keeping attempt (the hard path, the point moved alone, the fallback) has failed.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addConstraint, constraintResidual, dragPoint, fixedPoints, solveSketch } from '../src/sketch-solver.js';
+import { addConstraint, constraintResidual, dragPoint, fixedPoints, solveCount, solveSketch } from '../src/sketch-solver.js';
+import { createSketchDraft } from '../src/sketch-draft.js';
 import { moveSketch } from '../src/sketch-modify.js';
 import { coordinates, entityOf } from '../src/sketch-model.js';
-import { sketchOf } from './sketch-fixtures.js';
+import { rectParts, sketchOf } from './sketch-fixtures.js';
 
 const ok = (r) => { assert.equal(r.ok, true, r.error); return r.sketch; };
 const P = (s, id) => coordinates(s, id);
@@ -391,4 +392,42 @@ test('pointer drags as the sketch UI makes them, each move from where the drag b
     close(P(s, 'b')[1], 0, STORED, `(${target}): the line stays on v = 0`);
     assert.equal(sideOf(s, 'L', 'K'), 1, `(${target}): below the circle`);
   }
+});
+
+test('a drag that cannot change which side of a line a Tangent circle is read on solves no more often than before', () => {
+  // A rectangle (its corner p1 fixed, its bottom edge 20 long), a line N held Tangent to an arc A at their shared end n2, and
+  // apart from them a line L with a circle K Tangent to it. Nothing dragged below is an end of L or the centre of K, and the
+  // Tangent of N and A is held at n2 (it never reads a side), so keeping the side cannot change any of these drags.
+  const parts = rectParts(20, 10, 40, 0);
+  let s0 = sketchOf({
+    points: { ...parts.points, a: [-20, 0], b: [20, 0], c: [0, 5], n1: [30, -20], n2: [40, -20], ac: [40, -15], ae: [45, -15] },
+    lines: { ...parts.lines, L: ['a', 'b'], N: ['n1', 'n2'] }, circles: { K: ['c', 5] }, arcs: { A: ['ac', 'n2', 'ae', true] },
+    constraints: [{ type: 'horizontal', line: 'e1' }, { type: 'horizontal', line: 'e3' }, { type: 'vertical', line: 'e2' }, { type: 'vertical', line: 'e4' }],
+  });
+  for (const spec of [{ type: 'fix', points: ['p1'] }, { type: 'length', line: 'e1', value: 20 }, { type: 'tangent', entities: ['L', 'K'] }, { type: 'tangent', entities: ['N', 'A'] }]) s0 = ok(addConstraint(s0, spec));
+  const counted = (run) => { const start = solveCount(); const result = run(); return { result, solves: solveCount() - start }; };
+  // The hard path (a corner moved freely), the fallback (a corner the bottom edge's length will not let go there), a free
+  // point of the held pair, its shared end, and the arc's centre.
+  const drags = [['p3', [66, 18]], ['p2', [75, 4]], ['p4', [38, 14]], ['n1', [28, -26]], ['n2', [41, -22]], ['ac', [43, -12]]];
+  let fallbacks = 0;
+  for (const [id, target] of drags) {
+    const now = counted(() => dragPoint(s0, id, target)), was = counted(() => asBefore(s0, id, target));
+    assert.equal(now.result.ok, true, `${id}: ${now.result.error}`);
+    assert.deepEqual(now.result, was.result, `${id}: the same drag as before`);
+    assert.ok(now.solves <= was.solves, `${id}: ${now.solves} solves now, ${was.solves} before`);
+    if (was.solves > 1) fallbacks++;
+  }
+  assert.ok(fallbacks >= 1, 'a fallback drag is among them');
+  // A pointer drag of the arc's radius handle (which moves its ends, n2 among them), as the sketch UI makes it, solves as
+  // often as without `drag`.
+  const handle = (options) => counted(() => createSketchDraft(s0).handle('A', 'radius', 6, options));
+  const withDrag = handle({ drag: true }), without = handle({});
+  assert.equal(withDrag.result.ok, true);
+  assert.deepEqual(withDrag.result, without.result);
+  assert.ok(withDrag.solves <= without.solves, `${withDrag.solves} solves with drag, ${without.solves} without`);
+  // The counter counts: a drag that can change the side read (K's centre across a fixed line) tries keeping it first.
+  const fixedLine = lineAndCircle({ fixLine: true });
+  const crossing = counted(() => dragPoint(fixedLine, 'c', [0, -8])), before = counted(() => asBefore(fixedLine, 'c', [0, -8]));
+  assert.deepEqual(crossing.result, before.result);
+  assert.ok(crossing.solves > before.solves, `${crossing.solves} solves keeping the side first, ${before.solves} before`);
 });

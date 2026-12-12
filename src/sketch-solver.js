@@ -676,12 +676,35 @@ function refreshDriven(sketch) {
   }
 }
 
+// How many times solveSketch has run (each call, including the ones it makes itself): for tests and profiling.
+let solves = 0;
+export const solveCount = () => solves;
+
+// Whether writing the points `ids` where a drag puts them (a dragged point, the points a handle moves) can change which side
+// of a line a Tangent circle or arc is read to be on, that is whether `before` can make any difference to the drag: one of
+// them (or the pattern source a pattern copy is moved through) is an end of the line, or the centre of the circle or arc, of
+// a line–circle/arc Tangent that reads its side. A Tangent held at a point (an end shared, or held On the other curve)
+// never reads it, nor one that stores its side.
+export function readsSide(sketch, ids) {
+  const moved = new Set(ids), copies = patternRelations(sketch).points;
+  for (const id of ids) if (copies.has(id)) moved.add(copies.get(id).source);
+  return sketch.constraints.some((c) => {
+    if (c.type !== 'tangent' || c.side !== undefined) return false;
+    const found = c.entities?.map((id) => lookup(sketch, id));
+    if (!found?.every(Boolean)) return false;
+    const L = found.find((f) => f.kind === 'line'), R = found.find((f) => f.kind === 'circle' || f.kind === 'arc');
+    if (!L || !R || tangentPoint(sketch, c) !== undefined) return false;
+    return [L.entity?.a, L.entity?.b, R.entity.c].some((id) => id !== undefined && moved.has(id));
+  });
+}
+
 // Re-satisfies every constraint starting from the current geometry. `fixed` maps point ids to
 // positions that are held. `mobility` maps point ids to how freely they move (default 1).
 // Returns { ok, sketch } or { ok: false, code, error }.
 // `before`: for a drag, the sketch as it was before the target was written (see buildModel); the circles and arcs Tangent to
 // a line stay on the side of it they were on there.
 export function solveSketch(sketch, { fixed = {}, mobility = {}, focus = null, before = null } = {}) {
+  solves++;
   try { validateSketchPatterns(sketch, { geometry: false }); } catch (e) { return fail('pattern', e.message); }
   const problem = sketch.constraints.map((constraint) => checkConstraint(sketch, constraint)).find(Boolean);
   if (problem) return fail('unsupported', problem);
@@ -1095,9 +1118,9 @@ export function dragPoint(sketch, pointId, target) {
     return solveSketch(moved(), { mobility: { [id]: 1e-3 }, before });
   };
   // A circle or arc Tangent to a line keeps the side of it that it was on before this step (see buildModel `before`): the
-  // drag is tried that way first. Without such a Tangent `before` changes nothing, so the drag is what it always was.
-  const sides = sketch.constraints.some((c) => c.type === 'tangent' && c.entities?.some((e) => lookup(sketch, e)?.kind === 'line'));
-  if (!sides) return drag(null);
+  // drag is tried that way first. Where the target written cannot change which side one is read to be on (the point is no
+  // end of such a line and no centre of such a circle or arc), `before` changes nothing, so the drag is what it always was.
+  if (!readsSide(sketch, [pointId])) return drag(null);
   const kept = drag(sketch);
   if (kept.ok) return kept;
   // Where the side cannot be kept (a circle of free size against a line that cannot move, its centre taken across the line),

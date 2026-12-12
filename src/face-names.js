@@ -376,6 +376,7 @@ function onPlane(point, found) {
 function setPath(value, path, leaf) {
   if (!path.length) return leaf;
   const [key, ...rest] = path;
+  if (Array.isArray(value)) return value.map((item, index) => (index === key ? setPath(item, rest, leaf) : item));
   return { ...value, [key]: setPath(value[key], rest, leaf) };
 }
 

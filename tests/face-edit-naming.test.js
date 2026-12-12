@@ -162,6 +162,30 @@ test('each face edit follows an upstream resize and a Move of the body, and its 
   }
 });
 
+test('a Move Face of faces of two bodies follows an upstream move of one of them, and fails as a whole when a face is gone', () => {
+  // Two coplanar rings on XY, 10 mm tall (outer f1: r 10..20; inner f3: r 5..10), their bottoms moved down 2 mm together, picked by
+  // name as the interface picks them. The inner ring is then moved 1 mm sideways upstream: its bottom follows by name.
+  const ring = (id, outer, inner, u = 0) => [{ id, type: 'cylinder', operation: 'new', placement: XY, u, v: 0, diameter: 2 * outer, height: 10 },
+    { id: `${id}0`, type: 'cylinder', operation: 'cut', target: id, placement: XY, u, v: 0, diameter: 2 * inner, height: 10 }];
+  const rings = (u = 0) => [...ring('f1', 20, 10), ...ring('f3', 10, 5, u)];
+  const pick = (features) => {
+    const mesh = run(features);
+    let session = newModifySession('move-face', { inputMesh: mesh });
+    for (const body of ['f1', 'f3']) session = pickFace(session, mesh.faces.find((face) => face.body === body && face.normal === '-z'));
+    return featureOfSession({ ...session, texts: { ...session.texts, dz: '-2' } }, 'f9');
+  };
+  const stored = pick(rings());
+  assert.deepEqual(stored.bodyFaces.map((group) => group.faces[0].name), [{ faces: ['f1:bottom'] }, { faces: ['f3:bottom'] }]);
+  const moved = run([...rings(1), stored]);
+  sameModel(moved, run([...rings(1), pick(rings(1))]), 'the inner ring moved');
+  assert.ok(Array.isArray(moved.faceRefresh?.f9?.bodyFaces) && moved.faceRefresh.f9.bodyFaces.length === 2, 'the groups are brought up to date');
+  sameModel(run(applyFaceRefresh([...rings(1), stored], moved.faceRefresh)), moved, 'rebuilt from the brought-up-to-date recipe');
+  // The inner ring's bottom cut away upstream: the whole step fails, naming the body and the face; nothing is built from the other.
+  const floor = { id: 'f8', type: 'box', operation: 'cut', placement: XY, u: -12, v: -12, length: 24, width: 24, height: 0.5, lift: -0.25 };
+  const cutRings = [...rings(), { ...floor, target: 'f3' }];
+  assert.throws(() => run([...cutRings, stored]), (error) => error.featureId === 'f9' && /^OCCT move-face failed: Body f3, face 1 of 1: A face to move no longer exists/.test(error.message));
+});
+
 test('a face that is really gone gives the step\'s repairable error, never another face and never the remaining faces only', () => {
   // A Cut that takes the block's top slab off (the top f2:end is gone; the cut's floor is the new top), and one that takes the right
   // end off (the right wall f2:side:e2 is gone).

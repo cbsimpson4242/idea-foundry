@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { startToEdit } from './box-tool-browser.js';
 import { originPlane } from './origin-pick.js';
+import { onlyIn, nowhere } from './message-places.js';
 
 // Document tabs (Fusion's) through the real page: + and File ▸ New open new tabs, two documents keep different bodies and their own
 // Undo history, switching back and forth rebuilds nothing (the kernel request counter of `?timing` stays put) and a document that is
@@ -23,6 +24,10 @@ export const tabsInitScript = () => {
     async isSameEntry(other) { return other?.name === name; },
     async getFile() { return new File([window.__files.get(name) ?? ''], name, { type: 'application/json' }); },
     async createWritable() {
+      // A write held by the test (window.__writeGate) fails once it is let through: a Save that fails while another tab is shown.
+      if (window.__writeGate) { const gate = window.__writeGate; window.__writeGate = null; window.__writing = true; await gate; window.__writing = false; throw new Error('the disk is full'); }
+      // A write that fails at once with the given words (window.__writeFail), once.
+      if (window.__writeFail) { const words = window.__writeFail; window.__writeFail = null; throw new Error(words); }
       let buffer = [];
       return { async write(data) { buffer.push(data); }, async close() { window.__files.set(name, new Blob(buffer)); }, async abort() { buffer = []; } };
     },
@@ -329,6 +334,80 @@ export async function exerciseDocumentTabs(page, { mode, dialogs }) {
   assert.equal((await shown(page)).id, gamma.id, 'the right-hand neighbour is shown');
   await waitStored(page, (records) => !records.some((record) => record.name === 'Alpha'), 'its recovery copy is gone with it');
   noDialogs('closing');
+
+  // ---- 9b. A failed Save stays with its document: said over the tab shown when it happened, named, until the next switch; then over
+  // its own tab, and a new tab starts without it ------------------------------------------------------------------------------------
+  await page.evaluate(() => { window.__writeGate = new Promise((resolve) => { window.__letWrite = resolve; }); });
+  await page.keyboard.press('Control+s');
+  await page.waitForFunction(() => window.__writing === true, null, { timeout: 10000 });
+  await tab(page, beta.id).click();
+  await showing(page, beta.id);
+  await page.evaluate(() => window.__letWrite());
+  await onlyIn(page, '#canvas-notice', /In "Gamma": Could not save the project: the disk is full/, { timeout: 10000 });
+  await tab(page, gamma.id).click();
+  await showing(page, gamma.id);
+  await onlyIn(page, '#canvas-notice', /Could not save the project: the disk is full/, { timeout: 10000 });
+  assert.match(await page.locator('#canvas-notice .canvas-notice-text').innerText(), /^Could not save the project/, 'over its own tab it needs no name');
+  await tab(page, beta.id).click();
+  await showing(page, beta.id);
+  await nowhere(page, /Could not save the project/, { timeout: 10000 });
+  assert.equal(await page.locator('#status').getAttribute('data-state'), 'ready', 'Beta is not in error for Gamma\'s failure');
+  await tab(page, gamma.id).click();
+  await showing(page, gamma.id);
+  await onlyIn(page, '#canvas-notice', /^Could not save the project: the disk is full/, { timeout: 10000 });
+  await page.locator('#canvas-notice button[data-action="dismiss"]').click();
+  await nowhere(page, /Could not save the project/, { timeout: 10000 });
+  // An edit and its Undo do not make a failed save untrue: it stays until a save works, Dismiss, or the tab closes.
+  const failSave = async (words) => { await page.evaluate((text) => { window.__writeFail = text; }, words); await page.keyboard.press('Control+s'); };
+  await failSave('the G disk is full');
+  await onlyIn(page, '#canvas-notice', /^Could not save the project: the G disk is full/, { timeout: 10000 });
+  // (A rename of the last step and its Undo: #status says "error" while the failure shows, so a Box is not waited for here.)
+  const lastName = () => page.evaluate(() => JSON.parse(document.querySelector('#status').dataset.features || '[]').at(-1)?.name ?? '');
+  const nameBefore = await lastName();
+  await page.locator('.timeline-feature').last().focus();
+  await page.keyboard.press('F2');
+  await page.locator('#timeline-rename').waitFor({ state: 'visible' });
+  await page.locator('#timeline-rename-input').fill('Renamed while the save failed');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#status').dataset.features || '[]').at(-1)?.name === 'Renamed while the save failed', null, { timeout: 30000 });
+  await onlyIn(page, '#canvas-notice', /Could not save the project: the G disk is full/, { timeout: 10000 });
+  await page.locator('#undo').click();
+  await page.waitForFunction((name) => (JSON.parse(document.querySelector('#status').dataset.features || '[]').at(-1)?.name ?? '') === name, nameBefore, { timeout: 30000 });
+  await onlyIn(page, '#canvas-notice', /Could not save the project: the G disk is full/, { timeout: 10000 });
+  // Each document keeps its own: B's failed save does not erase G's.
+  await tab(page, beta.id).click();
+  await showing(page, beta.id);
+  await failSave('the B disk is full');
+  await onlyIn(page, '#canvas-notice', /^Could not save the project: the B disk is full/, { timeout: 10000 });
+  await tab(page, gamma.id).click();
+  await showing(page, gamma.id);
+  await onlyIn(page, '#canvas-notice', /^Could not save the project: the G disk is full/, { timeout: 10000 });
+  // A tab closed with a failed save takes it along: it does not become the failure of the tab shown next.
+  await page.locator('#file-menu-button').click();
+  await page.locator('#file-new').click();
+  await page.waitForFunction(() => document.querySelectorAll('#doc-tabs .doc-tab').length === 3);
+  const scratch = await shown(page);
+  // A new tab inherits no other tab's failure: it is ready, and says nothing about Beta's or Gamma's.
+  await idle(page, 0);
+  await nowhere(page, /disk is full/, { timeout: 5000 });
+  await page.evaluate(() => { window.__next = 'Scratch.foundry.json'; });
+  await failSave('the scratch disk is full');
+  await onlyIn(page, '#canvas-notice', /^Could not save the project: the scratch disk is full/, { timeout: 10000 });
+  await page.locator(`#doc-tabs .doc-tab[data-doc="${scratch.id}"] .doc-tab-close`).click();
+  await waitTabs(page, ['Beta', 'Gamma'], 'the clean tab closes');
+  await nowhere(page, /scratch disk/, { timeout: 5000 });
+  assert.equal((await shown(page)).id, gamma.id);
+  await onlyIn(page, '#canvas-notice', /^Could not save the project: the G disk is full/, { timeout: 10000 });
+  // A save that works clears that document's failed save; Dismiss clears the other.
+  await page.locator('#canvas-notice button[data-action="dismiss"]').click();
+  await tab(page, beta.id).click();
+  await showing(page, beta.id);
+  await onlyIn(page, '#canvas-notice', /^Could not save the project: the B disk is full/, { timeout: 10000 });
+  await page.keyboard.press('Control+s');
+  await nowhere(page, /disk is full/, { timeout: 10000 });
+  await tab(page, gamma.id).click();
+  await showing(page, gamma.id);
+  await nowhere(page, /disk is full/, { timeout: 5000 });
 
   // ---- 10. A crash of a background tab's engine restarts that engine by itself -------------------------------------------------
   await addBox(page, [-12, 0], [-4, 6], 2);

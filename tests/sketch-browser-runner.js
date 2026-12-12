@@ -6,6 +6,7 @@ import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
 import { exerciseSketch } from './sketch-browser.js';
 import { exerciseSketchIntegration } from './sketch-integration-browser.js';
+import { exerciseSketchMessages } from './sketch-messages-browser.js';
 import { browserModes } from './browser-modes.js';
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',chromiumSandbox:true,headless:true,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 await mkdir('.cache',{recursive:true});
@@ -24,6 +25,10 @@ try{
    await exerciseProfileDiagnostics(page,mode);
    await exerciseSketchIntegration(page,mode);
    await exerciseSketch(page,mode);
+   // A refused sketch command says why in one place (docs/MESSAGES.md), from a new empty document.
+   const messages=await browser.newPage({viewport:{width:1400,height:1000}});messages.on('pageerror',e=>{errors.push(e.message);console.error('PAGE ERROR',e.stack);});
+   try{await messages.goto(page.url());await messages.waitForSelector('#status[data-state="ready"]',{timeout:60000});await exerciseSketchMessages(messages);}
+   finally{await messages.close();}
    if(errors.length)throw new Error(errors.join('\n'));
   }catch(e){
    // Report the original failure first: if the page itself is stuck, the diagnostics below time out and must not replace it.

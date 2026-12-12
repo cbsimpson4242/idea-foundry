@@ -7,7 +7,7 @@
 // steps, or typed) choose among the solutions; the preview is live. OK adds one Move step carrying `align` (one Undo step), which
 // re-resolves its references on every rebuild; Esc / Cancel discards.
 // main.js routes canvas clicks, pointer moves, Enter / Esc and timeline Edit here while it is active.
-import { showFailure } from './failure-view.js';
+import { showPanelMessage } from './messages.js';
 import { expressionRecorder, fieldNumber } from './expression-field.js';
 import { alignMove, alignOptions, nextAlignAngle } from './align.js';
 import { identityMove } from './move-math.js';
@@ -202,6 +202,10 @@ export function createAlignUI({ editor, viewport, changed, canStart, canEdit = c
   };
 
   // ---- Panel -------------------------------------------------------------------------------------------------
+  // What the panel's message line shows for `state` (messages.js routes the editor's error by it, from the state, not the page).
+  function panelMessage(current) {
+    return session ? session.notice || (owns(current.draft) && current.error) || '' : '';
+  }
   function render(current, { unavailable = false } = {}) {
     el.panel.hidden = !session;
     if (!session) return;
@@ -229,8 +233,7 @@ export function createAlignUI({ editor, viewport, changed, canStart, canEdit = c
     el.angle.readOnly = locked || !options.angle;
     el.angle.setAttribute('aria-invalid', String(!Number.isFinite(angleOf())));
     el.ok.disabled = locked || !complete() || !owns(current.draft);
-    const text = session.notice || (owns(current.draft) && current.error) || '';
-    showFailure(el.note, text, { command: 'align' });
+    showPanelMessage(el.note, panelMessage(current), { command: 'align' });
   }
   function markers() {
     if (!session) return [];
@@ -271,6 +274,7 @@ export function createAlignUI({ editor, viewport, changed, canStart, canEdit = c
     el.cancel.addEventListener('click', () => cancel());
   }
   return {
+    panelMessage,
     get active() { return Boolean(session); },
     get field() { return session?.field ?? null; },
     owns, start, edit, cancel, confirm, sync, pickAt, pointerMove, pointerLeave, pickBodyRow, pickComponent, render, markers, prompt, attachListeners,

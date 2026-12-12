@@ -1,6 +1,6 @@
 // src/pattern-ui.js — Fusion-style solid-body pattern command (Rectangular / Circular / Path on Path).
 // Owned entirely by the frontend; do NOT edit backend modules through this file.
-import { showFailure } from './failure-view.js';
+import { showPanelMessage } from './messages.js';
 import { isPattern, validatePattern, patternKeys, patternEqual, transformPatternPoint, asLineReference } from './pattern.js';
 import { createPatternHandles } from './pattern-handles.js';
 import { expressionRecorder, readField } from './expression-field.js';
@@ -557,6 +557,16 @@ export function createPatternUI({ editor, viewport, container, changed, kernel =
   function setAP(id, v, locked) { const e = $(id); if (!e) return; e.setAttribute('aria-pressed', String(v)); e.disabled = locked; }
   function setDA(id, v) { const e = $(id); if (!e) return; e.dataset.active = String(v); }
 
+  // What the panel's message line shows for `state` (messages.js routes the editor's error by it, from the state, not the page).
+  function panelMessage(state) {
+    if (!session) return '';
+    const pattering = isDraft();
+    const missing = missingReference();
+    let err = state.error && pattering ? state.error : session.notice ?? '';
+    if (!err && missing) err = missing.prompt;
+    if (!err && !isValid()) { try { validatePattern(candidate()); } catch (e) { err = e.message; } }
+    return err;
+  }
   function renderPanel(state, { unavailable }) {
     const panelEl = $('pattern-panel');
     if (!panelEl) return;
@@ -657,7 +667,7 @@ export function createPatternUI({ editor, viewport, container, changed, kernel =
 
     // Error note
     const missing = missingReference();
-    const noteEl = $('pattern-note'); if (noteEl) { let err = state.error && pattering ? state.error : session.notice??'';if(!err&&missing)err=missing.prompt;if(!err&&!isValid()){try{validatePattern(candidate());}catch(e){err=e.message;}} showFailure(noteEl, err, { command: 'pattern' }); }
+    const noteEl = $('pattern-note'); if (noteEl) showPanelMessage(noteEl, panelMessage(state), { command: 'pattern' });
     // OK stays available when only a reference is missing: pressing it says what to select and arms that field.
     $('pattern-ok').disabled = locked || !(isValid() || missing);
 
@@ -764,7 +774,7 @@ export function createPatternUI({ editor, viewport, container, changed, kernel =
  }else{const sample=inst.filter(i=>!i.seed).at(-1);if(sample){const point=transformPatternPoint(sample,seed),t=sample.tangent??[1,0,0],factor=session.pathMode==='extent'?1:session.pathCount-1;items.push({key:'path',label:'Distance',point,value:session.pathSpacing,vector:viewport.screenVector(point,t.map(v=>v*factor))});}}
  handles.draw(items);updateSuppressOverlay(overlayHost,viewport,container,session,mesh,editor.state.draft.id,afterChange);
  }
-  return { get active() { return isActive(); }, get isDraft() { return isDraft(); }, get session() { return session; },
+  return { panelMessage, get active() { return isActive(); }, get isDraft() { return isDraft(); }, get session() { return session; },
            start, editExisting, visibleMesh, draw, pickSketch, pickBody, canPickFeature, featurePicked, pickFeature, pickAt, pickOriginAxis, pickConstructionRow, cancel, confirm, key, render: renderPanel, attachListeners,
            pointerMove, pointerLeave, edgeLines, faceTint, faceSignature, dataset, prompt };
 }

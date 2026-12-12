@@ -157,7 +157,9 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
   let shown = null;
   const state = () => {
     const next = {
-      features: features(), metadata: metadataHistory[cursor], documentId: entryIds[cursor], timelinePosition, activeFeatures, featureStates: namedStates(featureStates),
+      // `historyId`: the first entry of this history, unique on the page: it changes only when a project is loaded in its place, so
+      // caches of one document (drawing-ui.js view results) can tell a document from the one opened in its place.
+      features: features(), metadata: metadataHistory[cursor], documentId: entryIds[cursor], historyId: entryIds[0], timelinePosition, activeFeatures, featureStates: namedStates(featureStates),
       mesh, draft: draft?.feature ?? null, draftIndex: draft ? draft.index : null,
       draftResolved: draft?.resolved ?? null, pending, exporting, operation: pending ? operation : '', error,
       previewMesh, previewFeature, previewPending, previewStates: namedStates(previewStates),

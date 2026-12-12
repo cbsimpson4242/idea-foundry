@@ -76,7 +76,7 @@ export function failureMessage(error, { features = [], oc = null, prefix = 'OCCT
 // a panel or the status line shows: no "OCCT" prefix, what went wrong and what to try, with advice that depends on the command
 // where that changes it. Texts that are already plain sentences ("Pick a face first.") come back as they are. The raw text stays
 // what editor.js keeps (state.error) and what tests and code match on; the views show this sentence and keep the raw text in a
-// title and data-raw-error (failure-view.js). Pure; tests/failure-text.test.js lists raw texts and their sentences.
+// title and data-raw-error (messages.js showPanelMessage). Pure; tests/failure-text.test.js lists raw texts and their sentences.
 const STEP_ANYWHERE = /^([\s\S]*?)OCCT (evaluation|[\w-]+) failed: ([\s\S]*)$/;
 const NOTHING_CHANGED = /\s*Nothing was changed\.$/;
 // The command a feature type belongs to, for the advice.

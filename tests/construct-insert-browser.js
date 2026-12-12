@@ -190,7 +190,7 @@ export async function exerciseConstructInsert(page, mode) {
   await construct(page, 'Point Through Two Edges');
   await clickWorld(page, [40, 0, 10]);
   await clickWorld(page, [0, 0, 10]);
-  await page.waitForFunction(() => /parallel/.test(document.querySelector('#status').textContent), null, { timeout: 15000 });
+  await page.waitForFunction(() => /parallel/.test(document.querySelector('#plane-error').textContent), null, { timeout: 15000 });
   await page.keyboard.press('Escape');
   await page.locator('#plane-panel').waitFor({ state: 'hidden' });
 

@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { createProjector } from './projection.js';
 import { readPackage } from './threemf-helpers.js';
 import { armFileChooser } from './file-chooser.js';
+import { carriers, onlyIn } from './message-places.js';
 
 const status = (page) => page.locator('#status');
 const read = async (page, name, fallback = null) => { const text = await status(page).getAttribute(`data-${name}`); return text === null ? fallback : JSON.parse(text); };
@@ -279,9 +280,19 @@ export async function exerciseHinge(page) {
   assert.equal((await features(page))[3].moves, 2, 'the hinge now moves its other side');
   const grabNow = turn(grab, [75, 15], driven - 120);
   await dragTurn(page, grabNow, [75, 15], 20, 20);
-  await settled(page);
+  // Not "ready": the refusal shows (data-state="error" says a failure shows somewhere), so wait for the drag to be over.
+  await page.waitForFunction(() => { const s = document.querySelector('#status'); return !s.dataset.jointDragging && !['working', 'loading'].includes(s.dataset.state); }, null, { timeout: 90000 });
   near(await boundsOf(page, 'f1'), before, 'a grounded component cannot be dragged', 1e-3);
+  // The refusal outlives the drag, which ended by itself on release: it is in the canvas notice only (docs/MESSAGES.md) until the
+  // user's next press or key.
+  const refusedDrag = /is grounded: it cannot be dragged/;
+  await onlyIn(page, '#canvas-notice', refusedDrag, { timeout: 10000 });
+  await page.waitForTimeout(600);
+  await onlyIn(page, '#canvas-notice', refusedDrag, { timeout: 1000 });
+  assert.equal(await page.locator('#status').getAttribute('data-joint-dragging'), null, 'the drag is over');
   await menu(page, 'drive');
+  assert.deepEqual(await carriers(page, refusedDrag), [], 'the next press clears it');
+  await settled(page);
   await jointRow(page, joint.id).locator('.joint-name').click();
   await page.waitForFunction(() => document.querySelector('#status').dataset.assembleDraft);
   await page.locator('#assemble-v0').fill(String(driven - 45));

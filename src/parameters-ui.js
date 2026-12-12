@@ -8,6 +8,7 @@
 import { PARAMETER_UNITS, formatInUnit } from './expressions.js';
 import { editUserParameters, evaluateParameters, importUserParametersCsv, nameProblem, parametersOf, setModelInput, userParametersCsv, withModelNote } from './parameters.js';
 import { featureName } from './document.js';
+import { stepErrorText } from './messages.js';
 
 const UNIT_LABELS = { '': 'No Units', mm: 'mm', cm: 'cm', m: 'm', in: 'in', ft: 'ft', deg: 'deg', rad: 'rad' };
 
@@ -20,6 +21,7 @@ export function createParametersUI({ editor, changed, canStart = () => true, sel
     newComment: $('parameters-new-comment'), newValue: $('parameters-new-value'), newOk: $('parameters-new-ok'), newCancel: $('parameters-new-cancel'),
   };
   let open = false;
+  let committing = false; // a change of this panel is being built: its refusal is the panel's (panelMessage)
   let collapsed = false;
   let note = '';
   let noteKind = '';
@@ -42,8 +44,18 @@ export function createParametersUI({ editor, changed, canStart = () => true, sel
   // ---- Commits ----------------------------------------------------------------------------------------------------------------
   async function commit(change, success, options = {}) {
     if (state().pending || state().draft) { say('Finish the current command before changing parameters.', 'error'); return false; }
-    const ok = await editor.changeParameters(change, options);
-    if (ok) say(success, 'ok'); else say(state().error || 'The change was refused.', 'error');
+    committing = true;
+    let ok;
+    try { ok = await editor.changeParameters(change, options); } finally { committing = false; }
+    if (ok) { if (open) say(success, 'ok'); return ok; }
+    // One place for the refusal (docs/MESSAGES.md). While the panel is open its note says it, and the editor's copy is dropped so
+    // the canvas notice does not say it as well (now or after the panel closes). A result that arrives after the panel was closed
+    // (Esc or Close while the change was computing) keeps the editor's copy: the canvas notice then says it, as for any refusal
+    // outside a panel.
+    if (!open) return ok;
+    const why = state().error;
+    editor.dismissError?.();
+    say(why || 'The change was refused.', 'error');
     return ok;
   }
   async function editUser(action, success) {
@@ -205,7 +217,7 @@ export function createParametersUI({ editor, changed, canStart = () => true, sel
         const status = current.featureStates?.[index];
         const group = make('tr', { class: 'param-feature', 'data-feature': item.id });
         const cell = make('th', { colspan: '6', scope: 'rowgroup' }, labelOf(features, item.feature));
-        if (status?.status === 'error') { cell.append(make('span', { class: 'param-feature-error', title: status.error }, ` · ${status.error}`)); group.dataset.error = 'true'; }
+        if (status?.status === 'error') { cell.append(make('span', { class: 'param-feature-error', title: status.error }, ` · ${stepErrorText(status.error, item.feature?.type)}`)); group.dataset.error = 'true'; }
         group.append(cell);
         group.addEventListener('click', () => selectFeature(item.id));
         rows.push(group);
@@ -321,6 +333,9 @@ export function createParametersUI({ editor, changed, canStart = () => true, sel
   }
   return {
     get active() { return open; },
+    // The note line, and the editor's error of a change this panel is still committing (its note says it next): main.js routes
+    // messages by it (docs/MESSAGES.md), so the refusal never reaches the canvas notice while the panel is open.
+    panelMessage(st = state()) { return open ? (committing ? st.error : noteKind === 'error' ? note : '') : ''; },
     open: openDialog, close, render, attachListeners,
     // Esc closes the dialog when the focus is on it (its fields use Esc to undo the typing); elsewhere Esc belongs to the command.
     key(event) { if (open && event.key === 'Escape' && el.panel.contains(document.activeElement)) { close(); event.preventDefault(); return true; } return false; },

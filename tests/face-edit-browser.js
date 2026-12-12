@@ -158,7 +158,9 @@ export async function exerciseFaceEdit(page) {
   await tilt1.fill('0');
   await waitPreviewVolume(page, 15000);
   await tilt0.fill('90');
-  await page.waitForFunction(() => /85/.test(document.querySelector('#status').innerText), null, { timeout: 5000 });
+  // The limit is the panel's to say, under its input, and nowhere else (docs/MESSAGES.md).
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-message="panel"]')].some((line) => !line.hidden && /85/.test(line.textContent)), null, { timeout: 5000 });
+  assert.doesNotMatch(await page.locator('#status').innerText(), /85/);
   await tilt0.fill('30');
   await waitPreviewVolume(page, 15000);
 

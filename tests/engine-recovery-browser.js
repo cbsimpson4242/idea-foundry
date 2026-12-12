@@ -177,7 +177,7 @@ export async function exerciseEngineRecovery(page, mode) {
 
   // 4. A restart that fails too ends in the error state with Restart geometry engine, which works, also from the palette.
   await page.evaluate(() => { window.__failWorkers = true; window.__workers.at(-1).dispatchEvent(new ErrorEvent('error', { message: 'simulated crash' })); });
-  await page.waitForFunction(() => document.querySelector('#status').dataset.state === 'error' && /could not be restarted/.test(document.querySelector('#status').textContent), null, { timeout: 60000 });
+  await page.waitForFunction(() => document.querySelector('#status').dataset.state === 'error' && /could not be restarted/.test(document.querySelector('#canvas-notice').textContent), null, { timeout: 60000 });
   await page.locator('#kernel-restart').waitFor({ state: 'visible' });
   const failedState = await snapshot(page);
   assert.equal(failedState.volume, String(50 * 20 * 10 + 2 * 6000), 'the model on screen is kept in the error state');

@@ -188,6 +188,10 @@ export async function entryOf(source, { engine, brep, stop = () => false, pause 
     stepMs: source.stepMs.map((ms) => (Number.isFinite(ms) ? ms : 0)),
   };
 }
+// What a kept failure (restore's { failure }) answers for an evaluation with `options` (kernel.worker.js): the document's rebuild fails
+// there, so the evaluation is answered with it, except one with a round being edited (`options.edited`): the stricter round checks
+// may refuse an earlier step instead, so it is evaluated. -> the failure to answer with, or null.
+export const keptFailure = (found, options) => (found?.failure && !options?.edited ? found.failure : null);
 export const failureEntry = ({ engine, keys, failure }) => ({ format: CACHE_FORMAT, engine, kind: 'failure', keys: [...keys], failure: { featureId: String(failure.featureId), error: String(failure.error) } });
 
 // A short fingerprint of an entry's parts (its kind, steps, every body's id and the sizes of its shape and display, every pattern

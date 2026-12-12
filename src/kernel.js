@@ -2896,7 +2896,7 @@ const stepReuseAccess = {
 };
 
 // `limits` (tests, benchmarks): { retainedCount, rungCount, retainedBytes, rungMs, rungSteps, rungMinMs } replace the defaults above;
-// `stepReuse: false` turns step reuse off, `stepCount` bounds how many step results it keeps.
+// `stepReuse: false` turns step reuse off, `stepCount` bounds how many step results it keeps (`internedKeys`: its interned keys).
 export function createDocumentEvaluator(limits = {}) {
   const retainedCount = limits.retainedCount ?? RETAINED_COUNT;
   const rungCount = limits.rungCount ?? RUNG_COUNT;
@@ -2910,7 +2910,7 @@ export function createDocumentEvaluator(limits = {}) {
   // Step results reused when a step's own inputs are unchanged, however much earlier in the document changed (step-reuse.js).
   // Its recordings are counted in the estimate below and evicted with the checkpoints (evict), and kept within the bound during an
   // evaluation too (bound, in evaluate).
-  const reuse = limits.stepReuse === false ? null : createStepReuse(stepReuseAccess, { stepCount: limits.stepCount, bytesOf: (body) => bodyBytes(body) });
+  const reuse = limits.stepReuse === false ? null : createStepReuse(stepReuseAccess, { stepCount: limits.stepCount, internedKeys: limits.internedKeys, bytesOf: (body) => bodyBytes(body) });
   let entries = []; // every retained checkpoint except the session's
   let last = { prefix: null, complete: null };
   let recent = null;

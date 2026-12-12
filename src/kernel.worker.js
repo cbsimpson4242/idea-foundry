@@ -5,7 +5,7 @@ import { checkAgainstReplay } from './step-reuse-setting.js';
 import { fetchFonts, fontsMissing, receiveFont } from './sketch-text-font-worker.js';
 import { brokenInstance, failureMessage, instanceHealthy } from './kernel-failure.js';
 import { readExactBodies, transferList, writeExactBodies } from './brep-transfer.js';
-import { createGeometryCache, createIndexedGeometryStore, engineKey } from './geometry-cache.js';
+import { createGeometryCache, createIndexedGeometryStore, engineKey, keptFailure } from './geometry-cache.js';
 import { createGeometryShare, dropLocalEntries } from './geometry-share.js';
 import { createIndexedShareMarks, createMemoryShareMarks } from './geometry-share-marks.js';
 import { createStoreClient } from './store-client.js';
@@ -225,8 +225,8 @@ try {
       const restored = () => cache.restore(features, { onProgress: progress, onRejected: (what) => { rejected = what; } }).catch(() => null);
       return fetched.then((got) => restored().then((found) => { if (got) void share?.settle(got, found, rejected); return { got, found }; })).then(({ got, found }) => {
         if (broken) return undefined;
-        // The document's rebuild fails there; with a round being edited the stricter checks may refuse an earlier step instead.
-        if (found?.failure && !options.edited) self.postMessage({ id, featureId: found.failure.featureId, error: found.failure.error });
+        const failure = keptFailure(found, options);
+        if (failure) self.postMessage({ id, featureId: failure.featureId, error: failure.error });
         else {
           // `from`: the shapes came from the store (the computer that sent them, and the save they were built from).
           const from = got && found?.kept === got.steps ? { from: { machine: got.machine, save: got.save } } : {};

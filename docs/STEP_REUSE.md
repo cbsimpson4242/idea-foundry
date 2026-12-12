@@ -101,6 +101,13 @@ tapped Holes (cosmetic and modelled, Through All), imports and linked parts (inc
 that projects model edges and the extrude of its profile, a Move preview and Apply with a pattern after it, and opening from
 the geometry cache and then editing early steps.
 
+`tests/step-reuse-paths.test.js` reaches the paths no document takes, with a stand-in for what the kernel lends: a recording
+whose analysis throws, a step that consumes an input it never read, a step that deletes a report (and the report writes a step
+that reads everything may make), a reuse that fails half way (what it made so far is freed, the inputs and the recording stay),
+and the reset past the interned-key bound (`internedKeys`, lowered for the test; also inside an evaluator, which stays exactly a
+full replay). It also checks that a kept failure of the rebuilt document (`geometry-cache.js keptFailure`, as the worker answers
+with it) never answers an evaluation with a round being edited.
+
 `tests/step-reuse-fuzz.test.js` (`tests/step-reuse-fuzz.js`) runs seeded random sequences on generated assemblies: edits of
 sizes, Move distances, pattern counts and Extrude distances; inserted Moves, Cuts and bodies; cuts that sever a block in two and
 Moves of the pieces (half of them onto another part, into the reach of the Cuts after them); Moves with Create Copy, Bodies

@@ -600,7 +600,8 @@ SOLID. The right panel contains options and properties only.
 - Live on-canvas controls appear on the shape being drawn (handles; its sizes are the typed fields above) and on
   placed/selected/reopened geometry: circle center and rim, rectangle corners/edges with Width/Height,
   line endpoints/Length, and arc center/endpoints/radius/curvature. Circle movement
-  preserves radius; resizing preserves center. Rectangles remain rectangular.
+  preserves radius; resizing preserves center. Rectangles remain rectangular. A circle or arc Tangent to a line keeps
+  its side of the line while its handles are dragged (see Tangent below).
   Type into a canvas size field and press Enter to resize, **not** finish the sketch.
   Existing driving dimensions can be intentionally edited there; incompatible handle
   drags are explicitly locked/refused rather than silently breaking constraints.
@@ -646,9 +647,30 @@ SOLID. The right panel contains options and properties only.
   over the sketch geometry and does not modify it.
 - **Constraints** (SKETCH ribbon, CONSTRAINTS group and menu): Coincident (two points, or a point
   on a line, circle, arc or ellipse), Collinear, Concentric, Midpoint (line or arc), Fix/Unfix,
-  Horizontal, Vertical, Parallel, Perpendicular, Tangent (line–circle/arc, circle/arc–circle/arc,
+  Horizontal, Vertical, Parallel, Perpendicular, Tangent (line–circle/arc; while the pointer drags geometry (a point
+  such as a centre or a line end, or a handle such as a circle's or arc's centre handle, a rectangle's corner or edge, an
+  arc's radius or curvature), a circle or arc Tangent to a line is kept on the side of the line, in space, that it was on
+  when the drag began. Each pointer move is solved again from where the drag began. The side is a half-plane of the
+  infinite line, whichever way round the line's ends are: a line end dragged past the other end, along the line or not,
+  does not by that change the side, and a line turned by more than a right angle in one move counts as the same line
+  turned the other way by less. The side is kept only where the move would otherwise change it: where the dragged point
+  or handle, put at the pointer, would have the centre on the other side, or where the move solved as before would end
+  with it there (a Horizontal line under a fixed circle, its end dragged past the other end and up, was turned end for
+  end over the circle). Every other move is solved exactly as before, refusals included: a circle of set size moved by its
+  centre handle part way into a line, without crossing it, is refused where it would have to change size. Keeping the
+  side, a free line is pushed ahead of the circle; against a fixed line a circle of set size whose centre point is
+  dragged stops at the line, and one moved by its centre handle slides along it; a line end dragged to where the line
+  could only be on the circle's other side stays on the line, at the point of it nearest the pointer. Where the side
+  cannot be kept (a circle or arc of free size whose centre is dragged across a line that cannot move; moved by its centre
+  handle, which keeps its size, one of free size only exactly one radius beyond such a line), the move is solved as before
+  and the circle comes out on the other side; a move refused that way leaves the last accepted move shown. A handle that
+  holds its geometry at the pointer (a corner, an edge, a radius) keeps the side where that can be solved, and otherwise
+  is solved as before. Typed edits (a typed Sketch Move, a text's typed angle, a typed size or dimension) read the side
+  where they put the geometry; circle/arc–circle/arc,
   inside or outside; where an end of one is held on the other by a point-on-curve Coincident, tangent at that point,
-  inside or outside as it solves to, which the Tangent keeps if the Coincident is deleted),
+  inside or outside as they touch, which follows the curves while they are dragged; deleting the Coincident, or a
+  Modify tool such as Extend dropping it, leaves a Tangent of the kind they touch with at that moment, even in a sketch
+  saved by an older version),
   Equal (lines, circles/arcs, ellipses) and Symmetry (two points or two curves
   about a line). Click the button, then the geometry (Fusion's way), or select first and click the
   button. The sketch origin and its axes can be picked like any point or line. Each constraint has

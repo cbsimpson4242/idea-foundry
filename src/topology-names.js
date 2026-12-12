@@ -204,6 +204,22 @@ export function priorEdgeNames(edges, sets) {
   const prior = priorSets(sets);
   return prior ? edgeNames(edges, prior) : null;
 }
+// edgeNames and priorEdgeNames of one body together (kernel.js meshBodies, a round's edges): the earlier view's names are the same in
+// both (a JOINED_ONLY name is of the public view alone, so the earlier view never has it), so they are made once, and the public view
+// of the prior sets only where some face has such a name. -> { names, prior } (prior null where it is `names`).
+export function edgeNamesWithPrior(edges, sets) {
+  if (!sets) return { names: edges.map(() => null), prior: null };
+  if (!sets.some(hasMarks)) return { names: viewEdgeNames(edges, sets), prior: null };
+  const then = viewEdgeNames(edges, sets.map(earlierNames));
+  const now = viewEdgeNames(edges, sets.map(publicNames));
+  const names = then.map((name, index) => name ?? now[index]);
+  const given = priorSets(sets);
+  if (!given) return { names, prior: null };
+  const shown = viewEdgeNames(edges, given.map(publicNames));
+  return { names, prior: then.map((name, index) => name ?? shown[index]) };
+}
+// Two edge names (or nulls) the same, as stored.
+export const sameEdgeName = (x, y) => x === y || (Boolean(x) && Boolean(y) && x.index === y.index && x.of === y.of && x.axis === y.axis && samePair(x.faces, y.faces) && sameSet(x.faces[0], y.faces[0]));
 function viewEdgeNames(edges, sets) {
   // An edge is named by its faces' own names: a face Extrude side's name is left out of a face that has a name of its own (a side
   // merged into a wall of the body is that wall), so every edge earlier versions named has the name they gave it, and a pick stores

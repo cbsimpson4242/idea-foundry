@@ -53,6 +53,8 @@ export function validFaceName(name, { body } = {}) {
 }
 // The name a reference stores for a face record of the mesh (the record's `name`), with `body` where the reference does not name
 // its body itself; undefined for an unnamed face.
+// Two face name records (or nulls) the same: the same names and the same order among faces of them.
+export const sameFaceName = (x, y) => x === y || (Boolean(x) && Boolean(y) && x.index === y.index && x.of === y.of && x.axis === y.axis && x.faces.length === y.faces.length && x.faces.every((name, at) => name === y.faces[at]));
 export const storedFaceName = (name, body = undefined) => (name ? { faces: [...name.faces], ...(name.of ? { index: name.index, of: name.of, axis: name.axis } : {}), ...(body ? { body } : {}) } : undefined);
 export function checkFaceName(name, what = 'face', options = {}) {
   if (name !== undefined && !validFaceName(name, options)) throw new Error(`The ${what} name is not valid.`);

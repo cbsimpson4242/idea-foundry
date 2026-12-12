@@ -643,11 +643,13 @@ export function shellBodies(feature, bodies, history = []) {
           if (matches.length === 1) return matches[0];
         }
       }
+      // A removed face that is gone is a selection problem, not a thickness problem: the plain repairable message (`final`: no
+      // thickness advice), which the panel shows below the last field and a rebuild on the timeline (docs/MESSAGES.md).
       const face = faces[reference.index];
-      if (!face || !close(center(face), reference.center)) throw new Error('A selected face no longer exists. Re-select the faces to remove.');
+      if (!face || !close(center(face), reference.center)) throw Object.assign(new Error('A selected face no longer exists. Re-select the faces to remove.'), { final: true });
       return reference.index;
     });
-    if (new Set(selected).size !== selected.length) throw new Error('Selected faces have merged. Re-select the faces to remove.');
+    if (new Set(selected).size !== selected.length) throw Object.assign(new Error('Selected faces have merged. Re-select the faces to remove.'), { final: true });
     const removed = feature.tangentChain && selected.length ? tangentFaces(faces, selected) : selected.map(index => faces[index]);
     if (removed.length === faces.length) throw new Error('At least one face must remain to form the shell walls.');
     const inside = feature.direction === 'outside' ? 0 : feature.insideThickness;

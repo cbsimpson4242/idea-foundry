@@ -24,6 +24,7 @@ import { EARLIER_ONLY, NEW_ONLY, besideName, besideNames, earlierNames, edgeName
 import { dependencyGraph } from '../src/timeline.js';
 import { parseProject, projectVersionFor, serializeProject } from '../src/project.js';
 import { circleSketch, multi, rectangle } from './sketch-fixtures.js';
+import { fieldOf, messageText } from '../src/messages.js';
 
 before(async () => {
   await initializeKernel({ wasmBinary: await readFile(fileURLToPath(import.meta.resolve('replicad-opencascadejs/wasm'))) });
@@ -106,6 +107,23 @@ test('a removed face that is really gone gives the repairable error, and is neve
   // A reference whose stored values disagree (its centre off its stored plane) describes no picked face: today's guard refuses it.
   const garbled = { ...picked, faces: picked.faces.map((face, index) => (index ? { ...face, center: [999, 999, 999] } : face)) };
   assert.throws(() => run([...block(), garbled]), /selected face no longer exists/);
+});
+
+test('a removed face that is gone gives the plain repairable message, with no thickness advice and no thickness field', () => {
+  const picked = shellOn(run(block()), ['f2:end']);
+  const slab = { id: 'f9', type: 'box', operation: 'cut', placement: XY, u: -5, v: -5, length: 40, width: 30, height: 0.5, lift: 14.5 };
+  for (const features of [[...block(), slab, picked], [...block(), slab, withoutNames(picked)]]) {
+    let failure = null;
+    try { run(features); } catch (error) { failure = error; }
+    assert.equal(failure?.featureId, 'f3');
+    assert.equal(failure.message, 'OCCT shell failed: A selected face no longer exists. Re-select the faces to remove.');
+    // Not a thickness problem: the message names no field (the panel shows it below the last field, as a missing selection) and
+    // gives no thickness advice.
+    assert.equal(fieldOf('shell', failure.message), '');
+    assert.doesNotMatch(messageText(failure.message, { command: 'shell' }), /thickness/i);
+  }
+  // A thickness problem still names the Inside Thickness field.
+  assert.equal(fieldOf('shell', 'OCCT shell failed: offset failed Try a smaller thickness, a different selection, or another offset type.'), 'inside');
 });
 
 test('the faces a Shell makes are named after the faces they come from, in every direction', () => {
@@ -235,8 +253,9 @@ test('files saved before Shell and Thread names rebuild exactly as they did, als
   assert.deepEqual(valuesOf(shell.slice(0, 4)), { volume: 2914.3904862254817, bodies: ['f2'], faces: 11, vertices: 342, hash: '11a53d51073db275f89ab563b8d6bfaee6433333' });
   assert.deepEqual(valuesOf(thread), { volume: 1398.5730633666483, bodies: ['f1'], faces: 47, vertices: 71814, hash: '7af34cc830b7f4e895d149c876ab0cd7ae0f6792' });
   assert.equal(run(shell).faceRefresh, undefined);
-  // And after an upstream edit, what that version gives: the references without names are found as before, so they fail as before.
-  const shellFailure = { failed: 'f3', message: 'OCCT shell failed: A selected face no longer exists. Re-select the faces to remove. Try a smaller thickness, a different selection, or another offset type.' };
+  // And after an upstream edit, what that version gives: the references without names are found as before, so they fail as before
+  // (the same step and the same face; the message no longer adds the thickness advice, which does not concern a missing face).
+  const shellFailure = { failed: 'f3', message: 'OCCT shell failed: A selected face no longer exists. Re-select the faces to remove.' };
   assert.deepEqual(valuesOf(shell.map((feature) => (feature.id === 'f1' ? rectangle(40, 20, { id: 'f1' }) : feature))), shellFailure);
   assert.deepEqual(valuesOf(shell.map((feature) => (feature.id === 'f2' ? { ...feature, distance: 20 } : feature))), shellFailure);
   assert.deepEqual(valuesOf(thread.map((feature) => (feature.id === 'f1' ? { ...feature, u: 5 } : feature))), { failed: 'f2', message: 'OCCT thread failed: The cylindrical thread face no longer exists or is ambiguous. Reselect it.' });

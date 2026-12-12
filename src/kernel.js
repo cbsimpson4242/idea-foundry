@@ -1079,9 +1079,12 @@ function profileStepTools(feature, bodies, history) {
     throw failure(feature, `could not build the profile solid (${error instanceof Error ? error.message : error}).`);
   }
   // The profile pieces in plane coordinates, each with the sketch entity it is part of: the tools' side faces are named after them.
-  const segments = chosen.flatMap((profile) => (profile.parts ?? [profile]).flatMap((part) => [part.outer, ...part.holes]).flatMap((loop) => loop.segments));
-  const names = tools.map((tool) => extrudeNames(feature.id, tool, feature.source.plane, extrudeSign(feature), segments));
-  return { tools, names };
+  // The tools are owned here until they are returned: a naming that throws frees them.
+  try {
+    const segments = chosen.flatMap((profile) => (profile.parts ?? [profile]).flatMap((part) => [part.outer, ...part.holes]).flatMap((loop) => loop.segments));
+    const names = tools.map((tool) => extrudeNames(feature.id, tool, feature.source.plane, extrudeSign(feature), segments));
+    return { tools, names };
+  } catch (error) { free(tools); throw error; }
 }
 // What a profile Extrude, Revolve, Sweep or Loft does with its exact tool solids (one per profile, owned here): New Body keeps
 // each, Join fuses each with the bodies it reaches, Cut and Intersect act once with their union. With `inference` the operation

@@ -28,6 +28,22 @@ only when it is shown to read nothing that changed. Anything that cannot be show
   - the step reads every body (scope `all`), or
   - the step is a `box` step and its Boolean actually reached the body (below), or
   - the step consumed the body (did not hand it back), or a body it made carries the body's id in its lineage.
+
+  Nor may a step change a body's shape. OpenCascade's Booleans (replicad's and `namedBoolean`, in their default destructive
+  mode) may raise the tolerance of their arguments' edges and vertices in place: a face Extrude's tool shares its source face's
+  edges, and a Join, Cut or Intersect fuses or cuts every body it reaches. Checkpoints and recordings hold the bodies a step was
+  given, so an evaluation that resumes there would start from a body changed by a step that may since have been edited or
+  deleted, and its next Boolean can come out differently from a fresh rebuild (found by the randomized run: a face Extrude
+  joined after one that was deleted gave the same solid with its faces' triangles in another order). So Join, Cut, Intersect
+  (`join`, `cut`, `intersectBodies`: what primitives, Extrudes, Revolve / Sweep / Loft, Holes, Mirror, Rib and Features
+  patterns do with their tools) and face
+  Extrude work on independent copies of the bodies they may change (kernel.js `onCopies`: the same topology in the same order,
+  the face names carried over), and a body passed through is handed back as it was. Their Booleans run on the copies in the same
+  order, so the result is the solid the bodies give; it differs from what earlier versions built only where a Boolean that left
+  a body in place (a Join test that found no contact, a Cut that removed nothing) used to raise that body's tolerances, at the
+  level of rounding (a face centre in its last digits, the order of a face's triangles). Combine, Shell, Thread, Rib's trim,
+  the extents of Extrude, Revolve, Sweep and Loft that run to a body, and Features patterns' own intersect still do their own
+  Booleans on the bodies they are given.
 - **The body list's skeleton**: every body's id, kind, whether it has a shape, its lineage and its pattern layouts, in order.
   This decides id allocation, Boolean targets found by lineage and the layouts every new body inherits. Any change of the
   skeleton before a step means the step replays.
@@ -94,12 +110,19 @@ the whole mesh (bodies in order, ids, volumes, faces and face names, edges, disp
 documents are every project fixture, generated multi-part assemblies (`tests/assembly-model.js`) and targeted cases for Cut
 with no target, a body reached but whole, Combine, Move of several bodies, Mirror, Features and Bodies patterns, joints, a step
 that fails after an early edit, parameters used by many steps, and the editor's edit, preview, Undo, Redo, suppress, unsuppress,
-delete, reorder and marker moves. Further cases: the pieces of a split body (a Move inserted before a later Cut that reaches
+delete, reorder and marker moves. A Boolean step (face Extrude join, cut, new body and two faces; a Join that reaches another
+body) leaves the bodies of the checkpoint it resumed from exactly as they were, written losslessly before and after. Further cases: the pieces of a split body (a Move inserted before a later Cut that reaches
 one piece, and a Fillet inserted on a piece ahead of a Bodies pattern), inserting new steps (a body, a Move carrying an unnamed
 body into a later Boolean's reach), Intersect, Join and Extrude limited to listed bodies (the Objects list, by id and lineage),
 tapped Holes (cosmetic and modelled, Through All), imports and linked parts (including an update of the linked part), a sketch
 that projects model edges and the extrude of its profile, a Move preview and Apply with a pattern after it, and opening from
 the geometry cache and then editing early steps.
+
+`tests/step-reuse-names.test.js` covers face references by name with reuse: a Sketch on a named face (and the Extrude of its
+profile) whose reference an upstream edit brought up to date, reused on the next evaluation whether or not the reported patch
+(`faceRefresh`) was stored; Holes, face Extrudes and construction planes on named faces under resizes, Moves and a rotation;
+references to the faces of a Create Copy (`f3:copy#f2:end`); and a face that a later edit removes, where the repairable error
+is the same with reuse on, off and in a fresh rebuild, and the document builds and reuses again once the face is back.
 
 `tests/step-reuse-paths.test.js` reaches the paths no document takes, with a stand-in for what the kernel lends: a recording
 whose analysis throws, a step that consumes an input it never read, a step that deletes a report (and the report writes a step
@@ -112,8 +135,11 @@ with it) never answers an evaluation with a round being edited.
 sizes, Move distances, pattern counts and Extrude distances; inserted Moves, Cuts and bodies; cuts that sever a block in two and
 Moves of the pieces (half of them onto another part, into the reach of the Cuts after them); Moves with Create Copy, Bodies
 patterns, Mirrors, Intersects, Extrudes limited to listed bodies and Fillets / Chamfers on a block's edges, all on the bodies
-the current document really has; resized rounds; deletions, suppressions, reorders, Undo and Redo. Each result is compared with a
-fresh rebuild. A new or resized round is previewed or applied as being edited (`edited`), and compared with a fresh evaluator's
+the current document really has; Sketches (with the Extrude of a profile), Holes and face Extrudes on named faces of a block or
+of a Create Copy of one, followed by resizes of that block and Moves (with or without Create Copy, some rotating) inserted before
+them; a sketch text with the Extrude of one letter, and edits of the string; resized rounds; deletions, suppressions, reorders,
+Undo and Redo. Each result is compared with a fresh rebuild; when an evaluation reports a face refresh, the patched recipe is
+stored (as the editor does) and compared with a fresh rebuild again. A new or resized round is previewed or applied as being edited (`edited`), and compared with a fresh evaluator's
 cold replay given the same edited set; later evaluations rebuild it without. The unit suite runs two seeds of 70 operations (in
 its own file, about a minute and a half, with a time limit of five minutes a seed); `FUZZ_SEED` and `FUZZ_OPERATIONS` run one seed, and a failure prints the
 command that replays it. `FUZZ=300 FUZZ_SEED=100 FUZZ_SEEDS=6 node tests/step-reuse-benchmark.js` runs the long version on a

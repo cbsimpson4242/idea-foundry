@@ -13,8 +13,9 @@ import { serializeProject } from '../src/project.js';
 //     along again and an equal 84 mm round on the plate was refused: "The radius is too large for this edge: ...");
 //   - in the canvas size box, Tab from A goes to a B box on its own handle (it used to stay on A: B could not be reached);
 //   - the B handle, once shown, drags B alone;
-//   - OK saves the two-size fillet; a size that cannot fit says which one and the largest that fits, and stays editable.
-// Read-only hooks: `#status[data-round-draft]`, `[data-features]`, `[data-preview-volume]`, `#viewport[data-preselect-edge]`,
+//   - OK saves the two-size fillet (a dragged size once the drag has settled; a typed size even when OK follows in the same task);
+//     a size that cannot fit says which one and the largest that fits, and stays editable.
+// Read-only hooks: `#status[data-round-draft]`, `[data-features]`, `[data-preview-volume]`, `[data-preview-feature]`, `#viewport[data-preselect-edge]`,
 // `#round-gizmo .rg-handle`, `.gizmo-field[data-key]`.
 const MODELS = {
   // 60 x 40 x 50 box: the top edge on the x = 60 side (A along the top, B down the side wall).
@@ -54,7 +55,6 @@ export async function twoRadiusProjects() {
 
 const status = (page) => page.locator('#status');
 const features = async (page) => JSON.parse(await status(page).getAttribute('data-features') || '[]');
-const draft = async (page) => JSON.parse(await status(page).getAttribute('data-round-draft') || 'null');
 const until = (page, fn, arg, timeout = 60000) => page.waitForFunction(fn, arg, { timeout });
 const settled = (page) => until(page, () => document.querySelector('#status').dataset.state === 'ready');
 const accepted = (page, count) => until(page, (expected) => {
@@ -183,14 +183,19 @@ async function exerciseModel(page, name, project, { a, b }) {
   await page.mouse.down();
   for (let step = 1; step <= 40; step++) await page.mouse.move(handle.x + handle.dx * step, handle.y + handle.dy * step);
   await page.mouse.up();
-  await until(page, () => {
+  // What OK saves is what the panel shows once the drag has settled. A dragged size the kernel refuses is held at the largest size
+  // that fits, which is searched for with quiet exact builds of other sizes (no error shown), so until the search ends the draft
+  // follows those builds and the preview on screen can be an earlier size's (on the ring a B dragged past the 60 mm wall settles at
+  // 60 mm). Settled: no exact build pending, and the exact preview on screen, the draft and the panel's fields have the same sizes.
+  const dragged = await until(page, () => {
     const s = document.querySelector('#status');
     const d = JSON.parse(s.dataset.roundDraft || 'null');
-    return s.dataset.state === 'ready' && d?.size === 1 && d.size2 > 1;
-  });
-  const dragged = await draft(page);
-  await previewOf(page, 1, dragged.size2);
-  await commitTwoSizes(page, project, 1, dragged.size2);
+    const shown = JSON.parse(s.dataset.previewFeature || 'null');
+    const fields = [Number(document.querySelector('#round-size').value), Number(document.querySelector('#round-size2').value)];
+    const same = (f) => f?.type === 'round' && f.size === fields[0] && f.size2 === fields[1];
+    return s.dataset.state === 'ready' && same(d) && same(shown) && fields[0] === 1 && fields[1] > 1 && fields;
+  }).then((handle) => handle.jsonValue());
+  await commitTwoSizes(page, project, 1, dragged[1]);
 }
 
 export async function exerciseRoundTwoRadius(page, { projects }) {
@@ -213,4 +218,17 @@ export async function exerciseRoundTwoRadius(page, { projects }) {
   await typeField(page, 'Radius B', '20');
   await previewOf(page, 2, 20);
   await commitTwoSizes(page, projects.inside, 2, 20);
+
+  // A size typed and OK pressed in the same task, before any preview of it: OK saves the typed size (the field's input is taken
+  // when it is typed; OK evaluates the sizes in the fields).
+  await clickEdge(page, projects.inside);
+  await page.keyboard.press('f');
+  await previewOf(page, 1, undefined);
+  await page.evaluate(() => {
+    const field = document.querySelector('#round-size2');
+    field.value = '7';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('#round-ok').click();
+  });
+  await commitTwoSizes(page, projects.inside, 1, 7);
 }

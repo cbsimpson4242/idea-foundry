@@ -49,8 +49,8 @@ const steps = (s, id, target, n = 60, { kept = false } = {}) => {
   return { sketch: s, refused };
 };
 // What a drag's side-keeping solves give: dragPoint's hard solve, then the point moved alone with the rest of the sketch
-// held, every other point and every size (taken if that brings it nearer the target; an end of the line is then slid along
-// it to the point nearest the target), then the fallback, all with the side
+// held, every other point and every size but that of a circle centred on it (taken if that brings it nearer the target; an
+// end of the line is then slid along it to the point nearest the target), then the fallback, all with the side
 // read from before the target. A drag that returns exactly this (and this succeeded) did not need the retry that reads the
 // side with the target written.
 const keepingSide = (s, id, target) => {
@@ -59,15 +59,16 @@ const keepingSide = (s, id, target) => {
   const moved = structuredClone(s);
   Object.assign(moved.points.find((p) => p.id === id), { u: target[0], v: target[1] });
   const fixed = fixedPoints(s), hold = Object.fromEntries(s.points.filter((p) => p.id !== id && !fixed.has(p.id)).map((p) => [p.id, [p.u, p.v]]));
+  const own = { except: new Set(s.entities.filter((e) => e.kind === 'circle' && e.c === id).map((e) => e.id)) };
   if (Object.keys(hold).length) {
-    const alone = solveSketch(moved, { fixed: hold, mobility: { [id]: 1e-3 }, before: s, holdRadii: true });
+    const alone = solveSketch(moved, { fixed: hold, mobility: { [id]: 1e-3 }, before: s, holdRadii: own });
     const gap = (t) => len(sub(P(t, id), target));
     if (alone.ok && gap(alone.sketch) < gap(s) - 1e-7) {
       // An end of the Tangent line L is then put at the point of the line (as it came to rest) nearest the target.
       const e = entityOf(s, 'L');
       if (e.a !== id && e.b !== id) return alone;
       const o = P(alone.sketch, e.a === id ? e.b : e.a), d = sub(P(alone.sketch, id), o), t = (sub(target, o)[0] * d[0] + sub(target, o)[1] * d[1]) / (d[0] * d[0] + d[1] * d[1]);
-      const slid = solveSketch(alone.sketch, { fixed: { ...hold, [id]: [o[0] + d[0] * t, o[1] + d[1] * t] }, before: s, holdRadii: true });
+      const slid = solveSketch(alone.sketch, { fixed: { ...hold, [id]: [o[0] + d[0] * t, o[1] + d[1] * t] }, before: s, holdRadii: own });
       return slid.ok && gap(slid.sketch) < gap(alone.sketch) - 1e-7 ? slid : alone;
     }
   }
@@ -641,5 +642,59 @@ test('only a pointer drag keeps the side: dragPoint without `drag` is what it al
     const draft = createSketchDraft(s0);
     assert.equal(draft.drag(id, target, { drag: true }).ok, true);
     assert.deepEqual(draft.sketch, kept, `${what}: the draft's drag with drag`);
+  }
+});
+
+test('a circle dragged by its centre point across a fixed line does the same from every column, whatever else the sketch holds', () => {
+  // The point moved alone (tried before the fallback where the sketch has other points to hold) leaves the size of the circle
+  // centred on the dragged point free, as the fallback does. Held, a circle of free size slid along the line from some
+  // targets (where sliding brought its centre nearer the pointer) and crossed it from others (straight below where it was).
+  // With another free point, a free line apart from it, or a line drawn from the centre (whose end handle drags the centre
+  // through dragPoint, as the sketch UI does where the line was drawn before the circle):
+  const extras = {
+    'nothing else': {},
+    'a free point': { points: { q: [30, 30] }, entities: [{ id: 'Q', kind: 'point', p: 'q', construction: false }] },
+    'a free line apart': { points: { m1: [30, 30], m2: [40, 35] }, lines: { M: ['m1', 'm2'] } },
+    'a line from the centre': { points: { m: [10, 15] }, lines: { M: ['c', 'm'] } },
+  };
+  const make = (extra, radius) => {
+    let s = sketchOf({ points: { a: [-20, 0], b: [20, 0], c: [0, 5], ...(extra.points ?? {}) }, lines: { L: ['a', 'b'], ...(extra.lines ?? {}) }, circles: { K: ['c', 5] } });
+    s.entities.push(...structuredClone(extra.entities ?? []));
+    for (const spec of [{ type: 'fix', entity: 'L' }, ...(radius ? [{ type: 'radius', entity: 'K', value: 5 }] : []), { type: 'tangent', entities: ['L', 'K'] }]) s = ok(addConstraint(s, spec));
+    return s;
+  };
+  const targets = [[0, -8], [3, -8], [-6, -2], [3, -12], [-4, -8], [0, -0.5]];
+  for (const [name, extra] of Object.entries(extras)) {
+    // Of free size: it cannot keep its side, so it crosses, its centre at the pointer, its radius the centre's distance from
+    // the line (as before drags kept the side).
+    const free = make(extra, false);
+    for (const target of targets) {
+      const what = `${name}, free size, to (${target})`, s = ok(pointer(free, 'c', target));
+      assert.deepEqual(P(s, 'c'), target, `${what}: the centre at the pointer`);
+      close(radiusOf(s, 'K'), -target[1], 1e-9, `${what}: radius`);
+      assert.equal(sideOf(s, 'L', 'K'), -1, `${what}: across the line`);
+      assert.deepEqual([P(s, 'a'), P(s, 'b')], [[-20, 0], [20, 0]], `${what}: the fixed line has not moved`);
+      touches(s, 'L', 'K', what);
+    }
+    // Of set size: it keeps its side and slides along the line under the pointer.
+    const set = make(extra, true);
+    for (const target of targets) {
+      const what = `${name}, set size, to (${target})`, s = ok(pointer(set, 'c', target));
+      close(P(s, 'c')[0], target[0], 1e-7, `${what}: the centre follows the pointer along the line`);
+      close(P(s, 'c')[1], 5, 1e-7, `${what}: one radius above it`);
+      assert.equal(sideOf(s, 'L', 'K'), 1, `${what}: above the line`);
+    }
+  }
+  // Frame by frame through the line's end handle, as the sketch UI drags it (each move from where the drag began, the side read
+  // from the move shown before): once across, the circle stays across and never flickers back.
+  const s0 = make(extras['a line from the centre'], false);
+  let shown = s0, across = false;
+  for (const target of [[0, 3], [0, 1], [1, -1], [2, -4], [3, -8], [0, -8], [-2, -6], [3, -12], [0, -8]]) {
+    const draft = createSketchDraft(s0), r = draft.handle('M', 'point:c', target, { drag: true, previous: shown });
+    assert.equal(r.ok, true, `(${target}): ${r.error}`);
+    shown = draft.sketch;
+    assert.deepEqual(P(shown, 'c'), target, `(${target}): the centre at the pointer`);
+    if (target[1] < 0) across = true;
+    assert.equal(sideOf(shown, 'L', 'K'), across ? -1 : 1, `(${target}): ${across ? 'across' : 'above'} the line`);
   }
 });

@@ -297,7 +297,8 @@ function turnedLine(before, written, lineId, solved = false) {
 // circle or arc keeps is read from it, so one pointer step that carries the centre across the line does not choose the other
 // side. Without it, the side is read from `sketch` itself. A pointer drag passes the last step it accepted here (dragReference),
 // so which way round the line counts is decided against the step before, not against where the drag began.
-// `holdRadii`: every radius is a constant, as a fixed one is.
+// `holdRadii`: every radius is a constant, as a fixed one is (`true`), or every one but those of the entities in `except` (an
+// object `{ except }`, a Set of entity ids).
 function buildModel(sketch, held = new Map(), before = null, holdRadii = false) {
   const linked = patternRelations(sketch);
   const fixed = fixedSet(sketch);
@@ -321,7 +322,7 @@ function buildModel(sketch, held = new Map(), before = null, holdRadii = false) 
   const radii = new Map(); // entity id -> { i } | { r }
   for (const entity of sketch.entities) {
     if (!['circle', 'ellipse', 'ellipseArc'].includes(entity.kind) || linked.entities.has(entity.id)) continue;
-    if (fixed.radii.has(entity.id) || holdRadii) radii.set(entity.id, { r: entity.r });
+    if (fixed.radii.has(entity.id) || (holdRadii && !holdRadii.except?.has(entity.id))) radii.set(entity.id, { r: entity.r });
     else { radii.set(entity.id, { i: values.length }); values.push(entity.r); owner.push(entity.id); }
   }
   const radiusRef = (id) => { if (radii.has(id)) return radii.get(id); const relation = linked.entities.get(id); return relation ? radiusRef(relation.source) : null; };
@@ -771,7 +772,8 @@ export function changesSide(before, written, { solved = false } = {}) {
 // Returns { ok, sketch } or { ok: false, code, error }.
 // `before`: for a drag, the sketch as it was before the target was written (see buildModel); the circles and arcs Tangent to
 // a line stay on the side of it they were on there.
-// `holdRadii`: every circle's and ellipse's size is held as it is, as `fixed` holds points.
+// `holdRadii`: every circle's and ellipse's size is held as it is, as `fixed` holds points (`true`), or every one but those of
+// the entities in `except` (`{ except }`, a Set of entity ids).
 export function solveSketch(sketch, { fixed = {}, mobility = {}, focus = null, before = null, holdRadii = false } = {}) {
   solves++;
   try { validateSketchPatterns(sketch, { geometry: false }); } catch (e) { return fail('pattern', e.message); }
@@ -1179,14 +1181,18 @@ export function dragPoint(sketch, pointId, target, { drag = false, previous = nu
   // where it is (every other point and every size), taken if that brings the point nearer the target: from a target far
   // from anywhere the point can be on its side, the fallback has the rest of the sketch give way instead and can collapse it
   // (a Horizontal line Tangent to a fixed circle, its end dragged to the far side of the circle, has its other end slide
-  // into or past the dragged end).
+  // into or past the dragged end). The size of a circle whose centre the point is, is its own and is not held, as the
+  // fallback does not hold it: held, a circle of free size would slide along a line it cannot cross from some targets and
+  // cross it from others, by whether sliding happened to bring its centre nearer the target, and only where the sketch had
+  // some other point to hold.
+  const own = { except: new Set(sketch.entities.filter((e) => 'r' in e && e.c === id).map((e) => e.id)) };
   const attempt = (before) => {
     const hard = solveSketch(sketch, { fixed: { [pointId]: target }, before });
     if (hard.ok || hard.code !== 'conflict') return hard;
     if (before) {
       const hold = {}, fixedIds = fixedSet(sketch).points, copies = patternRelations(sketch).points;
       for (const p of sketch.points) if (p.id !== id && !fixedIds.has(p.id) && !copies.has(p.id)) hold[p.id] = [p.u, p.v];
-      const alone = Object.keys(hold).length ? solveSketch(moved(), { fixed: hold, mobility: { [id]: 1e-3 }, before, holdRadii: true }) : null;
+      const alone = Object.keys(hold).length ? solveSketch(moved(), { fixed: hold, mobility: { [id]: 1e-3 }, before, holdRadii: own }) : null;
       if (alone?.ok && gap(alone.sketch) < gap(sketch) - SOLVED) return nearest(alone, hold, before);
     }
     return solveSketch(moved(), { mobility: { [id]: 1e-3 }, before });
@@ -1203,7 +1209,7 @@ export function dragPoint(sketch, pointId, target, { drag = false, previous = nu
       const o = pointOf(alone.sketch, e.a === id ? e.b : e.a), q = pointOf(alone.sketch, id), d = [q.u - o.u, q.v - o.v], dd = d[0] * d[0] + d[1] * d[1];
       if (!(dd > MIN_SIZE * MIN_SIZE)) continue;
       const t = ((u - o.u) * d[0] + (v - o.v) * d[1]) / dd, at = [o.u + d[0] * t, o.v + d[1] * t];
-      const slid = solveSketch(alone.sketch, { fixed: { ...hold, [id]: at }, before, holdRadii: true });
+      const slid = solveSketch(alone.sketch, { fixed: { ...hold, [id]: at }, before, holdRadii: own });
       return slid.ok && gap(slid.sketch) < gap(alone.sketch) - SOLVED ? slid : alone;
     }
     return alone;

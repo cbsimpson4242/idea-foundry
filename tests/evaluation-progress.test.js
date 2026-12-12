@@ -36,6 +36,11 @@ test('after the step count of an opened project: what came from the shapes kept 
   assert.equal(keptWords({ kept: 0, of: 309 }), '');
   assert.equal(keptWords({ kept: 309, of: 309 }), ' · shapes kept from last time');
   assert.equal(keptWords({ kept: 300, of: 1309 }), ' · 300 of 1,309 steps kept from last time');
+  // Fetched from the project store: the label of the computer that sent them, and the save they were built from.
+  assert.equal(keptWords({ kept: 309, of: 309, from: { machine: 'Workshop PC', save: 12 } }), ' · shapes from Workshop PC (save 12)');
+  assert.equal(keptWords({ kept: 300, of: 309, from: { machine: '', save: null } }), ' · 300 of 309 steps from another computer');
+  assert.equal(progressDetail({ phase: 'fetch', done: 1258291, total: 3250586, from: { machine: 'Workshop PC' }, at: 0 }, { now: 5000, began: 0 }), 'fetching the shapes built on Workshop PC (1.2 of 3.1 MB)');
+  assert.equal(progressDetail({ phase: 'fetch', done: 0, total: 10, at: 0 }, { now: 5000, began: 0 }), 'fetching the shapes built on another computer (0 of 0 MB)');
 });
 
 test('when the words change by themselves: the count appearing, then the step being named', () => {

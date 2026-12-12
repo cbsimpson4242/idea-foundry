@@ -387,7 +387,11 @@ function buildModel(sketch, held = new Map()) {
         // centres): first order in any slide of the point, so it is held as precisely as everything else.
         const ents = c.entities.map((id) => entityOf(sketch, id));
         const endsOf = (e) => (!e ? [] : e.kind === 'line' ? [e.a, e.b] : e.kind === 'arc' ? [e.s, e.e] : []);
-        const shared = ents.every(Boolean) ? endsOf(ents[0]).find((id) => endsOf(ents[1]).includes(id)) : undefined;
+        // An end of one curve held on the other by a point-on-curve Coincident is where they touch too, and is treated the
+        // same way: written as a distance, tangency there would have rows that vanish to first order exactly where the point
+        // already lies on the curve, and the pair (a line drawn to a circle, then made tangent) would be refused as redundant.
+        const held = (e, other) => endsOf(e).find((id) => sketch.constraints.some((k) => k.type === 'coincident' && !k.driven && k.entity === other.id && k.points?.[0] === id));
+        const shared = ents.every(Boolean) ? endsOf(ents[0]).find((id) => endsOf(ents[1]).includes(id)) ?? held(ents[0], ents[1]) ?? held(ents[1], ents[0]) : undefined;
         if (shared && kinds.includes('line')) {
           const L = line(c.entities[kinds.indexOf('line')]), Rd = round(c.entities[1 - kinds.indexOf('line')]), S = point(shared);
           add(owner, [...L.vars, ...Rd.vars, ...S.vars], (x) => { const d = direction(L, x), q = S.get(x), ctr = Rd.c(x); return ((q[0] - ctr[0]) * d[0] + (q[1] - ctr[1]) * d[1]) / Math.max(hypot(...d), 1e-300); });

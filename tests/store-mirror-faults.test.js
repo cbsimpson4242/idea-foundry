@@ -12,6 +12,8 @@ import { after, test } from 'node:test';
 import { call, delay, faults, noPython, project, removeTempDirs, sha256, startStore, tempDir, tempMirror, tree } from './store-helpers.js';
 
 const skip = noPython;
+// Permission bits do not bind root, so a read-only folder cannot be made as root (some containers run tests so).
+const readOnlySkip = noPython || (process.getuid?.() === 0 && 'permission bits do not apply to root');
 const running = [];
 const unlock = [];
 after(async () => {
@@ -102,7 +104,7 @@ test('one project whose mirror folder the OS refuses fails alone: later saves of
   assert.equal((await listed(store)).find((p) => p.id === blocked.id).mirrored, true);
 });
 
-test('a read-only folder on the real mirror, and a copy that does not read back the same, fail that file only', { skip }, async () => {
+test('a read-only folder on the real mirror, and a copy that does not read back the same, fail that file only', { skip: readOnlySkip }, async () => {
   const data = tempDir();
   const mirror = tempMirror();
   const fault = faults();

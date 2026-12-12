@@ -307,39 +307,52 @@ function independentShape(shape) {
   const copy = meshFreeCopy(shape);
   reachBoxes.set(copy, measuredReach(shape));
   if (soundness.has(shape)) soundness.set(copy, soundness.get(shape));
-  independent.add(copy);
+  copyWatch?.(copy);
   return copy;
 }
-const independent = new WeakSet();
+// Tests: `watch(copy)` is told of every independent copy onCopies makes; null stops it.
+let copyWatch = null;
+export function watchCopies(watch = null) { copyWatch = watch; }
+// The copies the running onCopies call made (null outside one): a Boolean it runs that again works on copies (a face Extrude's Join)
+// uses them as they are. The set lives only as long as that call, so no later call or step can take a shape a checkpoint or a
+// recording holds for a copy. Shapes a step makes from copies are copied again by its next Boolean (each instance of a Features
+// pattern, each tool of a multi-profile Join): that costs nothing measurable, and makes a run of overlapping Joins faster
+// (docs/STEP_REUSE.md).
+let copying = null;
 // OpenCascade's Booleans (replicad's and namedBoolean, in its default destructive mode) may raise the tolerance of their arguments'
 // edges and vertices in place. The bodies a step is given can be held by checkpoints and step recordings, and an evaluation that
 // resumes there must find them exactly as they were built, whatever a later step did to them (it may since be edited or deleted:
 // then the shape a fresh rebuild gives and the held one differ, and so can the next Boolean on it). So `run(working)` gets
-// `bodies` with every body `pick` chooses replaced by an independent copy (independentShape, its face names carried over; a body
-// that already is one is used as it is), and the step's Booleans run on the copies, in the same order as they would on the bodies,
-// so the result is the one the bodies give. A copy the result hands back as it was stands for its body, which is handed back
-// instead; copies no result body holds are freed, and a body whose copy the step consumed is consumed (freed), as when the step
-// works on it directly. If `run` throws, the copies it did not free are freed and the bodies are left as they were.
+// `bodies` with every body `pick` chooses replaced by an independent copy (independentShape, its face names carried over; a copy
+// the running call made is used as it is, `copying`), and the step's Booleans run on the copies, in the same order as they would
+// on the bodies, so the result is the one the bodies give. A copy the result hands back as it was stands for its body,
+// which is handed back instead, and the copy is freed; so are copies no result body holds, and a body whose copy the step consumed
+// is consumed (freed), as when the step works on it directly. If `run` throws, the copies it did not free are freed and the bodies
+// are left as they were. A step's tool is not copied: a tool that shares edges with a held body is not covered (docs/STEP_REUSE.md).
 function onCopies(bodies, pick, run) {
-  const standIns = new Map();
-  const working = bodies.map((body) => {
-    if (!body.shape || independent.has(body.shape) || !pick(body)) return body;
-    const shape = independentShape(body.shape);
-    // The copy's faces are the body's faces in the same order, so they carry the body's face names.
-    const copy = { ...body, shape, names: namedRecord(shape, namesOf(body)), display: undefined };
-    standIns.set(copy, body);
-    return copy;
-  });
-  if (!standIns.size) return run(bodies);
-  let next;
-  try { next = run(working); } catch (error) { for (const copy of standIns.keys()) if (alive(copy)) copy.shape.delete(); throw error; }
-  const used = new Set(next.filter((body) => !standIns.has(body)).map((body) => body.shape));
-  for (const [copy, body] of standIns) {
-    if (next.includes(copy)) continue;
-    if (!used.has(copy.shape) && alive(copy)) copy.shape.delete();
-    body.shape.delete();
-  }
-  return next.map((body) => standIns.get(body) ?? body);
+  const outer = !copying;
+  if (outer) copying = new Set();
+  try {
+    const standIns = new Map();
+    const working = bodies.map((body) => {
+      if (!body.shape || copying.has(body.shape) || !pick(body)) return body;
+      const shape = independentShape(body.shape);
+      copying.add(shape);
+      // The copy's faces are the body's faces in the same order, so they carry the body's face names.
+      const copy = { ...body, shape, names: namedRecord(shape, namesOf(body)), display: undefined };
+      standIns.set(copy, body);
+      return copy;
+    });
+    if (!standIns.size) return run(bodies);
+    let next;
+    try { next = run(working); } catch (error) { for (const copy of standIns.keys()) if (alive(copy)) copy.shape.delete(); throw error; }
+    const used = new Set(next.filter((body) => !standIns.has(body)).map((body) => body.shape));
+    for (const [copy, body] of standIns) {
+      if (!used.has(copy.shape) && alive(copy)) copy.shape.delete();
+      if (!next.includes(copy)) body.shape.delete();
+    }
+    return next.map((body) => standIns.get(body) ?? body);
+  } finally { if (outer) copying = null; }
 }
 // The least and the greatest value of `direction` · point over a shape, from its exact bounding box (turned so the direction is +Z
 // when it is not a world axis). `boxes` keeps the world-axis boxes of the shapes already measured.

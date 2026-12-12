@@ -38,13 +38,23 @@ only when it is shown to read nothing that changed. Anything that cannot be show
   same solid with its faces' triangles in another order). So Join, Cut, Intersect (`join`, `cut`, `intersectBodies`: what
   primitives, Extrudes, Revolve / Sweep / Loft, Holes, Mirror, Rib and Features patterns do with their tools), face Extrude,
   Shell and modeled Thread work on independent copies of the bodies they may change (kernel.js `onCopies`: the same topology
-  in the same order, the face names carried over), and a body passed through is handed back as it was. Their Booleans run on
-  the copies in the same order, so the result is the solid the bodies give; it differs from what earlier versions built only
-  where a Boolean that left a body in place (a Join test that found no contact, a Cut that removed nothing) used to raise that
-  body's tolerances, at the level of rounding (a face centre in its last digits, the order of a face's triangles). A cosmetic
-  thread makes no Boolean, and a tapped Hole threads the bore its own cut just made. Combine, Rib's trim, the extents of
-  Extrude, Revolve, Sweep and Loft that run to a body, and Features patterns' own intersect still do their own Booleans on the
-  bodies they are given.
+  in the same order, the face names carried over), and a body passed through is handed back as it was (its copy freed). Their
+  Booleans run on the copies in the same order, so the result is the solid the bodies give; it differs from what earlier
+  versions built only where a Boolean that left a body in place (a Join test that found no contact, a Cut that removed nothing)
+  used to raise that body's tolerances, at the level of rounding (a face centre in its last digits, the order of a face's
+  triangles). A cosmetic thread makes no Boolean, and a tapped Hole threads the bore its own cut just made. Combine, Rib's
+  trim, the extents of Extrude, Revolve, Sweep and Loft that run to a body, and Features patterns' own intersect still do
+  their own Booleans on the bodies they are given, and a step's tool is not copied (a tool that shares edges with a held body,
+  such as a Features pattern's tool cut from one, is not covered).
+
+  A copy is used as it is only by the Booleans of the call that made it (a face Extrude's Join). The bodies a step makes from
+  copies are copied again by its next Boolean: every instance of a Features pattern that is applied instance by instance,
+  every tool of a multi-profile Join. Measured on a 400 × 60 × 5 plate with a Features pattern of 100 instances in a row
+  (Node, one core, the median of four builds, against main before this change): copying is 97 ms of a 4.8 s build of
+  separate Ø2 holes and 157 ms of a 9.3 s build of overlapping Ø4 holes (9.5 s on main, within the spread between runs),
+  and 100 overlapping Ø4 bosses joined to the plate build in 13.0 s instead of 28.4 s. Skipping the copies of shapes the step
+  made itself (copied once per step instead of once per instance) gave the same results but took the bosses back to 28.8 s, so
+  the copies stay.
 - **The body list's skeleton**: every body's id, kind, whether it has a shape, its lineage and its pattern layouts, in order.
   This decides id allocation, Boolean targets found by lineage and the layouts every new body inherits. Any change of the
   skeleton before a step means the step replays.
@@ -116,7 +126,10 @@ documents are every project fixture, generated multi-part assemblies (`tests/ass
 with no target, a body reached but whole, Combine, Move of several bodies, Mirror, Features and Bodies patterns, joints, a step
 that fails after an early edit, parameters used by many steps, and the editor's edit, preview, Undo, Redo, suppress, unsuppress,
 delete, reorder and marker moves. A Boolean step (face Extrude join, cut, new body and two faces; a Join that reaches another
-body; a Shell) leaves the bodies of the checkpoint it resumed from exactly as they were, written losslessly before and after. Further cases: the pieces of a split body (a Move inserted before a later Cut that reaches
+body; a Shell; a modeled Thread; a primitive Cut and Intersect) leaves the bodies of the checkpoint it resumed from exactly as
+they were, written losslessly before and after; and every copy such a step works on is freed (a face Extrude new body, a Join
+that reaches a body it does not touch, a Cut that takes nothing from a body it reaches, a refused Join), counted once the
+evaluator is disposed. Further cases: the pieces of a split body (a Move inserted before a later Cut that reaches
 one piece, and a Fillet inserted on a piece ahead of a Bodies pattern), inserting new steps (a body, a Move carrying an unnamed
 body into a later Boolean's reach), Intersect, Join and Extrude limited to listed bodies (the Objects list, by id and lineage),
 tapped Holes (cosmetic and modelled, Through All), imports and linked parts (including an update of the linked part), a sketch

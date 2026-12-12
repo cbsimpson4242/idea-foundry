@@ -22,6 +22,7 @@ import { emptySketch } from '../src/sketch-model.js';
 import { checkpointOf, entryOf } from '../src/geometry-cache.js';
 import { readExactBodies, writeExactBodies } from '../src/brep-transfer.js';
 import { shellFaceReference } from '../src/shell.js';
+import { defaultThread } from '../src/thread.js';
 
 before(async () => kernel.initializeKernel({ wasmBinary: await readFile(new URL(import.meta.resolve('replicad-opencascadejs/wasm'))) }));
 
@@ -716,11 +717,40 @@ test('recordings stay within the memory bound and release their shapes; evaluati
   } finally { plain.dispose(); }
 });
 
+// The Booleans run on independent copies of the bodies they reach (kernel.js onCopies). Every copy is freed: one the step hands back
+// unchanged (its body is handed back instead), one no result holds, and every copy of a step that is refused.
+test('every copy a Boolean step works on is freed, whatever the step hands back or throws', () => {
+  const alive = (shape) => { try { return Boolean(shape.wrapped); } catch { return false; } };
+  const top = { axis: 'z', sign: 1, offset: 10 };
+  const block = [box('b', 0, 0, 40, 40, 10), cylinder('c', 'cut', 11, 8, 6, 12)];
+  // A block and a cylinder beside it: a tool at the cylinder's box corner reaches it (their boxes meet) without touching it.
+  const pair = [box('a', 0, 0, 20, 20, 10), cylinder('r', 'new', 30, 10, 10, 10)];
+  const cases = [
+    [[...block, { id: 'e', type: 'extrude', body: 'b', plane: top, pivot: [20, 20, 10], distance: 6, operation: 'new' }], 'face Extrude new body'],
+    [[...pair, box('t', 18, 2, 8, 4, 10, { operation: 'join' })], 'a Join that reaches a body it does not touch'],
+    [[...pair, box('t', 15, 2, 11, 4, 10, { operation: 'cut' })], 'a Cut that takes nothing from a body it reaches'],
+    [[...pair, box('t', 24, 2, 2, 4, 10, { operation: 'join' })], 'a Join that touches nothing (refused)', true],
+  ];
+  const left = [];
+  for (const [features, what, refused = false] of cases) {
+    const copies = [];
+    kernel.watchCopies((copy) => copies.push(copy));
+    const evaluator = kernel.createDocumentEvaluator();
+    try {
+      const result = check(evaluator, features, what);
+      assert.equal(Boolean(result.error), refused, `${what}: ${result.error?.message ?? 'built'}`);
+    } finally { evaluator.dispose(); kernel.watchCopies(null); }
+    assert.ok(copies.length > 0, `${what}: the step worked on copies`);
+    if (copies.some(alive)) left.push(`${what}: ${copies.filter(alive).length} of ${copies.length} copies left`);
+  }
+  assert.deepEqual(left, [], 'no copy is left once the evaluator is disposed');
+});
+
 // OpenCascade's Booleans may raise the tolerance of their arguments' edges in place: a face Extrude's tool shares its source face's
-// edges, any Join, Cut or Intersect fuses or cuts the bodies it reaches, and a Shell cuts its walls out of its body. The bodies a
-// checkpoint holds (and resumes the next evaluation from) must stay exactly as they were built: written losslessly before and after
-// (tolerances included), whatever the step did, so a later document that resumes there (the step since edited or deleted) is still
-// the fresh rebuild.
+// edges, any Join, Cut or Intersect fuses or cuts the bodies it reaches, a Shell cuts its walls out of its body and a modeled Thread
+// cuts the body's own shape. The bodies a checkpoint holds (and resumes the next evaluation from) must stay exactly as they were
+// built: written losslessly before and after (tolerances included), whatever the step did, so a later document that resumes there
+// (the step since edited or deleted) is still the fresh rebuild.
 test('a Boolean step leaves the held bodies it starts from exactly as they were', () => {
   const top = { axis: 'z', sign: 1, offset: 10 };
   const block = [box('b', 0, 0, 40, 40, 10), cylinder('c', 'cut', 11, 8, 6, 12), box('d', 60, 0, 20, 20, 10)];
@@ -737,6 +767,12 @@ test('a Boolean step leaves the held bodies it starts from exactly as they were'
   const opening = fresh(shellable).mesh.faces.find((face) => face.body === 's' && face.normal === '+z');
   const shell = { id: 'sh', type: 'shell', body: 's', faces: [shellFaceReference(opening)], direction: 'inside', insideThickness: 2, outsideThickness: 0, kind: 'sharp', tangentChain: false };
   const wall = { id: 'p', type: 'extrude', body: 'm:copy:b2', plane: { axis: 'y', sign: 1, offset: 21 }, pivot: [183, 21, 8], distance: 5, operation: 'join' };
+  // A modeled Thread on a rod, and a primitive Cut and Intersect of the block.
+  const rod = [cylinder('rod', 'new', 0, 0, 10, 24)];
+  const outer = fresh(rod).mesh.faces.find((face) => face.body === 'rod' && face.cylinder && !face.cylinder.internal);
+  const thread = { ...defaultThread(outer.cylinder), id: 'th', modeled: true, fullLength: true, reversed: false, direction: 'right', faces: [{ body: 'rod', center: [...outer.center] }] };
+  const bore = cylinder('k', 'cut', 30, 30, 6, 12);
+  const common = cylinder('i', 'intersect', 20, 20, 36, 6);
   const cases = [
     [block, extrude({}), 'face Extrude join'],
     [block, extrude({ distance: -3, operation: 'cut' }), 'face Extrude cut'],
@@ -744,7 +780,11 @@ test('a Boolean step leaves the held bodies it starts from exactly as they were'
     [block, extrude({ extraFaces: [{ body: 'd', plane: top, pivot: [70, 10, 10] }], distance: 4 }), 'face Extrude of two faces'],
     [copied, wall, 'a Join that reaches another body'],
     [shellable, shell, 'Shell of a block with a hole', { ...shell, insideThickness: 1.5 }],
+    [rod, thread, 'modeled Thread', { ...thread, direction: 'left' }],
+    [block, bore, 'primitive Cut', { ...bore, diameter: 7 }],
+    [block, common, 'primitive Intersect', { ...common, diameter: 30 }],
   ];
+  const changed = [];
   for (const [held, step, what, edited = { ...step, distance: step.distance + 1 }] of cases) {
     const evaluator = kernel.createDocumentEvaluator();
     try {
@@ -754,9 +794,10 @@ test('a Boolean step leaves the held bodies it starts from exactly as they were'
       const after = check(evaluator, [...held, step], what);
       assert.equal(after.cached, held.length, `${what}: resumed from the held input`);
       // (Compared without a diff: one of these written bodies is too large for assert's.)
-      assert.ok(isDeepStrictEqual(evaluator.exactBodies(resolveFeatures(held)), before), `${what}: the held bodies are unchanged`);
+      if (!isDeepStrictEqual(evaluator.exactBodies(resolveFeatures(held)), before)) { changed.push(what); continue; }
       // Resuming there again (the step edited) is the fresh rebuild.
       check(evaluator, [...held, edited], `${what}, edited`);
     } finally { evaluator.dispose(); }
   }
+  assert.deepEqual(changed, [], 'the held bodies are unchanged');
 });

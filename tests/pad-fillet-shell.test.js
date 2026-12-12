@@ -91,10 +91,12 @@ test('the 2.3 mm two-edge fillet re-edits, undoes and redoes through the editor 
 });
 
 test('a radius the face beside the edge cannot carry is refused naming the measured width and the largest radius', () => {
-  // A 3 mm pad without a rim: the wall is 3 mm tall, so a 3 mm blend would need all of it and the bottom edge is sharp.
+  // A 3 mm pad without a rim: the wall is 3 mm tall and its bottom edge is sharp. OpenCascade refuses a 3 mm blend (it would need all
+  // of the wall); the exact fill (round-sweep.js) uses exactly all of it, and a larger one would run off the wall.
   const { features, mesh } = model({ rimR: 0, padH: 3 });
   const { far } = junctionEdges(mesh, { rimR: 0, padH: 3 });
-  assert.throws(() => run([...features, fillet([far], 3)]), /The radius is too large for this edge: a 3 mm radius needs 3 mm of the flat face beside the edge at \(-25, -5, 0\), but that face is only 3 mm wide there\. Use a radius below 3 mm/);
+  assert.throws(() => run([...features, fillet([far], 3.1)]), /The radius is too large for this edge: a 3\.1 mm radius needs 3\.1 mm of the flat face beside the edge at \(-25, -5, 0\), but that face is only 3 mm wide there\. Use a radius of at most 3 mm/);
+  near(run([...features, fillet([far], 3)]).volume - mesh.volume, 40 * coveArea(3, 3, 1e-9), 1e-6);
   near(run([...features, fillet([far], 2.9)]).volume - mesh.volume, 40 * coveArea(2.9, 3, 1e-9), 1e-6);
 });
 

@@ -204,9 +204,11 @@ export function filletOpenEnds(shape, found, entries, faulty, feature) {
 // across the face and bisecting where the walk leaves it) is compared with the setback the size needs there. Where the
 // face ends at a sharp edge that width is a hard limit and is quoted; where it runs on tangentially into a rounded face
 // the blend could carry on over it, so no number is claimed. `faces`: all faces of the body.
-// `entries`: [{ item, radius, need? }] (need: the setback, when it is not radius · k as for a fillet).
+// `entries`: [{ item, radius, need? }] (need: the setback, when it is not radius · k as for a fillet). `most`: the round can use the
+// whole width (round-sweep.js builds it exactly to the face's far edge), so the limit is "at most" the width instead of "below" it
+// (OpenCascade's builder refuses a blend that consumes the whole face).
 // Returns the clause after "The radius is too large for this edge: ", or null when no face is too narrow.
-export function sizeLimitMessage(entries, word, faces = []) {
+export function sizeLimitMessage(entries, word, faces = [], { most = false } = {}) {
   let worst = null;
   for (const { item, radius, need: setback } of entries) {
     item.frame.faces.forEach((face, side) => {
@@ -223,7 +225,7 @@ export function sizeLimitMessage(entries, word, faces = []) {
       if (outside === null) return;
       for (let i = 0; i < 40; i++) { const s = (inside + outside) / 2; if (on(s)) inside = s; else outside = s; }
       const width = (inside + outside) / 2;
-      if (width > need + 1e-6) return;
+      if (width > need + 1e-6 || (most && width >= need - 1e-6)) return;
       // The face that continues past the boundary, and whether it does so tangentially.
       const boundary = add(item.m, scale(u, width));
       const n = unit(tuple(face.normalAt(item.m)));
@@ -235,5 +237,6 @@ export function sizeLimitMessage(entries, word, faces = []) {
   }
   if (!worst) return null;
   if (worst.tangent) return `a ${format(worst.radius)} mm ${word} runs off the ${format(worst.width)} mm flat face beside the edge at ${where(worst.point)} onto the rounded face that continues it, and OpenCascade could not finish the blend there. Try a smaller ${word}.`;
-  return `a ${format(worst.radius)} mm ${word} needs ${format(worst.need)} mm of the flat face beside the edge at ${where(worst.point)}, but that face is only ${format(worst.width)} mm wide there. Use a ${word} below ${format(worst.limit)} mm, or round the face's other edge first.`;
+  const advice = most ? `of at most ${format(Math.floor(worst.limit * 1000 + 1e-6) / 1000)} mm` : `below ${format(worst.limit)} mm`;
+  return `a ${format(worst.radius)} mm ${word} needs ${format(worst.need)} mm of the flat face beside the edge at ${where(worst.point)}, but that face is only ${format(worst.width)} mm wide there. Use a ${word} ${advice}, or round the face's other edge first.`;
 }

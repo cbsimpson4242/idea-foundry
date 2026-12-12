@@ -75,6 +75,7 @@
     "test:browser:kernel-parallel": "node tests/kernel-parallel-browser.js",
     "test:browser:revolve-sweep-loft": "node tests/form-browser-runner.js",
     "test:browser:solid-create": "node tests/create-browser-runner.js",
+    "test:browser:cut-bodies": "node tests/cut-bodies-runner.js",
     "test:browser:construct-insert": "node tests/construct-insert-runner.js",
     "test:browser:modify-faces": "node tests/modify-faces-browser-runner.js",
     "test:browser:move-appearance": "node tests/move-appearance-browser-runner.js",

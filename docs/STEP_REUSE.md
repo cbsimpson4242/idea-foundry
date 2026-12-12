@@ -35,15 +35,19 @@ only when it is shown to read nothing that changed. Anything that cannot be show
   A pattern also reads every Move before it (a Move carries the tools a Features pattern repeats).
 - **Reports**: re-projected sketches the feature names, the pattern records (kernel.js `stepFacts`) of the steps it repeats,
   and the Booleans override.
+- **Timeline order** (`order`): a Shell and a face Extrude name the faces they make after the step that made a face first in the
+  timeline (topology-names.js `stableRoot`, `timelineRank`), so they read the order of the steps whose ids appear in the face names
+  of the bodies they read, whether or not their feature names those steps. The key holds those ids in timeline order
+  (`orderSig`), so a reorder that changes it replays the step.
 
 ### Declarations per kind of step (`stepReach`)
 
 | Steps | Scope | Why |
 | --- | --- | --- |
 | Box, Cylinder, Sphere, Torus, Coil as New Body | `ids` | They read nothing but their own feature and named references. |
-| The same as Join, Cut, Intersect; Extrude, profile Extrude, Revolve, Sweep, Loft, Pipe; Hole (to a depth, not tapped) | `box` | Their Boolean tests every other body by its reach box first and passes a body whose box is apart from the tool's through unchanged. |
+| The same as Join, Cut, Intersect; Extrude, profile Extrude, Revolve, Sweep, Loft, Pipe; Hole (to a depth, not tapped) | `box` | Their Boolean tests every other body by its reach box first and passes a body whose box is apart from the tool's through unchanged. A face Extrude also reads the timeline order (above). |
 | Pattern of Features or Bodies | `box`, reads Moves and the records of what it repeats | As above; bodies it leaves alone come back as new records with its layout (`patternKept`). |
-| Fillet, Chamfer, Combine, Shell, Thread, Move | `ids` | They read only the bodies they name. |
+| Fillet, Chamfer, Combine, Shell, Thread, Move | `ids` | They read only the bodies they name (a Shell also the timeline order, above). |
 | Anything with an extent of All, Hole Through All, tapped Hole, Mirror, joints, rigid groups, Split, imports and meshes, linked parts, Scale, Rib, Web, Boundary Fill, sketches, face edits other than those above, and any kind not listed | `all` | They read every body, or reports, or were not audited: reused only when every input is the same. |
 
 ### Boolean reach (`box` steps)
@@ -99,7 +103,12 @@ one piece, and a Fillet inserted on a piece ahead of a Bodies pattern), insertin
 body into a later Boolean's reach), Intersect, Join and Extrude limited to listed bodies (the Objects list, by id and lineage),
 tapped Holes (cosmetic and modelled, Through All), imports and linked parts (including an update of the linked part), a sketch
 that projects model edges and the extrude of its profile, a Move preview and Apply with a pattern after it, and opening from
-the geometry cache and then editing early steps.
+the geometry cache and then editing early steps. `tests/step-reuse-naming.test.js` does the same for steps that find faces by name
+(docs/TOPOLOGY_NAMING.md) and the faces a Shell names: a Shell whose removed face is found by name after an upstream resize, warm
+(after earlier evaluations recorded the steps) and cold, with a Hole and a Fillet on faces the Shell made; a Thread on a moved
+cylinder, cosmetic and modelled; the same after opening from kept shapes and editing an early step; a removed face that is really
+gone (the same repairable error warm and cold); and a reorder of steps whose names a Shell reads. Each result is compared with a
+fresh full replay including the refresh patch the evaluation reports (`faceRefresh`).
 
 `tests/step-reuse-fuzz.test.js` (`tests/step-reuse-fuzz.js`) runs seeded random sequences on generated assemblies: edits of
 sizes, Move distances, pattern counts and Extrude distances; inserted Moves, Cuts and bodies; cuts that sever a block in two and

@@ -337,8 +337,8 @@ async function pickAt(page, point) {
   await page.mouse.click(at.x, at.y);
   await page.mouse.move(8, 8);
 }
-const errorText = (page) => page.locator('#dimension-error').innerText();
-const waitError = (page, pattern) => page.waitForFunction((source) => new RegExp(source, 'i').test(document.querySelector('#dimension-error').innerText), pattern.source, { timeout: 10000 });
+const errorText = (page) => page.locator('#plane-error').innerText();
+const waitError = (page, pattern) => page.waitForFunction((source) => new RegExp(source, 'i').test(document.querySelector('#plane-error').innerText), pattern.source, { timeout: 10000 });
 const waitPlaneDraft = (page, method) => page.waitForFunction((expected) => {
   const s = document.querySelector('#status');
   return s.dataset.state === 'ready' && s.dataset.planing === expected && s.dataset.previewFeature && JSON.parse(s.dataset.previewFeature).method === expected;

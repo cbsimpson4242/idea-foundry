@@ -28,7 +28,16 @@ export function createMaterialUI({ editor, viewport, container, changed, canStar
   function commit(next, message) {
     let metadata;
     try { metadata = withMaterials(state().metadata, next); } catch (error) { note = error.message; changed(); return false; }
-    if (!editor.setMetadata(metadata)) { note = state().error || 'Finish the current command first.'; changed(); return false; }
+    if (!editor.setMetadata(metadata)) {
+      // One place for the refusal (docs/MESSAGES.md): the note while the panel is open, with the editor's copy dropped so closing
+      // the panel does not bring it back as a canvas notice; with the panel closed, the editor's copy (the canvas notice) says it.
+      if (!open) return false;
+      const why = state().error;
+      editor.dismissError?.();
+      note = why || 'Finish the current command first.';
+      changed();
+      return false;
+    }
     note = message;
     changed();
     return true;
@@ -210,6 +219,8 @@ export function createMaterialUI({ editor, viewport, container, changed, canStar
   }
   return {
     get active() { return open; },
+    // The note line, which also says a refused change in the editor's words (main.js routes messages by it: docs/MESSAGES.md).
+    panelMessage() { return open ? note : ''; },
     get armed() { return open ? armed : null; },
     open: openDialog, close, pickAt, pickBodyRow, pickComponent, render, attachListeners, choose,
     key(event) { if (open && event.key === 'Escape') { if (armed) { armed = null; note = ''; changed(); } else close(); event.preventDefault(); return true; } return false; },

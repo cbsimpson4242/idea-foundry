@@ -41,22 +41,22 @@ export function createComponentUI({ editor, host, container, getBodyIds, getSele
   const locked = () => busy || state().pending || Boolean(state().draft);
 
   function act(action, { quiet = false } = {}) {
-    if (locked()) { notify('Finish or cancel the current command before changing components.'); return false; }
+    if (locked()) { notify('Finish or cancel the current command before changing components.', true); return false; }
     try {
       const next = applyComponentAction(state().metadata, action, getBodyIds());
       return editor.setMetadata(next);
-    } catch (error) { if (!quiet) notify(error.message); return false; }
+    } catch (error) { if (!quiet) notify(error.message, true); return false; }
   }
   // Create a component (under the active one) and put the current body selection into it: one Undo step.
   function createFromSelection({ parent = active } = {}) {
-    if (locked()) { notify('Finish or cancel the current command before changing components.'); return null; }
+    if (locked()) { notify('Finish or cancel the current command before changing components.', true); return null; }
     const known = assembly();
     const useParent = known.components.some((component) => component.id === parent) ? parent : ROOT;
     try {
       const { metadata, component } = createWithBodies(state().metadata, { parent: useParent, bodies: [...getSelection()] }, getBodyIds());
       if (!editor.setMetadata(metadata)) return null;
       return component;
-    } catch (error) { notify(error.message); return null; }
+    } catch (error) { notify(error.message, true); return null; }
   }
 
   // A small modal for the two inputs menus need: a name, or a choice from a list. Resolves null on Esc / Cancel.

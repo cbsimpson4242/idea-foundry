@@ -52,15 +52,13 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 #status { margin-left: auto; min-width: 0; flex: 0 1 auto; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* A narrow window keeps every app-bar button: the name goes first, then the project tab and status shrink. */
 @media (max-width: 560px) { #app-bar { gap: 6px; } .brand h1 { display: none; } .doc-tabs-bar { margin-left: 4px; } .doc-tab { min-width: 56px; padding: 0 2px 0 6px; } }
-#status[data-state="error"], #dimension-error { color: var(--error); }
-/* An error: a small filled mark in the error colour before the text, so it reads as an error at a glance without shouting. */
-#status[data-state="error"]::before { content: "!"; display: inline-grid; place-items: center; width: 12px; height: 12px; margin-right: 6px; border-radius: 50%; background: var(--error); color: var(--bar); font-size: 9px; font-weight: 700; line-height: 1; vertical-align: 0; }
+/* The status line never shows an error (messages.js): failures are in the open panel or the canvas notice. */
 /* The geometry engine has been working for longer than a moment (data-busy, main.js), or is starting: a small spinning ring in the
    accent colour before the status text, which then reads in the main text colour. */
-#status[data-busy="true"]:not([data-state="error"]), #status[data-state="loading"] { color: var(--text); }
-#status[data-busy="true"]:not([data-state="error"])::before, #status[data-state="loading"]::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 6px; border: 1.5px solid var(--line-soft); border-top-color: var(--accent); border-radius: 50%; vertical-align: -1px; animation: status-spin 0.8s linear infinite; }
+#status[data-busy="true"], #status[data-state="loading"] { color: var(--text); }
+#status[data-busy="true"]::before, #status[data-state="loading"]::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 6px; border: 1.5px solid var(--line-soft); border-top-color: var(--accent); border-radius: 50%; vertical-align: -1px; animation: status-spin 0.8s linear infinite; }
 @keyframes status-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { #status[data-busy="true"]:not([data-state="error"])::before, #status[data-state="loading"]::before { animation: none; border-color: var(--accent); } }
+@media (prefers-reduced-motion: reduce) { #status[data-busy="true"]::before, #status[data-state="loading"]::before { animation: none; border-color: var(--accent); } }
 .status-action { flex: none; height: 22px; padding: 0 9px; font-size: 12px; white-space: nowrap; }
 #kernel-stop { border-color: var(--accent-soft); }
 #kernel-restart { border-color: var(--error); color: var(--error); }
@@ -227,7 +225,16 @@ canvas { display: block; touch-action: none; }
 .handle-height:hover:not(:disabled), .handle[data-dragging="true"] { color: #8fc6ff; }
 .handle[data-dragging="true"] { cursor: grabbing; }
 .handle:disabled { opacity: 0.4; cursor: default; }
-#dimension-error { position: absolute; bottom: 8px; left: 12px; right: 12px; margin: 0; padding: 6px; background: #0c0d0eeb; font-size: 12px; pointer-events: none; }
+/* The one canvas notice (messages.js): a failure no panel owns, or a step that failed in a rebuild, with its repair. It sits
+   above the navigation bar. */
+#canvas-notice { position: absolute; bottom: 44px; left: 50%; transform: translateX(-50%); width: min(820px, calc(100% - 24px)); box-sizing: border-box; z-index: 3; display: flex; gap: 6px; align-items: center; margin: 0; padding: 4px 4px 4px 10px; border: 1px solid var(--error); border-radius: 3px; background: #0c0d0eeb; color: var(--text); font-size: 12px; line-height: 1.35; }
+#canvas-notice[hidden] { display: none; }
+#canvas-notice .canvas-notice-text { flex: 1; min-width: 0; }
+#canvas-notice .canvas-notice-text::before { content: "!"; display: inline-grid; place-items: center; width: 12px; height: 12px; margin-right: 6px; border-radius: 50%; background: var(--error); color: var(--bar); font-size: 9px; font-weight: 700; line-height: 1; vertical-align: 0; }
+#canvas-notice[data-kind="steps"] { border-color: #e0a13a; }
+#canvas-notice[data-kind="steps"] .canvas-notice-text::before { background: #e0a13a; }
+#canvas-notice button { flex: none; padding: 1px 8px; font-size: 12px; }
+#canvas-notice button[hidden] { display: none; }
 
 #box-panel, #move-panel, #round-panel, #extrude-panel, #plane-panel, #combine-panel { position: absolute; z-index: 3; top: 138px; right: 8px; width: 252px; background: #16171aef; border: 1px solid var(--line); border-radius: 3px; box-shadow: 0 4px 14px #0007; font-size: 12px; }
 #box-panel > header, #move-panel > header, #round-panel > header, #extrude-panel > header, #plane-panel > header, #combine-panel > header { padding: 5px 8px; background: #1f2023; border-bottom: 1px solid var(--line); border-radius: 3px 3px 0 0; font-size: 11px; letter-spacing: 0.04em; }

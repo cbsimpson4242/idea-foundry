@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { parseProject } from '../src/project.js';
 import { startToEdit } from './box-tool-browser.js';
 import { armFileChooser } from './file-chooser.js';
+import { nowhere, onlyIn } from './message-places.js';
 import { call, delay, markMirror, tempDir } from './store-helpers.js';
 import { boxesProject, largeProject } from './store-fixtures.js';
 
@@ -43,6 +44,10 @@ const waitState = (page, states, what, timeout = 60000) => page.waitForFunction(
   .catch(async () => { throw new Error(`${what}: the save state is ${await saveState(page)} (${await page.locator('#doc-save-state').textContent()}); status: ${await statusText(page)}`); });
 const waitStatus = (page, pattern, timeout = 60000) => page.waitForFunction((source) => new RegExp(source).test(document.querySelector('#status').textContent), pattern.source, { timeout })
   .catch(async () => { throw new Error(`the status line never matched ${pattern}: ${await statusText(page)}`); });
+// A failure (a save or open that did not work) is in the canvas notice, never the status line (docs/MESSAGES.md).
+const noticeText = async (page) => ((await page.locator('#canvas-notice').isVisible()) ? (await page.locator('#canvas-notice .canvas-notice-text').innerText()).trim() : '');
+const waitCanvasNotice = (page, pattern, timeout = 60000) => page.waitForFunction((source) => { const n = document.querySelector('#canvas-notice'); return Boolean(n) && !n.hidden && new RegExp(source).test(n.textContent); }, pattern.source, { timeout })
+  .catch(async () => { throw new Error(`the canvas notice never matched ${pattern}: "${await noticeText(page)}" (status: ${await statusText(page)})`); });
 const idle = (page, count) => page.waitForFunction((expected) => {
   const s = document.querySelector('#status');
   return s.dataset.state !== 'working' && s.dataset.state !== 'loading' && s.dataset.tool === 'idle' && (expected === null || JSON.parse(s.dataset.features || '[]').length === expected);
@@ -489,6 +494,8 @@ export async function exerciseProjectStore({ a, b, app, mode, evidence, dialogs 
   await confirmDialog(b, /Nothing is destroyed/);
   await waitNotice(a, 'deleted', 'A is told of the deletion');
   assert.match(await notice(a).innerText(), /"Wide bracket" was deleted from the store \(it is in Deleted Projects\)\. This tab keeps it as unsaved work/);
+  assert.equal(await a.locator('#canvas-notice').isVisible(), false, 'said once, in the store bar');
+  assert.doesNotMatch(await a.locator('#status').innerText(), /was deleted from the store/);
   await waitState(a, 'unsaved', 'the shown tab is unsaved work now');
   await waitState(a, ['unsaved'], 'and not in the store');
   assert.equal(await a.locator('#doc-save-state').textContent(), 'Not in the store yet · unsaved changes');
@@ -630,7 +637,8 @@ export async function exerciseProjectStore({ a, b, app, mode, evidence, dialogs 
   await a.locator('#store-unreachable-dialog').waitFor({ state: 'visible' });
   assert.equal(await a.locator('#store-unreachable-dialog h2').innerText(), '"Housing v2" cannot be saved to the store right now');
   assert.match(await a.locator('#store-unreachable-dialog').innerText(), /The project store cannot be reached\. Your work is kept in this browser/);
-  await waitStatus(a, /"Housing v2" was not saved: the project store cannot be reached · your work is kept in this browser/);
+  // The dialog offers a choice, so it is the one place that says it (docs/MESSAGES.md): not the canvas notice or the status line too.
+  await onlyIn(a, '#store-unreachable-dialog', /project store cannot be reached/i, { timeout: 5000 });
   const [download] = await Promise.all([a.waitForEvent('download'), (async () => {
     await a.locator('#store-unreachable-dialog [data-choice="copy"]').click();
     await nameDialog(a, 'Housing v2 backup');
@@ -708,13 +716,18 @@ export async function exerciseProjectStore({ a, b, app, mode, evidence, dialogs 
   appendFileSync(join(app.data, 'Projects', 'Bracket', 'Earlier Saves', record.saves.at(-1).file), ' damaged');
   await panel(a);
   await selectRow(a, 'Bracket');
+  const tabsBefore = await names(a);
   await detailButton(a, 'open').click();
-  await waitStatus(a, /Could not open "Bracket": the stored save is damaged\. Its earlier saves are listed in the Projects panel: open one of them as a copy instead\./);
+  await waitCanvasNotice(a, /Could not open "Bracket": the stored save is damaged\. Its earlier saves are listed in the Projects panel: open one of them as a copy instead\./);
+  // The tab made for it is closed again; the failure is said once, about the project, not as the failure of the tab shown now.
+  await waitTabs(a, tabsBefore, 'the tab made for the failed open is closed again');
+  await onlyIn(a, '#canvas-notice', /^Could not open "Bracket": the stored save is damaged/, { timeout: 10000 });
   await a.locator('#projects-panel').waitFor({ state: 'visible' });
   await a.waitForFunction(() => document.querySelector('#projects-detail h3')?.textContent === 'Bracket' && document.querySelectorAll('.projects-saves li').length === 3, null, { timeout: 30000 });
   await a.locator('.projects-saves li[data-save="2"] [data-action="open-save"]').click();
   await waitTabs(a, ['Wide bracket*', 'Housing v2', 'Bracket (save 1)', 'Wide bracket*', 'Large scan', 'Bracket (save 2)'], 'an earlier save opens instead');
   await idle(a, 2);
+  await nowhere(a, /the stored save is damaged/, { timeout: 10000 });
   // The panel: the problem on the row, the count on the store line, the list.
   await panel(a);
   await a.waitForFunction(() => Number(document.querySelector('#projects-store-state').dataset.problems) >= 1, null, { timeout: 60000 });
@@ -740,12 +753,12 @@ export async function exerciseProjectStore({ a, b, app, mode, evidence, dialogs 
   await edit(a, 'Unconfirmed');
   app.fault.on('record-dirsync');
   await save(a);
-  await waitStatus(a, /The store could not confirm the save of "Housing v2": it may or may not have been kept, .* use File ▸ Save a Copy to File to keep them now\./);
+  await waitCanvasNotice(a, /The store could not confirm the save of "Housing v2": it may or may not have been kept, .* use File ▸ Save a Copy to File to keep them now\./);
   app.fault.off('record-dirsync');
   await waitState(a, 'unconfirmed', 'the status line says the save is not confirmed');
   await waitTabs(a, ['Wide bracket*', 'Housing v2*', 'Bracket (save 1)', 'Wide bracket*', 'Large scan', 'Bracket (save 2)'], 'still unsaved');
   await save(a);
-  await waitStatus(a, /Could not save "Housing v2": the store is holding this project until its service is restarted/);
+  await waitCanvasNotice(a, /Could not save "Housing v2": the store is holding this project until its service is restarted/);
   // A held project in the panel: it says so, and its saves (by number: the list cannot be read) still open as copies.
   await panel(a);
   await selectRow(a, 'Housing v2');
@@ -823,7 +836,7 @@ export async function exerciseStoreRobustness({ app, mode, open, evidence }) {
   await waitState(c, 'saving', 'the save is on its way');
   await edit(c, 'Made while saving');
   await menu(c, '#file-rename');
-  await waitStatus(c, /"Gearbox cover" is being saved: rename it once the save is done/);
+  await waitCanvasNotice(c, /"Gearbox cover" is being saved: rename it once the save is done/);
   assert.equal(await c.locator('#project-dialog').isVisible(), false, 'no rename while the save is on its way');
   await c.locator('#viewport').focus();
   await c.keyboard.press('Control+Shift+s');
@@ -987,21 +1000,51 @@ export async function exerciseStoreRobustness({ app, mode, open, evidence }) {
   await save(c);
   await waitFor(() => committed, 'the store has the save');
   await c.locator('#store-activity-cancel').click();
-  await waitStatus(c, /The save of "Motor mount" was stopped after it was sent: it may not have been saved|The save of "Motor mount" had reached the store/);
-  await waitStatus(c, /The save of "Motor mount" had reached the store · save 4/);
+  // Each in the one place the rules give it (docs/MESSAGES.md): the doubt is a failure (the canvas notice, never the status line),
+  // and the store's answer is information (the status line only), which ends the doubt: once it is there, the doubt shows nowhere.
+  const doubtText = /The save of "Motor mount" was stopped after it was sent: it may not have been saved/;
+  const reachedText = /The save of "Motor mount" had reached the store · save 4/;
+  assert.doesNotMatch(await statusText(c), doubtText);
+  await onlyIn(c, '#status', reachedText);
+  await nowhere(c, doubtText, { timeout: 10000 });
   await waitState(c, SAVED, 'linked to the save the store kept');
+  // Again, but the store's answer arrives while another tab is shown: the confirmed save clears Motor mount's doubt all the same,
+  // so it is not there when its tab is shown again.
+  await edit(c, 'Sent, then cancelled again');
+  committed = false;
+  const savesPath = /\/api\/store\/projects\/[a-z0-9]{16,32}\/saves$/;
+  let savesAsked = false;
+  let answer;
+  const answered = new Promise((resolve) => { answer = resolve; });
+  await c.route(savesPath, async (route) => { savesAsked = true; await answered; await route.continue(); });
+  await save(c);
+  await waitFor(() => committed, 'the store has the second save');
+  await c.locator('#store-activity-cancel').click();
+  await onlyIn(c, '#canvas-notice', doubtText, { timeout: 10000 });
+  await waitFor(() => savesAsked, 'the store is asked about it');
+  await c.locator('#doc-tabs .doc-tab').nth(0).click();
+  await c.waitForFunction(() => document.querySelector('#doc-tabs .doc-tab')?.getAttribute('aria-selected') === 'true', null, { timeout: 30000 });
+  await nowhere(c, doubtText, { timeout: 10000 }); // said over its own tab, where it happened; the tab switched to starts without it
+  answer();
+  // The store's answer arrives while tab 0 is shown: Motor mount's tab loses its unsaved mark there.
+  await c.waitForFunction(() => document.querySelectorAll('#doc-tabs .doc-tab-name')[1]?.textContent === 'Motor mount', null, { timeout: 30000 });
+  await c.unroute(savesPath);
+  await c.locator('#doc-tabs .doc-tab').nth(1).click(); // Motor mount
+  await idle(c);
+  await nowhere(c, doubtText, { timeout: 5000 });
+  await waitState(c, SAVED, 'linked to the second save the store kept');
   await c.unroute(projectPath);
   await save(c);
-  await waitStatus(c, /"Motor mount" is saved · save 4/);
+  await waitStatus(c, /"Motor mount" is saved · save 5/);
   console.log(`PASS ${mode}: a save cancelled after it was sent says it may not have been saved, asks the store, and links the tab to the save it kept`);
 
   // ---- R7. A bare 404 from something in front of the store does not unlink the tab ------------------------------------------------
   await edit(c, 'After a proxy 404');
   await c.route(projectPath, async (route) => { if (isPut(route)) await route.fulfill({ status: 404, contentType: 'text/html', body: '<html><body>Not Found</body></html>' }); else await route.continue(); });
   await save(c);
-  await waitStatus(c, /Could not save "Motor mount": the project store did not answer properly/);
+  await waitCanvasNotice(c, /Could not save "Motor mount": the project store did not answer properly/);
   await c.unroute(projectPath);
-  await waitFor(async () => { if (await c.locator('#store-unreachable-dialog').isVisible()) await c.keyboard.press('Escape'); await save(c); return c.waitForFunction(() => /Saved "Motor mount" · save 5/.test(document.querySelector('#status').textContent), null, { timeout: 4000 }).then(() => true, () => false); }, 'the tab is still linked: the next save goes to Motor mount', 60000);
+  await waitFor(async () => { if (await c.locator('#store-unreachable-dialog').isVisible()) await c.keyboard.press('Escape'); await save(c); return c.waitForFunction(() => /Saved "Motor mount" · save 6/.test(document.querySelector('#status').textContent), null, { timeout: 4000 }).then(() => true, () => false); }, 'the tab is still linked: the next save goes to Motor mount', 60000);
   assert.equal(await c.locator('#project-dialog').isVisible(), false, 'no name asked: still linked');
   console.log(`PASS ${mode}: a bare 404 answer is "did not answer properly", not "the project is gone": the tab stays linked`);
 
@@ -1041,9 +1084,9 @@ export async function exerciseStoreRobustness({ app, mode, open, evidence }) {
   await showTab(c, 'Motor mount');
   await waitState(c, SAVED, 'linked to the save it sent before the reload');
   await save(c);
-  await waitStatus(c, /"Motor mount" is saved · save 6/);
+  await waitStatus(c, /"Motor mount" is saved · save 7/);
   assert.equal(await c.locator('#store-conflict-dialog').isVisible(), false, 'no conflict with its own save');
-  assert.equal((await projectsByName())['Motor mount'].save, 6);
+  assert.equal((await projectsByName())['Motor mount'].save, 7);
   console.log(`PASS ${mode}: Ctrl+R during a save: the tab comes back linked to the save the store kept, with no conflict with itself`);
 
   // ---- R10. A reload while the store is down; then the store comes back ----------------------------------------------------------
@@ -1076,6 +1119,7 @@ export async function exerciseStoreRobustness({ app, mode, open, evidence }) {
   await c.locator('#store-unreachable-dialog').waitFor({ state: 'visible' });
   assert.equal(await c.locator('#store-unreachable-dialog h2').innerText(), 'The project store cannot be reached');
   assert.equal(await c.locator('#store-unreachable-dialog [data-choice="file"]').innerText(), 'Open from File…');
+  await onlyIn(c, '#store-unreachable-dialog', /project store cannot be reached/i, { timeout: 5000 });
   await c.keyboard.press('Escape');
   await save(c);
   await c.locator('#store-unreachable-dialog').waitFor({ state: 'visible' });
@@ -1091,7 +1135,7 @@ export async function exerciseStoreRobustness({ app, mode, open, evidence }) {
   await showTab(c, 'Motor mount');
   await waitState(c, 'unsaved', 'no longer "unreachable"', 60000);
   await save(c);
-  await waitStatus(c, /Saved "Motor mount" · save 7/);
+  await waitStatus(c, /Saved "Motor mount" · save 8/);
   assert.equal(await c.locator('#project-dialog').isVisible(), false, 'no name asked: still linked');
   assert.equal(Object.keys(await projectsByName()).length, before, 'no duplicate project');
   console.log(`PASS ${mode}: a reload while the store is down keeps every tab's project (clean tabs wait and load when it is back, unsaved ones stay linked), Ctrl+S / Ctrl+O offer the file ways, and no duplicate project is made`);
@@ -1215,6 +1259,7 @@ export async function exerciseStoreRobustness({ app, mode, open, evidence }) {
   const cancelled = Date.now();
   await silent.locator('#store-activity-cancel').click();
   await waitStatus(silent, /Save of "Silent worker" stopped · nothing was saved/, 3000);
+  await onlyIn(silent, '#status', /Save of "Silent worker" stopped · nothing was saved/, { timeout: 3000 });
   assert.ok(Date.now() - cancelled < 3000, 'Cancel works at once while preparing');
   await waitState(silent, 'unsaved', 'not saving any more');
   await save(silent);

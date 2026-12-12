@@ -7,6 +7,7 @@ import { asciiStl, binaryStl, cubeTriangles } from './asset-fixtures.js';
 import { assembly, bodies, featureCount, features, projectBody, ready, sampleScreen, statusData, triangles } from './component-inspect-helpers.js';
 
 import { armFileChooser } from './file-chooser.js';
+import { onlyIn } from './message-places.js';
 const assetData = (page) => page.locator('#viewport').evaluate((e) => JSON.parse(e.dataset.asset || 'null'));
 const waitAsset = (page, predicate, arg) => page.waitForFunction(([source, value]) => { const data = JSON.parse(document.querySelector('#viewport').dataset.asset || 'null'); return data && new Function('data', 'value', 'return ' + source)(data, value); }, [predicate, arg], { timeout: 60000 });
 const previewReady = (page) => waitAsset(page, 'data.ready === true && !data.busy');
@@ -173,15 +174,18 @@ export async function exerciseMesh(page, mode, shots) {
     { name: 'notes.txt', type: 'text/plain', bytes: [...Buffer.from('hello')] },
     { name: 'broken.stl', type: 'model/stl', bytes: [...Buffer.from('solid nope\nfacet\n')] },
   ]);
-  await page.waitForFunction(() => /Imported/.test(document.querySelector('#status').textContent || ''), null, { timeout: 60000 });
+  // Files that could not be imported make the result a failure: the canvas notice only, naming them (docs/MESSAGES.md).
+  await onlyIn(page, '#canvas-notice', /Imported/, { timeout: 60000 });
   assert.equal(await page.locator('#asset-panel').isHidden(), true, 'a canvas drop does not open the units dialog');
+  assert.match(await page.locator('#canvas-notice').innerText(), /notes\.txt|broken\.stl/);
+  // Dismissed, the app is ready again (data-state="error" says only that a failure shows).
+  await page.locator('#canvas-notice button[data-action="dismiss"]').click();
   await featureCount(page, beforeDrop + 1);
   const dropped = (await features(page)).at(-1);
   assert.equal(dropped.type, 'mesh');
   assert.equal(dropped.triangles, 12);
   const dropBounds = await page.locator('#status').evaluate((element, id) => JSON.parse(element.dataset.bodyBounds)[id], dropped.id);
   assert.ok(Math.abs(dropBounds.max[0] - dropBounds.min[0] - 10) < 1e-3, JSON.stringify(dropBounds));
-  assert.match(await page.locator('#status').innerText(), /notes\.txt|broken\.stl/);
   assert.equal((await assembly(page)).components.length, 2, 'the dropped mesh gets its own component');
   await page.locator('#undo').click();
   await featureCount(page, beforeDrop);

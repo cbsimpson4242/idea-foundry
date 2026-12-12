@@ -75,7 +75,10 @@ export async function exerciseDrawingNotes(page, directory) {
   assert.match((await viewNotes(page)).v3 ?? '', /^Not in the model any more: f8$/, 'a view with every body gone says so on screen');
   assert.equal((await views(page)).v3.state, 'empty');
   assert.equal(await page.locator('#drawing-canvas .dw-sheet-note').first().textContent(), 'Broken Extrude failed and is not shown.');
-  assert.match(await page.locator('#status').textContent(), /Broken Extrude failed and is not shown/);
+  // The failed step's failure is said once, by the canvas notice over the sheet (docs/MESSAGES.md); the sheet's note is content, and
+  // the status line repeats neither.
+  await page.waitForFunction(() => { const n = document.querySelector('#canvas-notice'); return n && !n.hidden && n.dataset.kind === 'steps' && /Broken Extrude/.test(n.textContent); });
+  assert.doesNotMatch(await page.locator('#status').textContent(), /Broken Extrude/);
   // Front view at 1:1: the three boxes, 80 mm.
   const first = await views(page);
   assert.ok(Math.abs(first.v1.lines.width - 80) < 0.01, JSON.stringify(first.v1.lines));
@@ -89,7 +92,7 @@ export async function exerciseDrawingNotes(page, directory) {
   const expected = ['Broken Extrude failed and is not shown.', 'Not in the model any more: f9', 'Not in the model any more: f8'];
   assert.deepEqual(svgNotes(out.svg), expected);
   assert.deepEqual(dxfNotes(out.dxf), expected);
-  await page.waitForFunction(() => /Exported Notes as DXF.*Broken Extrude failed and is not shown/.test(document.querySelector('#status').textContent), null, { timeout: 30000 });
+  await page.waitForFunction(() => /Exported Notes as DXF .*· 3 notes on the drawing say what it leaves out/.test(document.querySelector('#status').textContent), null, { timeout: 30000 });
 
   // The timeline rolled back one step (Right Box not shown): the views draw that model, and the sheet says so.
   await finish(page);

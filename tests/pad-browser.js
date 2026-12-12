@@ -88,7 +88,7 @@ export async function exercisePadFillet(page, project) {
   await page.waitForFunction(() => document.querySelector('#status').dataset.rounding === 'true', null, { timeout: 30000 });
   await page.getByLabel('Radius A', { exact: true }).fill('30');
   await page.getByLabel('Radius B', { exact: true }).fill('30');
-  await page.waitForFunction(() => /too large/.test(document.querySelector('#dimension-error')?.textContent ?? ''), null, { timeout: 120000 });
+  await page.waitForFunction(() => /too large/.test(document.querySelector('#round-error')?.textContent ?? ''), null, { timeout: 120000 });
   await page.getByLabel('Radius A', { exact: true }).fill('2.3');
   await page.getByLabel('Radius B', { exact: true }).fill('2.3');
   await near(page, 'previewVolume', project.fillet.big);

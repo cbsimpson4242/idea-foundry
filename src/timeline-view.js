@@ -4,6 +4,7 @@ import { describeFeature, featureName, isExtrude, isFaceEdit, isMove } from './d
 import { isJoint } from './joint-math.js';
 import { assetNameRequired } from './asset-features.js';
 import { glyphFor } from './timeline-icons.js';
+import { stepErrorText } from './messages.js';
 
 // Pure view-model helpers for the modeling timeline, kept free of the DOM so they can be unit
 // tested. The editor state carries the COMPLETE ordered feature list (`features`), the marker
@@ -95,25 +96,30 @@ export function timelineModel(state, describe = describeFeature) {
     const entry = state.featureStates?.[index];
     const status = STEP_STATUSES.includes(entry?.status) ? entry.status : index < position ? 'active' : 'future';
     const error = typeof entry?.error === 'string' ? entry.error : '';
+    // The failure in the words every place uses (messages.js): the tooltip, Edit Feature and the canvas notice.
+    const message = status === 'error' ? stepErrorText(error, feature.type) : '';
     const nameRequired = assetNameRequired(feature);
     // An asset's own name is its identity, not a custom label: the step shows it as the default name.
     const name = !nameRequired && typeof feature.name === 'string' ? feature.name.trim() : '';
     const defaultName = featureName(features, feature.id);
     const description = describe(feature);
     return {
-      index, id: feature.id, feature, status, error, name, defaultName, description, nameRequired,
+      index, id: feature.id, feature, status, error, message, name, defaultName, description, nameRequired,
       suppressed: feature.timelineSuppressed === true,
       glyph: `${glyphFor(feature)}:${feature.operation ?? ''}`,
-      title: stepTitle({ name, description, status, error, suppressed: feature.timelineSuppressed === true }),
+      title: stepTitle({ name, description, status, error: message, suppressed: feature.timelineSuppressed === true }),
+      // For the timeline's live detail line: the failure's words have one place of their own (the canvas notice or the open
+      // panel, docs/MESSAGES.md), so the announcement only says that the step failed.
+      label: stepTitle({ name, description, status, error: message, suppressed: feature.timelineSuppressed === true, brief: true }),
     };
   });
   return { steps, position, count: features.length, rolledBack: position < features.length };
 }
 
 // Tooltip / accessible text. An unnamed, active step is just its description.
-export function stepTitle({ name, description, status, error, suppressed }) {
+export function stepTitle({ name, description, status, error, suppressed, brief = false }) {
   let text = name ? `${name} — ${description}` : description;
-  if (status === 'error') text += ` — Error: ${error || 'this step could not be rebuilt'}`;
+  if (status === 'error') text += brief ? ' — Error' : ` — Error: ${error || 'this step could not be rebuilt'}`;
   else if (suppressed) text += ' (suppressed)';
   else if (status === 'future') text += ' (after the marker)';
   return text;

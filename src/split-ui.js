@@ -1,7 +1,7 @@
 // src/split-ui.js - Modify > Split Body (Fusion-style): pick the body, then the splitting tool, on the canvas or in the Browser.
 // Pure session rules live in split-session.js; the kernel work in split-kernel.js. This module owns the panel, the picking and the
 // preview/commit/cancel lifecycle, and talks to main.js only through the callbacks it is given. Function declarations on purpose.
-import { showFailure } from './failure-view.js';
+import { showPanelMessage } from './messages.js';
 import { describeSplit, isSplit, resolveSplit, validateSplit } from './split.js';
 import {
   clearBody, clearTool, effectiveExtend, isCurvedFaceTool, pickBody, pickToolAxis, pickToolBody, pickToolFace, pickToolPlane,
@@ -209,6 +209,11 @@ export function createSplitUI({ editor, viewport, changed, canStart, prepare, ke
   const prompt = () => (session.field === 'body' ? 'Select the body to split' : 'Select the splitting tool: a plane, axis, face or body');
 
   // ---- Panel ----------------------------------------------------------------------------
+  // What the panel's message line shows for `state` (messages.js routes the editor's error by it, from the state, not the page).
+  function panelMessage(state) {
+    if (!session) return '';
+    return session.notice || (state.error && isDraft() ? state.error : '');
+  }
   function render(state, { unavailable = false } = {}) {
     el.panel.hidden = !session;
     if (!session) return;
@@ -234,8 +239,7 @@ export function createSplitUI({ editor, viewport, changed, canStart, prepare, ke
     el.extend.disabled = locked || !flat;
     el.extendHint.textContent = !session.tool ? 'Applies to a flat face tool' : flat ? (session.extend ? 'The face is extended to its infinite plane' : 'Only the exact face splits the body')
       : session.tool.kind === 'face' ? 'A curved face is used exactly as picked' : session.tool.kind === 'body' ? 'The whole body boundary splits' : 'A plane always extends';
-    const text = session.notice || (state.error && isDraft() ? state.error : '');
-    showFailure(el.note, text, { command: 'split' });
+    showPanelMessage(el.note, panelMessage(state), { command: 'split' });
     el.ok.disabled = locked || !isValid();
   }
   function attachListeners() {
@@ -255,6 +259,7 @@ export function createSplitUI({ editor, viewport, changed, canStart, prepare, ke
     // Cancel is main.js's: it also discards the editor draft.
   }
   return {
+    panelMessage,
     get active() { return Boolean(session); },
     get session() { return session; },
     start, editExisting, confirm, cancel, sync, pickAt, pointerMove, pointerLeave, pickBodyRow, pickPlaneRow, pickConstructionRow, visibleMesh, pickMesh, planePicking,

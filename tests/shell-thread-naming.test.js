@@ -506,3 +506,36 @@ test('a tube\'s bore and its outside share a centre and each takes its own threa
   // Re-editing the bore's thread finds the bore, not the outside.
   assert.deepEqual(threadSupportFaces(threads(false)[1], mesh).map((face) => face.index), [bore.index]);
 });
+
+test('a file main saved with a Shell face over two kept faces of one plane rebuilds as main built it, and its picks follow an edit', async () => {
+  // Saved by main (tests/fixtures/shell-merged-main.foundry.json; shell-merged-main-values.json holds what main gives for it, computed
+  // by running main on it), when a Shell face covering two kept faces of one surface carried only the name under one point: a block
+  // whose front is two faces of one plane (sketch lines e1 and e5), shelled closed 2 mm inside (f3), whose outer front is one face
+  // main named `f2:side:e5`; a fillet on two of that face's edges (f4) and a boss sketched on it (f5, f6), with the names main stored.
+  const text = await readFile(new URL('./fixtures/shell-merged-main.foundry.json', import.meta.url), 'utf8');
+  const want = JSON.parse(await readFile(new URL('./fixtures/shell-merged-main-values.json', import.meta.url), 'utf8'));
+  const project = parseProject(text);
+  const { features } = project;
+  assert.deepEqual(features.find((step) => step.id === 'f4').edges.map((edge) => edge.name), [{ faces: [['f2:end'], ['f2:side:e5']] }, { faces: [['f2:side:e4'], ['f2:side:e5']] }]);
+  assert.deepEqual(features.find((step) => step.id === 'f5').placement.name, { faces: ['f2:side:e5'], body: 'f2' });
+  for (let at = 2; at <= features.length; at++) assert.deepEqual(valuesOf(features.slice(0, at)), want.steps[features[at - 1].id], `the model after ${features[at - 1].id}`);
+  const mesh = run(features);
+  assert.equal(mesh.faceRefresh, undefined, 'nothing is brought up to date');
+  // This version names the merged front after both faces it covers; so do the edges on it, and every other edge keeps main's name.
+  const front = mesh.faces.find((face) => face.body === 'f2' && face.normal === '-y' && face.bounds.min[1] < 1e-6);
+  assert.deepEqual(front.name, { faces: ['f2:side:e1', 'f2:side:e5'] });
+  const renamed = (shown) => shown.split(' / ').map((set) => (set === 'f2:side:e5' ? 'f2:side:e1|f2:side:e5' : set)).sort().join(' / ');
+  const now = new Map(mesh.edges.map((edge) => [JSON.stringify(rounded(edge.m)), edge.name]));
+  for (const [m, name] of want.edges) assert.equal(shownEdgeName(now.get(JSON.stringify(m))), renamed(name), `the edge at ${m}`);
+  const again = serializeProject({ name: project.name, features, metadata: project.metadata, timelinePosition: project.timelinePosition }, { now: new Date(project.savedAt), app: JSON.parse(text).app });
+  assert.equal(again, text, 'saved byte for byte the same');
+  // An upstream edit (the block taller, its front 4 mm further out): the fillet and the boss are found by the names main stored, on
+  // the merged front.
+  const edited = run(features.map((step) => (step.id === 'f2' ? { ...step, distance: 18 } : step.id === 'f1' ? { ...step, points: step.points.map((point) => (point.v === 0 ? { ...point, v: -4 } : point)) } : step)));
+  const blends = edited.faces.filter((face) => face.name?.faces.some((name) => name.startsWith('f4:blend:')));
+  assert.equal(blends.length, 2);
+  assert.ok(blends.some((face) => Math.abs(face.bounds.max[2] - 18) < 1e-6 && Math.abs(face.bounds.min[1] + 4) < 1e-6), 'the fillet runs along the front\'s top edge, now at y -4 and z 18');
+  assert.ok(edited.faceRefresh?.f5, 'the boss\'s sketch is brought up to date');
+  const boss = edited.faces.find((face) => JSON.stringify(face.name?.faces) === JSON.stringify(['f6:end']));
+  assert.ok(boss && Math.abs(boss.bounds.min[1] + 5) < 1e-6, 'the boss stands on the front');
+});

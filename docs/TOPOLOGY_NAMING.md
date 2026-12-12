@@ -329,6 +329,16 @@ rebuild exactly as before, also after an upstream edit (tests/shell-thread-namin
 saves them, value for value, against what that version gives). The marks of the two views are internal to the kernel and never
 saved.
 
+A Shell face covering two kept faces of one surface was named after one of them (the one under a point inside it) by the version
+before the face edits, and after both now. A file that version saved with picks on such a face (`tests/fixtures/shell-merged-main.foundry.json`:
+a closed Shell of a block whose front is two faces of one plane, a fillet on two edges of the merged front and a boss sketched on it)
+rebuilds value for value as that version gives it, nothing is brought up to date and it saves the same bytes: the stored face name
+meets the face's names now (*Resolution*, rule 2) and each stored edge name meets exactly one edge's (`resolveEdge`'s second rule).
+`resolveEdge` keeps its first rule as stage 1 gave it (one edge with exactly the stored names is taken, whatever count was stored):
+taking it only at its stored coordinates when the count differs, as a face reference does, makes a file saved before copies were
+prefixed fail (`tests/topology-naming.test.js`), and a renaming that leaves one of several edges of a stored pair with its old names
+does not arise here, since a Boolean before the Shell already merges the two faces (with both names, in that version too).
+
 The face edits follow it too: an older app reads a face edit's face index, centre, plane and `source`, a face tool's body, index and
 centre, and a Draft's `pull`, and ignores `name` and `pullName` (none of their validations rejects a field it does not know; this
 version checks a name where there is one). Pickers of the version before already stored a face's name on Offset Face, Move Face,

@@ -25,22 +25,89 @@ export const copyNames = (sets, moveId) => sets.map((set) => (set ? nameSet(set.
 const COPY_PREFIX = /^[^#:]+:copy#/;
 export const withoutCopyPrefix = (name) => name.replace(COPY_PREFIX, '');
 const isCopyName = (name) => COPY_PREFIX.test(name);
+// ---- Two views of a body's names --------------------------------------------------------------------------------------------
+// A body's face names (topology-names-kernel.js) are kept so that both of these can be read from them:
+//   - the names as they are (the public view): what a face record of the mesh shows and a reference picked now stores;
+//   - the names the version before the Shell and Thread names (and before the stable side names) gave the same face (the earlier
+//     view): what every edge name it stored, and every face name it stored, was made from.
+// They differ only where this version names more: the faces a Shell or a modeled Thread makes and every face whose names pass
+// through one (that version left the whole body unnamed), and a face Extrude side whose name this version chooses otherwise
+// (besideNames). A name that only one view has carries a mark at its end, never shown outside the kernel (the mesh and every
+// stored reference get the views): NEW_ONLY for a name of the public view alone, EARLIER_ONLY for a name of the earlier view alone.
+// The marks are part of the name string, so they travel through every step that carries names (Booleans, rounds, Moves, copies,
+// the B-rep hand-over) exactly as the names do, and a face merged from a marked and an unmarked face keeps both.
+export const NEW_ONLY = '\u001d';
+export const EARLIER_ONLY = '\u001e';
+const isMarked = (name) => name.endsWith(NEW_ONLY) || name.endsWith(EARLIER_ONLY);
+const unmarked = (name) => (isMarked(name) ? name.slice(0, -1) : name);
+export const hasMarks = (set) => Boolean(set) && set.some(isMarked);
+// The public view of one face's names (null: none).
+export const publicNames = (set) => (!set ? null : hasMarks(set) ? nameSet(set.filter((name) => !name.endsWith(EARLIER_ONLY)).map(unmarked)) : set);
+// The earlier view of one face's names (null: none).
+export const earlierNames = (set) => (!set ? null : hasMarks(set) ? nameSet(set.filter((name) => !name.endsWith(NEW_ONLY)).map(unmarked)) : set);
+// The names of a face that a step the earlier version did not name through (a Shell, a modeled Thread) carries on: every name of
+// the public view, now of that view alone (that version left the face unnamed).
+export const newOnly = (set) => (set ? nameSet(set.filter((name) => !name.endsWith(EARLIER_ONLY)).map((name) => `${unmarked(name)}${NEW_ONLY}`)) : null);
+
 // A face Extrude's side face: `<face Extrude id>:beside:<root>`, after the face beside the edge of the source face it was swept
-// from. `root` is one name of that face, the first in order once copy prefixes and earlier side names (`<id>:beside:`) are taken
-// off its names, so a side beside an earlier push's side is named after the same face as that one: pushing a face again and again
-// gives names of one length. -> the side's name, or null (the face has no names, or the name would be too long).
+// from. `root` is one name of that face once copy prefixes, earlier side names (`<id>:beside:`) and Shell prefixes (`<id>:inner:`,
+// `<id>:outer:`, `<id>:rim:`) are taken off its names, so a side beside an earlier push's side is named after the same face as that
+// one: pushing a face again and again gives names of one length.
 const BESIDE = /^[^#:]+:beside:/;
-const rootOf = (name) => { let root = name, last; do { last = root; root = withoutCopyPrefix(root).replace(BESIDE, ''); } while (root !== last); return root; };
+// A Shell's faces (shell-kernel.js): `<shell id>:inner:<root>` / `<shell id>:outer:<root>` for a wall offset inside / outside from
+// the face `root` names (several roots joined by `&` for a face offset from where faces meet, a rounded corner), `<shell id>:rim:<root>`
+// for the face a removed face leaves round the opening.
+const SHELL = /^[^#:]+:(?:inner|outer|rim):/;
+const rootOf = (name) => { let root = unmarked(name), last; do { last = root; root = withoutCopyPrefix(root).replace(BESIDE, '').replace(SHELL, ''); } while (root !== last); return root; };
+// The side's name as the version before stable side names chose it: after the first root in sorted order. -> the name, or null
+// (the face has no names, or the name would be too long). Kept for the earlier view (besideNames).
 export function besideName(featureId, set) {
   const roots = nameSet((set ?? []).map(rootOf));
   const name = roots ? `${featureId}:beside:${roots[0]}` : null;
   return name && name.length <= 200 ? name : null;
 }
-// Names that versions before stage 2's face names did not give: a copy's (they carried the source's names unchanged) and a face
-// Extrude side's (they left the sides unnamed).
-const isNewName = (name) => isCopyName(name) || BESIDE.test(name);
-// A face's names as those versions gave them: copy prefixes taken off, side names left out (null: the face had none).
-const earlier = (set) => nameSet(set.map(withoutCopyPrefix).filter((name) => !BESIDE.test(name)));
+// The root a face is named after by a step that names faces after it (a face Extrude's side, a Shell's walls and rims): the root of
+// the name the face had from its own creating step, which is the earliest step in the timeline among its names' steps (`rank(id)`:
+// a step id's position in the timeline, undefined when unknown); among roots of one step, the first in sorted order. A later step
+// that merges a face into it (a Join of a coplanar face) adds names of a later step, which do not change the choice, as the first
+// in sorted order would. -> the root, or null.
+export function stableRoot(set, rank = () => undefined) {
+  const roots = nameSet((publicNames(set) ?? []).map(rootOf));
+  if (!roots) return null;
+  const order = (root) => { const at = rank(root.slice(0, root.indexOf(':') < 0 ? root.length : root.indexOf(':'))); return Number.isInteger(at) ? at : Infinity; };
+  return roots.reduce((best, root) => (order(root) < order(best) ? root : best));
+}
+// A step id's position in the timeline (`history`: the steps before the one asking), for stableRoot. -> rank(id): the position, or
+// undefined.
+export function timelineRank(history = []) {
+  const order = new Map(history.map((step, index) => [step?.id, index]));
+  return (id) => order.get(id);
+}
+// The names a face Extrude side takes, after the face beside it (its names `set`, as the body carries them): the public view names
+// it after stableRoot; where the earlier view named it otherwise (another root first in sorted order, or the face had no names
+// then), each view gets its own name, marked (so edge names and face names stored by that version are read as it gave them).
+// -> the side's names, or null.
+export function besideNames(featureId, set, rank) {
+  const root = stableRoot(set, rank);
+  const now = root && `${featureId}:beside:${root}`.length <= 200 ? `${featureId}:beside:${root}` : null;
+  const then = besideName(featureId, earlierNames(set));
+  if (now === then) return now ? [now] : null;
+  return nameSet([now && `${now}${NEW_ONLY}`, then && `${then}${EARLIER_ONLY}`]);
+}
+// A Shell face's name: `<shell id>:<role>:<root>` (role `inner`, `outer` or `rim`) after the roots of the faces it comes from, joined
+// by `&` (sorted, without repeats, each root's own `&` parts taken apart, so a face offset again does not add to it). -> the name
+// (of the public view alone: the version before it left the shelled body unnamed), or null when too long.
+export function shellName(featureId, role, roots) {
+  const parts = nameSet(roots.flatMap((root) => root.split('&')));
+  if (!parts) return null;
+  const name = `${featureId}:${role}:${parts.join('&')}`;
+  return name.length <= 200 ? `${name}${NEW_ONLY}` : null;
+}
+// Names that versions before stage 2's face names did not give: a copy's (they carried the source's names unchanged), a face
+// Extrude side's (they left the sides unnamed) and a Shell's (they left the shelled body unnamed).
+const isNewName = (name) => isCopyName(name) || BESIDE.test(name) || SHELL.test(name);
+// A face's names as those versions gave them: copy prefixes taken off, side and Shell names left out (null: the face had none).
+const earlier = (set) => nameSet(set.map(withoutCopyPrefix).filter((name) => !BESIDE.test(name) && !SHELL.test(name)));
 const earlierPair = (pair) => { const [a, b] = pair.map(earlier); return a && b ? edgePair(a, b) : null; };
 // A face's names as its edges are named by (edgeNames): its side names left out when it has a name of its own.
 const edgeFaceNames = (set) => { if (!set) return null; const own = set.filter((name) => !BESIDE.test(withoutCopyPrefix(name))); return own.length ? own : set; };
@@ -80,6 +147,17 @@ const along = (items, axis) => [...items].sort((x, y) => x.m[axis] - y.m[axis] |
 // names by face index (null entries for unnamed faces). -> a list parallel to `edges` of `{ faces, index?, of?, axis? }` or null.
 export function edgeNames(edges, sets) {
   if (!sets) return edges.map(() => null);
+  // Names with marks (see "Two views" above): an edge the earlier view names keeps the name, and the order among edges of its names,
+  // that the version before gave it; an edge only the public view names (a face of it is a Shell's, or carries names only through a
+  // Shell or a Thread) takes the public view's.
+  if (sets.some(hasMarks)) {
+    const then = viewEdgeNames(edges, sets.map(earlierNames));
+    const now = viewEdgeNames(edges, sets.map(publicNames));
+    return then.map((name, index) => name ?? now[index]);
+  }
+  return viewEdgeNames(edges, sets);
+}
+function viewEdgeNames(edges, sets) {
   // An edge is named by its faces' own names: a face Extrude side's name is left out of a face that has a name of its own (a side
   // merged into a wall of the body is that wall), so every edge earlier versions named has the name they gave it, and a pick stores
   // that name. A face that is only a side keeps its side name.

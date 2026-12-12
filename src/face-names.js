@@ -180,8 +180,9 @@ const closeTo = (p, q) => isVector(p) && isVector(q) && p.every((value, axis) =>
 //                                                         a face reference: compared with its stored index and centre (`flat`: the
 //                                                         face must be flat, a face Extrude's, whose `position` in [step,
 //                                                         ...extraFaces] it is; `point`: a Hole's placed point)
-// and `patch(feature, found)` -> the step with this reference brought up to date with the found face
-// (`found`: { body, index, center, plane }).
+// and `patch(feature, found, resolved)` -> the step with this reference brought up to date with the found face
+// (`found`: { body, index, center, plane }; `resolved`: a Map from each reference of the step found to its face, so a patch can see
+// where the step's other references are now, not where they were stored).
 export function namedReferences(feature) {
   if (!feature || typeof feature !== 'object') return [];
   const out = [];
@@ -240,21 +241,25 @@ export function namedReferences(feature) {
   // bodies), `{ index, center, plane?, source?, name }` on the step's body, as a Shell's removed faces; Replace Face's and Split Face's
   // face tool, `tool: { kind: 'face', body, index, center, source?, name }`, on any body; and a Draft's pull direction picked on a face,
   // `pull: { frame }` with its name beside it in `pullName` (a plane reference keeps its strict one-key shape). A face found on
-  // another body than the step changes, or where another face of the same group already is (two merged since), is left to today's
-  // guard, which reports it.
+  // another body than the step changes, or where another face of the same group is now (found by its own name, else where it is
+  // stored: two merged since), is left to today's guard, which reports it; two faces that swapped places both follow.
   if (FACE_OPS_WITH_FACES.has(feature.type)) {
     const groups = feature.type === 'move-face' && Array.isArray(feature.bodyFaces) ? feature.bodyFaces.map((group, g) => ({ body: group?.body, faces: group?.faces, path: ['bodyFaces', g, 'faces'] }))
       : [{ body: feature.body, faces: feature.faces, path: ['faces'] }];
     for (const group of groups) {
       if (typeof group.body !== 'string' || !Array.isArray(group.faces)) continue;
+      const members = [];
       group.faces.forEach((face, at) => {
         if (!shellNameUsable(face)) return;
-        out.push({ kind: 'face', body: group.body, name: face.name, stored: { index: face.index, center: face.center },
-          patch: (step, found) => {
+        members[at] = { kind: 'face', body: group.body, name: face.name, stored: { index: face.index, center: face.center },
+          patch: (step, found, resolved = new Map()) => {
             const list = group.path.reduce((value, key) => value?.[key], step);
-            if (found.body !== group.body || list.some((other, index) => index !== at && other.index === found.index)) return step;
+            // Where another face of the group is now: where its own name finds it on the group's body, else where it is stored.
+            const now = (other, index) => { const seen = members[index] && resolved.get(members[index]); return seen && seen.body === group.body ? seen.index : other.index; };
+            if (found.body !== group.body || list.some((other, index) => index !== at && now(other, index) === found.index)) return step;
             return setPath(step, group.path, list.map((item, index) => (index === at ? { ...item, index: found.index, center: [...found.center], ...(item.plane && found.plane ? { plane: found.plane } : {}) } : item)));
-          } });
+          } };
+        out.push(members[at]);
       });
     }
     const tool = feature.tool;

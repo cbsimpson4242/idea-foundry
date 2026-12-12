@@ -186,6 +186,19 @@ test('a Move Face of faces of two bodies follows an upstream move of one of them
   assert.throws(() => run([...cutRings, stored]), (error) => error.featureId === 'f9' && /^OCCT move-face failed: Body f3, face 1 of 1: A face to move no longer exists/.test(error.message));
 });
 
+test('two faces of one step that swapped places in the body\'s face list both follow, and are brought up to date together', () => {
+  // An Offset Face of the block's front and back, stored where each was before an upstream change swapped their places in the face
+  // list (each one's index is now the other's): each is found by its name, and the step is brought up to date with both.
+  const mesh = run(block());
+  const [front, back] = ['f2:side:e1', 'f2:side:e3'].map((name) => shellFaceReference(named(mesh, name)));
+  const offset = (faces) => ({ id: 'f3', type: 'offset-face', body: 'f2', faces, distance: 2 });
+  const swapped = offset([{ ...front, index: back.index }, { ...back, index: front.index }]);
+  validateFeature(swapped);
+  const model = run([...block(), swapped]);
+  sameModel(model, run([...block(), offset([front, back])]), 'the swapped faces');
+  assert.deepEqual(model.faceRefresh?.f3?.faces?.map((face) => face.index), [front.index, back.index]);
+});
+
 test('a face that is really gone gives the step\'s repairable error, never another face and never the remaining faces only', () => {
   // A Cut that takes the block's top slab off (the top f2:end is gone; the cut's floor is the new top), and one that takes the right
   // end off (the right wall f2:side:e2 is gone).

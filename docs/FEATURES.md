@@ -1774,8 +1774,8 @@ on-canvas handles live in its own frame, they give way to the panel fields once 
 **Faces of moved bodies are placement planes, at any angle.** Placement planes are now either
 axis-aligned (`{ axis, sign, offset }`, unchanged) or free frames `{ origin, right, up }` for a flat
 face at any orientation. A face of a moved or rotated body can be picked for Box / Cylinder; a body
-built there stands square on that face. Such a placement is stored as a fixed plane, so editing the
-original feature afterwards does not carry the new body along (faces of unmoved bodies still follow).
+built there stands square on that face. Such a placement is stored as a fixed plane with the face's persistent name, so editing
+the Move or the steps before it carries the new body along with the face (see *Faces that follow earlier edits* below).
 The other move types and objects (file version 9; a plain Free Move or Translate of bodies is stored exactly as before):
 
 - **Rotate**: pick an axis (a straight edge, a circular edge's axis, or the X/Y/Z origin axis buttons) and type the angle
@@ -1953,12 +1953,37 @@ The document is an ordered list of features
 `length, width, height` (signed, non-zero); a cylinder has `diameter` (positive) and a
 signed `height`. `placement` is an origin plane, a face of an earlier feature
 (`{ feature, normal }`, so the new body follows that face when the earlier feature is
-edited) or, for faces no feature owns such as a Cut's floor, a fixed plane. Sketch
+edited) or, for faces no feature owns such as a Cut's floor, a fixed plane (which, when the face has a persistent name, follows
+the face too: *Faces that follow earlier edits* below). Sketch
 coordinates are measured from the world origin projected onto the plane, so a body
 follows its face along the face normal but keeps its own sideways position; an edit
 that would leave a later Join with nothing to touch is refused as a whole. Invalid
 values or kernel failures leave the accepted features untouched and stay retryable. Escape during a calculation replaces the worker
 and fences late replies; rapid previews coalesce to the latest values.
+
+**Faces that follow earlier edits.** A sketch (or a primitive) placed on a face, a face Extrude, a Hole placed on a face, an Extrude
+From / To Object face and a construction plane on a face (Offset, Angle, Midplane, Perpendicular) stay on the same logical face when
+an earlier step changes its size or position, as in Fusion: resizing the extrude or box under them, moving the body with an earlier
+Move, or editing the sketch the face was extruded from. Each such reference stores the face's persistent name (a placement or a
+construction plane only when it is a fixed plane: on a primitive's own face it already follows the primitive) (a Box's `+n`, an
+Extrude's `end` or `side:<sketch line>`, a face Extrude's `beside:<the face beside it>`, carried through Join, Cut, Intersect, rounds
+and Moves); the kernel finds the face by it first, and when an earlier step has moved the face the step is rebuilt on the face where
+it is now and its stored plane, face index and centre are brought up to date in the same Undo step, so a file always says what the
+model is. Where the name is not found, the reference is found as before (its fixed plane, the primitive face, or the face's index
+and centre), and a face that is really gone still gives the repairable error (*The selected face no longer matches this body*, *The
+picked face no longer exists*); it is never moved to another face: not onto a copy (Move with Create Copy names a copy's faces
+under the Move that made it, so neither a copy of the body nor a copy of a body it went into carries its faces), not onto a sibling
+body made by the same step, not onto a piece split off the body unless the reference's stored point lies on it (a point where the
+split took the face away finds nothing), not onto the one face left of several faces of the same name. The name is looked for only on the reference's own body, or, when that body was merged into another
+(a Join that kept the other's id), on the body it went into. A face cut in two by a step inserted before the reference: a Hole takes
+the piece its point is on and an Extrude To / From Object face the piece its stored centre is on (neither, the repairable error); a
+face Extrude extrudes every piece of the face, each stored as one of its faces, also after an earlier Move carries or turns the
+part, and only faces that together are no larger than the picked face (a face of the same name Joined on from another body is not a
+piece of it: the repairable error); when the pieces merge back into one face, it extrudes that face once. All of these references
+follow a Move of their body inserted before them, whether it carries the body or turns it. Combine results carry no face names yet. A sketch's plane follows the face; its coordinates stay measured
+from the world origin projected onto that plane, so a sideways move of the face does not slide the sketch, as before. References
+saved before names existed, and faces of steps not converted yet (Shell, the face edits, patterns, Revolve, Sweep, Loft), resolve
+exactly as before. See `docs/TOPOLOGY_NAMING.md`.
 
 ## Parameters (Change Parameters)
 

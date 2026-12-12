@@ -1,4 +1,5 @@
 import { exactFaceReference } from './face-reference.js';
+import { storedFaceName } from './face-names.js';
 import { createThreadUI } from './thread-ui.js';
 import './style.css';
 import { createSketchUI } from './sketch-ui.js';
@@ -1398,7 +1399,11 @@ function supportFromPick(pick) {
   if (pick.kind === 'origin') return pick.name;
   if (pick.kind === 'construction') return { plane: pick.plane, placement: { construction: pick.id } };
   const { face } = pick;
-  return { plane: face.plane, placement: face.ref ? { face: face.ref } : { frame: face.plane }, face };
+  if (face.ref) return { plane: face.plane, placement: { face: face.ref }, face };
+  // A fixed plane on a named face (face-names.js) is stored with the face's name, so what sits on it follows the face when an
+  // earlier step moves it (a primitive's face reference already does).
+  const name = storedFaceName(face.name, face.body);
+  return { plane: face.plane, placement: { frame: face.plane, ...(name ? { name } : {}) }, face };
 }
 
 // ---- Face selection ------------------------------------------------------------
@@ -3619,7 +3624,7 @@ function extrudePickFace(event) {
   const face = viewport.pickInputFace(event.clientX, event.clientY);
   if (!face) return;
   if (!face.plane) { session.notice = 'Only flat faces can be extruded.'; render(editor.state); return; }
-  const entry = flatFaceEntry(face, session.inputMesh);
+  const entry = flatFaceEntry(face, session.inputMesh, true);
   const faces = extrudeFaceList(session);
   const at = faces.findIndex((other) => sameExtrudeFace(other, entry));
   if (at >= 0 && faces.length === 1) { session.notice = 'An extrude needs at least one face.'; render(editor.state); return; }
@@ -5104,7 +5109,7 @@ function planeCandidateFor(kind, event, state) {
     if (!pick) return null;
     if (pick.kind === 'origin') return { kind, ref: { origin: pick.name }, hover: { origin: pick.name } };
     if (pick.kind === 'construction') return { kind, ref: { construction: pick.id }, hover: { construction: pick.id } };
-    return { kind, ref: pick.face.ref ? { face: pick.face.ref } : { frame: pick.face.plane }, hover: { face: pick.face } };
+    return { kind, ref: pick.face.ref ? { face: pick.face.ref } : { frame: pick.face.plane }, name: pick.face.ref ? null : storedFaceName(pick.face.name, pick.face.body), hover: { face: pick.face } };
   }
   if (kind === 'line') {
     const edge = viewport.pickEdge(x, y, EDGE_PICK_PX);
@@ -5229,10 +5234,10 @@ function syncPlane() {
   }
   render(state);
 }
-function applyPlanePick(kind, ref) {
+function applyPlanePick(kind, ref, name = null) {
   const state = editor.state;
   if (!planeSession || state.pending || kernelState !== 'ready' || planeSession.drag) return false;
-  if (!planeToolState.pick(kind, ref)) return false;
+  if (!planeToolState.pick(kind, ref, name)) return false;
   planeSession.hover = null;
   syncPlane();
   return true;
@@ -5243,7 +5248,7 @@ function canStartPlane() {
 // The current idle selection (one flat face, one edge, one construction plane) seeds the first matching slot.
 function prefillPlane(state) {
   const [face, ...others] = resolveSelection(selectedKeys, state.mesh?.faces ?? []);
-  if (face?.plane && !others.length) planeToolState.pick('plane', face.ref ? { face: face.ref } : { frame: face.plane });
+  if (face?.plane && !others.length) planeToolState.pick('plane', face.ref ? { face: face.ref } : { frame: face.plane }, face.ref ? null : storedFaceName(face.name, face.body));
   const edge = selectedEdgeRecords(state.mesh)[0];
   if (edge && edge.points.length === 6) {
     const ref = edgeReference(edge.a, edge.b, resolvedDocument(geometryFeatures(state)), { moved: edge.moved });
@@ -6647,8 +6652,8 @@ function facePickFace(event) {
   if (!startModify('move-face')) render(editor.state);
 }
 // A flat face record of `mesh` as a face Extrude / face edit names it: { body, plane, pivot, faceRef? }, the pivot at the
-// face's centre in its plane.
-function flatFaceEntry(face, mesh) {
+// face's centre in its plane. `named`: the face reference keeps the face's persistent name (a face Extrude's; face-names.js).
+function flatFaceEntry(face, mesh, named = false) {
   // Tessellation pieces of this exact selected face share a key; separate coplanar faces do not.
   const key = faceKey(face);
   const pieces = (mesh?.faces ?? []).filter((other) => faceKey(other) === key);
@@ -6658,7 +6663,7 @@ function flatFaceEntry(face, mesh) {
   const lift = normal.reduce((sum, component, axis) => sum + component * (centre[axis] - origin[axis]), 0);
   const pivot = centre.map((value, axis) => Math.round((value - normal[axis] * lift) * 1e4) / 1e4);
   const plane = face.plane.axis ? canonicalPlane({ ...face.plane, offset: Math.round(face.plane.offset * 1e4) / 1e4 }) : face.plane;
-  return { body: face.body, plane, pivot, ...(Number.isInteger(face.index) && face.center ? {faceRef:exactFaceReference(face)} : {}) };
+  return { body: face.body, plane, pivot, ...(Number.isInteger(face.index) && face.center ? {faceRef:exactFaceReference({ ...face, bounds }, { named })} : {}) };
 }
 // Extrude takes every selected face, all flat: the first is where the gizmo sits, the rest are its extra faces.
 function selectedFacesForExtrude(state) {
@@ -6667,7 +6672,7 @@ function selectedFacesForExtrude(state) {
   if (faces.some((face) => !face.plane)) return { faces: faces.length, problem: faces.length > 1 ? 'Only flat faces can be extruded: deselect the curved ones.' : 'Only flat faces can be extruded.' };
   const entries = [];
   for (const face of faces) {
-    const entry = flatFaceEntry(face, state.mesh);
+    const entry = flatFaceEntry(face, state.mesh, true);
     if (!entries.some((other) => sameExtrudeFace(other, entry))) entries.push(entry);
   }
   const [first, ...rest] = entries;
@@ -7660,7 +7665,7 @@ if (viewport) {
       const candidate = planeCandidate(event, editor.state);
       // The pick focuses the value field (syncPlane), but this press then focuses the canvas: hand the field its focus back, so the
       // number is ready to type after a canvas pick too.
-      if (candidate && applyPlanePick(candidate.kind, candidate.ref) && planeToolState.state.valueSpec) {
+      if (candidate && applyPlanePick(candidate.kind, candidate.ref, candidate.name ?? null) && planeToolState.state.valueSpec) {
         setTimeout(() => { if (planeSession && (document.activeElement === container || document.activeElement === document.body)) { planeValue.focus(); planeValue.select(); } }, 0);
       }
     } else if (phase === 'plane') {

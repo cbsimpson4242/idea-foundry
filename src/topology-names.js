@@ -14,6 +14,40 @@ const sameSet = (x, y) => x.length === y.length && x.every((value, index) => val
 const meets = (x, y) => x.some((value) => y.includes(value));
 const isNameSet = (value) => Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === 'string' && item.length > 0 && item.length <= 200);
 
+// A copy's names (Move with Create Copy): each name of the source's faces under the Move that made the copy, `<move id>:copy#<name>`,
+// so a copy's faces are never taken for its source's (a reference names the source's faces; docs/TOPOLOGY_NAMING.md). A name has
+// one copy prefix at most: a copy of a copy replaces the inner prefix (`f5:copy#f2:end` copied by f6 is `f6:copy#f2:end`), so names
+// do not grow with each level. Each set is stored as any face's (nameSet: sorted, no repeats): a merged face of a body and its
+// copy joined on, [`f1:bottom`, `f3:copy#f1:bottom`], copied again by f5 is [`f5:copy#f1:bottom`] once. `sets`: the source's face
+// name sets by face index; `moveId`: the Move's feature id.
+export const copyNames = (sets, moveId) => sets.map((set) => (set ? nameSet(set.map((name) => `${moveId}:copy#${withoutCopyPrefix(name)}`)) : null));
+// The copy prefix: a feature id (no `:` or `#`) then `:copy#`, at the start of a name only.
+const COPY_PREFIX = /^[^#:]+:copy#/;
+export const withoutCopyPrefix = (name) => name.replace(COPY_PREFIX, '');
+const isCopyName = (name) => COPY_PREFIX.test(name);
+// A face Extrude's side face: `<face Extrude id>:beside:<root>`, after the face beside the edge of the source face it was swept
+// from. `root` is one name of that face, the first in order once copy prefixes and earlier side names (`<id>:beside:`) are taken
+// off its names, so a side beside an earlier push's side is named after the same face as that one: pushing a face again and again
+// gives names of one length. -> the side's name, or null (the face has no names, or the name would be too long).
+const BESIDE = /^[^#:]+:beside:/;
+const rootOf = (name) => { let root = name, last; do { last = root; root = withoutCopyPrefix(root).replace(BESIDE, ''); } while (root !== last); return root; };
+export function besideName(featureId, set) {
+  const roots = nameSet((set ?? []).map(rootOf));
+  const name = roots ? `${featureId}:beside:${roots[0]}` : null;
+  return name && name.length <= 200 ? name : null;
+}
+// Names that versions before stage 2's face names did not give: a copy's (they carried the source's names unchanged) and a face
+// Extrude side's (they left the sides unnamed).
+const isNewName = (name) => isCopyName(name) || BESIDE.test(name);
+// A face's names as those versions gave them: copy prefixes taken off, side names left out (null: the face had none).
+const earlier = (set) => nameSet(set.map(withoutCopyPrefix).filter((name) => !BESIDE.test(name)));
+const earlierPair = (pair) => { const [a, b] = pair.map(earlier); return a && b ? edgePair(a, b) : null; };
+// A face's names as its edges are named by (edgeNames): its side names left out when it has a name of its own.
+const edgeFaceNames = (set) => { if (!set) return null; const own = set.filter((name) => !BESIDE.test(withoutCopyPrefix(name))); return own.length ? own : set; };
+// An edge name pair with no such name in it: what every edge name stored by those versions is, and what a pick on faces that are
+// neither a copy's nor a side's stores. Such a stored name is resolved as those versions resolved it (resolveEdge).
+const plainPair = (pair) => !pair.some((set) => set.some(isNewName));
+
 // The names of one face as stored: sorted, without repeats, or null when it has none.
 export function nameSet(names) {
   const list = [...new Set(names ?? [])].filter((name) => typeof name === 'string' && name).sort();
@@ -44,17 +78,32 @@ const along = (items, axis) => [...items].sort((x, y) => x.m[axis] - y.m[axis] |
 
 // The names of a body's roundable edges. `edges`: [{ m, faces: [i, j] }] (face indices of the body), `faceNames`: the body's face
 // names by face index (null entries for unnamed faces). -> a list parallel to `edges` of `{ faces, index?, of?, axis? }` or null.
-export function edgeNames(edges, faceNames) {
-  if (!faceNames) return edges.map(() => null);
+export function edgeNames(edges, sets) {
+  if (!sets) return edges.map(() => null);
+  // An edge is named by its faces' own names: a face Extrude side's name is left out of a face that has a name of its own (a side
+  // merged into a wall of the body is that wall), so every edge earlier versions named has the name they gave it, and a pick stores
+  // that name. A face that is only a side keeps its side name.
+  const faceNames = sets.map(edgeFaceNames);
   const pairs = edges.map((edge) => (Array.isArray(edge.faces) && edge.faces.length === 2 ? edgePair(faceNames[edge.faces[0]] ?? null, faceNames[edge.faces[1]] ?? null) : null));
+  // A plain pair's order is counted among every edge with the same names as earlier versions gave them (copy prefixes off, side
+  // names left out), as resolveEdge reads a plain stored name and as those versions counted it; any other pair among edges of the
+  // same pair.
+  const plainKey = (pair) => { const seen = earlierPair(pair); return seen ? `p\u0002${pairKey(seen)}` : null; };
+  const keys = pairs.map((pair) => (!pair ? null : plainPair(pair) ? plainKey(pair) : `c\u0002${pairKey(pair)}`));
   const groups = new Map();
-  pairs.forEach((pair, index) => { if (pair) { const key = pairKey(pair); (groups.get(key) ?? groups.set(key, []).get(key)).push(index); } });
+  const add = (key, index) => (groups.get(key) ?? groups.set(key, []).get(key)).push(index);
+  pairs.forEach((pair, index) => {
+    if (!pair) return;
+    add(keys[index], index);
+    if (!plainPair(pair)) { const seen = plainKey(pair); if (seen) add(seen, index); }
+  });
   const out = pairs.map((pair) => (pair ? { faces: pair.map((names) => [...names]) } : null));
-  for (const indices of groups.values()) {
-    if (indices.length < 2) continue;
-    const items = indices.map((index) => ({ index, m: edges[index].m }));
+  // Each group sorted once; its own members (those whose key it is) take their place in it.
+  for (const [key, members] of groups) {
+    if (members.length < 2) continue;
+    const items = members.map((member) => ({ index: member, m: edges[member].m }));
     const axis = spreadAxis(items.map((item) => item.m));
-    along(items, axis).forEach((item, at) => Object.assign(out[item.index], { index: at, of: indices.length, axis }));
+    along(items, axis).forEach((item, position) => { if (keys[item.index] === key) Object.assign(out[item.index], { index: position, of: members.length, axis }); });
   }
   return out;
 }
@@ -78,11 +127,17 @@ export function validEdgeName(name) {
 export function resolveEdge(ref, candidates, names, matches) {
   if (ref?.name && names) {
     const wanted = edgePair(ref.name.faces[0], ref.name.faces[1]);
+    // A plain stored name (no copy or side name in it: every name stored by versions before them) is compared with the candidates'
+    // names as those versions gave them (copy prefixes off, face Extrude side names left out), so a round saved then is found among
+    // the same edges, by the same stored order, as it was then; any other name with the names as they are.
+    const plain = plainPair(wanted);
     const exact = [], meeting = [];
     names.forEach((name, index) => {
       if (!name) return;
-      if (samePair(name.faces, wanted)) exact.push(index);
-      else if (meetingPair(name.faces, wanted)) meeting.push(index);
+      const faces = plain ? earlierPair(name.faces) : name.faces;
+      if (!faces) return;
+      if (samePair(faces, wanted)) exact.push(index);
+      else if (meetingPair(faces, wanted)) meeting.push(index);
     });
     if (exact.length === 1) return { index: exact[0], by: 'name' };
     if (exact.length > 1 && ref.name.of === exact.length) {

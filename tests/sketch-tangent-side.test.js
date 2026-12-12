@@ -612,14 +612,15 @@ test('solves per pointer move: as many as before where no side changes, at most 
   assert.ok(most <= 5);
   // The move handle: keeping the side, the handle's geometry (1), the shape slid (2) and moved there (3), then, that failing,
   // the edit as it is without `drag` (4); before drags kept the side, at most 1. A move that crosses nothing (the centre
-  // put above the line, v >= 0) solves as often as without `drag`.
+  // put above the line, v >= 0) and is accepted without `drag` solves as often as without `drag`; one refused without it is
+  // tried keeping the side after that (at most 4).
   const handle = (s, target, options) => counted(() => createSketchDraft(s).handle('K', 'move', target, options));
   let handleMost = 0;
   for (const s of [lineAndCircle(), lineAndCircle({ fixLine: true }), lineAndCircle({ fixLine: true, radius: true }), lineAndArc(), lineAndArc({ fixLine: true }), lineAndArc({ fixLine: true, radius: true })]) {
     for (const target of [[0, 4], [2, 9], [-3, 5], [0, -5], [3, -8], [-2, -1], [6, -12]]) {
       const now = handle(s, target, { drag: true }), was = handle(s, target, {});
       assert.ok(was.solves <= 1);
-      if (target[1] >= 0) { assert.deepEqual(now.result, was.result); assert.equal(now.solves, was.solves, `move to (${target})`); continue; }
+      if (target[1] >= 0 && was.result.ok) { assert.deepEqual(now.result, was.result); assert.equal(now.solves, was.solves, `move to (${target})`); continue; }
       handleMost = Math.max(handleMost, now.solves);
       assert.ok(now.solves <= 4, `move to (${target}): ${now.solves} solves`);
     }

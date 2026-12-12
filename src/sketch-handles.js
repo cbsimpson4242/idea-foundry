@@ -127,10 +127,13 @@ export function editHandle(sketch,id,action,value,{editDimension=false,drag=fals
    return attempt(placed,before);
   };
   // Only where the handle's geometry would put a Tangent circle or arc on the other side of its line in space, or the edit
-  // without `drag` would: elsewhere the edit is what it was without `drag`, solve for solve.
+  // without `drag` would: elsewhere the edit is what it was without `drag`, solve for solve. A move by the centre that is
+  // refused without `drag` (a circle or arc moved towards or away from its Tangent line, not across it) is tried keeping the
+  // side as well, so that it slides along a line it cannot leave, or pushes a free line ahead of it, as it does once the
+  // pointer is across: the circle follows the pointer from the start of the drag, not only once the pointer has crossed.
   const ref=drag?dragReference(sketch,previous):null;
   const sides=drag&&changesSide(ref,s),plain=sides?null:settle(null);
-  const done=sides?settle(ref)||settle(null):plain&&drag&&changesSide(ref,plain,{solved:true})?settle(ref)||plain:plain;
+  const done=sides?settle(ref)||settle(null):plain?(drag&&changesSide(ref,plain,{solved:true})?settle(ref)||plain:plain):drag&&action==='move'?settle(ref):null;
   if(!done)throw new Error('locked');
   validateSketch(done);
   return {ok:true,sketch:done};

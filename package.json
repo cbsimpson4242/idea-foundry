@@ -96,6 +96,7 @@
     "bench:state-cost": "node tests/state-cost-benchmark.js",
     "bench:kernel-reuse": "node tests/kernel-reuse-benchmark.js",
     "bench:step-reuse": "node tests/step-reuse-benchmark.js",
+    "bench:shell-naming": "node tests/shell-naming-benchmark.js",
     "bench:section-live": "node tests/section-live-benchmark.js",
     "bench:open-cache": "node tests/open-cache-benchmark.js",
     "bench:geometry-share": "node tests/geometry-share-benchmark.js",

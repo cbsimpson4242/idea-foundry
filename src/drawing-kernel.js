@@ -1,7 +1,7 @@
 import { getOC } from 'replicad';
 import { shapeEdges, shapeFaces } from './edge-table-kernel.js';
 import { namesOf } from './topology-names-kernel.js';
-import { edgeNames } from './topology-names.js';
+import { edgeNames, publicNames } from './topology-names.js';
 import { validateViewRequest } from './drawing-views.js';
 
 // Drawing views (docs/DRAWINGS.md): the exact line work of one view of the model, by OpenCascade's hidden-line removal
@@ -225,7 +225,9 @@ function sourceOf(body, frame) {
         const corners = [];
         for (const x of [low[0], high[0]]) for (const y of [low[1], high[1]]) for (const z of [low[2], high[2]]) corners.push(project([x, y, z]));
         const record = { index, type, box: boxOf(corners), edges: records.filter((edge) => edge.faces.includes(index)).map((edge) => edge.index) };
-        if (faceNames?.[index]) record.name = faceNames[index];
+        // The face's names as the page sees them (the public view: topology-names.js, "Two views"; the kernel's marks never leave it).
+        const shown = publicNames(faceNames?.[index] ?? null);
+        if (shown) record.name = shown;
         if (type === 'CYLINDRE') {
           const surface = face.surface;
           try {

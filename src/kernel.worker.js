@@ -5,6 +5,7 @@ import { fetchFonts, fontsMissing, receiveFont } from './sketch-text-font-worker
 import { brokenInstance, failureMessage, instanceHealthy } from './kernel-failure.js';
 import { readExactBodies, transferList, writeExactBodies } from './brep-transfer.js';
 import { createGeometryCache, createIndexedGeometryStore, engineKey } from './geometry-cache.js';
+import { FONT_URLS } from './sketch-text-font-urls.js';
 
 // Start-up reports its progress so the client can time out a stalled start, not a slow download (kernel-client.js):
 // { type: 'progress', loaded, total } while the engine file downloads, { type: 'compiled' } once it is compiled, then
@@ -86,7 +87,7 @@ try {
     // The cache it replaces lets go of its connection to the database first.
     void cache?.close();
     cache = null;
-    const engine = engineKey({ workerUrl: self.location.href, wasmUrl: parallel ? __OCCT_MULTI_WASM__ : wasmUrl, extra });
+    const engine = engineKey({ workerUrl: self.location.href, wasmUrl: parallel ? __OCCT_MULTI_WASM__ : wasmUrl, extra, fonts: Object.values(FONT_URLS) });
     let store = null;
     try { store = engine ? createIndexedGeometryStore() : null; } catch { store = null; }
     cache = store ? createGeometryCache({ evaluator, store, engine, brep: { write: writeExactBodies, read: readExactBodies }, ...(Number.isFinite(worthMs) ? { worthMs } : {}), readOnly: Boolean(readOnly), busy: () => handling || queue.length > 0, report: (note) => self.postMessage({ type: 'cache', note }) }) : null;

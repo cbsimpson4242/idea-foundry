@@ -44,6 +44,29 @@ test('the engine key comes from the production worker\'s hashed file name, and a
   assert.equal(engineKey({ workerUrl: 'not a url', wasmUrl: 'x' }), null);
 });
 
+test('the engine key names the bundled font files: a font replaced in a release misses the entries built with the old one', async () => {
+  const worker = 'https://x.test/assets/kernel.worker-CBnxvUZJ.js', wasm = '/assets/replicad_single-B_1cTsn_.wasm';
+  const fonts = ['/assets/Cantarell-Regular-BJ9z7FfV.ttf', '/assets/B612Mono-Regular-Du9S7AAe.ttf'];
+  const key = engineKey({ workerUrl: worker, wasmUrl: wasm, fonts });
+  assert.match(key, /^\/assets\/kernel\.worker-CBnxvUZJ\.js\|\/assets\/replicad_single-B_1cTsn_\.wasm\|fonts:[0-9a-f]{16}$/);
+  assert.equal(engineKey({ workerUrl: worker, wasmUrl: wasm, fonts: fonts.slice().reverse() }), key, 'in any order');
+  const replaced = engineKey({ workerUrl: worker, wasmUrl: wasm, fonts: ['/assets/Cantarell-Regular-Xy12Ab34.ttf', fonts[1]] });
+  assert.notEqual(replaced, key, 'another build of a font file is another engine');
+  assert.notEqual(engineKey({ workerUrl: worker, wasmUrl: wasm, fonts: fonts.slice(0, 1) }), key, 'and so is a font more or less');
+  assert.equal(engineKey({ workerUrl: worker, wasmUrl: wasm, fonts: ['/src/fonts/Cantarell-Regular.ttf'] }), null, 'a font without a content hash (development): no cache');
+  // An entry written with the old fonts is not offered to the new build.
+  const keys = ['a', 'b'];
+  const old = { id: 's2', engine: key, length: 2, kind: 'result', hash: prefixHashes(key, keys, [2]).get(2) };
+  assert.equal(chooseEntry([old], { engine: key, keys })?.id, 's2');
+  assert.equal(chooseEntry([old], { engine: replaced, keys }), null);
+  // The modeling worker passes every font of the catalogue (sketch-text-font-urls.js is imported through Vite, so it is read here).
+  const { readFile } = await import('node:fs/promises');
+  const { FONT_FILES } = await import('../src/sketch-text-model.js');
+  const urls = await readFile(new URL('../src/sketch-text-font-urls.js', import.meta.url), 'utf8');
+  for (const file of FONT_FILES) assert.match(urls, new RegExp(`'${file.replace('.', '\\.')}': \\w+,`), `${file} is listed with its URL`);
+  assert.match(await readFile(new URL('../src/kernel.worker.js', import.meta.url), 'utf8'), /engineKey\(\{[^)]*fonts: Object\.values\(FONT_URLS\)/);
+});
+
 test('an entry is found by the longest matching prefix of the document on the same engine; a failure entry only for its document', () => {
   const keys = ['a', 'b', 'c', 'd'];
   const summary = (length, rest = {}) => ({ id: `s${length}`, engine: ENGINE, length, kind: 'result', hash: prefixHashes(ENGINE, keys, [length]).get(length), ...rest });

@@ -14,14 +14,21 @@ const sameSet = (x, y) => x.length === y.length && x.every((value, index) => val
 const meets = (x, y) => x.some((value) => y.includes(value));
 const isNameSet = (value) => Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === 'string' && item.length > 0 && item.length <= 200);
 
-// A copy's names (Move with Create Copy): each name of the source's faces under the copy's body id, `<copy id>#<name>`, so a copy's
-// faces are never taken for its source's (a reference names the source's faces; docs/TOPOLOGY_NAMING.md). `sets`: the source's face
-// name sets by face index.
-export const copyNames = (sets, copyId) => sets.map((set) => (set ? set.map((name) => `${copyId}#${name}`) : null));
-// A name without the copy prefixes in front of it (`m:copy:b#b:+n` -> `b:+n`): how the names of a copy were stored before copies
-// were prefixed, which an edge reference saved then still finds its edge by.
-const COPY_PREFIX = /^(?:[^#]*:copy:[^#]*#)+/;
+// A copy's names (Move with Create Copy): each name of the source's faces under the Move that made the copy, `<move id>:copy#<name>`,
+// so a copy's faces are never taken for its source's (a reference names the source's faces; docs/TOPOLOGY_NAMING.md). A name has
+// one copy prefix at most: a copy of a copy replaces the inner prefix (`f5:copy#f2:end` copied by f6 is `f6:copy#f2:end`), so names
+// do not grow with each level. `sets`: the source's face name sets by face index; `moveId`: the Move's feature id.
+export const copyNames = (sets, moveId) => sets.map((set) => (set ? set.map((name) => `${moveId}:copy#${withoutCopyPrefix(name)}`) : null));
+// The copy prefix: a feature id (no `:` or `#`) then `:copy#`, at the start of a name only (a face Extrude side's name embeds the
+// names of the face beside it, `f4:side:f5:copy#f2:+u`, which is not a copy's name).
+const COPY_PREFIX = /^[^#:]+:copy#/;
 export const withoutCopyPrefix = (name) => name.replace(COPY_PREFIX, '');
+const isCopyName = (name) => COPY_PREFIX.test(name);
+// A face's names as versions before copies were prefixed gave them (a copy carried its source's names unchanged).
+const unprefixed = (set) => nameSet(set.map(withoutCopyPrefix));
+// An edge name pair with no copy name in it: what every edge name stored before copies were prefixed is, and what a pick on a
+// face that is not a copy's stores. Such a stored name is resolved as those versions resolved it (resolveEdge).
+const plainPair = (pair) => !pair.some((set) => set.some(isCopyName));
 
 // The names of one face as stored: sorted, without repeats, or null when it has none.
 export function nameSet(names) {
@@ -56,15 +63,24 @@ const along = (items, axis) => [...items].sort((x, y) => x.m[axis] - y.m[axis] |
 export function edgeNames(edges, faceNames) {
   if (!faceNames) return edges.map(() => null);
   const pairs = edges.map((edge) => (Array.isArray(edge.faces) && edge.faces.length === 2 ? edgePair(faceNames[edge.faces[0]] ?? null, faceNames[edge.faces[1]] ?? null) : null));
+  // A plain pair's order is counted among every edge with the same names once copy prefixes are taken off (as resolveEdge reads a
+  // plain stored name, and as versions before copies were prefixed counted it); a copy's pair among edges of the same pair.
+  const keyOf = (pair) => (plainPair(pair) ? `p\u0002${pairKey(edgePair(...pair.map(unprefixed)))}` : `c\u0002${pairKey(pair)}`);
   const groups = new Map();
-  pairs.forEach((pair, index) => { if (pair) { const key = pairKey(pair); (groups.get(key) ?? groups.set(key, []).get(key)).push(index); } });
+  const add = (key, index) => (groups.get(key) ?? groups.set(key, []).get(key)).push(index);
+  pairs.forEach((pair, index) => {
+    if (!pair) return;
+    add(keyOf(pair), index);
+    if (!plainPair(pair)) add(`p\u0002${pairKey(edgePair(...pair.map(unprefixed)))}`, index);
+  });
   const out = pairs.map((pair) => (pair ? { faces: pair.map((names) => [...names]) } : null));
-  for (const indices of groups.values()) {
-    if (indices.length < 2) continue;
-    const items = indices.map((index) => ({ index, m: edges[index].m }));
+  pairs.forEach((pair, index) => {
+    const members = pair ? groups.get(keyOf(pair)) : null;
+    if (!members || members.length < 2) return;
+    const items = members.map((member) => ({ index: member, m: edges[member].m }));
     const axis = spreadAxis(items.map((item) => item.m));
-    along(items, axis).forEach((item, at) => Object.assign(out[item.index], { index: at, of: indices.length, axis }));
-  }
+    Object.assign(out[index], { index: along(items, axis).findIndex((item) => item.index === index), of: members.length, axis });
+  });
   return out;
 }
 
@@ -87,21 +103,17 @@ export function validEdgeName(name) {
 export function resolveEdge(ref, candidates, names, matches) {
   if (ref?.name && names) {
     const wanted = edgePair(ref.name.faces[0], ref.name.faces[1]);
+    // A plain stored name (no copy name in it: every name stored before copies were prefixed) is compared with the candidates' names
+    // with their copy prefixes taken off, so a round saved then on a copy joined onto its source is found among the source's and
+    // the copy's edges by its stored order, as it was then; a copy's name, with the names as they are.
+    const plain = plainPair(wanted);
     const exact = [], meeting = [];
     names.forEach((name, index) => {
       if (!name) return;
-      if (samePair(name.faces, wanted)) exact.push(index);
-      else if (meetingPair(name.faces, wanted)) meeting.push(index);
+      const faces = plain ? name.faces.map(unprefixed) : name.faces;
+      if (samePair(faces, wanted)) exact.push(index);
+      else if (meetingPair(faces, wanted)) meeting.push(index);
     });
-    // Stored before copies were prefixed: a copy's edges by their names without the prefix.
-    if (!exact.length && !meeting.length && !ref.name.faces.flat().some((name) => COPY_PREFIX.test(name))) {
-      names.forEach((name, index) => {
-        if (!name) return;
-        const plain = name.faces.map((set) => nameSet(set.map(withoutCopyPrefix)));
-        if (samePair(plain, wanted)) exact.push(index);
-        else if (meetingPair(plain, wanted)) meeting.push(index);
-      });
-    }
     if (exact.length === 1) return { index: exact[0], by: 'name' };
     if (exact.length > 1 && ref.name.of === exact.length) {
       const ordered = along(exact.map((index) => ({ index, m: candidates[index].m })), ref.name.axis);

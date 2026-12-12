@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 import { createDocumentEvaluator, evaluateDocument, initializeKernel } from '../src/kernel.js';
 import { resolveFeatures } from '../src/document.js';
 import { readExactBodies, writeExactBodies } from '../src/brep-transfer.js';
@@ -132,11 +133,11 @@ test('a round saved without names is found by its coordinates exactly as before'
 });
 
 test('a round on a copy saved with the copy\'s names unprefixed (as before copies were prefixed) still follows its edge', () => {
-  // A copy of the part 60 mm along y: its faces are named under the copy (`f3:copy:f1#f2:+n`). A fillet on the copy's rib edge as
+  // A copy of the part 60 mm along y: its faces are named under the copy (`f3:copy#f2:+n`). A fillet on the copy's rib edge as
   // an older version stored it: the source's names, without the prefix.
   const copy = { id: 'f3', type: 'move', bodies: ['f1'], t: [0, 60, 0], r: [0, 0, 0], pivot: [0, 0, 0], copy: true };
   const mesh = run([cylinder(), rib(), copy]);
-  const edge = pick(mesh, (item) => item.body === 'f3:copy:f1' && JSON.stringify(item.name?.faces) === JSON.stringify([['f3:copy:f1#f2:+n'], ['f3:copy:f1#f2:+u']]));
+  const edge = pick(mesh, (item) => item.body === 'f3:copy:f1' && JSON.stringify(item.name?.faces) === JSON.stringify([['f3:copy#f2:+n'], ['f3:copy#f2:+u']]));
   const old = { ...reference(edge), name: { faces: [['f2:+n'], ['f2:+u']] } };
   const round = { id: 'f4', type: 'round', body: 'f3:copy:f1', kind: 'fillet', size: 1, edges: [old] };
   assert.equal(blends(run([cylinder(), rib(), copy, round]), 'f4').length, 1);
@@ -155,6 +156,42 @@ test('an old project with rounds and no names opens and rebuilds exactly as befo
   assert.equal(mesh.faces.length, 8);
   assert.equal(mesh.edges.length, 16);
   assert.equal(mesh.vertices.length, 288);
+});
+
+// A model's values to compare with what an earlier version gave: volume, bodies, display vertices (count and hash) and where each
+// round's blends are.
+const valuesOf = (features, rounds = ['f5', 'f6']) => {
+  try {
+    const mesh = run(features);
+    return { volume: mesh.volume, bodies: mesh.bodies.map((body) => body.id), vertices: mesh.vertices.length,
+      hash: createHash('sha1').update(Buffer.from(new Float32Array(mesh.vertices).buffer)).digest('hex'),
+      blends: Object.fromEntries(rounds.map((id) => [id, mesh.faces.filter((face) => face.round === id).map((face) => face.center.map((value) => Math.round(value * 1e6) / 1e6 + 0))])) };
+  } catch (error) { return { failed: error.featureId, message: error.message }; }
+};
+
+test('a file saved before copies were prefixed, with rounds on a copy joined onto its source, rebuilds exactly as it did', async () => {
+  // Saved by the version before copies were prefixed: a cylinder with a rib (f1, f2), a copy of it 60 mm along x (f3), a bridge
+  // that Joins the copy onto it (f4), a fillet on the copy's rib edge (f5) and a chamfer on the source's (f6), both stored by the
+  // same two face names, then a Hole on the copy's rib top (f7) and a face Extrude of its end (f8).
+  const project = parseProject(await readFile(new URL('./fixtures/copy-joined-rounds-v9.foundry.json', import.meta.url), 'utf8'));
+  const [f5, f6] = project.features.filter((feature) => feature.type === 'round');
+  // (The chamfer was picked once the fillet had taken the copy's edge: one edge of those names was left, so no order is stored.)
+  assert.deepEqual([f5.edges[0].name, f6.edges[0].name], [{ faces: [['f2:+n'], ['f2:+u']], index: 1, of: 2, axis: 0 }, { faces: [['f2:+n'], ['f2:+u']] }]);
+  // The values that version gives for the file, for the file with the rib made 5 mm longer (where its Hole fails, as its face is
+  // found by index and centre) and for its rounds alone with the longer rib (found by their names): the same, bit for bit.
+  const longer = project.features.map((feature) => (feature.id === 'f2' ? { ...feature, length: 30 } : feature));
+  assert.deepEqual(valuesOf(project.features), { volume: 16268.209864945478, bodies: ['f1'], vertices: 2700, hash: '1bae10bc9967e99db6a6f10058aa4ce9efbb344a', blends: { f5: [[89.63662, 0, 11.63662]], f6: [[29.5, 0, 11.5]] } });
+  assert.deepEqual(valuesOf(longer), { failed: 'f7', message: 'OCCT hole failed: The picked face no longer exists. Select the object again.' });
+  assert.deepEqual(valuesOf(longer.slice(0, 6)), { volume: 16547.634642906098, bodies: ['f1'], vertices: 1920, hash: 'cbb4ef368d4bd67c20df288e915f8238fff16d7b', blends: { f5: [[94.63662, 0, 11.63662]], f6: [[34.5, 0, 11.5]] } });
+  // Picked again now: the copy's edge stores the copy's names, the source's edge the plain names with its order among both (as that
+  // version counted it); both follow the longer rib.
+  const mesh = run(project.features.slice(0, 4));
+  const copyEdge = pick(mesh, facesNamed(['f3:copy#f2:+n'], ['f3:copy#f2:+u']));
+  const sourceEdge = pick(mesh, facesNamed(['f2:+n'], ['f2:+u']));
+  assert.equal(copyEdge.name.of, undefined);
+  assert.deepEqual(sourceEdge.name, { faces: [['f2:+n'], ['f2:+u']], index: 0, of: 2, axis: 0 });
+  const picked = [{ ...f5, edges: [reference(copyEdge)] }, { ...f6, edges: [reference(sourceEdge)] }];
+  assert.deepEqual(valuesOf([...longer.slice(0, 4), ...picked]).blends, { f5: [[94.63662, 0, 11.63662]], f6: [[34.5, 0, 11.5]] });
 });
 
 test('the evaluator\'s checkpoints, the B-rep hand-over and Save / Open keep the names', () => {

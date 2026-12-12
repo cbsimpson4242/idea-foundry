@@ -299,3 +299,32 @@ test('a face\'s pieces lie inside the box it covered, seen in its plane', () => 
   // Nothing stored to compare with: not inside.
   assert.equal(insideExtent([[[0, 0, 10], [9, 10, 10]]], [undefined], top), false);
 });
+
+test('names of a copy of a copy, eight levels deep, stay short: a face and an edge picked there are stored and followed', () => {
+  // f3 copies the part, f4 copies that copy, ... f10 the seventh copy: eight levels, each 15 mm further along y.
+  const moves = [];
+  let body = 'f2';
+  for (let level = 0; level < 8; level++) {
+    const id = `f${3 + level}`;
+    moves.push({ id, type: 'move', bodies: [body], t: [0, 15, 0], r: [0, 0, 0], pivot: [0, 0, 0], copy: true });
+    body = `${id}:copy:${body}`;
+  }
+  const deepest = body;
+  const mesh = run([...base(), ...moves]);
+  const names = mesh.faces.filter((face) => face.body === deepest).flatMap((face) => face.name?.faces ?? []);
+  assert.ok(names.length && names.every((name) => name.startsWith('f10:copy#f2:') && name.length < 40), `one copy prefix, constant size: ${names}`);
+  // A Hole on the deepest copy's top and a fillet on its edge over the sketch's right side (x = 20), both picked there.
+  const top = faceNamed(mesh, 'f10:copy#f2:end', deepest);
+  const centre = [10, 5 + 15 * 8, 10];
+  const hole = { id: 'f11', type: 'hole', placement: 'point', face: faceObject(top), point: centre, holeType: 'simple', tap: 'simple', diameter: 2, extent: 'distance', depth: 3, drillPoint: 'flat' };
+  const edge = mesh.edges.find((item) => item.body === deepest && item.name?.faces.flat().includes('f10:copy#f2:end') && Math.abs(item.m[0] - 20) < 1e-9 && Math.abs(item.m[2] - 10) < 1e-9);
+  assert.ok(edge, 'the top edge over the right side');
+  const round = { id: 'f12', type: 'round', body: deepest, kind: 'fillet', size: 1, edges: [{ a: edge.a, m: edge.m, b: edge.b, d: edge.d, name: edge.name }] };
+  assert.doesNotThrow(() => { validateFeature(hole); validateFeature(round); }, 'the picks are valid references');
+  // The part made taller: every copy follows, and so do the Hole and the fillet on the deepest one.
+  const taller = run([...base({ distance: 12 }), ...moves, hole, round]);
+  assert.equal(taller.faceRefresh.f11.face.body, deepest);
+  near(taller.faceRefresh.f11.face.center[2], 12, 'the Hole is on the deepest copy\'s top where it now is');
+  const blend = taller.faces.find((face) => face.round === 'f12');
+  assert.ok(blend && blend.body === deepest && Math.abs(blend.center[0] - 19.6) < 0.1 && Math.abs(blend.center[2] - 11.6) < 0.1, `the fillet is on the moved edge: ${blend?.center}`);
+});

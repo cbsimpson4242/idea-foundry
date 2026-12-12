@@ -477,9 +477,9 @@ function moveBodies(feature, bodies, history = []) {
       const id = copyBodyId(feature, body.id);
       if (bodies.some((other) => other.id === id)) throw failure(feature, `Body ${id} already exists.`);
       const copy = { ...movedBody(body, move, false, id), id, lineage: [...new Set([body.id, ...(body.lineage ?? [])])] };
-      // The copy's faces are named under its id (topology-names.js copyNames), never as the source's.
+      // The copy's faces are named under the Move that made it (topology-names.js copyNames), never as the source's.
       const sets = namesOf(copy);
-      const named = sets ? namedRecord(copy.shape, copyNames(sets, id)) : undefined;
+      const named = sets ? namedRecord(copy.shape, copyNames(sets, feature.id)) : undefined;
       if (named) copy.names = named; else delete copy.names;
       copies.push(copy);
     }

@@ -60,11 +60,11 @@ const asWithoutNames = (features, what) => {
 const placementOn = (face) => ({ frame: face.plane, name: storedFaceName(face.name, face.body) });
 
 test('a face gone from its body is never found on a copy of the body', () => {
-  // The part, and a copy of it 30 mm higher (Move with Create Copy: the copy keeps the part's face names).
+  // The part, and a copy of it 30 mm higher (Move with Create Copy: the copy's faces are named under the Move).
   const copy = { id: 'f3', type: 'move', bodies: ['f2'], t: [0, 0, 30], r: [0, 0, 0], pivot: [0, 0, 0], copy: true };
   const mesh = run([...base(), copy]);
   const top = faceNamed(mesh, 'f2:end', 'f2');
-  assert.ok(mesh.faces.some((face) => face.body === 'f3:copy:f2' && face.name?.faces.includes('f3:copy:f2#f2:end')), 'the copy\'s faces are named under its id');
+  assert.ok(mesh.faces.some((face) => face.body === 'f3:copy:f2' && face.name?.faces.includes('f3:copy#f2:end')), 'the copy\'s faces are named under the Move that made it');
   assert.ok(!mesh.faces.some((face) => face.body === 'f3:copy:f2' && face.name?.faces.includes('f2:end')), 'never as the source\'s');
   const boss = { ...circleSketch(3, [10, 5], { id: 'f5' }), placement: placementOn(top) };
   // The Hole and the To Object face are picked on the top as each sees it (with the boss, and the hole, in it).

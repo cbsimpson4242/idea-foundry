@@ -35,7 +35,7 @@ import { distanceForDirection, extrusionArrows, heightOnPlane, withOptions } fro
 import { createExtrudeOptions } from './extrude-panel.js';
 import { createProfileExtrudeGizmo, taperFromDrag } from './profile-extrude-gizmo.js';
 import { extrudePickOf, profileSketchesBefore } from './extrude-pick.js';
-import { recordInference, settleInference } from './extrude-infer.js';
+import { commitOnce, recordInference, settleInference } from './extrude-infer.js';
 import { dragPivot, gizmoCenter, identityMove, isIdentityMove, isMoveValid, moveEqual, rotateAbout, translateBy } from './move-math.js';
 import { draggedMesh } from './move-drag-view.js';
 import { PRIMITIVES, PRIMITIVE_TYPES, normalizePrimitive, primitiveHasHeight } from './primitives.js';
@@ -6728,21 +6728,16 @@ async function confirm() {
   }
   if (state.draft?.type === 'extrude' && !state.pending && kernelState === 'ready') {
     // Committing evaluates the extrude exactly; the drag that ends here asks for no preview of it.
+    // A second OK / Enter (or another command committing this one) while the first waits for a mix's Objects or commits waits for
+    // the first instead of starting another; a commit that fails or throws leaves the session open to OK again (commitOnce).
     const committing = extrudeSession;
-    // A second OK / Enter (or another command committing this one) while the first waits for a mix's Objects or commits: it waits
-    // for the first (`commit`) instead of starting another, and leaves `confirming` to it.
-    if (committing?.confirming) { await committing.commit; return; }
-    if (committing) committing.confirming = true;
-    faceGizmo?.cancelDrag();
-    extrudeGizmo2?.release();
-    extrudeCommand.pacer.cancel();
-    extrudeOptions.stopPicking();
-    const commit = (async () => {
+    await commitOnce(committing, async () => {
+      faceGizmo?.cancelDrag();
+      extrudeGizmo2?.release();
+      extrudeCommand.pacer.cancel();
+      extrudeOptions.stopPicking();
       if (extrudeSession && await settleInferredObjects(extrudeSession)) { const feature = candidateExtrude(); if (await editor.apply(feature, newComponentMetadata(feature))) { extrudeSession = null; render(editor.state); } }
-      if (committing && extrudeSession === committing) { committing.confirming = false; render(editor.state); }
-    })();
-    if (committing) committing.commit = commit;
-    await commit;
+    }, { open: () => Boolean(committing) && extrudeSession === committing, settled: () => render(editor.state) });
     return;
   }
   if (!state.draft || state.pending || kernelState !== 'ready') return;

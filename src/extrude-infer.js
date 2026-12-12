@@ -30,3 +30,19 @@ export async function settleInference(session, { key: keyOf, request, alive }) {
     return ok;
   }
 }
+
+// OK on a face or mixed Extrude commits once at a time: `run()` commits (its code before its first await runs at once, while
+// `confirming` is already set); a second OK while it runs waits for it (`session.commit`) instead of starting another, without
+// seeing its error again. However the commit ends, a throw included, a session still `open()` afterwards is no longer confirming and
+// is drawn again (`settled()`), so a later OK can try again. With no session there is nothing to guard: `run()` alone.
+// -> the commit's promise (it rejects with the commit's error).
+export function commitOnce(session, run, { open, settled }) {
+  if (!session) return (async () => run())();
+  if (session.confirming) return session.commit.catch(() => {});
+  session.confirming = true;
+  const commit = (async () => {
+    try { await run(); } finally { if (open()) { session.confirming = false; settled(); } }
+  })();
+  session.commit = commit;
+  return commit;
+}

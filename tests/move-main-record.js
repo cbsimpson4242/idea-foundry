@@ -124,13 +124,13 @@ export function chamferEdgeOf(mesh) {
   const edge = one(mesh.edges.filter((item) => item.body === 'b1' && near(item.m, [10, 10, 2])), 'b1 bottom back edge');
   return { a: edge.a, m: edge.m, b: edge.b, d: edge.d, ...(edge.name ? { name: structuredClone(edge.name) } : {}) };
 }
-// A step without any name it stores (`faceNames`, `name`, `meets`, `refNames`): what a pick of the version before stores where it
-// stores none.
+// A step without any name it stores (`faceNames`, `name`, `meets`, `refNames`, and `straight` beside an edge's name): what a pick of the
+// version before stores where it stores none.
 export function withoutNames(step) {
   const strip = (value) => {
     if (Array.isArray(value)) return value.map(strip);
     if (!value || typeof value !== 'object') return value;
-    return Object.fromEntries(Object.entries(value).filter(([key]) => !['faceNames', 'name', 'meets', 'refNames'].includes(key)).map(([key, item]) => [key, strip(item)]));
+    return Object.fromEntries(Object.entries(value).filter(([key]) => !['faceNames', 'name', 'meets', 'refNames', 'straight'].includes(key)).map(([key, item]) => [key, strip(item)]));
   };
   return strip(step);
 }

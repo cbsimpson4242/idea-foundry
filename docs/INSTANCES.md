@@ -2,11 +2,12 @@
 
 One component placed several times, each placement following the definition's edits (Fusion's occurrences). This document
 describes what is built: stage C1 (shared geometry for rigid motions), stage A1 (instance steps, Copy / Paste, Make Independent,
-Make Definition) and stage A2 (edits through placements, Pattern > Components and [Inspect > Bill of Materials](BOM.md)).
-See [FEATURES.md](FEATURES.md) for how to use them. Remaining work includes the following.
+Make Definition), stage A2 (edits through placements, Pattern > Components and [Inspect > Bill of Materials](BOM.md)) and stage A3
+for linked parts (a save already inserted is placed again as an instance, below). See [FEATURES.md](FEATURES.md) for how to use them.
+Remaining work includes the following.
 
-- **A3**: inserting a linked part that is already in the document as an instance of the first insertion; STEP export writing one part
-  placed several times; 3MF build items.
+- **A3, exports**: STEP export writing one part placed several times; 3MF build items. Export is unchanged: each placement is
+  written as its own solid, as before.
 - Not planned now: nested instances (an instance of a component holding instances), Edit In Place, mirrored instances, converting
   existing copies into instances.
 
@@ -216,3 +217,100 @@ Split Face refused, save and open again). Run the same scenario with the origina
 - Re-editing a step made before the Instance step still shows the warning only when the current model reports instances of its body.
 - Nested instances (an instance of a component holding instances) remain out of scope (option B); patterns of components and the bill
   of materials are separate parts of A2.
+
+## A3: linked parts placed again
+
+Inserting a linked part (Insert Part, docs/FEATURES.md *Linked parts*) whose save the document already holds places that insertion
+again as an A1 instance instead of embedding a second copy of the same B-rep. Only linked parts: the Component Library, imports and
+exports are unchanged. Nothing new is stored: the step is an ordinary `instance` step, its component an ordinary component, so a
+document with one is project version 25 (as for any instance) and no new version exists.
+
+### Choosing the definition (`src/part-reuse.js`, pure)
+
+`reusePlan(state, geometry)` reads the linked parts of the model at the marker (`part-model.js linkedParts`) and takes the first
+insertion of the part (`link.id`) at the save being inserted (`link.version`) that passes every check; otherwise there is no plan and
+the insert embeds its own copy as before, with the first reason in its message:
+
+- the insertion can be updated (`insertionState`): before the timeline marker, not suppressed, its bodies those its last step made,
+  with the link and one import placement; no placement of it made the definition (below);
+- its last step carries exactly the save's solids and body names (`solidOrder`: each part body's B-rep string with the same name, in
+  any order: an update may have reordered them; a document from before body names were kept is not reused);
+- each of its bodies still has the part body's exact volume (relative 1e-7) and face count in the evaluated model (a fillet, cut,
+  face edit or shell on the definition in this document would place the wrong part);
+- all its bodies carry the same rigid pose (kernel.js `pose`, reported as `mesh.assembly.poses`): bodies moved one by one have no
+  single placement.
+
+The step is `{ type: 'instance', of: <the insertion's component>, bodies: <its bodies in the save's order>, transform }`, where
+`transform` is `inverse(pose · Tₙ · … · T₁)` written as a move (`reusePlacement`): `T` are the import transforms of the insertion's
+chain (`link.transforms`) and `pose` the rigid motion since. The placement therefore lands exactly where a new insertion lands, the
+part's own origin, whatever moved or turned the first insertion, and the Move that Insert Part starts places it from there. The new
+component is named as an insertion (`Bracket (2)`) and its bodies get the looks the part gives them (`withPartLooks`).
+
+### Committing it (`src/parts-ui.js addPlacement`)
+
+1. The analysis engine builds the active steps plus the instance step and compares every placed body with the save's solid at
+   identity (`part-geometry.js partCompare`: volume, centre, extent, faces, then the exact symmetric difference), in order. Any
+   mismatch, error or change of the document meanwhile: nothing is committed and the insert embeds its own copy.
+2. `editor.insertFeatures` adds the step at the marker with its component (one Undo step). Afterwards the step must be active and
+   `mesh.instances` must report exactly the expected instance bodies; otherwise it is undone and the insert embeds its own copy.
+
+### Placements of an insertion (`src/part-model.js`)
+
+`insertionsOf` records, for each insertion, the steps that place it again: an `instance` step (Insert Part of the same save, Paste)
+or a Components pattern whose `bodies` are all bodies of that one insertion when the step is reached (`placements: [{ step, kind,
+bodies, feature, redefined }]`). `redefined` marks one whose instance body a later Make Definition named: the insertion no longer
+leads its placements, so it is not updated (`linkedParts` gives the reason) and not reused. `placementState` gives each placement's
+components and which of its bodies still follow (`mesh.instances`).
+
+### Get Latest and Use Save (`planUpdate`, `editor.insertFeatures(entries, metadataFor, replaceFor)`)
+
+The definition is updated once (one import step after the chain, as before) and every placement follows through the engine (A1:
+a definition with a new shape makes its instances again, where they are). Matched bodies keep their ids (`targets`), so placements
+need no change. When the save adds or removes bodies:
+
+- each instance step placing the **whole** insertion is rewritten in the same transaction (`replaceFor(ids)`) to name the new
+  definition bodies (`createdIds` of the update step), and its component gains or loses those instance bodies
+  (`ownershipAfterReplace`), with the part's looks on new ones;
+- an insertion with a Components pattern placement, or an instance step that places only some of its bodies, is **refused** with the
+  step named, and nothing of it changes.
+
+An insertion with a placement made independent (Make Independent after its instance step) is refused whatever the save: the update
+step sits before that copy in the timeline and would change it. After the transaction, an update step that did not build, made the
+wrong number of bodies, or a placement step that was built before and no longer builds, undoes the update (one Undo step, nothing
+left half done). Looks follow `withPartLooks` per placement body, with the definition's previous `partLooks` as what the part gave.
+
+### What stays as it was
+
+- Material and appearance: assigned per body as for an insertion; a host user's own look on a placement body is kept by Get Latest.
+- Break Link (`breakLink`) unlinks the insertion's steps; its placements follow the now plain definition and are unlinked with it,
+  where they are. From a placement's Browser menu it acts on the insertion, and the dialog names its placements.
+- Independent copies: Make Independent and Paste New behave as in A1; Move with Create Copy drops the link. An insertion at another
+  save, or one changed in this document, still gets its own copy.
+- Legacy documents: several embedded insertions of one save keep their own copies and update together as before; they are a reuse
+  source for a later insertion only when they pass the checks above.
+- The bill of materials (docs/BOM.md) already counts an instance of an insertion with it: definition and placements are one row.
+
+### Tests
+
+`tests/part-reuse.test.js` (placement inverse of import transforms and pose, `solidOrder`, the plan and every refusal reason,
+placements found by `insertionsOf`, `planUpdate` rewrites, components and looks, refusals), `tests/part-reuse-kernel.test.js` (real
+kernel: a moved and turned insertion placed again equals a fresh insertion by `partCompare` and by exact face centres; Undo; the
+placement's own Move; not reused when edited, at another save, legacy names, moved apart, before the marker; Get Latest with the same
+bodies, Use Save with renamed, added and removed bodies through the editor in one transaction and Undo; a partial placement refused
+then followed; bill of materials, Linked Parts list, the version-25 file, Break Link, Make Independent refusing an update),
+`npm run test:browser:linked-parts` (the second insertion is a placement at the origin then moved, its chain mark and tooltip, Get
+Latest with one update step, the message naming the placement, Break Link from the placement and Undo, a moved and turned legacy
+insertion placed again, the file opened without a store).
+
+### Limits of A3 as built
+
+- Only linked parts, and only the same save; no export changes (STEP, 3MF and STL write each placement's solids as before).
+- No nested instances (a part's own components and instances are flattened into its solids, as before) and no Edit In Place.
+- A turned placement is a copy in the model (C1: rotations are not shared); the file and the recipe hold one copy.
+- A Components pattern of an insertion, or a placement of only some of its bodies, blocks updates that add or remove bodies; a placement
+  made independent blocks every update of its insertion until it is deleted.
+- Steps that named a removed body of a placement (a joint, a Move of that body) fail after the update and are shown as failed steps,
+  as for the definition's own bodies.
+- Existing documents are not converted: insertions already embedded twice stay two copies.
+- The first insertion is the definition: deleting its component deletes the step its placements need (Delete Component offers what A1
+  offers for a definition).

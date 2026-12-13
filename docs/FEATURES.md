@@ -400,7 +400,18 @@ Autodesk Fusion's *Insert into Current Design* works, and a component can be sav
   ("Bracket · Linked part, save 3") and one new component named after it (`Bracket`, then `Bracket (2)` …), holding its solids where its
   own origin puts them. The part's own history is never merged in. The Move command starts at once on the new component (Fusion's
   initial position step): place it, or press Esc to leave it at the origin; one Undo removes the move, the next the insert. The same
-  part can be inserted any number of times; each insertion is its own step and component with its own copy of the solids.
+  part can be inserted any number of times.
+- **The same save again is another placement** (docs/INSTANCES.md, A3). When the document already holds an insertion of the part at the
+  save being inserted, the new one is not a second copy of the solids: it is an **instance** of that insertion (an *Instance* step and
+  a new component, `Bracket (2)`, one Undo step), placed where a new insertion lands (the part's own origin) however the first one was
+  moved or turned, and the Move then places it. It shares the insertion's solids, follows its updates and has its own colour,
+  visibility, looks and material. Before anything changes, the placed bodies are compared exactly with the part's solids where a new
+  insertion would be; only a match is kept. The insertion is not reused, and the new one gets its own copy as before (the message says
+  why), when it is at another save, after the timeline marker or suppressed, when its bodies were changed in this project (cut, joined,
+  edited, moved one by one) or no longer have the part's volumes and faces, when it was inserted from other solids or body names (an
+  older document), or when the exact check or the build says no. The message says *another placement of Bracket* or *its own copy*.
+  Placements show the chain mark (*placement of Bracket*), the insertion's tooltip and the Linked Parts list name them, and the bill of
+  materials counts them with it.
 - The part's solids at a save are built once and kept by the store beside that save. The first time they are needed the app builds
   them itself, in a hidden document with its own geometry engine (never a tab; progress shows and Cancel stops it), or takes them from
   a tab that has exactly that save open and built (that tab's analysis engine is let go again unless the tab is shown), and uploads
@@ -431,10 +442,20 @@ Autodesk Fusion's *Insert into Current Design* works, and a component can be sav
   missing or repeated, are matched by position; the message then says exactly which bodies were matched by position (to check the
   features on them) and which are new (added to the component) or gone (removed). An insertion whose bodies were changed in the host
   (cut, joined, moved one by one) has no single placement to keep: it is named and left as it was, and the others are updated.
+- **Placements follow.** Get Latest and Use Save update an insertion once; its placements (the same save inserted again, Paste of it,
+  a Components pattern of it) follow where they are. Bodies that keep their place keep their ids. When the new save adds or removes
+  bodies, every placement of the whole insertion is rewritten in the same Undo step to place the new set (its component gains or loses
+  those bodies, with the part's looks). An insertion is not updated, its placements with it, and the message says why, when a
+  placement cannot follow that way (a Components pattern, or a placement of only some of its bodies, while bodies are added or
+  removed), when a placement of it was made independent (the update would change that copy too), or when one was made the
+  definition (Make Definition). A placement that does not build after an update undoes the update.
 - Looks: the appearance and material the part gives a body are replaced by the new save's; a look or material assigned to that body in
   the host since the insert (or the last update) is the host's and is kept.
 - **Open Part** opens the part's own project in its tab (or shows that tab). **Break Link…** makes an insertion an ordinary component
-  with an imported solid: it keeps the solid, not the part's history (Undo puts the link back).
+  with an imported solid: it keeps the solid, not the part's history (Undo puts the link back). Its placements follow it and are
+  unlinked with it, where they are (the dialog names them); Break Link on a placement acts on its insertion. **Make Independent** on a
+  placement makes it an ordinary copy that no longer follows (and keeps the insertion from being updated until that copy is
+  deleted).
 - A project cannot be inserted into itself, and an insert that would make a loop through the parts' own parts (Frame uses Bracket uses
   Frame) is refused, naming the loop. Use Save checks the chosen save's own links, and the links of other open tabs count even before
   they are saved. A save the store recovered at start-up does not say what it uses: it may use anything, so a loop through it is
@@ -460,18 +481,21 @@ Autodesk Fusion's *Insert into Current Design* works, and a component can be sav
 - The **Component Library** (Insert ▸ Component Library) stays as it was: per browser, outside the store. The store is where parts
   shared between computers and projects live.
 - A file with linked parts is project file version 14; older builds refuse it, and documents without links are written exactly as
-  before. Without a store none of these commands appear; a file with linked parts still opens with its solids, shows its parts as
+  before. A file with a placement of a part holds an instance step and is version 25, as for any instance (no new version). Without a store none of these commands appear; a file with linked parts still opens with its solids, shows its parts as
   "source cannot be checked", and Break Link works.
 
-**Limits.** There are no instances: each insertion carries its own copy of the solids (several insertions of one part share the link
-and update together). The part's components are flattened into the one new component. Solids cross the link, not history. After
+**Limits.** Only the same save of a part already in the document is placed again; another save, or an insertion changed in this
+project, gets its own copy (insertions of one part share the link and update together). Existing documents with several copies of
+one save keep them. A turned placement still has its solids copied in the model (rotations are not shared, docs/INSTANCES.md C1);
+the file holds one copy. The part's components are flattened into the one new component. Solids cross the link, not history. After
 Save as Part the component's original steps stay in the host's timeline; its bodies come from the part from the link on (removing
 those steps could break later ones). Faces and edges of a part are identified by place and order, so steps that used them may fail
 after Get Latest; bodies are matched by name only when names are unique (else by position, said in the message). Insertions made by
 an earlier build of this version did not record which looks came from the part: their next Get Latest gives every body the part's
 looks. The store keeps a part's solids for its latest save and for every save a live project's latest save uses; other saves'
-solids are pruned and built again when needed. Not built: Edit In Place, Derive, configurations, occurrences, and carrying history
-across on Break Link.
+solids are pruned and built again when needed. Not built: Edit In Place, Derive, configurations, nested
+placements (a part's own instances or sub-components are flattened), STEP export of one part placed several times, and carrying
+history across on Break Link.
 
 ## Editing an imported STL
 

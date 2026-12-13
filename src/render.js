@@ -57,6 +57,7 @@ import { activeType, alignUI, appearanceUI, assembleBrowser, assembleUI, assetUI
 import { assignPickableSelection, preselectEdgeKey, preselectKey, selectedComponentIds, selectedEdgeKeys, selectedKeys, selectedPlaneId, selectedSketchKeys, selectedVertexKeys, selection, selectionSignature, setPreselectEdgeKey, setPreselectKey, setSelectedComponentIds, setSelectedEdgeKeys, setSelectedKeys, setSelectedPlaneId, setSelectedSketchKeys, setSelectedVertexKeys, setSelectionList, setSelectionSignature } from './selection-state.js';
 import { fileErrorText } from './document-switching.js';
 import { partTargetComponent, startPressPull } from './command-starters.js';
+import { renderInstanceEditWarnings } from './instance-edit-ui.js';
 const $ = (selector) => document.querySelector(selector);
 export const idleForInsert = (state) => kernelState === 'ready' && !viewportError && !state.pending && (!state.draft || (sketchUI?.active && Boolean(sketchUI.drawingPlane))) && !insertUI?.active
   && !runningCommands(['sketch']).length;
@@ -604,6 +605,14 @@ export function render(state, { drag: dragging = false } = {}) {
     canvasButton.disabled = !idleForInsert(state);
     patternUI?.render(state, { unavailable });
     threadUI?.render(state, { unavailable: unavailable || toolOn || ((moving || extrudeWaiting) && !threading) });
+    // "Edits all N instances of Bracket" in the panel of a Fillet, Chamfer, Shell, Thread or face edit of a definition that has
+    // instances, before OK (instance-edit-ui.js; docs/INSTANCES.md, A2).
+    renderInstanceEditWarnings([
+      { panel: $('#round-panel'), bodies: rounding ? [roundSession.body] : armedEdges ? [armedEdges[0]?.body] : [], meshes: [roundSession?.inputMesh, state.mesh] },
+      { panel: $('#shell-panel'), bodies: shelling ? [shellSession.body] : [], meshes: [shellSession?.inputMesh, state.mesh] },
+      { panel: $('#thread-panel'), bodies: threading ? threadUI.targetBodies() : [], meshes: [threadUI?.inputMesh, state.mesh] },
+      { panel: $('#modify-panel'), bodies: modifying ? modifyUI.editedBodies() : [], meshes: [modifyUI?.pickMesh(), state.mesh] },
+    ]);
     inspectUI?.render(viewOfState);
     renderAnalysis();
     componentUI?.render({ unavailable });

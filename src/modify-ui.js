@@ -15,6 +15,8 @@ import { frameOf } from './frames.js';
 import { displayName } from './timeline-view.js';
 import { pickMark, publishedMarks } from './construction-picks.js';
 import { focusSoon } from './typed-focus.js';
+import { INSTANCE_FACE_EDITS, mapRecords, placedFaceRefusal } from './instance-edit.js';
+import { bodyLabel, placementEdits } from './instance-edit-ui.js';
 
 const $ = (id) => document.getElementById(id);
 const unit = (v) => { const l = Math.hypot(...v) || 1; return v.map((x) => x / l); };
@@ -80,12 +82,31 @@ export function createModifyUI({ editor, viewport, changed, canStart, prepare, k
     const text = lastValues.get(name, '', (value) => typeof value === 'string' && Number.isFinite(fieldNumber(value, unit)) && test(fieldNumber(value, unit)));
     return text ? { [field]: text } : {};
   }
+  // A face picked on a placement of a component (docs/INSTANCES.md, A2): Offset Face and Delete Face take the definition's face, so
+  // every placement is changed (instance-edit.js); the face edits whose direction, tool or motion is in world coordinates refuse it.
+  // -> { record } or { problem }; any other face is kept.
+  function definitionFace(type, face, mesh = meshOf()) {
+    const edits = placementEdits(mesh);
+    if (!face || !edits.isInstance(face.body)) return { record: face };
+    if (!INSTANCE_FACE_EDITS.has(type)) return { problem: placedFaceRefusal(MODIFY_COMMANDS[type].label, bodyLabel(face.body), bodyLabel(edits.definitionOf(face.body))) };
+    return edits.face(face);
+  }
+  // A pull direction or a tool picked on a placement would follow that placement, which a step that changes another body cannot.
+  const placedReference = (face, what) => {
+    const edits = placementEdits(meshOf());
+    return face && edits.isInstance(face.body)
+      ? `The ${what} cannot be picked on ${bodyLabel(face.body)}, a placement of ${bodyLabel(edits.definitionOf(face.body))}: pick a plane, or a face of a body that is not a placement (or use Make Independent first).`
+      : '';
+  };
   function start(type, { faces = [], bodies = [] } = {}) {
     if (!canStart()) return false;
     const mesh = editor.state.mesh;
-    const seeded = seedSession(type, { mesh, faces, bodies });
+    const mapped = mapRecords(faces, (face) => definitionFace(type, face, mesh), (face) => `${face.body}|${face.index}`);
+    const seeded = seedSession(type, { mesh, faces: mapped.problem ? [] : mapped.records, bodies });
     Object.assign(seeded.texts, rememberedTexts(type));
-    return begin(null, seeded, mesh);
+    const started = begin(null, seeded, mesh);
+    if (started && mapped.problem && session) { session.notice = mapped.problem; changed(); }
+    return started;
   }
   function editExisting(index) {
     const feature = editor.state.features[index];
@@ -125,9 +146,11 @@ export function createModifyUI({ editor, viewport, changed, canStart, prepare, k
     if (busy()) return false;
     const field = session.field;
     if (field === 'faces') {
-      const face = viewport.pickInputFace(event.clientX, event.clientY);
-      if (!face) return false;
-      Object.assign(session, pickFace(session, face));
+      const picked = viewport.pickInputFace(event.clientX, event.clientY);
+      if (!picked) return false;
+      const mapped = definitionFace(session.type, picked);
+      if (mapped.problem) { session.notice = mapped.problem; changed(); return true; }
+      Object.assign(session, pickFace(session, mapped.record));
     } else if (field === 'bodies') {
       const id = viewport.pickBody(event.clientX, event.clientY);
       if (!id) return false;
@@ -135,6 +158,8 @@ export function createModifyUI({ editor, viewport, changed, canStart, prepare, k
     } else if (field === 'pull' || field === 'tool') {
       const found = planeCandidate(event);
       if (!found) return false;
+      const placed = placedReference(found.face, field === 'pull' ? 'pull direction' : session.type === 'replace-face' ? 'target' : 'splitting tool');
+      if (placed) { session.notice = placed; changed(); return true; }
       if (field === 'pull') {
         if (found.face && !found.face.plane) { session.notice = 'The pull direction needs a flat face, an origin plane or a construction plane.'; changed(); return true; }
         Object.assign(session, pickPull(session, found.ref ?? planeRefOfFace(found.face), found.label ?? 'Flat face', found.ref ? null : pullNameOfFace(found.face)));
@@ -200,6 +225,8 @@ export function createModifyUI({ editor, viewport, changed, canStart, prepare, k
   }
   const pickMesh = () => session?.inputMesh ?? null;
   const planePicking = () => Boolean(session) && (session.field === 'pull' || session.field === 'tool');
+  // The bodies the step changes, for the instance warning (instance-edit-ui.js): the faces' bodies.
+  const editedBodies = () => (session ? [...new Set([session.body, ...session.faces.map((face) => face.body)].filter(Boolean))] : []);
   const targetBodies = () => (session ? (session.bodies.length ? session.bodies : session.body && !session.faces.length ? [session.body] : []) : []);
   function faceTint() {
     if (!session) return { selected: [], hover: null };
@@ -371,7 +398,7 @@ export function createModifyUI({ editor, viewport, changed, canStart, prepare, k
     get session() { return session; },
     get type() { return session?.type ?? null; },
     start, editExisting, confirm, cancel, sync, pickAt, pointerMove, pointerLeave, pickBodyRow, pickPlaneRow, pickConstructionRow, visibleMesh, pickMesh, planePicking,
-    targetBodies, faceTint, faceSignature, originHighlight, constructionStatus, roleOf, prompt, render, attachListeners, points, hoverPoint,
+    targetBodies, editedBodies, faceTint, faceSignature, originHighlight, constructionStatus, roleOf, prompt, render, attachListeners, points, hoverPoint,
     cancelDrag: () => gizmo?.cancelDrag(),
     describe: () => (session && isValid() ? describeFaceOp(candidate('x'), formatMm) : `${MODIFY_COMMANDS[session?.type]?.label ?? 'Modify'} · ${prompt().toLowerCase()}`),
     dataset: () => (session ? { draft: candidate(editor.state.draft?.id), field: session.field, faces: faceRecords(session).map((face) => `${face.body}|${face.index}`), hover: session.hover?.face ? `face ${session.hover.face.body}|${session.hover.face.index}` : session.hover?.origin ? `origin ${session.hover.origin}` : session.hover?.point ? 'point' : '' } : null),

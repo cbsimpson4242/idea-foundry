@@ -3,6 +3,8 @@ import { plainFailure } from './kernel-failure.js';
 import { fieldNumber } from './expression-field.js';
 import { pruneExpressions, withExpression } from './parameters.js';
 import { provisionalThreadMesh } from './thread-preview.js';
+import { mapRecords } from './instance-edit.js';
+import { placementEdits } from './instance-edit-ui.js';
 import { THREAD_CATALOG, THREAD_TYPES, threadEntry, threadDefinition, threadClasses, validateThread, compatibleThread, defaultThread, threadEqual, threadSupportFaces, threadFaceReference } from './thread.js';
 
 const mm=v=>String(Number(v.toFixed(3)));
@@ -86,19 +88,27 @@ export function createThreadUI({editor,viewport,changed}) {
   if(!error())timer=setTimeout(()=>{if(session===owned)void editor.preview(candidate());},immediate?0:220);
   changed();
  }
+ // A face of a placement of a component is threaded on its definition, so every placement is (instance-edit.js): its record becomes
+ // the definition's record of the same face; one that cannot be matched is refused, never moved onto another face.
+ const definitionFaces=(faces,mesh)=>{const edits=placementEdits(mesh);return mapRecords(faces,edits.face,f=>f.body+'|'+f.index);};
  function start(selected=[]){
   if(session||editor.state.draft||editor.state.pending)return false;
-  const faces=selected.filter(f=>f.cylinder);
+  const mapped=definitionFaces(selected.filter(f=>f.cylinder),editor.state.mesh);
+  const faces=mapped.problem?[]:mapped.records;
   const saved=savedSettings();remember=Boolean(saved);
   let feature={...defaultThread(faces[0]?.cylinder),...(saved??{}),modeled:savedMode()??true};
   if(faces[0])feature=selectDefinition(faces[0].cylinder,feature,false,saved);
   session={feature,selected:faces.slice(0,8),inputMesh:editor.state.mesh,notice:'',explicitSize:false,provisional:null};
   if(!editor.begin({...feature,faces:[]})){session=null;return false;}
-  fill();update(true);$('thread-faces').focus();return true;
+  fill();update(true);
+  if(mapped.problem){session.notice=mapped.problem;changed();}$('thread-faces').focus();return true;
  }
- function pick(face){
+ function pick(picked){
   if(!session||editor.state.pending)return false;
-  if(!face?.cylinder){session.notice='Select a complete internal or external cylindrical face.';changed();return true;}
+  if(!picked?.cylinder){session.notice='Select a complete internal or external cylindrical face.';changed();return true;}
+  const mapped=definitionFaces([picked],session.inputMesh??editor.state.mesh);
+  if(mapped.problem){session.notice=mapped.problem;changed();return true;}
+  const face=mapped.records[0];
   const index=session.selected.findIndex(f=>f.body===face.body&&f.index===face.index);
   if(index>=0)session.selected.splice(index,1);
   else if(session.selected.length>=8){session.notice='Select at most 8 faces.';changed();return true;}
@@ -218,6 +228,8 @@ export function createThreadUI({editor,viewport,changed}) {
    if(!problem&&session.provisional)return session.provisional;
    return session.inputMesh;
   },
+  // The bodies the thread changes (its faces' bodies: definitions where they were picked on placements), for the instance warning.
+  targetBodies(){return session?session.selected.map(f=>f.body):[];},
   selectedFaces(mesh){return session?.selected.map(f=>mesh?.faces.find(face=>face.body===f.body&&face.index===f.index&&face.cylinder)).filter(Boolean)??[];},
   pickAt(e){return pick(viewport.pickInputFace(e.clientX,e.clientY));},
  };

@@ -30,6 +30,8 @@ import { editable } from './keyboard-shortcuts.js';
 import { current, setInput, toNumber } from './primitive-ui.js';
 import { cancelAll, confirmAndRefocus, confirm } from './command-lifecycle.js';
 import { render } from './render.js';
+import { mapRecords } from './instance-edit.js';
+import { placementEdits } from './instance-edit-ui.js';
 const $ = (selector) => document.querySelector(selector);
 const roundError = $('#round-error');
 // Not named *-note or *-error: the command-flow notice takes the first such line of the open panel.
@@ -118,6 +120,15 @@ export const selectedEdgeRecords = (mesh) => {
   const byKey = new Map(selectableEdges(mesh).map((edge) => [edge.key, edge]));
   return selectedEdgeKeys.filter((key) => byKey.has(key)).map((key) => byKey.get(key));
 };
+// Edges picked on a placement of a component are rounded on its definition, so every placement is (instance-edit.js, docs/INSTANCES.md
+// A2): each record of an instance becomes the definition's record of the same edge, from `list` (the records the pick was made in,
+// on `mesh`). -> { records } or { problem } (the edge could not be matched: never another edge).
+export const roundTargetEdges = (records, mesh, list = mesh?.edges ?? []) => {
+  const edits = placementEdits(mesh);
+  return mapRecords(records, (record) => edits.edge(record, list), (record) => record.key);
+};
+// The selected edges, as roundTargetEdges gives them.
+export const selectedRoundEdges = (mesh) => roundTargetEdges(selectedEdgeRecords(mesh), mesh, selectableEdges(mesh));
 // A round has two sizes, one along each of the two faces that meet at the edge, each with its own handle:
 // A on the face that leaves the edge more horizontally, B on the other. Edge records (and, once the round
 // is made, `mesh.roundFrames`) say which way each face runs (`u`) and how far a fillet radius reaches along
@@ -208,7 +219,11 @@ export function armedFillet(shownEdges) {
   if (autoFilletDismissed !== null && autoFilletDismissed !== selectionKey(keys)) autoFilletDismissed = null;
   const others = selection.length + selectedKeys.length + selectedVertexKeys.length + selectedSketchKeys.length + selectedComponentIds.length + (selectedPlaneId ? 1 : 0) + (sketchUI?.selectedProfile ? 1 : 0);
   const idle = !sketchUI?.active && !roundSession && kernelState === 'ready' && !viewportError;
-  return autoFilletEdges({ enabled: autoFillet, idle, edges: shownEdges.filter(Boolean), others, dismissed: autoFilletDismissed });
+  const edges = autoFilletEdges({ enabled: autoFillet, idle, edges: shownEdges.filter(Boolean), others, dismissed: autoFilletDismissed });
+  if (!edges) return null;
+  // Edges of a placement arm the Fillet of the definition's edges (its handle stands there); edges that cannot be matched arm nothing.
+  const mapped = roundTargetEdges(edges, editor.state.mesh, selectableEdges(editor.state.mesh));
+  return mapped.problem ? null : mapped.records;
 }
 // The handles' place on the active set of `session` (round-handle.js roundHandleSpecs `place`): where its edge was clicked.
 function roundPlace(session, set) {
@@ -223,6 +238,14 @@ const armedRoundView = (edges) => ({
   body: edges[0].body, edges, kind: 'fillet', chamferType: 'two', radiusType: 'constant', chain: true, frames: edges.map(frameOfRecord),
   texts: { a: '', b: '', end: '', angle: '45' }, touched: { a: false, b: false }, extra: [], active: 0, place: lastEdgeClick,
 });
+// The edges the idle handles of an edge selection stand on: those of an armed Fillet, else the selection's own edges (of one body, all
+// roundable) mapped onto the definition when they are a placement's; null when there are none.
+function idleRoundEdges(shownEdges) {
+  if (armedEdges) return armedEdges;
+  if (!shownEdges.length || !shownEdges.every((edge) => edge && edge.roundable !== false) || new Set(shownEdges.map((edge) => edge.body)).size !== 1) return null;
+  const mapped = roundTargetEdges(shownEdges, editor.state.mesh, selectableEdges(editor.state.mesh));
+  return mapped.problem ? null : mapped.records;
+}
 export function renderRound(state, { unavailable, rounding, shownEdges }) {
   const armed = !rounding && armedEdges ? armedRoundView(armedEdges) : null;
   const session = rounding ? roundSession : armed;
@@ -295,9 +318,10 @@ export function renderRound(state, { unavailable, rounding, shownEdges }) {
     const set = activeRoundSet(roundSession);
     const held = roundSession.held && roundSession.held.size !== null ? { handle: roundSession.limitHandle, verified: limitVerified(roundSession.limit, roundSession.held.wanted) } : null;
     roundGizmoState = { handles: roundHandles(set.edges, set.frames, kind, set.texts, roundPairShown(roundSession), held, roundPlace(roundSession, set)), kind, disabled: state.pending || unavailable, fieldAt: roundSession.fieldHandle ?? null };
-  } else if (shownEdges.length && shownEdges.every(edge => edge.roundable !== false) && new Set(shownEdges.map(edge => edge.body)).size === 1) {
-    const at = lastEdgeClick ? shownEdges.findIndex((edge) => edge.key === lastEdgeClick.key) : -1;
-    const edges = at > 0 ? [shownEdges[at]] : [shownEdges[0]];
+  } else if (idleRoundEdges(shownEdges)) {
+    const idle = idleRoundEdges(shownEdges);
+    const at = lastEdgeClick ? idle.findIndex((edge) => edge.key === lastEdgeClick.key) : -1;
+    const edges = at > 0 ? [idle[at]] : [idle[0]];
     const place = at >= 0 ? { index: 0, point: lastEdgeClick.point, tangent: lastEdgeClick.tangent } : null;
     roundGizmoState = { handles: roundHandles(edges, [frameOfRecord(edges[0])], 'fillet', null, false, null, place), kind: 'fillet', disabled: state.pending || unavailable, fieldAt: null };
   } else {
@@ -422,13 +446,18 @@ export function editRound(index) {
 export function startRound(kind = 'fillet') {
   const state = editor.state;
   if (sketchUI?.active || kernelState !== 'ready' || state.pending || state.draft || current().state.phase !== 'idle' || moveSession || faceSession || extrudeSession || roundSession || combineSession || splitUI?.active || modifyUI?.active || planeSession || inspectUI?.active || solidAnalysisUI?.active || assetUI?.active || libraryUI?.active) return;
-  let picked = selectedEdgeRecords(state.mesh);
+  let picked = selectedEdgeRecords(state.mesh), list = selectableEdges(state.mesh);
   if (!picked.length && (selectedKeys.length || selection.length)) {
     const roundable = state.mesh?.edges ?? [];
     const faces = resolveSelection(selectedKeys, state.mesh?.faces ?? []);
     picked = faces.length ? roundable.filter((edge) => faces.some((face) => face.body === edge.body && edge.faces?.includes(face.index))) : roundable.filter((edge) => edge.body === selection[0]);
+    list = roundable;
   }
   const word = kind === 'chamfer' ? 'Chamfer' : 'Fillet';
+  // Picked on a placement: the definition's edges (every placement is rounded).
+  const mapped = roundTargetEdges(picked, state.mesh, list);
+  if (mapped.problem) { refuse(`${word} · ${mapped.problem}`); return; }
+  picked = mapped.records;
   if (!picked.length) {
     // Nothing selected: the command opens empty and waits for edges (clicked on the model: an edge, a face's edges, a body's), as
     // Shell does; the first edge picked decides the body.
@@ -684,23 +713,34 @@ function roundToggleEdges(records) {
 export function roundPickAt(event) {
   if (!roundSession || !editor.state.draft || editor.state.pending || !roundSession.inputMesh) return;
   const open = roundSetsOf(roundSession).every((item) => !item.edges.length);
-  const records = (roundSession.inputMesh.edges ?? []).filter((edge) => open || edge.body === roundSession.body);
-  const edge = records.length ? viewport.pickInspectEdge(records, event.clientX, event.clientY, 7) : null;
+  const mesh = roundSession.inputMesh, edits = placementEdits(mesh);
+  // The session's body and its placements: an edge picked on a placement is the definition's (roundTargetEdges).
+  const ofSession = (body) => body === roundSession.body || edits.definitionOf(body) === roundSession.body;
+  const records = (mesh.edges ?? []).filter((edge) => open || ofSession(edge.body));
+  const picked = records.length ? viewport.pickInspectEdge(records, event.clientX, event.clientY, 7) : null;
+  const mapped = picked ? roundTargetEdges([picked], mesh) : null;
+  if (mapped?.problem) { noteInPanel('round', `Fillet / Chamfer · ${mapped.problem}`); return; }
+  const edge = mapped?.records[0] ?? null;
   if (edge) {
     // An edge added by a click takes the handle, at the point clicked.
     const set = activeRoundSet(roundSession);
     const adding = !set.edges.some((item) => edgeKey(roundSession.body || edge.body, item.a, item.m, item.b) === edge.key);
-    const place = adding ? edgeClickAt(edge, relativePoint(event)) : null;
+    // (Picked on a placement: the handle stands on the definition's edge, at its midpoint.)
+    const place = adding && edge === picked ? edgeClickAt(edge, relativePoint(event)) : null;
     roundToggleEdges([edge]);
     if (place && roundSession) { roundSession.place = place; render(editor.state); }
     return;
   }
   const face = viewport.pickInputFace(event.clientX, event.clientY);
-  if (face) roundToggleEdges(records.filter((item) => item.faces?.includes(face.index) && face.body === item.body));
+  if (!face) return;
+  const faceEdges = roundTargetEdges(records.filter((item) => item.faces?.includes(face.index) && face.body === item.body), mesh);
+  if (faceEdges.problem) { noteInPanel('round', `Fillet / Chamfer · ${faceEdges.problem}`); return; }
+  roundToggleEdges(faceEdges.records);
 }
 export function roundPickBody(id) {
   if (!roundSession || !editor.state.draft || editor.state.pending || !roundSession.inputMesh) return;
-  roundToggleEdges((roundSession.inputMesh.edges ?? []).filter((edge) => edge.body === id));
+  // A placement's Browser row: every edge of its definition.
+  roundToggleEdges((roundSession.inputMesh.edges ?? []).filter((edge) => edge.body === placementEdits(roundSession.inputMesh).body(id)));
 }
 export function installRoundUI() {
   roundButton.addEventListener('click', () => startRound());

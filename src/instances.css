@@ -2,3 +2,5 @@
 .component-instance { flex: none; display: inline-flex; align-items: center; padding: 0 2px; border: 1px solid #7a8fa0; border-radius: 3px; color: #b9cbd8; font-size: 10px; line-height: 14px; }
 .component-instance[data-kind="definition"] { border-color: #6aa36a; color: #a9d6a0; }
 #instance-dialog p { max-width: 420px; }
+/* An edit of a definition that has instances (instance-edit-ui.js): the panel says every placement changes. */
+.instance-edit-warning { margin: 4px 8px; padding: 3px 6px; border: 1px solid #b08a3a; border-radius: 3px; color: #f0d79a; background: rgba(176, 138, 58, 0.12); font-size: 11px; line-height: 15px; }

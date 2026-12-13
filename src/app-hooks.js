@@ -26,7 +26,13 @@ export let candidateMove;
 export let planeLineText;
 export let combineLineText;
 export let isValid;
+export let canOpenEdit;
+export let flatFaceEntry;
+export let selectedFacesForExtrude;
+export let isFaceValid;
+export let bodyName;
+export let extrudeLineText;
 
 export function provideHooks(hooks) {
-  ({ canStartCommand, render, messageField, refuse, noteInPanel, renderGizmoField, confirmAndRefocus, cancelAll, confirm, current, toNumber, setInput, selectionAllowed, roundLineText, relativePoint, editable, clearExtraSelection, shellLineText, closeMenu, choosePlane, candidateMove, planeLineText, combineLineText, isValid } = hooks);
+  ({ canStartCommand, render, messageField, refuse, noteInPanel, renderGizmoField, confirmAndRefocus, cancelAll, confirm, current, toNumber, setInput, selectionAllowed, roundLineText, relativePoint, editable, clearExtraSelection, shellLineText, closeMenu, choosePlane, candidateMove, planeLineText, combineLineText, isValid, canOpenEdit, flatFaceEntry, selectedFacesForExtrude, isFaceValid, bodyName, extrudeLineText } = hooks);
 }

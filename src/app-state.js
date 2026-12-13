@@ -70,3 +70,7 @@ export let createUI;
 export function setCreateUI(value) { createUI = value; }
 export let insertUI;
 export function setInsertUI(value) { insertUI = value; }
+export let faceGizmo;
+export function setFaceGizmo(value) { faceGizmo = value; }
+export let faceGizmoCentre = null;
+export function setFaceGizmoCentre(value) { faceGizmoCentre = value; }

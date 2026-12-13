@@ -47,7 +47,7 @@ export const EDITS = ['resize', 'hole', 'chamfer', 'reverse'];
 const faceAt = (mesh, body, test, what) => one(mesh.faces.filter((face) => face.body === body && test(face)), `${what} of ${body}`);
 const edgeAt = (mesh, body, m) => one(mesh.selectionEdges.filter((edge) => edge.body === body && near(edge.m, m)), `edge of ${body} at ${m}`);
 const circleOf = (mesh, body, z) => one(mesh.selectionEdges.filter((edge) => edge.body === body && edge.circle && Math.abs(edge.a[2] - z) < 1e-6), `circle of ${body} at z ${z}`);
-const top = (body) => (face) => face.normal === '+z';
+const top = (face) => face.normal === '+z';
 const front = (face) => face.normal === '-y';
 const right = (face) => face.normal === '+x';
 const side = (face) => face.axis?.kind === 'cylinder';
@@ -56,7 +56,7 @@ const framePick = (face) => ({ ref: { frame: face.plane }, name: storedFaceName(
 
 // Every reference shape, picked on `mesh` (the model as picked) as that version picks it. -> [{ id, kind, step }].
 export function casesOf(mesh) {
-  const b1Top = faceAt(mesh, 'b1', top(), 'top'), b1Front = faceAt(mesh, 'b1', front, 'front'), b1Right = faceAt(mesh, 'b1', right, 'right');
+  const b1Top = faceAt(mesh, 'b1', top, 'top'), b1Front = faceAt(mesh, 'b1', front, 'front'), b1Right = faceAt(mesh, 'b1', right, 'right');
   const mbBottom = faceAt(mesh, 'mb', (face) => face.normal === '-z', 'bottom'), mbFront = faceAt(mesh, 'mb', front, 'front');
   const c1Side = faceAt(mesh, 'c1', side, 'side');
   const topFront = edgeAt(mesh, 'b1', [10, 0, 12]), topRight = edgeAt(mesh, 'b1', [20, 5, 12]), frontRight = edgeAt(mesh, 'b1', [20, 0, 7]);

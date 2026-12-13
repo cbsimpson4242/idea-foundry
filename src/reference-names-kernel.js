@@ -13,6 +13,8 @@
 // geometry; a snapshot: never) and otherwise refused; it never takes whatever item the stored index now gives (the index guard's rule
 // for an unchanged count). Where the body has no names in that view (a step not named yet made it last), today's guard is unchanged.
 //
+// An error while the item is looked for takes the strict rule too (namedItem), never today's guard.
+//
 // What a found item gives is read from the body's edge table (kernel.js edgeTableOf: the edges' ends, midpoints, kinds and circles)
 // and the face facts kept with the shape's name index (face-names-kernel.js faceFacts), computed as today's resolver computes them
 // (move-kernel.js resolveRefGeometry). Of the edge table only the parts the stored names need are worked out (topology-names.js
@@ -260,6 +262,21 @@ function circleSnapshot(body, index, stored) {
 // The kernel's finding of a named Move, Align or construction reference (face-names.js namedReferences, `kind: 'item'`), for
 // face-names-kernel.js refreshStep. `edgeTable(body, only)`: the part `only` of the body's edge table (kernel.js edgeTableOf,
 // edge-table-kernel.js computeEdgeTable; the whole table where its display record holds it).
+// An error while the item is looked for tells nothing about it: the reference then takes the strict rule of a named reference that
+// is not found (a Move's: only where the item at its stored index is still exactly as stored; a snapshot: not at all), else the
+// repairable error; never today's guard, which takes whatever the stored index gives when the count is unchanged.
 export function namedItem(bodies, ref, edgeTable) {
-  return ref.form === 'move' ? namedMoveRef(bodies, ref, edgeTable) : namedSnapshot(bodies, ref, edgeTable);
+  try {
+    return ref.form === 'move' ? namedMoveRef(bodies, ref, edgeTable) : namedSnapshot(bodies, ref, edgeTable);
+  } catch {
+    return strictly(bodies, ref, edgeTable);
+  }
+}
+const SNAPSHOT_WHAT = { segment: 'straight edge', curve: 'circular edge', xyz: 'vertex' };
+function strictly(bodies, ref, edgeTable) {
+  const body = bodies.find((item) => item.id === ref.body && item.shape);
+  if (ref.form === 'move' && body) return stillStored(body, ref, edgeTable);
+  const stored = ref.stored ?? {};
+  const what = ref.form === 'move' ? WHAT[stored.kind] : stored.surface ? 'face' : SNAPSHOT_WHAT[Object.keys(stored)[0]] ?? 'item';
+  return { refused: gone(what ?? 'item', ref.body) };
 }

@@ -322,7 +322,11 @@ export function refreshStep(feature, bodies, history, { namedLine = null, namedI
     try {
       found = ref.kind === 'line' ? namedLine?.(bodies, ref) ?? null : ref.kind === 'item' ? namedItem?.(bodies, ref) ?? null
         : findNamedFace(bodies, ref.body, ref.name, ref.kind, ref.stored);
-    } catch { found = null; }
+    } catch {
+      // A Move's, an Align's or a construction snapshot's named reference is never left to today's guard by an error in its lookup
+      // (the guard would take whatever the stored index now gives): the repairable error (namedItem itself applies the strict rule).
+      found = ref.kind === 'item' ? { refused: `The ${ref.entity} on ${ref.body} that this step references no longer exists. Edit the step and select it again.` } : null;
+    }
     if (found) resolved.set(ref, found);
   }
   // A pattern's axis or direction whose name finds its face or edge, which no longer gives a line of the kind picked, or a Move's,

@@ -13,3 +13,14 @@ export const leaders = [...overlay.querySelectorAll('.leader')];
 // The primitive panel's Position fields.
 export const POSITION = ['x', 'y', 'z']; // world coordinates of the feature's anchor (box first corner, cylinder centre)
 export const positionInputs = { x: $('#panel-x'), y: $('#panel-y'), z: $('#panel-z') };
+// Ribbon commands the command keys and the command flow name (the Validate item of the Inspect menu is created here; main.js adds
+// it to the menu).
+export const assembleTools = { component: $('#tool-new-component'), joint: $('#tool-joint'), 'as-built': $('#tool-as-built-joint') };
+export const modifyAppearanceItem = $('#modify-menu-appearance');
+export const measureButton = $('#tool-measure');
+export const canvasButton = $('#tool-canvas');
+// Validate is contextual rather than a catalog command: it exists for the selected imported BRep body.
+export const validateItem = document.createElement('button');
+validateItem.id = 'inspect-menu-validate'; validateItem.type = 'button'; validateItem.setAttribute('role', 'menuitem'); validateItem.disabled = true;
+validateItem.innerHTML = '<svg aria-hidden="true"><use href="#i-measure" /></svg>Validate Imported Body…';
+export const pressPullButton = $('#tool-press-pull');

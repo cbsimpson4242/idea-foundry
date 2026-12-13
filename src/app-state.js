@@ -108,3 +108,5 @@ export let drawingUI;
 export function setDrawingUI(value) { drawingUI = value; }
 export let threadUI;
 export function setThreadUI(value) { threadUI = value; }
+export let activeType = 'box';
+export function setActiveType(value) { activeType = value; }

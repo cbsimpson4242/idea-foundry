@@ -2,7 +2,7 @@
 // (Edit, Hide / Show, Delete). main.js calls installBrowserFolders() where these listeners used to be registered.
 import { analysisFolderModel, createAnalysisStore } from './analysis.js';
 import { solidAnalysisUI } from './app-state.js';
-import { canStartCommand } from './app-hooks.js';
+import { canStartCommand } from './command-flow-ui.js';
 
 const $ = (selector) => document.querySelector(selector);
 // Analysis: the Inspect menu lists exactly the commands in the analysis registry (src/analysis.js), and the Browser's

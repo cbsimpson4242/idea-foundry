@@ -2,7 +2,6 @@
 // them over with provideHooks() as its first statement, before anything else runs, so a module may call them at any time, as
 // main.js's own hoisted function declarations could be.
 
-export let canStartCommand;
 export let render;
 export let messageField;
 export let confirmAndRefocus;
@@ -25,10 +24,9 @@ export let clickBody;
 export let setBodySelection;
 export let candidate;
 export let candidateFaceSafe;
-export let runningCommands;
-export let openCommand;
 export let editExisting;
+export let focusAfterEnd;
 
 export function provideHooks(hooks) {
-  ({ canStartCommand, render, messageField, confirmAndRefocus, cancelAll, confirm, current, toNumber, setInput, selectionAllowed, relativePoint, editable, clearExtraSelection, closeMenu, choosePlane, isValid, bodyName, fieldsOf, startModify, clickBody, setBodySelection, candidate, candidateFaceSafe, runningCommands, openCommand, editExisting } = hooks);
+  ({ render, messageField, confirmAndRefocus, cancelAll, confirm, current, toNumber, setInput, selectionAllowed, relativePoint, editable, clearExtraSelection, closeMenu, choosePlane, isValid, bodyName, fieldsOf, startModify, clickBody, setBodySelection, candidate, candidateFaceSafe, editExisting, focusAfterEnd } = hooks);
 }

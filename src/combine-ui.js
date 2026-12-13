@@ -2,10 +2,11 @@
 // these listeners used to be registered.
 import { defaultSelection, isCombine, pickBody } from './combine.js';
 import { showPanelMessage } from './messages.js';
-import { canStartCommand, cancelAll, closeMenu, confirm, current, render, isValid } from './app-hooks.js';
+import { cancelAll, closeMenu, confirm, current, render, isValid } from './app-hooks.js';
 import { assetUI, combineSession, editor, extrudeSession, faceSession, inspectUI, kernelState, libraryUI, moveSession, planeSession, roundSession, setCombineSession, setHighlighted, setNotice, sketchUI, solidAnalysisUI, splitUI } from './app-state.js';
 import { selection, setPreselectEdgeKey, setPreselectKey, setSelectedEdgeKeys, setSelectedKeys, setSelectionList } from './selection-state.js';
 import { combineLineText } from './message-routing.js';
+import { canStartCommand } from './command-flow-ui.js';
 const $ = (selector) => document.querySelector(selector);
 export const combineButton = $('#tool-combine');
 export const combineMenuItem = $('#modify-menu-combine');

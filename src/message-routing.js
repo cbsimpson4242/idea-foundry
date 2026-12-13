@@ -7,8 +7,9 @@ import { extrudeEmpty, extrudeOptions } from './extrude-ui.js';
 import { createFileFailures } from './file-failures.js';
 import { activeDoc } from './open-documents.js';
 import { isShell } from './shell.js';
-import { editExisting, openCommand, render, runningCommands } from './app-hooks.js';
+import { editExisting, render } from './app-hooks.js';
 import { alignUI, appearanceUI, assembleUI, assetUI, combineSession, createUI, drawingUI, editor, extrudeSession, faceSession, formUI, insertUI, materialUI, modifyUI, moveSession, patternUI, planeSession, roundSession, setNotice, shellSession, sketchUI, splitUI, threadUI } from './app-state.js';
+import { openCommand, runningCommands } from './command-flow-ui.js';
 // An error nothing else handled (the window's error and unhandledrejection listeners below).
 export let unexpectedError = '';
 export function setUnexpectedError(value) { unexpectedError = value; }

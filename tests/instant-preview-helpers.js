@@ -93,7 +93,7 @@ export function roundHandle(page, id) {
 }
 
 // The exact-build pacer's rule during a drag (src/instant-preview.js createExactPacer): a kernel build is asked for only after the
-// pointer has rested, at least DRAG_SETTLE_MS (src/main.js) without a pointer event. Judged from what the page saw, on any machine
+// pointer has rested, at least DRAG_SETTLE_MS (src/drag-frames.js) without a pointer event. Judged from what the page saw, on any machine
 // speed: `events` are the times the page handled the drag's pointer events (the press included), `builds` the times kernel builds
 // were asked for (kernel-client.js `?timing` log), both since the press. Each rest (a stretch of `settleMs` after an event with no
 // event in it) accounts for one build asked for once it began and after the build before; a build per pointer event has none.

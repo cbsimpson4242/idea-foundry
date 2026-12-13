@@ -41,7 +41,7 @@ const boundsOf = (mesh, body) => {
   return { min: [0, 1, 2].map((axis) => Math.min(...faces.map((face) => face.bounds.min[axis]))), max: [0, 1, 2].map((axis) => Math.max(...faces.map((face) => face.bounds.max[axis]))) };
 };
 const near = (actual, expected, what, tolerance = 1e-4) => assert.ok(Math.abs(actual - expected) <= tolerance * Math.max(1, Math.abs(expected)), `${what}: ${actual} vs ${expected}`);
-// A sketch on a face record of the mesh, as the interface places it (main.js supportFromPick).
+// A sketch on a face record of the mesh, as the interface places it (primitive-ui.js supportFromPick).
 const placementOn = (face) => (face.ref ? { face: face.ref } : { frame: face.plane, ...(face.name ? { name: storedFaceName(face.name, face.body) } : {}) });
 const unnamedPlacement = (face) => (face.ref ? { face: face.ref } : { frame: face.plane });
 

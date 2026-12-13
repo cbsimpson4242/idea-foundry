@@ -63,7 +63,7 @@ export function createTimelineUI({ editor, onEdit, stepActions = {} }) {
   const stepOf = (id) => model.steps.find((step) => step.id === id) ?? null;
   const order = () => model.steps.map((step) => step.id);
   const nodeOf = (id) => nodes.find((node) => node.dataset.id === id) ?? null;
-  // A re-edit the timeline may end: main.js names the step only for a session it can close (not a sketch, not a new feature).
+  // A re-edit the timeline may end: command-lifecycle.js names the step only for a session it can close (not a sketch, not a new feature).
   const reEditing = () => Number.isInteger(options.editing) && Boolean(model.steps[options.editing]) && Boolean(editor.state.draft);
   const editingId = () => (reEditing() ? model.steps[options.editing].id : null);
   // Locked for every step command: a new-feature tool, a rebuild, an earlier timeline command or an edit being ended.

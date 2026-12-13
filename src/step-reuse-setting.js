@@ -1,5 +1,5 @@
 // The step reuse switch (docs/STEP_REUSE.md), read by the kernel client on every evaluation, so it needs no rebuild of the app:
-// - Engine > Rebuild Only What Changed (main.js) stores it in this browser; turning it off restarts the geometry engine, so the
+// - Engine > Rebuild Only What Changed (engine-status.js) stores it in this browser; turning it off restarts the geometry engine, so the
 //   next change replays every step plainly (no recorded step results, no checkpoints or kept shapes built with them).
 // - `?stepReuse=off` (or `=on`) in the page address overrides the stored setting (tests, a quick check).
 // - Development builds only: `?stepReuseCheck` (or the stored `idea-foundry.step-reuse-check` = `on`) makes the engine rebuild
@@ -34,7 +34,7 @@ export function withStepReuse(options, development, enabled = stepReuseEnabled()
 }
 
 // The switch turned to `on`: stored, then every engine of the page restarted, so none keeps checkpoints, step results or kept-shape
-// writes of the other setting. `engines`: [{ kernel, abort }] (main.js: every document's engine and editor, and the hidden documents
+// writes of the other setting. `engines`: [{ kernel, abort }] (engine-status.js: every document's engine and editor, and the hidden documents
 // that build linked parts). The kept shapes stay: they are kept apart by setting (kernel-client.js cache-config `plain`).
 export function restartEngines(on, engines) {
   setStepReuse(on);

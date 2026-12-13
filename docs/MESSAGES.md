@@ -13,13 +13,13 @@ Before this change. "Where it shows" lists every place the same message appeared
 
 | Source | Where it shows | When it clears |
 | --- | --- | --- |
-| Editor error (`state.error`, a preview or commit the kernel refused: a Fillet too large, a Shell that fails, a Join that meets nothing), `src/main.js` `render()` | The status line (red, with "!"), the open command's panel line, **and** `#dimension-error`, a strip across the bottom of the canvas. Three copies, the strip even with no command open | When the editor clears it: the next preview, a commit, Cancel, Undo |
-| The open command's own notice (`session.notice`: "Select at least one face to move.", "Only flat faces can be extruded.", "1 face no longer matches…"), `main.js`, `*-ui.js` | The panel line; Extrude with nothing picked also in the status line (`extrudeEmptyStatus` repeated it) | When the session clears it (input changes, a new pick) or the command ends |
-| Panel lines: `#box-error`, `#round-error`, `#extrude-error`, `#shell-note`, `#combine-note`, `#move-note`, `#plane-error` (`main.js`); `#split-note`, `#modify-note`, `#form-note`, `#create-note`, `#align-note`, `#assemble-note`, `#pattern-note`, `#sketch-error`, `#sketch-repeat-note` (their `*-ui.js`), all through `failure-view.js` `showFailure`; `#insert-note` and `#thread-note` written directly | The panel, below the last field (not next to the field it concerns); OK enabled with no explanation | With the command's notice or the editor error |
-| Blocked start (`command-flow.js` `startBlockReason`, `switchPlan`; `main.js` `sayBlocked`): "Needs a body with edges", "Fillet can't be applied: … Fix it or press Esc." | The status line **and** the open panel's note line (which it took over), plus the button's tooltip and `data-reason` | The next click, key or typing; or when the open command or the engine changes |
-| Refusals of a command's start outside any panel (`main.js` `startRound`: "Fillet · this selection includes an edge that cannot be rounded", "… select edges of one body at a time"; `startMove`: the picked selection's problem; hiding or showing bodies refused) and module failures (`assemble-ui.js` grounding and joint drags, `asset-ui.js` STL import and fastener placement, `insert-ui.js`, `library-ui.js`, `component-ui.js`: their `notify(text)`) | The status line only, as if they were information, and overwritten by the next prompt | The next status message |
-| An Extrude's Objects pick refused (`main.js` `toggleExtrudeObject`: "That body is not in the model before this Extrude.") | Nowhere: written into the status line while the Extrude's own prompt replaces it on the same render | — |
-| Fillet input notes outside the panel (`main.js`: "Chamfer angle · set a distance first", "… pick edges of the same body") | The status line, while the Fillet panel was open | The next status message |
+| Editor error (`state.error`, a preview or commit the kernel refused: a Fillet too large, a Shell that fails, a Join that meets nothing), `src/render.js` `render()` | The status line (red, with "!"), the open command's panel line, **and** `#dimension-error`, a strip across the bottom of the canvas. Three copies, the strip even with no command open | When the editor clears it: the next preview, a commit, Cancel, Undo |
+| The open command's own notice (`session.notice`: "Select at least one face to move.", "Only flat faces can be extruded.", "1 face no longer matches…"), `*-ui.js` | The panel line; Extrude with nothing picked also in the status line (`extrudeEmptyStatus` repeated it) | When the session clears it (input changes, a new pick) or the command ends |
+| Panel lines: `#box-error`, `#round-error`, `#extrude-error`, `#shell-note`, `#combine-note`, `#move-note`, `#plane-error` (`render.js` and the command's own `*-ui.js`); `#split-note`, `#modify-note`, `#form-note`, `#create-note`, `#align-note`, `#assemble-note`, `#pattern-note`, `#sketch-error`, `#sketch-repeat-note` (their `*-ui.js`), all through `failure-view.js` `showFailure`; `#insert-note` and `#thread-note` written directly | The panel, below the last field (not next to the field it concerns); OK enabled with no explanation | With the command's notice or the editor error |
+| Blocked start (`command-flow.js` `startBlockReason`, `switchPlan`; `command-flow-ui.js` `sayBlocked`): "Needs a body with edges", "Fillet can't be applied: … Fix it or press Esc." | The status line **and** the open panel's note line (which it took over), plus the button's tooltip and `data-reason` | The next click, key or typing; or when the open command or the engine changes |
+| Refusals of a command's start outside any panel (`round-ui.js` `startRound`: "Fillet · this selection includes an edge that cannot be rounded", "… select edges of one body at a time"; `startMove`: the picked selection's problem; hiding or showing bodies refused) and module failures (`assemble-ui.js` grounding and joint drags, `asset-ui.js` STL import and fastener placement, `insert-ui.js`, `library-ui.js`, `component-ui.js`: their `notify(text)`) | The status line only, as if they were information, and overwritten by the next prompt | The next status message |
+| An Extrude's Objects pick refused (`extrude-ui.js` `toggleExtrudeObject`: "That body is not in the model before this Extrude.") | Nowhere: written into the status line while the Extrude's own prompt replaces it on the same render | — |
+| Fillet input notes outside the panel (`round-ui.js`: "Chamfer angle · set a distance first", "… pick edges of the same body") | The status line, while the Fillet panel was open | The next status message |
 | The timeline's live detail line (`timeline-ui.js` `#timeline-detail`, `role="status"`) | Announced the selected step's title with its whole error, a second announcement of a failure the notice or panel already gives | The selection changes |
 | Sticky module error (`main.js` `stickyError`): an error a module wrote into the status line itself | The status line, kept through redraws (`data-error-stale`) | The next click, key or typing, or the model moving on |
 | Sketch (`sketch-ui.js` refresh): its error, hint or prompt | Its error in `#sketch-error` / `#extrude-error` **and** written into the status line | The next sketch action |
@@ -28,7 +28,7 @@ Before this change. "Where it shows" lists every place the same message appeared
 | File and store outcomes (`notify(text)`, `notify(text, 'note')`: "Saved …", "Opened …", "Save cancelled.") | The status line | The next message |
 | Steps that failed to rebuild on open or recovery ("· 2 steps could not be rebuilt and are marked in the timeline", `project-ui.js`, `store-ui.js`, `recovery-ui.js`) | The status line, appended to "Opened …"; the timeline marker | The next status message |
 | Steps that failed after an upstream edit (`featureStates[i].status === 'error'`) | The timeline marker only, its tooltip and screen-reader label with the kernel's raw text ("OCCT round failed: …"); the Parameters panel row, raw text | A rebuild in which the step succeeds |
-| Unexpected error (`window` `error`, `unhandledrejection`, `main.js` `showUnexpected`) | The status line | Switching documents, Restart |
+| Unexpected error (`window` `error`, `unhandledrejection`, `message-routing.js` `showUnexpected`) | The status line | Switching documents, Restart |
 | Progress (`evaluation-progress.js`, `pendingText`), stopped operation ("Stopped Undo. Nothing was changed."), engine restarted, single-thread note | The status line | The operation ends; the next message |
 | Tool prompts, selection counts, the model summary (`render()` status chain, `#prompt`, `#select-count`) | The status line; `#prompt` at the pointer | Continuously |
 | Store notices (`store-ui.js` `#store-notice`), part notices (`parts-ui.js` `#parts-notice`), the recovery offer bar (`recovery-ui.js` `#doc-banner`), sketch profile notices (`#sketch-profile-notices`) | On the canvas, with their actions | When acted on, dismissed or answered |
@@ -92,7 +92,7 @@ kernel's raw words), and a failed save or open lived only in the status line, wh
    an Undo before it) or changes (another step fails, other words), and the notice then shows what is there now.
 4. **The status line is information.** What a tool expects next, progress, a finished save, a count, the model
    summary. A blocked start (why a button cannot be used now) goes to the open command's message line when its panel
-   has one (`main.js` `FLOW_LINES`); with no command open, or one whose panel has no message line (Measure, Section and
+   has one (`message-routing.js` `FLOW_LINES`); with no command open, or one whose panel has no message line (Measure, Section and
    the other analyses, Appearance, Physical Material, Press Pull), it is the status line's. It is always in exactly
    one visible place (and in the button's tooltip), and ends with the next action. An error never shows there; `#status[data-state="error"]` remains as the app's state for tests and
    says a failure shows somewhere (in a panel or the notice).
@@ -127,10 +127,10 @@ bar for prompts.
   or a project deleted on another computer was in the status line as well, in other words). When Get Latest breaks steps, the
   failing steps are named once, by the canvas notice (with Edit, in the shared wording); the bar gives only the count and
   Undo ("1 step of this project now fails: Undo restores the previous version.").
-- `src/main.js` `render()`: computes the status line's information text and asks `routeMessages` where everything goes.
+- `src/render.js` `render()`: computes the status line's information text and asks `routeMessages` where everything goes.
   The decision is made from the state, never from what the page shows at that instant, so the order in which the panels
   draw themselves does not matter: `panelLineText` gives the text the open command's panel line shows for this state
-  (`roundLineText`, `extrudeLineText`, … in `main.js`, and each module's `panelMessage(state)`, which its own render
+  (`roundLineText`, `extrudeLineText`, … in `message-routing.js`, and each module's `panelMessage(state)`, which its own render
   uses as well), `routeMessages` compares it with the editor's error (if the panel does not show it, the error goes to
   the notice, so an error is never shown nowhere), and `blockedLine` says whether the open panel has a line for a
   blocked reason (`FLOW_LINES`). `#status[data-open-command]` names the open command for tests. Modules report through
@@ -150,7 +150,7 @@ bar for prompts.
   never brings up the other. A panel drops it only while it is open and shows the line: a result that arrives after
   its panel was closed (a parameter change still computing when Parameters is closed) keeps the editor's copy, and
   the canvas notice says it. A refused hide of bodies is the editor's error alone.
-- File sources report through `notify(text, kind, doc, { save, saved })` (`main.js` `fileNotify`, one per source:
+- File sources report through `notify(text, kind, doc, { save, saved })` (`document-switching.js` `fileNotify`, one per source:
   project files and the store, recovery, linked parts). `doc` is the document the message is about (the shown one
   unless the caller says otherwise: every save, rename and restore of the store and of project files passes its own;
   null for an open that failed); `save` marks a failed save, `saved` a save that worked (or a tab that now holds the
@@ -159,10 +159,10 @@ bar for prompts.
   or open a file (Open); the dialog is then the one place that says so, and the canvas notice does not repeat it. The
   document's save state line keeps saying "Store unreachable".
 - The Drawing workspace (`src/drawing-ui.js`) keeps its status words (`statusText`) for information. A problem goes through
-  `fail(text)`: the open panel's own line (`#drawing-error`, `panelMessage`, which `main.js` passes to `routeMessages` with the
+  `fail(text)`: the open panel's own line (`#drawing-error`, `panelMessage`, which `render.js` passes to `routeMessages` with the
   panel as the open command, so the editor's error of a refused sheet edit shows there and not on the canvas as well) or, with no
-  panel open, `refuse(text)` (`main.js` `refuse`, the canvas notice). A command that cannot run now goes through `block(text)`:
-  the open panel's line, else `main.js` `sayBlocked` (the status line until the next action); a press on a disabled drawing
+  panel open, `refuse(text)` (`message-routing.js` `refuse`, the canvas notice). A command that cannot run now goes through `block(text)`:
+  the open panel's line, else `command-flow-ui.js` `sayBlocked` (the status line until the next action); a press on a disabled drawing
   command says it, as on the modeling ribbon. Views of the open sheet that failed are `failureText()`, a canvas notice of kind
   `drawing` in the app's failures after the refusal. An export that writes nothing is `fileNotify` (owner `drawing`) with the
   document it was started in; one that works clears it. The canvas notice, the store's bar and the linked parts' bar are drawn

@@ -67,7 +67,7 @@ test('the old Join merges the face body into the first touched body (the reporte
 });
 
 test('a face Extrude Join on a body beside a hidden body keeps its own body, visible, and leaves the hidden one alone', () => {
-  // A new face Extrude lists the face's own body (main.js beginExtrude): hidden A does not take part.
+  // A new face Extrude lists the face's own body (extrude-ui.js beginExtrude): hidden A does not take part.
   const before = run([A, B]);
   const mesh = run([A, B, extrude({ targets: ['b'] })]);
   assert.deepEqual(mesh.bodies.map((body) => body.id), ['a', 'b'], 'both bodies stay, in their places');

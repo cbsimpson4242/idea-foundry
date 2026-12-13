@@ -74,7 +74,7 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
   const per = new WeakMap(); // doc -> its store session state (below)
   const { documents } = host;
   const record = (doc) => host.record(doc);
-  // A failure about `doc` (null: about no document, as an open that failed): it stays with that document (main.js fileNotify), also
+  // A failure about `doc` (null: about no document, as an open that failed): it stays with that document (document-switching.js fileNotify), also
   // when another tab is shown by the time it is said. `flags.save`: a failed save, kept until a save of `doc` works.
   const fail = (text, doc, flags) => host.notify(text, true, doc, flags);
   const failedSave = (text, doc) => fail(text, doc, { save: true });
@@ -976,7 +976,7 @@ export function createStoreUI({ host, client, storage = globalThis.localStorage,
     if (!asCopy && record(doc).store) void checkLatest(doc);
     return true;
   }
-  // An open that failed is about the file, not a tab: it is said once (main.js fileNotify), also after the tab made for it is
+  // An open that failed is about the file, not a tab: it is said once (document-switching.js fileNotify), also after the tab made for it is
   // closed again, and never becomes the failure of the tab shown then.
   const failOpen = (text) => fail(text, null);
   const dropAndSay = (target) => host.dropTarget(target);

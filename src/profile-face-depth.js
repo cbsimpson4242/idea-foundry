@@ -1,4 +1,4 @@
-// Whether a closed sketch profile lies on or behind the flat face under the pointer, as seen along the pointer's ray (main.js
+// Whether a closed sketch profile lies on or behind the flat face under the pointer, as seen along the pointer's ray (extrude-ui.js
 // extrudeFaceFirst: a face Extrude's plain click then takes the face, not the profile). Pure, in double precision.
 //
 // The display mesh says only roughly how far along the ray the face is: its vertex positions are 32-bit, so on a large model (a face

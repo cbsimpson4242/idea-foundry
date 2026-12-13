@@ -16,7 +16,7 @@ import { exactFaceReference } from '../src/face-reference.js';
 before(async () => initializeKernel({ wasmBinary: await readFile(fileURLToPath(import.meta.resolve('replicad-opencascadejs/wasm'))) }));
 
 const round6 = (value) => Math.round(value * 1e6) / 1e6 + 0;
-// What a pick on an edge record stores (main.js edgeReferenceOf).
+// What a pick on an edge record stores (round-ui.js edgeReferenceOf).
 const edgeReferenceOf = ({ a, m, b, d, name }) => ({ a, m, b, d, ...(name ? { name: structuredClone(name) } : {}) });
 const topFrontEdge = (mesh, x) => {
   const found = mesh.edges.filter((edge) => Math.abs(edge.m[1]) < 1e-9 && edge.m[2] > 5 && Math.min(edge.a[0], edge.b[0]) < x && Math.max(edge.a[0], edge.b[0]) > x);

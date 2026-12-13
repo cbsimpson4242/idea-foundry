@@ -327,14 +327,14 @@ export function buildRoundProxy(mesh, round) {
   const surfaceOwn = Float32Array.from(strips.flatMap((strip) => new Array(strip.positions.length / 3).fill(strip.own)));
   const lineOwn = Float32Array.from(strips.flatMap((strip) => new Array(strip.lines.length / 3).fill(strip.own)));
   return {
-    // The round session tints the faces a round made (main.js roundTint); the proxy's new faces are tinted the same.
+    // The round session tints the faces a round made (render.js roundTint); the proxy's new faces are tinted the same.
     kind: 'round', body: round.body, count: regions.length, regions: packRegions(regions), shapes: regions, tint: true,
     surface: { positions: join('positions'), normals: join('normals'), own: surfaceOwn },
     lines: { positions: join('lines'), own: lineOwn },
   };
 }
 
-// The instant-preview provider of a round session (instant-preview.js), from what main.js knows of it.
+// The instant-preview provider of a round session (instant-preview.js), from what round-ui.js knows of it.
 //   base(): the model before the round, or null while it is not known or the round is not the last step shown (a later step
 //           would be missing from a picture drawn over the input).
 export function roundInstantProvider({ candidate, base, committed = null, roundEqual }) {

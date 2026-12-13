@@ -51,7 +51,7 @@ const top = (face) => face.normal === '+z';
 const front = (face) => face.normal === '-y';
 const right = (face) => face.normal === '+x';
 const side = (face) => face.axis?.kind === 'cylinder';
-// (The planes a construction pick stores for a face of a body no primitive owns, and the name it stores beside it: main.js.)
+// (The planes a construction pick stores for a face of a body no primitive owns, and the name it stores beside it: construction-ui.js.)
 const framePick = (face) => ({ ref: { frame: face.plane }, name: storedFaceName(face.name, face.body) });
 
 // Every reference shape, picked on `mesh` (the model as picked) as that version picks it. -> [{ id, kind, step }].
@@ -119,7 +119,7 @@ export function casesOf(mesh) {
     { id: 'plPathCurve', kind: 'plane', step: plane('plPathCurve', 'path', { path: curve, position: 40 }) },
   ];
 }
-// The chamfer the 'chamfer' edit inserts upstream: on b1's bottom back edge, as a pick stores it (main.js edgeReferenceOf).
+// The chamfer the 'chamfer' edit inserts upstream: on b1's bottom back edge, as a pick stores it (round-ui.js edgeReferenceOf).
 export function chamferEdgeOf(mesh) {
   const edge = one(mesh.edges.filter((item) => item.body === 'b1' && near(item.m, [10, 10, 2])), 'b1 bottom back edge');
   return { a: edge.a, m: edge.m, b: edge.b, d: edge.d, ...(edge.name ? { name: structuredClone(edge.name) } : {}) };

@@ -12,7 +12,7 @@ Sources (Autodesk Fusion help, read when this was written):
 ## Analysis foundation (`src/analysis.js`, tests in `tests/analysis.test.js`)
 
 - **Registry** (`ANALYSIS_COMMANDS`): the explicit list of analysis commands this build implements. Seventeen actual commands are registered (the last four, Display Component Colors, Display Mesh Face Groups, Fastener Stack Analysis and Find Similar Components, are described in [COMPONENT_INSPECT.md](COMPONENT_INSPECT.md); the first two are `view` toggles, not analyses). Measure has shortcut **I**; Measure, Interference and Design Advice are transient, and ten commands retain session analyses. A tool that is not implemented is simply absent: no planned entries, no disabled placeholders, no
-  fake panels. `src/main.js` builds the Inspect menu items and the shortcut from the registry, so adding a command touches one list.
+  fake panels. `src/main.js` builds the Inspect menu items and `src/keyboard-shortcuts.js` handles the shortcut, both from the registry, so adding a command touches one list.
 - **Transient vs retained.** A *transient* command (Measure, Interference or Design Advice) shows its results while it is open and keeps nothing. A *retained* command
   keeps its results as items in the analysis store and the Browser's **Analysis** folder. `store.create` refuses a transient command.
 - **Store** (`createAnalysisStore`), separate from modeling features and from editor history (so Undo/Redo never touches it):
@@ -25,7 +25,7 @@ Sources (Autodesk Fusion help, read when this was written):
   - **Latest-only results**: `begin(id)` -> token, `complete(token, result)` applies only if no newer `begin`, `edit`, `reconcile`,
     `cancelRequests` / `cancelAll` or `remove` has happened since.
 - **Browser > Analysis folder** is always shown. With no retained items it is empty: no rows, no text and no caret. It lists retained items (eye, name, delete, stale/ambiguous state) via `analysisFolderModel`; **Section, Center of Mass, the five surface tools and the three manufacturing maps retain session items; Measure, Interference and Design Advice are transient.**
-- **Command-start guard**: `runningCommands()` / `canStartCommand({ skip, bodies })` in `main.js` tracks commands that own the canvas, including Measure and the shared Inspect coordinator. Measure, Plane, Combine, Pattern and Move starts use it with their existing exclusions. An active shared Inspect dialog blocks conflicting starts. Passive Design Advice review releases that ownership, so modeling can continue; Reanalyze is available when a command can safely start.
+- **Command-start guard**: `runningCommands()` / `canStartCommand({ skip, bodies })` in `command-flow-ui.js` tracks commands that own the canvas, including Measure and the shared Inspect coordinator. Measure, Plane, Combine, Pattern and Move starts use it with their existing exclusions. An active shared Inspect dialog blocks conflicting starts. Passive Design Advice review releases that ownership, so modeling can continue; Reanalyze is available when a command can safely start.
 
 ## Using Measure
 
@@ -134,7 +134,7 @@ is applied - including the topology request. Kernel loss or a pending model edit
 - `src/inspect-ui.js` - panel, picking, overlay, keys. `index.html`, `src/style.css` (panel, overlays, Analysis folder).
 - `src/viewport.js` - `pickInspectPoint`, `pickInspectEdge` (now also without a solid mesh), `pickDepth`, `setInspectHighlight`.
 - `src/sketch-ui.js` - `isHidden(id)` and a `visibilityChanged` callback (the only changes there).
-- `src/main.js` - wiring, registry-driven Inspect menu and shortcut, menu keyboard navigation, command-start guard, Analysis folder.
+- `src/main.js` - wiring, registry-driven Inspect menu, menu keyboard navigation; `src/keyboard-shortcuts.js` - the shortcut; `src/command-flow-ui.js` - command-start guard; `src/browser-folders.js` - Analysis folder.
 - Exact read-only backend: `src/kernel.js`, `src/kernel-client.js`, `src/kernel.worker.js`, `src/inspect-kernel.js`,
   `src/inspect-circles.js` and their tests.
 - Browser regressions: `tests/inspect-browser.js` (`exerciseInspect`, `exerciseInspectSketches`), `tests/inspect-browser-runner.js`,

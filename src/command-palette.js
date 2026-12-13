@@ -129,7 +129,7 @@ export function trackKeyboardFocus(doc) {
   return (element) => Boolean(keyboardFocused) && (element === keyboardFocused || Boolean(element.contains?.(keyboardFocused)));
 }
 
-// A command's own title: main.js adds the reason it is unavailable to the tooltip, and keeps the title as it was in data-base-title.
+// A command's own title: command-flow-ui.js adds the reason it is unavailable to the tooltip, and keeps the title as it was in data-base-title.
 const ownTitle = (node) => node.dataset?.baseTitle ?? node.title ?? '';
 const text = (node) => [...node.childNodes].filter((child) => child.nodeType === 3 || (child.nodeType === 1 && !['KBD', 'SVG'].includes(child.tagName.toUpperCase()))).map((child) => child.textContent).join('').replace(/\s+/g, ' ').trim();
 const plainName = (label) => String(label ?? '').replace(/^create\s+/i, '').trim().toLowerCase();
@@ -167,7 +167,7 @@ export function collectCommands(doc) {
       shortcut: (kbd ? kbd.textContent.trim() : '') || parseShortcut(ownTitle(button)) || shortcuts.get(name) || '',
       icon: button.querySelector('svg') ?? icons.get(name) ?? null,
       disabled: Boolean(button.disabled),
-      // Why it cannot run now (main.js, command flow), shown instead of its description while it is unavailable.
+      // Why it cannot run now (command-flow-ui.js), shown instead of its description while it is unavailable.
       reason: button.disabled ? button.dataset.reason ?? '' : '',
       checked: button.getAttribute('aria-checked') === 'true',
     });

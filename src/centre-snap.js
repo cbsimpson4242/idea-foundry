@@ -2,7 +2,7 @@
 // conical face shows a marker at each circle's centre; a click or a drag within a few pixels of a marker takes that centre exactly,
 // projected onto the plane being worked on. Used by Create > Hole (Single Hole: Face / Point armed or its centre handle dragged,
 // create-ui.js) and by the primitives' first click and in-plane move drag (Box corner, Cylinder / Sphere / Torus / Coil centre,
-// main.js).
+// main.js, primitive-ui.js).
 // Pure: the edge and face records of the model (the kernel's selection records, with `circle`, `index` and `n` from
 // move-kernel.js edgeReferenceData) and a `project(world) -> { x, y, visible }` in container pixels. No DOM, no kernel; the hole's
 // stored reference is the Move `center` reference (move-refs.js), which the kernel resolves exactly (create-kernel.js holeAxes).

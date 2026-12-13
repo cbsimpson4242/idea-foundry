@@ -95,7 +95,7 @@ export function createDrawingUI({
   stopOperation = () => {},
   refuse = () => {},                  // (text) a refused action with no panel open: the canvas notice until the next action
   sayBlocked = () => {},              // (text) a command that cannot start now, with no panel open: the status line until the next action
-  fileNotify = () => {},              // (text, failed, doc, flags) main.js fileNotify: an export's outcome, kept per document
+  fileNotify = () => {},              // (text, failed, doc, flags) document-switching.js fileNotify: an export's outcome, kept per document
   currentDocument = () => null,       // the document shown (an export's failure belongs to the one it was started in)
 }) {
   let active = false;
@@ -259,7 +259,7 @@ export function createDrawingUI({
     const busy = Boolean(state.pending || state.draft);
     if (!editor.setMetadata(next)) {
       if (busy) { fail('The drawing could not be changed now; try again when the model has finished updating.'); return false; }
-      // Idle and refused: the editor could not take these sheets and says why in its error (set by this call). main.js routes it: the
+      // Idle and refused: the editor could not take these sheets and says why in its error (set by this call). render.js routes it: the
       // open panel's line, else the canvas notice. An error the editor had before is not taken for this refusal, and a refusal with no
       // error of its own still says it failed: a refusal is never silent.
       const raised = editor.state.error && editor.state.error !== state.error ? editor.state.error : '';
@@ -279,7 +279,7 @@ export function createDrawingUI({
     message = '';
     if (session) { panelError = text; showPanelLine(); changed(); } else refuse(text);
   }
-  // A command that cannot start now: the open panel's line, else the status line until the next action (main.js sayBlocked).
+  // A command that cannot start now: the open panel's line, else the status line until the next action (command-flow-ui.js sayBlocked).
   function block(text) {
     message = '';
     if (session) { panelError = text; showPanelLine(); changed(); } else sayBlocked(text);
@@ -1136,7 +1136,7 @@ export function createDrawingUI({
     lastNotes = notes;
   }
   let lastNotes = {};
-  let reportedFailure = '';           // what failureText last gave main.js for the canvas notice
+  let reportedFailure = '';           // what failureText last gave render.js for the canvas notice
   // The views of the open sheet that failed, as the one canvas notice says it ('' when none): the first by name, with its failure.
   function failureText() {
     const sheet = active ? sheetOf() : null;
@@ -1647,7 +1647,7 @@ export function createDrawingUI({
     if (!sheets.length) return;
     const state = editor.state;
     const ctx = context(state);
-    // An export that writes nothing is a file failure of the document it was started in (main.js fileNotify): the canvas notice, kept
+    // An export that writes nothing is a file failure of the document it was started in (document-switching.js fileNotify): the canvas notice, kept
     // for that document until its next export works, Dismiss or its tab closing; never the status line.
     const doc = currentDocument();
     const failed = (reason) => {
@@ -1943,7 +1943,7 @@ export function createDrawingUI({
 
   // Leaving the document (another tab shown): the workspace closes, its computations stop and no view keeps the lines it showed (the
   // results stay, by their keys, for when the tab is shown again).
-  // A note being typed is kept first, in the document it belongs to (main.js calls this while that document is still the one shown).
+  // A note being typed is kept first, in the document it belongs to (document-switching.js calls this while that document is still the one shown).
   function reset() { finishNoteEditor(true); leave({ quiet: true }); sheetId = null; compute.stop(); compute.forget(); forgetSheet(); switched = true; }
   // A document is gone (its tab closed, or a project was opened in its place): its results go with it. `historyId`: editor state's.
   function release(document) {
@@ -1951,7 +1951,7 @@ export function createDrawingUI({
     compute.release(key);
     highWater.delete(key);
   }
-  // Rebuild from scratch (main.js): the shown document's results were drawn from the bodies before the rebuild, and their keys (the
+  // Rebuild from scratch (engine-status.js): the shown document's results were drawn from the bodies before the rebuild, and their keys (the
   // feature list and the view requests) do not change with it, so they go: every view is computed again from the rebuilt model.
   // Sheet and view ids stay as handed out (never reused).
   function rebuilt() { compute.release(docKey()); }
@@ -1960,7 +1960,7 @@ export function createDrawingUI({
   return {
     get active() { return active; },
     get busy() { return compute.status().busy || Boolean(exporting); },
-    // A panel is open or a view is being dragged: Undo and Redo wait for it (main.js).
+    // A panel is open or a view is being dragged: Undo and Redo wait for it (main.js, keyboard-shortcuts.js).
     get editing() { return editingNow(); },
     popups,
     render,
@@ -1974,7 +1974,7 @@ export function createDrawingUI({
     rebuilt: () => rebuilt(),
     run,
     clearMessage() { message = ''; },
-    // main.js routing (docs/MESSAGES.md): the open panel ({ kind: 'drawing' } while one is shown), what its line says, and the
+    // render.js routing (docs/MESSAGES.md): the open panel ({ kind: 'drawing' } while one is shown), what its line says, and the
     // views that failed for the canvas notice.
     get panelOpen() { return active && Boolean(session); },
     panelMessage: (state) => panelMessage(state),

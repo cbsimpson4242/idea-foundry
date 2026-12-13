@@ -142,7 +142,7 @@ export function createPatternSpeedupUI({ target, container, menuItem = null, cha
     },
     // The page renders the shown document.
     render(state) {
-      // Why it is unavailable is the command flow's (main.js FLOW_NEEDS 'pattern-speedup').
+      // Why it is unavailable is the command flow's (command-flow-ui.js FLOW_NEEDS 'pattern-speedup').
       if (menuItem) menuItem.disabled = Boolean(running) || Boolean(state.pending) || Boolean(state.draft) || !speedupCandidates(state.features, state.featureStates).length;
       paint();
     },

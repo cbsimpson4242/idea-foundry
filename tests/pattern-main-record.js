@@ -80,7 +80,7 @@ export const MODELS = {
 
 const near = (p, q) => p.every((value, axis) => Math.abs(value - q[axis]) < 1e-6);
 const one = (list, what) => { if (list.length !== 1) throw new Error(`expected one ${what}, found ${list.length}`); return list[0]; };
-// What a pick stores (main.js edgeReferenceOf; a sketch's placement on a face, main.js supportFromPick).
+// What a pick stores (round-ui.js edgeReferenceOf; a sketch's placement on a face, primitive-ui.js supportFromPick).
 const edgeReferenceOf = ({ a, m, b, d, name }) => ({ a, m, b, d, ...(name ? { name: structuredClone(name) } : {}) });
 const placementOn = (face) => ({ frame: face.plane, ...(face.name ? { name: storedFaceName(face.name, face.body) } : {}) });
 const sketchOn = (id, face) => ({ id, type: 'sketch', placement: placementOn(face), points: [{ id: 'p1', u: 0, v: 0 }, { id: 'p2', u: 1, v: 0 }, { id: 'p3', u: 1, v: 1 }, { id: 'p4', u: 0, v: 1 }],

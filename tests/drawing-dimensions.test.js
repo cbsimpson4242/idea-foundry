@@ -404,7 +404,7 @@ test('drawing references store and resolve names as every other picker does (the
   for (const [what, steps, longer, x] of [['three blocks', threeBlocks(), threeBlocks({ length: 40 }), 10], ['a later join', laterJoin(), laterJoin({ reach: 15 }), 4]]) {
     const mesh = run(steps);
     const drawn = view(steps, 'front');
-    // Every edge and face of the drawn bodies stores the name a pick on the mesh stores (main.js edgeReferenceOf, storedFaceName).
+    // Every edge and face of the drawn bodies stores the name a pick on the mesh stores (round-ui.js edgeReferenceOf, storedFaceName).
     let marked = 0;
     for (const body of mesh.bodies) {
       drawn.model[body.id].edges.forEach((edge, e) => {

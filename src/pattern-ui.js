@@ -509,7 +509,7 @@ export function createPatternUI({ editor, viewport, container, changed, kernel =
     return true;
   }
   const pickConstructionRow = (id, type) => type === 'axis' && pickConstructionAxis(id);
-  // Called by main.js when user picks an origin axis from the X/Y/Z quick-buttons in panel.
+  // Called when user picks an origin axis from the X/Y/Z quick-buttons in panel.
   function pickOriginAxis(axis, field) {
     if (!session || editor.state.pending) return;
     if (field === 'dir1-ref') { session.directions[0].reference = originPatternReference(axis); session.directions[0].refLabel = `${axis} Axis`; }
@@ -539,7 +539,7 @@ export function createPatternUI({ editor, viewport, container, changed, kernel =
   }
 
   // ── Keyboard ─────────────────────────────────────────────────────────────────
-  // True for the keys Pattern uses (Esc, Enter, a checkbox's Space). Any other key is left to main.js, which lets through only
+  // True for the keys Pattern uses (Esc, Enter, a checkbox's Space). Any other key is left to keyboard-shortcuts.js, which lets through only
   // the view keys and the radial menu key, so no other command starts while Pattern is open.
   function key(event) {
     if (!session) return false;

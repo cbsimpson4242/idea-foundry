@@ -29,7 +29,7 @@ function scene(features, session = createDocumentEvaluator()) {
   sessions.push(session);
   const resolved = resolveFeatures(features);
   const mesh = session.evaluate(resolved);
-  // The request exactly as main.js sends it (through structured clone).
+  // The request exactly as canvas-selection.js sends it (through structured clone).
   const ask = (face) => session.inspect(resolved, JSON.parse(JSON.stringify({ op: 'face-chain', face: { body: face.body, index: face.index, center: face.center } })));
   return { session, resolved, mesh, ask, keys: (face) => faceChainKeys(mesh.faces, face.body, ask(face).faces) };
 }

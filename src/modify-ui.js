@@ -73,7 +73,7 @@ export function createModifyUI({ editor, viewport, changed, canStart, prepare, k
     return true;
   }
   // `faces`: selected exact face records; `bodies`: selected body ids. Both only pre-fill the fields.
-  // The values last committed (main.js remembers them, remembered.js): Offset Face's distance, Draft's angle, Scale's factor.
+  // The values last committed (remembered-values.js remembers them, remembered.js): Offset Face's distance, Draft's angle, Scale's factor.
   function rememberedTexts(type) {
     const [name, field, unit, test] = { 'offset-face': ['offset-face.distance', 'distance', 'mm', (v) => v !== 0], draft: ['draft.angle', 'angle', 'deg', (v) => v !== 0], scale: ['scale.factor', 'factor', '', (v) => v > 0] }[type] ?? [];
     if (!name) return {};
@@ -363,7 +363,7 @@ export function createModifyUI({ editor, viewport, changed, canStart, prepare, k
     el.origin.addEventListener('click', () => { if (live()) { Object.assign(session, pickPoint(session, [0, 0, 0], 'Origin')); afterChange(); } });
     el.sketch.addEventListener('change', () => { if (!live()) return; Object.assign(session, { tool: el.sketch.value ? { kind: 'sketch', sketch: el.sketch.value } : null, field: 'tool', notice: '' }); afterChange(); });
     el.ok.addEventListener('click', () => { void confirm().then(changed); });
-    // Cancel is main.js's: it also discards the editor draft.
+    // Cancel is command-lifecycle.js's (cancelAll): it also discards the editor draft.
   }
   return {
     panelMessage,

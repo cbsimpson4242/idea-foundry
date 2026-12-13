@@ -114,7 +114,7 @@ body edges as Plane Along Path paths (`{ sketchCurve }`, `{ curve }`), fixed cyl
 | `src/editor.js` | Plane previews with no dependent feature skip the worker |
 | `src/viewport.js` | Construction layer (draw, pick, fit), `pickAxis/pickVertex/pickPoint` |
 | `src/face-gizmo.js` | `only: 'push' | 'tilt'`, `tiltStart` for the plane arrow/arc |
-| `src/main.js`, `index.html`, `src/style.css` | Session, panel, Browser folder, labels, timeline wiring |
+| `src/construction-ui.js`, `src/main.js`, `index.html`, `src/style.css` | Session, panel, Browser folder, labels (`construction-ui.js`), timeline wiring (`main.js`) |
 | `src/timeline-icons.js` | Plane glyph |
 | `tests/construction.test.js`, `construction-kernel.test.js`, `construction-tool.test.js` | Maths, OCCT bodies on planes, editor atomicity, state machine |
 | `tests/construction-browser.js`, `construction-run.js` | Real-pointer browser suite, reference-clear/method-switch regressions, chained preview, compact layout and screenshots (also run by `tests/browser-smoke.js`) |

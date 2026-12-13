@@ -26,7 +26,7 @@ import { keptWords } from './evaluation-progress.js';
 const DOCUMENT_DELAY = 400; // an accepted change is copied this soon after it (and at once when the page is being left)
 const SKETCH_TICK = 3000; // how often an open sketch is checked for changes (an identity comparison)
 
-// `documents` (main.js): list, active, open({ reuse }), close(doc), whenReady(doc), adopt(entries) for the tabs a reload brings back.
+// `documents` (document-switching.js): list, active, open({ reuse }), close(doc), whenReady(doc), adopt(entries) for the tabs a reload brings back.
 // `openSketch()`: the shown document's open sketch draft (its identity changes with every edit) when it has geometry, else null.
 // `notify(text, kind)`: kind true for an error, 'note' for a note the status line shows even while a command is open.
 export function createRecoveryUI({ documents, projectUI, banner, status, openSketch, notify, locks = globalThis.navigator?.locks, confirm = (text) => globalThis.confirm(text),

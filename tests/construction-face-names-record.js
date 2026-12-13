@@ -8,7 +8,7 @@
 //
 // `source root`: the directory whose `src/` builds the models and whose Construct tool (construction-tool.js) makes the steps (a
 // checkout of that version, with this checkout's node_modules beside it). The picks are what that version's pickers hand its tool:
-// a plane slot's face with the face's name (main.js planeCandidateFor), a point on a face (construct-scene.js), a vertex and an edge
+// a plane slot's face with the face's name (construction-ui.js planeCandidateFor), a point on a face (construct-scene.js), a vertex and an edge
 // snapshot with the names this checkout's pickers give (move-pick.js snapshotName; a tool that does not keep them drops them).
 //
 // The model: a block b1 (20 x 10 x 10) carried 2 mm up by a free Move (m0, so a pick on its faces is a plane `{ frame }` with the face's

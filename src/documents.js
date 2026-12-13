@@ -1,5 +1,5 @@
 // The open documents (Fusion's document tabs): their order, which one is active, and the rules around them. Pure (no DOM, no
-// editor): main.js keeps one record per open document (its own editor, geometry engine, file and view state) in this list, and
+// editor): open-documents.js keeps one record per open document (its own editor, geometry engine, file and view state) in this list, and
 // project-ui.js / document-tabs.js draw and drive it.
 //
 // - A new document goes after the last tab and becomes active.

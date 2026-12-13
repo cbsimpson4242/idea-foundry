@@ -11,7 +11,7 @@ import { MIN_ROUND_SIZE } from './round.js';
 // When 1 mm will not fit, the start is smaller:
 //   - no more than ROUND_START_SHARE of the narrowest face beside a picked edge (a fillet or chamfer of both edges of a thin wall
 //     must leave some of the wall between them), measured across the face away from the edge on the model before the round;
-//   - and when the kernel still refuses the start, the next of ROUND_START_FALLBACKS that is smaller is tried (main.js), as long
+//   - and when the kernel still refuses the start, the next of ROUND_START_FALLBACKS that is smaller is tried (round-ui.js), as long
 //     as the size has not been set by hand.
 // The face width is read from the display mesh of the faces beside the edge. That only picks a starting value: the round itself
 // is built and checked by OpenCascade like any other size.

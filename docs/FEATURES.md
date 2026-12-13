@@ -275,7 +275,7 @@ covers the pure rules.
 
 Several projects can be open at once, one per tab in the app bar, the way Autodesk Fusion's document tabs work
 (`src/documents.js` has the tab order and its rules, `src/document-tabs.js` draws the strip, `src/project-ui.js` drives it and
-`src/main.js` keeps the documents). Each tab shows a document icon, the project name and `*` while it has unsaved changes; the
+`src/open-documents.js` keeps the documents). Each tab shows a document icon, the project name and `*` while it has unsaved changes; the
 shown tab joins the ribbon below it. **+** after the last tab, or **File ▸ New Project**, opens an empty Untitled design in a
 new tab; **File ▸ Open Project…** opens the file in a new tab, except that an untouched empty Untitled tab is used instead, and a
 file that is already open (the same file, as the browser's file handles tell) shows its tab rather than a second copy. Click a

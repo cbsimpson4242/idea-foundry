@@ -31,7 +31,7 @@ const bottoms = (features) => run(features).faces.filter((face) => face.normal =
 const refsOf = (faces, body) => faces.filter((face) => face.body === body).map(shellFaceReference);
 
 const moveFaces = (groups, translation, rotation) => ({ id: 'f9', type: 'move-face', ...(groups.length === 1 ? { body: groups[0].body, faces: groups[0].faces } : { bodyFaces: groups }), translation, ...(rotation ? { rotation } : {}) });
-// A face edit of several flat faces, as the Move gizmo stores it (main.js): the first face on top, the rest in `extraFaces`.
+// A face edit of several flat faces, as the Move gizmo stores it (move-ui.js): the first face on top, the rest in `extraFaces`.
 function pushEdit(faces, distance) {
   const [first, ...rest] = faces;
   const centre = [0, 1, 2].map((axis) => faces.reduce((sum, face) => sum + (face.bounds.min[axis] + face.bounds.max[axis]) / 2, 0) / faces.length);

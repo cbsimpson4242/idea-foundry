@@ -63,7 +63,7 @@ separate pieces is refused. No save/export or deployment behavior is added.
 
 `src/shell.js`: recipe and validation. `src/shell-kernel.js`: exact operations,
 tangent-chain expansion, cavity validity and clearance checks. `src/shell-session.js`:
-selection and handle math. `src/shell-gizmo.js`, `src/shell.css`, and `src/main.js`:
+selection and handle math. `src/shell-gizmo.js`, `src/shell.css`, and `src/shell-ui.js`:
 command controls and integration. Shell is an edit in `document.js` and is replayed
 by `kernel.js`; existing editor and timeline transactions own history.
 

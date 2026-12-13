@@ -1,5 +1,5 @@
-// OK on a mixed Extrude whose Objects are still the default (main.js): the list committed must be the one the kernel worked out for
-// the candidate being committed, not one left from before the last pick. Pure: main.js hands in the session and its requests.
+// OK on a mixed Extrude whose Objects are still the default (command-lifecycle.js confirm): the list committed must be the one the kernel worked out for
+// the candidate being committed, not one left from before the last pick. Pure: extrude-ui.js and command-lifecycle.js hand in the session and its requests.
 
 // Keeps the request that works the Objects out on the session (`inferring`: the key of the candidate it is for, without its
 // Objects, and its promise, which resolves true when the preview built). A request that resolves false (superseded, the engine

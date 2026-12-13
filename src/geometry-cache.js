@@ -365,7 +365,7 @@ export function dropGeometryCache({ indexedDB = globalThis.indexedDB, name = CAC
 // `evaluator`: kernel.js createDocumentEvaluator. `store`: one of the stores above. `busy()`: is a request waiting (a write gives up).
 // `report(note)`: posts { written | dropped | read | rejected } notes (kernel-client.js keeps them for benchmarks and tests).
 // `locks`: the Web Locks API (navigator.locks), or null. `readOnly`: this engine reads entries but never writes or evicts any (the
-// hidden documents that build linked parts, main.js createHiddenDocument: a part built in the background must not push out the
+// hidden documents that build linked parts, open-documents.js createHiddenDocument: a part built in the background must not push out the
 // shapes of the documents the user has open).
 export const readingLock = (id) => `${CACHE_DATABASE}:reading:${id}`;
 export function createGeometryCache({ evaluator, store, engine, brep, worthMs = WORTH_MS, lookupMs = LOOKUP_MS, idleMs = WRITE_IDLE_MS, maxEntries = MAX_ENTRIES, maxBytes = MAX_BYTES, busy = () => false, report = () => {}, timers = { set: (callback, ms) => setTimeout(callback, ms), clear: (handle) => clearTimeout(handle) }, now = () => performance.now(), clock = Date.now, locks = globalThis.navigator?.locks ?? null, readOnly = false } = {}) {

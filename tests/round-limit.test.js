@@ -4,7 +4,7 @@ import { ARC_PAST_AXIS, CUTS_PAST, LIMIT_RESOLUTION, MAX_LIMIT_PROBES, OVERLAP, 
 
 // The largest Fillet / Chamfer size that fits, searched for while a drag is held (src/round-limit.js).
 
-// Runs the search the way main.js does against a kernel that accepts a size when `fits(size)`, for a drag that wants `wanted` (built
+// Runs the search the way round-ui.js does against a kernel that accepts a size when `fits(size)`, for a drag that wants `wanted` (built
 // first, and refused); returns the sizes it built and where it settled.
 // `ceiling(size)`: the refusal holds for every larger size too.
 function search(fits, wanted, good = null, ceiling = () => false) {
@@ -54,7 +54,7 @@ test('a monotonic limit is found by bisection on the 0.1 mm grid and then verifi
   assert.equal(nextLimitProbe(limit, 6.8), null);
   // Nothing known to work: the search starts from zero.
   assert.deepEqual(search(upTo(1.25), 1.6).held, { size: 1.2, held: true });
-  // Nothing fits at all: the search ends with nothing to hold at (main.js then shows the kernel's reason).
+  // Nothing fits at all: the search ends with nothing to hold at (round-ui.js then shows the kernel's reason).
   const none = search(() => false, 0.5);
   assert.deepEqual(none.held, { size: null, held: true });
   assert.deepEqual(none.built.sort(), [0.1, 0.2, 0.3, 0.4]);

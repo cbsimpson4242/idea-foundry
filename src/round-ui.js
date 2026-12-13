@@ -314,12 +314,12 @@ export function renderRound(state, { unavailable, rounding, shownEdges }) {
   roundRemark.textContent = cliff ? 'Past the end of a face beside the edge, this fillet ends in a sharp edge (it does not roll on over the next face).' : '';
   // The handles: by the first edge of the active set of the open session, or of the idle edge selection; where that edge was
   // clicked when it was (as in Plasticity), else at its midpoint.
+  const idle = rounding ? null : idleRoundEdges(shownEdges);
   if (rounding) {
     const set = activeRoundSet(roundSession);
     const held = roundSession.held && roundSession.held.size !== null ? { handle: roundSession.limitHandle, verified: limitVerified(roundSession.limit, roundSession.held.wanted) } : null;
     roundGizmoState = { handles: roundHandles(set.edges, set.frames, kind, set.texts, roundPairShown(roundSession), held, roundPlace(roundSession, set)), kind, disabled: state.pending || unavailable, fieldAt: roundSession.fieldHandle ?? null };
-  } else if (idleRoundEdges(shownEdges)) {
-    const idle = idleRoundEdges(shownEdges);
+  } else if (idle) {
     const at = lastEdgeClick ? idle.findIndex((edge) => edge.key === lastEdgeClick.key) : -1;
     const edges = at > 0 ? [idle[at]] : [idle[0]];
     const place = at >= 0 ? { index: 0, point: lastEdgeClick.point, tangent: lastEdgeClick.tangent } : null;
@@ -740,7 +740,8 @@ export function roundPickAt(event) {
 export function roundPickBody(id) {
   if (!roundSession || !editor.state.draft || editor.state.pending || !roundSession.inputMesh) return;
   // A placement's Browser row: every edge of its definition.
-  roundToggleEdges((roundSession.inputMesh.edges ?? []).filter((edge) => edge.body === placementEdits(roundSession.inputMesh).body(id)));
+  const target = placementEdits(roundSession.inputMesh).body(id);
+  roundToggleEdges((roundSession.inputMesh.edges ?? []).filter((edge) => edge.body === target));
 }
 export function installRoundUI() {
   roundButton.addEventListener('click', () => startRound());

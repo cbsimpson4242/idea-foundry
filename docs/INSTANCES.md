@@ -165,7 +165,8 @@ the definition's body id, face index, exact centre, plane, edge coordinates and 
 definition whose own faces carry copy or pattern names keeps them as they are). Nothing new is stored, so there is no file version.
 
 - **A face**: the definition's face of the same exact index (a rigid placement keeps face order, docs C1), taken only when its exact
-  centre carried by `place` is the picked face's centre and both bodies have the same face count.
+  centre carried by `place` matches the picked face's centre and both bodies have the same face count. Face and edge
+  comparisons use a fixed tolerance of 0.00001 mm regardless of distance from the origin.
 - **An edge**: the only definition edge, in the list the pick was made in (selection edges or roundable edges), whose ends and
   midpoint carried by `place` are the picked edge's (ends in either order: a carried record sorts its ends again).
 - **A body** picked whole (Shell's closed body, a Fillet's Browser row): its definition body.
@@ -205,12 +206,13 @@ the definition's record; stale and ambiguous picks refused; Fillet and Chamfer, 
 built from mapped picks equal those picked on the definition and reach every placement; the step names no instance and saves, opens
 and replays unchanged; a step naming an instance is still refused; the warning text), `npm run test:browser:instance-edits` (real
 pointer picks on a turned placement: Offset Face, Fillet with the warning before OK, one Undo and Redo, Shell cancelled, Thread,
-Split Face refused, save and open again).
+Split Face refused, save and open again). Run the same scenario with the original component hidden with
+`INSTANCE_EDITS_HIDE_DEFINITION=1 npm run test:browser:instance-edits`.
 
 ### Limits of A2 as built
 
 - Draft, Split Face, Replace Face, Move Face and Press Pull are not taken on an instance (see above); pick them on the definition.
-- The selection and handles show on the definition, not where the instance was clicked (not tested with the definition hidden).
+- The selection and handles appear on the definition. When it is hidden, use the panel to change the value.
 - Re-editing a step made before the Instance step still shows the warning only when the current model reports instances of its body.
 - Nested instances (an instance of a component holding instances) remain out of scope (option B); patterns of components and the bill
   of materials are separate parts of A2.

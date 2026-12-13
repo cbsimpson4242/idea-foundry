@@ -23,7 +23,8 @@ const ASSEMBLY = {
   version: 1,
   components: [
     { id: 'root', name: 'Root', parent: null, hidden: false, color: null },
-    { id: 'component-1', name: 'Bracket', parent: 'root', hidden: false, color: null },
+    // Exercise the same picks with a hidden definition when requested.
+    { id: 'component-1', name: 'Bracket', parent: 'root', hidden: process.env.INSTANCE_EDITS_HIDE_DEFINITION === '1', color: null },
     { id: 'component-2', name: 'Bracket:2', parent: 'root', hidden: false, color: null },
   ],
   owners: [{ body: 'f1', component: 'component-1' }, { body: 'f2', component: 'component-1' }, { body: 'f3:f1', component: 'component-2' }, { body: 'f3:f2', component: 'component-2' }],

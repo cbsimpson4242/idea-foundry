@@ -18,7 +18,7 @@ import { CENTER_SNAP_PX, footprintCentre, isAtCenter, supportCenter } from './fa
 import { CENTRE_EDGE_RADIUS, anchorSnap, centreOnPlane, centresOfFace, circleEdges, concentricCentres, nextShownCentres, offeredCentres, snapDraggedToTargets, uniqueCentres } from './centre-snap.js';
 import { createFaceGizmo } from './face-gizmo.js';
 import { MAX_TILT } from './face-edit.js';
-import { TARGET_OPERATIONS, withTargets } from './extrude-targets.js';
+import { withTargets } from './extrude-targets.js';
 import { createProfileExtrudeGizmo, taperFromDrag } from './profile-extrude-gizmo.js';
 import { profileSketchesBefore } from './extrude-pick.js';
 import { dragPivot, isMoveValid, rotateAbout, translateBy } from './move-math.js';
@@ -53,11 +53,11 @@ import { createPatternSpeedupUI } from './pattern-speedup-ui.js';
 import { createSolidAnalysisUI } from './solid-analysis-ui.js';
 import { createInspectUI } from './inspect-ui.js';
 import { analysisMenuCommands, isViewCommand } from './analysis.js';
-import { applyComponentAction, assemblyOf, bodyColorMap, componentRows, featureOwners, hiddenBodySet, meshGroupColors, ownerOf as componentOfBody } from './component-model.js';
+import { assemblyOf, bodyColorMap, componentRows, featureOwners, hiddenBodySet, meshGroupColors, ownerOf as componentOfBody } from './component-model.js';
 import { isBodyHidden } from './components.js';
 import { filterMeshBodies } from './display-mesh.js';
 import { bodyPickable, hiddenPickBodies, keyBody, pickableSelection } from './hidden-pick.js';
-import { BODIES_MIME, createComponentUI, treeIndent } from './component-ui.js';
+import { createComponentUI } from './component-ui.js';
 import { isAssetFeature } from './asset-features.js';
 import { createAssetUI } from './asset-ui.js';
 import { createLibraryUI } from './library-ui.js';
@@ -129,26 +129,27 @@ import { DRAG_SETTLE_MS, renderedShape, scheduleDragRender, setDragPreviewTimer,
 import { viewPreferences } from './remembered-values.js';
 import { container, status, SLOTS, cornerHandles, heightHandle, labelInputs, labels, overlay, POSITION, positionInputs, assembleTools, canvasButton, measureButton, modifyAppearanceItem, pressPullButton, validateItem, panel, panelInputs, viewControls } from './app-elements.js';
 import { assignPickableSelection, preselectEdgeKey, preselectKey, selectedComponentIds, selectedEdgeKeys, selectedKeys, selectedPlaneId, selectedSketchKeys, selectedVertexKeys, selection, setPreselectEdgeKey, setPreselectKey, setSelectedComponentIds, setSelectedEdgeKeys, setSelectedKeys, setSelectedPlaneId, setSelectedSketchKeys, setSelectedVertexKeys, setSelectionList, selectionSignature, setCycleMemory, setSelectionSignature } from './selection-state.js';
-import { armedEdges, armedFillet, autoFillet, beginRound, candidateRound, clickedPlace, frameOfRecord, installRoundUI, isRoundValid, renderRound, roundAngle, roundButton, roundDragStart, roundEnd, roundFromEdges, roundGizmo, roundHeldNote, roundInstant, roundLimitKey, roundPacer, roundPairShown, roundPickAt, roundPickBody, roundProxyMemo, roundRightClick, roundSetsOf, roundSize, roundSize2, selectedEdgeRecords, setArmedEdges, setAutoFillet, setAutoFilletDismissed, setRoundGizmo, setRoundSize, startAutoRound, startRound, switchRoundKind } from './round-ui.js';
+import { armedEdges, armedFillet, autoFillet, beginRound, candidateRound, clickedPlace, frameOfRecord, installRoundUI, isRoundValid, renderRound, roundAngle, roundButton, roundDragStart, roundEnd, roundFromEdges, roundGizmo, roundHeldNote, roundInstant, roundLimitKey, roundPacer, roundPairShown, roundPickAt, roundProxyMemo, roundRightClick, roundSetsOf, roundSize, roundSize2, selectedEdgeRecords, setArmedEdges, setAutoFillet, setAutoFilletDismissed, setRoundGizmo, setRoundSize, startAutoRound, startRound, switchRoundKind } from './round-ui.js';
 import { committedStep, instantCommand, lastStep } from './instant-command.js';
-import { afterShellChange, candidateShell, installShellPanel, installShellUI, isShellValid, modifyShellItem, renderShell, setShellGizmo, shellBusy, shellButton, shellCommand, shellFaceRecords, shellGizmo, shellGizmoHost, shellHoverRecord, shellInside, shellInstant, shellOutside, shellPickAt, shellPickBodyId } from './shell-ui.js';
+import { afterShellChange, candidateShell, installShellPanel, installShellUI, isShellValid, modifyShellItem, renderShell, setShellGizmo, shellBusy, shellButton, shellCommand, shellFaceRecords, shellGizmo, shellGizmoHost, shellHoverRecord, shellInside, shellInstant, shellOutside, shellPickAt } from './shell-ui.js';
 import { applyPlanePick, candidatePlane, constructionScene, hiddenPlanes, hoverPlaneId, installConstructionUI, planeButton, planeCandidate, planeEffects, planeGizmo, planeGizmoHost, planeToolState, planeValue, renameBrowserRow, renderConstruction, renderPlane, resolvedDocument, resolvedPreview, setHiddenPlanes, setHoverPlaneId, setLastLivePlane, setPlaneGizmo } from './construction-ui.js';
 import { combineButton, combineFeature, combineMenuItem, combinePick, installCombineUI, isCombineValid, renderCombine } from './combine-ui.js';
 import { EXTRUDE_EMPTY_PROMPT, UNIT, candidateExtrude, extrudeButton, extrudeCommand, extrudeDistance, extrudeEmpty, extrudeEmptyFace, extrudeEmptyProfile, extrudeFaceFirst, extrudeFaceIntoProfiles, extrudeFaceRecords, extrudeHandoverPick, extrudeHoverAt, extrudeHoverRecord, extrudeInstant, extrudeMenuItem, extrudeObjectsPicking, extrudeOptions, extrudePickFace, extrudePickSession, extrudeTargetsOf, extrudeToggleProfile, followSign, installExtrudeUI, pickExtrudeObject, previewFaceExtrude, renderExtrude, setExtrudeGizmo2, startExtrude, toggleExtrudeObject } from './extrude-ui.js';
 import { LAYOUTS } from './dimension-layouts.js';
-import { candidateFace, candidateMove, faceCommand, faceGizmoHost, faceInstant, facePickFace, gizmoHost, installMoveUI, isFaceValid, moveBase, moveButton, moveCanvasClick, moveDragTarget, moveMarkers, newComponentMetadata, pickableSketches, renderMove, selectionCentre, setMoveMarkers, startMove, syncMoveSelection, toggleMoveComponent, toggleMoveSketch } from './move-ui.js';
+import { candidateFace, candidateMove, faceCommand, faceGizmoHost, faceInstant, facePickFace, gizmoHost, installMoveUI, isFaceValid, moveBase, moveButton, moveCanvasClick, moveDragTarget, moveMarkers, newComponentMetadata, pickableSketches, renderMove, selectionCentre, setMoveMarkers, startMove, toggleMoveSketch } from './move-ui.js';
 import { letGoGizmoField, renderGizmoField, setGizmoFieldLater, setPositionFieldHandle, setTurnedFieldEdit, tabGizmoField, typedGizmoField } from './typed-handles.js';
 import { activeDoc, createDocument, createHiddenDocument, documentList, homePose, kernel, setActiveDoc, setHomePose, setSwitching, switching, whenReady } from './open-documents.js';
 import { commandNote, dismissNotice, fileFailures, flowNoteOf, installMessageListeners, installSafetyNet, lastingCommands, moduleNotify, noticeDismissed, panelLineText, previewName, refusal, refuse, repairStep, setCommandNote, setRefusal, setShownFileFailure, setStatusWritten, setUnexpectedError, shownFileFailure, unexpectedError } from './message-routing.js';
 import { drawProgress, drawingStatusChanged, installEngineStatus, loadingText, pendingText, runProgress, runTimer, setRunBegan, setRunProgress, setRunTimer, stopOperation, syncEngineActions, trackPending } from './engine-status.js';
 import { FLOW_NEEDS, canStartCommand, flowBlock, flowBusyText, flowEngine, flowNotice, flowSwitchable, installCommandFlow, leaveOpenCommand, openCommand, openWork, radialFixedItems, renderCommandFlow, runningCommands, sayBlocked, setFlowNotice } from './command-flow-ui.js';
-import { RIGHT_CLICK_PX, applyPicks, atEvent, bodyName, chooseAt, clearAllSelection, clearExtraSelection, commitSelection, currentSelection, describeFace, hoverEntity, onSelectBox, onSelectClick, pickingAllowed, preselectOther, referenceAt, renderHover, selectOptions, selectUI, selectView, selectionAllowed, selectionCandidates, selectionText, setHoverContext, setPreselectOther, setSelectUI, setSelectView, shownBodyIds, updateHover } from './canvas-selection.js';
+import { RIGHT_CLICK_PX, applyPicks, atEvent, bodyName, chooseAt, clearAllSelection, clearExtraSelection, commitSelection, currentSelection, describeFace, onSelectBox, onSelectClick, pickingAllowed, preselectOther, referenceAt, renderHover, selectOptions, selectUI, selectView, selectionAllowed, selectionCandidates, selectionText, setHoverContext, setPreselectOther, setSelectUI, setSelectView, shownBodyIds, updateHover } from './canvas-selection.js';
 import { installKeyboard } from './keyboard-shortcuts.js';
 import { base, canPositionFeature, candidate, current, endDrag, installPrimitiveFields, installPrimitiveHandles, isValid, loadPosition, optionUnit, optionsOf, overlayMode, pendingOperation, placementLabel, positionOverlay, primitiveCommand, primitiveInstant, renderOptionRows, setBase, setInput, setOverlayMode, setPendingOperation, setShown, shown, supportFromPick, texts, toNumber } from './primitive-ui.js';
 import { cancelAll, choosePlane, clearPlacement, commandOpen, confirmAndRefocus, editExisting, endEditFromTimeline, enterEdit, focusAfterEnd, focusSizing, startPrimitive, timelineReEdit, confirm } from './command-lifecycle.js';
+import { bodiesEye, bodyVisibilityAvailable, hideSelectedBodies, placeBodyRows, renderBodies, renderSelectedRows, selectComponentBodies, setBodiesHidden, setBodySelection, showAllBodies } from './body-rows.js';
 
 provideHooks({
-  render, messageField, startModify, clickBody, setBodySelection,
+  render, messageField, startModify, showBodyContext,
   // Arrow functions declared further down: called through, so a call reaches them once they exist, as it did before.
   relativePoint: (...args) => relativePoint(...args),
   closeMenu: (...args) => closeMenu(...args),
@@ -177,8 +178,6 @@ const placementChip = $('#placement-chip');
 const placementClear = $('#placement-clear');
 const okButton = $('#box-ok');
 const cancelButton = $('#box-cancel');
-const bodiesRow = $('#browser-bodies');
-const bodiesEye = $('#bodies-visibility');
 const prompt = $('#prompt');
 const selectButton = $('#select-tool');
 const selectMenuButton = $('#select-menu-button');
@@ -299,7 +298,6 @@ const sketchName = (state, id) => (state.features.some((feature) => feature.id =
 // The kernel client's last report (kernel-client.js onState): download progress, single-threaded mode, whether Restart helps.
 let pointer = null;
 let pressed = null;
-let bodiesSignature = '';
 // The support face's centre marker, its latest state, and what the pointer snaps to before the first click (anchorSnap in
 // centre-snap.js: the support face's centre or a circle centre, or null).
 let cornerSnap = null;
@@ -765,144 +763,6 @@ installEngineStatus();
 
 installSafetyNet();
 
-// The timeline strip (tiles, marker, menu, dialogs) is timeline-ui.js. Browser body rows are rebuilt
-// only when their content changes, so pointer movement while sizing never replaces a button under the cursor.
-function renderBodies(state, override = null) {
-  const bodies = override ?? state.mesh?.bodies ?? [];
-  const assembly = assemblyOf(state.metadata);
-  const ownerOfBody = (id) => assembly.components.find((component) => component.id === (assembly.owners.find((owner) => owner.body === id)?.component ?? 'root'));
-  const swatchOf = (id) => bodyColorMap(assembly, [id]).get(id);
-  // The body eye hides the body itself; a body inside a hidden component is dimmed with its own eye still open (like Fusion).
-  const hiddenIds = hiddenBodySet(assembly, bodies.map(({ id }) => id));
-  const eyeLocked = !bodyVisibilityAvailable(state);
-  const signature = JSON.stringify([eyeLocked, bodies.map(({ id, kind, name }) => [id, kind ?? null, name ?? null, ownerOfBody(id).id, ownerOfBody(id).name, swatchOf(id), isBodyHidden(assembly, id), hiddenIds.has(id)])]);
-  // The top-level Bodies folder is Root's own (Fusion): its eye covers the bodies directly in Root.
-  const rootOwned = bodies.filter(({ id }) => ownerOfBody(id).id === 'root');
-  bodiesEye.setAttribute('aria-pressed', String(!rootOwned.length || rootOwned.some(({ id }) => !isBodyHidden(assembly, id))));
-  bodiesEye.disabled = eyeLocked;
-  if (signature === bodiesSignature) return;
-  bodiesSignature = signature;
-  document.querySelectorAll('.body-row').forEach((row) => row.remove());
-  let after = bodiesRow;
-  bodies.forEach(({ id }, index) => {
-    const row = document.createElement('li');
-    row.className = 'tree-row depth-2 body-row';
-    row.dataset.body = id;
-    row.dataset.index = String(index);
-    row.setAttribute('role', 'option');
-    row.addEventListener('click', (event) => clickBody(id, event));
-    row.addEventListener('contextmenu', (event) => showBodyContext(event, id));
-    // Drag the row onto a component row to put it there; a selected row carries every selected body with it.
-    row.draggable = true;
-    row.addEventListener('dragstart', (event) => {
-      const known = editor.state.mesh?.bodies.map((body) => body.id) ?? [];
-      const ids = selection.includes(id) ? selection.filter((body) => known.includes(body)) : [id];
-      event.dataTransfer.setData(BODIES_MIME, JSON.stringify(ids));
-      event.dataTransfer.setData('text/plain', ids.length === 1 ? `Body${index + 1}` : `${ids.length} bodies`);
-      event.dataTransfer.effectAllowed = 'move';
-      row.dataset.dragging = 'true';
-    });
-    row.addEventListener('dragend', () => { delete row.dataset.dragging; });
-    row.dataset.hidden = String(hiddenIds.has(id));
-    const eye = document.createElement('button');
-    eye.type = 'button';
-    eye.className = 'eye-button';
-    eye.dataset.act = 'body-visibility';
-    eye.setAttribute('aria-pressed', String(!isBodyHidden(assembly, id)));
-    eye.setAttribute('aria-label', `Body${index + 1} visibility`);
-    eye.title = isBodyHidden(assembly, id) ? `Show Body${index + 1}` : `Hide Body${index + 1}`;
-    eye.disabled = eyeLocked;
-    eye.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-eye" /></svg>';
-    eye.addEventListener('click', (event) => { event.stopPropagation(); setBodiesHidden([id], !isBodyHidden(assemblyOf(editor.state.metadata), id)); });
-    row.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-box" /></svg>';
-    row.prepend(eye);
-    const name = document.createElement('span');
-    name.className = 'body-name';
-    name.textContent = `Body${index + 1}`;
-    const body = bodies[index];
-    const owner = ownerOfBody(id);
-    const swatch = document.createElement('i');
-    swatch.className = 'body-swatch';
-    swatch.style.background = swatchOf(id);
-    swatch.title = `Component: ${owner.name}`;
-    row.dataset.component = owner.id;
-    row.title = [body.name, body.kind === 'mesh' ? 'imported mesh' : body.kind === 'surface' ? 'surface body' : body.fastener ? `custom ${body.fastener.kind}` : body.source ? 'imported solid' : '', `Component: ${owner.name}`].filter(Boolean).join(' · ');
-    const badge = document.createElement('span');
-    badge.className = 'body-sel';
-    badge.setAttribute('aria-hidden', 'true');
-    row.append(name, swatch, badge);
-    row.addEventListener('pointerenter', () => hoverEntity({ kind: 'body', key: id }));
-    row.addEventListener('pointerleave', () => hoverEntity(null));
-    after.after(row);
-    after = row;
-  });
-}
-// Fusion's tree: each body row sits in its owner's Bodies folder (Root's is the top-level one), in body order, hidden while that
-// folder or a parent component is collapsed. Rows are only moved when out of place, so hovering never sees a row replaced.
-function placeBodyRows() {
-  const rows = [...document.querySelectorAll('.body-row')].sort((a, b) => Number(a.dataset.index) - Number(b.dataset.index));
-  const groups = new Map();
-  for (const row of rows) {
-    const place = componentUI?.bodyPlace(row.dataset.component) ?? { anchor: bodiesRow, depth: 2, shown: true };
-    if (!groups.has(place.anchor)) groups.set(place.anchor, { place, rows: [] });
-    groups.get(place.anchor).rows.push(row);
-  }
-  bodiesRow.hidden = !groups.has(bodiesRow);
-  for (const { place, rows: group } of groups.values()) {
-    let previous = place.anchor;
-    for (const row of group) {
-      if (previous.nextElementSibling !== row) previous.after(row);
-      row.hidden = !place.shown;
-      const indent = treeIndent(place.depth);
-      if (row.style.paddingLeft !== indent) row.style.paddingLeft = indent;
-      previous = row;
-    }
-  }
-}
-// Body visibility is document metadata (assembly.hiddenBodies), one undoable step per change, like a component's eye; it can
-// change whenever the document is idle (not while a command holds a draft).
-function bodyVisibilityAvailable(state = editor.state) {
-  return kernelState === 'ready' && !viewportError && !state.pending && !state.draft;
-}
-function setBodiesHidden(ids, hidden) {
-  const state = editor.state;
-  const bodyIds = state.mesh?.bodies.map(({ id }) => id) ?? [];
-  const bodies = ids.filter((id) => bodyIds.includes(id));
-  if (!bodies.length || !bodyVisibilityAvailable(state)) return false;
-  let metadata;
-  try { metadata = applyComponentAction(state.metadata, { type: 'bodyVisibility', bodies, hidden }, bodyIds); }
-  catch (error) { refuse(error.message); return false; }
-  // Refused by the editor: its error is the message (the canvas notice, routed with the others), not a second copy as a refusal.
-  if (!editor.setMetadata(metadata)) return false;
-  return true;
-}
-function showAllBodies() {
-  const state = editor.state;
-  if (!bodyVisibilityAvailable(state) || !assemblyOf(state.metadata).hiddenBodies) return false;
-  return editor.setMetadata(applyComponentAction(state.metadata, { type: 'showAllBodies' }, state.mesh?.bodies.map(({ id }) => id) ?? []));
-}
-// V (Fusion's Toggle Visibility): hide the selected bodies. Hidden bodies cannot stay selected, so V only ever hides; show them again
-// from their Browser eye, the body menu or Show All Bodies.
-function hideSelectedBodies() {
-  return setBodiesHidden(selection, true);
-}
-function renderSelectedRows(subCounts = new Map()) {
-  document.querySelectorAll('.body-row').forEach((row) => {
-    const id = row.dataset.body;
-    const counts = subCounts.get(id) ?? { faces: 0, edges: 0, vertices: 0 };
-    const contains = counts.faces + counts.edges + counts.vertices;
-    row.dataset.contains = String(contains > 0);
-    row.dataset.faces = String(counts.faces);
-    row.dataset.edges = String(counts.edges);
-    row.dataset.vertices = String(counts.vertices);
-    const badge = row.querySelector('.body-sel');
-    if (badge) badge.textContent = [counts.faces && `${counts.faces}F`, counts.edges && `${counts.edges}E`, counts.vertices && `${counts.vertices}V`].filter(Boolean).join(' ');
-    const extrudeTargets = extrudeTargetsOf();
-    const role = combineSession ? (combineSession.target === id ? 'target' : combineSession.tools.includes(id) ? 'tool' : '') : extrudeTargets?.targets && TARGET_OPERATIONS.includes(extrudeTargets.operation) ? (extrudeTargets.targets.includes(id) ? 'target' : '') : splitUI?.active ? splitUI.roleOf(id) : modifyUI?.active ? modifyUI.roleOf(id) : '';
-    row.setAttribute('aria-selected', String(patternUI?.active ? patternUI.session.objects.includes(id) : combineSession || splitUI?.active || modifyUI?.active ? Boolean(role) : shellSession ? shellSession.body === id : solidAnalysisUI?.active ? solidAnalysisUI.selectedBodies().includes(id) : selection.includes(id)));
-    if (role) row.dataset.role = role; else delete row.dataset.role;
-  });
-}
 
 // Read-only hook text for a feature: imported meshes and library geometry carry big arrays, so they are summarised.
 const featureForHook = (feature) => (isDisplayFeature(feature) ? { ...feature, image: { ...feature.image, data: feature.image.data.length } } : isAssetFeature(feature) ? { id: feature.id, type: feature.type, name: feature.name, ...(feature.timelineSuppressed ? { timelineSuppressed: true } : {}), ...(feature.type === 'mesh' ? { triangles: feature.triangles.length / 3 } : {}), ...(feature.spec ? { spec: feature.spec } : {}), ...(feature.link ? { link: feature.link } : {}), ...(feature.body ? { body: feature.body } : {}), ...(feature.angle !== undefined ? { angle: feature.angle } : {}), ...(feature.level ? { level: feature.level, tolerance: feature.tolerance } : {}), ...(feature.source ? { source: feature.source } : {}), ...(feature.targets ? { targets: feature.targets } : {}), ...(feature.transform ? { transform: feature.transform } : {}), ...(feature.transforms ? { transforms: feature.transforms } : {}), ...(feature.geometry ? { geometry: feature.geometry.length } : {}) } : feature);
@@ -2592,55 +2452,6 @@ if (patternMenuItems.circ) patternMenuItems.circ.addEventListener('click', () =>
 if (patternMenuItems.path) patternMenuItems.path.addEventListener('click', () => startPattern('path'));
 installCombineUI();
 
-// Fusion: a plain click selects just that body; Ctrl/Shift-click adds or removes it. Inside the
-// Move command every click toggles, since the command is collecting bodies.
-function clickBody(id, event) {
-  if (id && appearanceUI?.armed && appearanceUI.pickBodyRow(id)) { render(editor.state); return; }
-  if (id && materialUI?.armed && materialUI.pickBodyRow(id)) { render(editor.state); return; }
-  if (alignUI?.active) { alignUI.pickBodyRow(id); render(editor.state); return; }
-  if (assembleUI?.active) { assembleUI.pickBodyRow(id); render(editor.state); return; }
-  if (moveSession?.objectType === 'components') { toggleMoveComponent(componentOfBody(assemblyOf(editor.state.metadata), id)?.id === 'root' ? null : componentOfBody(assemblyOf(editor.state.metadata), id)?.id); return; }
-  if (moveSession?.objectType === 'sketches' || moveSession?.objectType === 'faces') return;
-  if(solidAnalysisUI?.active){solidAnalysisUI.toggleBody(id);return;}
-  // Measure: a body row picks that whole body whatever the selection filter (inspect-ui.js); the editor's selection is untouched.
-  if (inspectUI?.active) { inspectUI.pickBody(id); return; }
-  // An Extrude's active Objects field (face or sketch-profile Extrude): a Browser row adds or removes its body, a hidden one too.
-  if (extrudeObjectsPicking && extrudeTargetsOf()) { toggleExtrudeObject(id); return; }
-  if (sketchUI?.active || solidAnalysisUI?.active || assetUI?.active || libraryUI?.active) return;
-  const state = editor.state;
-  if (patternUI?.active) { patternUI.pickBody(id); render(editor.state); return; }
-  if (createUI?.active) { if (createUI.pickBody(id)) render(editor.state); return; }
-  if (combineSession) { combinePick(id); return; }
-  if (splitUI?.active) { splitUI.pickBodyRow(id); return; }
-  if (modifyUI?.active) { modifyUI.pickBodyRow(id); return; }
-  if (roundSession) { roundPickBody(id); return; }
-  if (shellSession) { shellPickBodyId(id); return; }
-  if (state.pending || planeSession || (state.draft && state.draft.type !== 'move') || current().state.phase !== 'idle' || moveSession?.locked) return;
-  const additive = event.ctrlKey || event.metaKey || event.shiftKey || Boolean(moveSession);
-  if (!id) { if (!additive) setBodySelection([]); return; }
-  if (additive) setBodySelection(selection.includes(id) ? selection.filter((other) => other !== id) : [...selection, id]);
-  else setBodySelection([id]);
-}
-// A component row selects all of its bodies, nested components included. During Measure it picks the component, whatever the filter.
-function selectComponentBodies(ids, id) {
-  if (appearanceUI?.armed && appearanceUI.pickComponent(id)) { render(editor.state); return; }
-  if (materialUI?.armed && materialUI.pickComponent(id, ids)) { render(editor.state); return; }
-  if (alignUI?.active) { alignUI.pickComponent(id); render(editor.state); return; }
-  if (assembleUI?.active) { assembleUI.pickComponent(id); render(editor.state); return; }
-  if (moveSession?.objectType === 'components') { toggleMoveComponent(id); return; }
-  if (inspectUI?.active) { inspectUI.pickComponent(id); return; }
-  if (solidAnalysisUI?.active) { solidAnalysisUI.setBodies?.(ids, id); return; }
-  if (sketchUI?.active || inspectUI?.active || combineSession || splitUI?.active || patternUI?.active || planeSession || editor.state.draft || editor.state.pending || current().state.phase !== 'idle') return;
-  setBodySelection(ids, ids.length ? [id] : []);
-}
-function setBodySelection(next, components = []) {
-  sketchUI?.clearProfileSelection();
-  setSelectionList(next);
-  setSelectedComponentIds(components);
-  if (next.length) { setSelectedKeys([]); setPreselectKey(null); setSelectedEdgeKeys([]); setPreselectEdgeKey(null); setSelectedVertexKeys([]); setSelectedSketchKeys([]); } // a Browser pick starts a fresh selection
-  syncMoveSelection();
-  render(editor.state);
-}
 moveButton.addEventListener('click', startMove);
 installExtrudeUI();
 installMoveUI();

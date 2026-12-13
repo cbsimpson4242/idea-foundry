@@ -7,11 +7,10 @@ export let messageField;
 export let relativePoint;
 export let closeMenu;
 export let startModify;
-export let clickBody;
-export let setBodySelection;
 export let candidateFaceSafe;
 export let activeDocument;
+export let showBodyContext;
 
 export function provideHooks(hooks) {
-  ({ render, messageField, relativePoint, closeMenu, startModify, clickBody, setBodySelection, candidateFaceSafe, activeDocument } = hooks);
+  ({ render, messageField, relativePoint, closeMenu, startModify, candidateFaceSafe, activeDocument, showBodyContext } = hooks);
 }

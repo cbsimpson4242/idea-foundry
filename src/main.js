@@ -65,7 +65,7 @@ import { AUTO_FILLET_PREFERENCE, autoFilletEdges, roundSessionKey, selectionKey,
 import { heldSize, limitFor, limitSettled, limitVerified, nextLimitProbe, recordLimit, refusesLarger } from './round-limit.js';
 import { changedRoundTexts, roundStartSize, roundTexts, roundTouched, smallerRoundStart, startedRoundTexts } from './round-start.js';
 import { circleReference, cylinderReference, edgeReference, planeAnchor, planeHandle, referenceGeometry, referenceLabel, vertexReference } from './construction.js';
-import { createConstructionTool, methodResult, methodValueSpec } from './construction-tool.js';
+import { createConstructionTool, methodResult } from './construction-tool.js';
 import { isConstruction } from './construction.js';
 import { isAxisOrPoint } from './construction-axes.js';
 import { constructCandidate, constructionMarks } from './construct-scene.js';
@@ -156,13 +156,13 @@ import { plainFailure } from './kernel-failure.js';
 import { createBarLayout } from './bar-layout.js';
 import { createCanvasNotice, failedSteps, fieldOf, routeMessages, showPanelMessage } from './messages.js';
 import { createFileFailures } from './file-failures.js';
-import { VIEW_PREFERENCES_KEY, committedTexts, createRemembered } from './remembered.js';
 import { createBrowserPanel } from './browser-panel-ui.js';
 import './panels.css';
 import { analysisStore, installBrowserFolders, renderAnalysis } from './browser-folders.js';
 import { setSolidAnalysisUI, solidAnalysisUI, drag, editor, extrudeSession, faceSession, kernelState, moveSession, planeSession, positionDrag, roundSession, setDrag, setEditor, setExtrudeSession, setFaceSession, setKernelState, setMoveSession, setPlaneSession, setPositionDrag, setRoundSession, setShellSession, shellSession } from './app-state.js';
 import { provideHooks } from './app-hooks.js';
 import { DRAG_SETTLE_MS, dragFrameFits, handleDragging, renderInDrag, renderedShape, scheduleDragRender, setDragPreviewTimer, setFullRendered, setProfileDragging, stopDragPreviewTimer } from './drag-frames.js';
+import { lastValues, nonZero, planeValueName, positive, rememberCommitted, rememberedText, viewPreferences } from './remembered-values.js';
 
 provideHooks({ canStartCommand, render });
 const $ = (selector) => document.querySelector(selector);
@@ -172,46 +172,6 @@ const roundError = $('#round-error');
 const roundRemark = $('#round-remark');
 const planeError = $('#plane-error');
 
-// ---- Remembered values (remembered.js) --------------------------------------------
-// The last committed value of a command's field is its default the next time the command opens (per browser profile, not per
-// project); view choices survive a reload. With nothing stored the built-in defaults apply. Fillet and Chamfer are the exception:
-// a new round starts small for its own edges (round-start.js), never at an earlier round's size.
-const lastValues = createRemembered();
-const viewPreferences = createRemembered({ key: VIEW_PREFERENCES_KEY });
-// A remembered field text, kept only while it still reads as a usable value here: an expression may name a parameter this
-// document lacks. `test` checks the number (a thickness must be positive, a distance not zero).
-function rememberedText(name, fallback, { unit = 'mm', test = Number.isFinite } = {}) {
-  return lastValues.get(name, fallback, (text) => typeof text === 'string' && test(fieldNumber(text, unit)));
-}
-const positive = (value) => Number.isFinite(value) && value > 0;
-const nonZero = (value) => Number.isFinite(value) && value !== 0;
-// What a committed feature leaves for next time (editor.apply is wrapped below, so every command's OK counts, including an edit
-// of an existing step and the OK a command switch makes).
-function rememberCommitted(feature) {
-  if (!feature || typeof feature !== 'object') return;
-  const keep = (pairs) => { for (const [name, text] of Object.entries(committedTexts(feature, pairs, formatMm))) lastValues.set(name, text); };
-  switch (feature.type) {
-    case 'shell':
-      keep([['shell.inside', 'insideThickness'], ['shell.outside', 'outsideThickness']].filter(([, path]) => feature[path] > 0));
-      if (['inside', 'outside', 'both'].includes(feature.direction)) lastValues.set('shell.direction', feature.direction);
-      break;
-    case 'extrude': case 'profile-extrude':
-      if (!feature.extent || feature.extent.type === 'distance') keep([['extrude.distance', 'distance']]);
-      break;
-    case 'box': case 'cylinder': keep([[`${feature.type}.height`, 'height']]); break;
-    case 'hole': keep([['hole.diameter', 'diameter'], ['hole.depth', 'depth']]); break;
-    case 'offset-face': keep([['offset-face.distance', 'distance']]); break;
-    case 'draft': keep([['draft.angle', 'angle']]); break;
-    case 'scale': if (feature.kind === 'uniform') keep([['scale.factor', 'factor']]); break;
-    case 'plane': case 'axis': case 'point': {
-      const spec = methodValueSpec(feature.method, feature.along ?? null);
-      if (spec) keep([[planeValueName(feature.method, feature.along ?? null), spec.key]]);
-      break;
-    }
-    default: break;
-  }
-}
-const planeValueName = (method, option = null) => `construction.${method}${option ? `.${option}` : ''}`;
 const fitButton = $('#fit');
 // Box and Cylinder have ribbon buttons; Sphere, Torus and Coil are in the Create menu only (null buttons).
 const createButtons = Object.fromEntries(['box', 'cylinder', 'sphere', 'torus', 'coil'].map((type) => [type, $(`#create-${type}`)]));

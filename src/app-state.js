@@ -58,6 +58,9 @@ export function setStoreUI(value) { storeUI = value; }
 // Linked parts (parts-ui.js).
 export let partsUI;
 export function setPartsUI(value) { partsUI = value; }
+// Inspect > Bill of Materials (bom-ui.js).
+export let bomUI;
+export function setBomUI(value) { bomUI = value; }
 export let patternUI;
 export function setPatternUI(value) { patternUI = value; }
 export let patternSpeedupUI = null;

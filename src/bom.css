@@ -1,0 +1,22 @@
+/* Inspect > Bill of Materials (bom-ui.js): a non-modal panel over the canvas. */
+#bom-window { position: fixed; z-index: 40; top: 96px; right: 16px; display: flex; flex-direction: column; width: min(980px, calc(100vw - 32px)); max-height: calc(100vh - 140px); background: var(--panel); border: 1px solid var(--line-soft); border-radius: 5px; box-shadow: 0 10px 36px #000a; color: var(--text); font-size: 12px; }
+#bom-window[hidden] { display: none; }
+#bom-window header { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: #1f2023; border-bottom: 1px solid var(--line); }
+#bom-window h2 { flex: 1; margin: 0; font-size: 14px; text-transform: none; letter-spacing: 0; }
+#bom-window .bom-scope { margin: 8px 12px; color: var(--muted); }
+#bom-window .bom-empty { margin: 8px 12px 12px; }
+#bom-window .bom-scroll { overflow: auto; min-height: 0; margin: 0 12px; }
+#bom-window table { width: 100%; border-collapse: collapse; }
+#bom-window caption { padding: 4px 0; color: var(--muted); text-align: left; caption-side: top; }
+#bom-window th, #bom-window td { padding: 4px 6px; border-bottom: 1px solid var(--line-soft); text-align: left; vertical-align: top; }
+#bom-window thead th { position: sticky; top: 0; background: var(--panel); color: var(--muted); font-weight: 600; white-space: nowrap; }
+#bom-window tbody th { font-weight: 600; }
+#bom-window tfoot th, #bom-window tfoot td { border-bottom: 0; border-top: 1px solid var(--muted); font-weight: 600; }
+#bom-window .bom-number { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#bom-window .bom-note { display: block; color: #f1c06a; font-weight: 400; }
+#bom-window footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); }
+#bom-window .bom-status { flex: 1; color: var(--muted); }
+#bom-window footer button.primary { background: var(--accent-soft); border-color: var(--accent); }
+#bom-window .bom-close { padding: 0 8px; }
+#bom-window .bom-fallback { display: flex; flex-direction: column; gap: 4px; margin: 0 12px 12px; }
+#bom-window .bom-fallback textarea { width: 100%; box-sizing: border-box; background: #0f0f11; color: var(--text); font: 11px monospace; }

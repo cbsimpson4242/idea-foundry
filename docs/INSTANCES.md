@@ -5,7 +5,7 @@ describes what is built: stage C1 (shared geometry for rigid motions) and stage 
 Make Definition). How it behaves for the user: docs/FEATURES.md, *Instances*. Later stages, not built yet:
 
 - **A2**: edits picked on an instance go to the definition ("edits all N instances"), Pattern > Components (a pattern that makes
-  instances), Inspect > Bill of Materials.
+  instances). Inspect > Bill of Materials is built: [BOM.md](BOM.md).
 - **A3**: inserting a linked part that is already in the document as an instance of the first insertion; STEP export writing one part
   placed several times; 3MF build items.
 - Not planned now: nested instances (an instance of a component holding instances), Edit In Place, mirrored instances, converting

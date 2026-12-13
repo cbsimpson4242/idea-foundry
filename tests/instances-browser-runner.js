@@ -1,15 +1,18 @@
 import { chromium } from 'playwright';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import { browserModes } from './browser-modes.js';
 import { armFileChooser } from './file-chooser.js';
+import { readStepStructure } from './step-structure.js';
+import { readPackage } from './threemf-helpers.js';
 
 // npm run test:browser:instances — instances (docs/INSTANCES.md, A1) with real keyboard and pointer input, in the development server
 // and the production build (BROWSER_MODES chooses): Ctrl+C on a component's Browser row and Ctrl+V place it again as "Bracket:2"
 // (one step, its own component, the Browser marks) and start Move on it; Esc leaves it in place; Ctrl+Shift+V starts Move with Create Copy on the copied component; Make Independent from the component menu and Undo; and
-// Delete Component of the definition refused, then done by making the instance the definition (one Undo step).
+// Delete Component of the definition refused, then done by making the instance the definition (one Undo step). File > Export STEP and
+// Export 3MF write the definition and its instance as one part / one mesh object placed twice (docs/INSTANCES.md, A3).
 const SCENE = [
   { id: 'f1', type: 'box', operation: 'new', placement: { origin: 'XY' }, u: 0, v: 0, length: 30, width: 20, height: 10 },
   { id: 'f2', type: 'box', operation: 'new', placement: { origin: 'XY' }, u: 60, v: 40, length: 10, width: 10, height: 10 },
@@ -42,6 +45,42 @@ async function openScene(page) {
   } finally { await rm(directory, { recursive: true, force: true }); }
 }
 
+// File > Export STEP and Export 3MF of the whole model through the page: Bracket and Bracket:2 share one exact part (one B-rep, placed
+// twice) and one mesh object (two build items), the plain box has its own.
+async function exportPlacements(page, instance) {
+  const directory = await mkdtemp(join(tmpdir(), 'foundry-instance-export-'));
+  const download = async (open, ok, name, scope = null) => {
+    await page.locator('#file-menu-button').click();
+    await page.locator(open).click();
+    if (scope) await page.locator(scope).check();
+    const [file] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.locator(ok).click()]);
+    const path = join(directory, name);
+    await file.saveAs(path);
+    return readFile(path);
+  };
+  const statusText = () => page.locator('#status').textContent();
+  try {
+    const step = await download('#file-export-step', '#step-export-ok', 'model.step', '#step-export-model');
+    await page.waitForFunction(() => /Exported .*\.step/.test(document.querySelector('#status').textContent), null, { timeout: 60000 });
+    assert.match(await statusText(), /3 bodies in 2 components, STEP AP242, millimetres, exact geometry · 2 bodies as 1 part placed several times/);
+    const text = new TextDecoder().decode(step);
+    assert.equal((text.match(/=\s*MANIFOLD_SOLID_BREP\(/g) ?? []).length, 2, 'one B-rep for Bracket and Bracket:2, one for the other box');
+    const names = (node) => ({ name: node.name, ...(node.children ? { children: node.children.map(names).sort((a, b) => a.name.localeCompare(b.name)) } : {}) });
+    assert.deepEqual(names(readStepStructure(step).tree), { name: 'instances', children: [{ name: 'Body2' }, { name: 'Bracket', children: [{ name: 'Body1' }] }, { name: 'Bracket:2', children: [{ name: 'Body1' }] }] });
+    await settled(page, 'STEP export');
+    const threeMF = await download('#file-export-3mf', '#threemf-export-ok', 'model.3mf');
+    await page.waitForFunction(() => /Exported .*\.3mf/.test(document.querySelector('#status').textContent), null, { timeout: 60000 });
+    assert.match(await statusText(), /3 bodies, .* · 1 instance placed from shared meshes/);
+    const pack = await readPackage(threeMF);
+    assert.equal(pack.objects.length, 2);
+    const items = new Map(pack.items.map((item) => [item.partnumber, item]));
+    assert.equal(items.get(instance).objectid, items.get('f1').objectid, 'the instance is a build item of the definition\'s object');
+    assert.match(items.get(instance).transform, /^1 0 0 0 1 0 0 0 1 \S+ \S+ \S+$/, 'placed by a translation');
+    assert.equal(items.get('f1').transform, undefined);
+    await settled(page, '3MF export');
+  } finally { await rm(directory, { recursive: true, force: true }); }
+}
+
 async function exercise(page) {
   await openScene(page);
   // Ctrl+V with nothing copied says so and changes nothing.
@@ -68,6 +107,7 @@ async function exercise(page) {
   assert.match(await row(page, 'Bracket').locator('.component-instance[data-kind="definition"]').getAttribute('title'), /Definition of 1 instance \(Bracket:2\)/);
   const before = await volumes(page);
   assert.equal(before.get(instance), before.get('f1'));
+  await exportPlacements(page, instance);
 
   // Paste New: Move with Create Copy on the copied component; Esc cancels it.
   await page.locator('#viewport').click({ position: { x: 5, y: 5 } });
@@ -141,7 +181,7 @@ try {
       await page.waitForSelector('#status[data-state="ready"]', { timeout: 120000 });
       await exercise(page);
       if (errors.length) throw new Error(errors.join('\n'));
-      console.log(`PASS ${mode}: Copy and Paste place an instance with its own component and start Move; Paste New copies; Make Independent and Undo; Delete Component of a definition is refused and done through Make Definition`);
+      console.log(`PASS ${mode}: Copy and Paste place an instance with its own component and start Move; Paste New copies; Make Independent and Undo; Delete Component of a definition is refused and done through Make Definition; STEP and 3MF export share one part and one mesh`);
     } catch (error) {
       console.error(`FAILED ${mode}:`, error.stack || error);
       try { console.error('STATUS', JSON.stringify(await status(page))); } catch { /* the page is stuck */ }

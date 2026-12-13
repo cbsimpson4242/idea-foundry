@@ -194,8 +194,8 @@ export async function exerciseSketchSolver(page, mode) {
   await page.getByRole('button', { name: 'Draft Redo', exact: true }).click();
   assert.equal((await draft(page)).constraints.find((c) => c.id === d.id).value, 9);
   // An obtuse angle: lines at 0° and 120° from (10, 10), the label placed inside the 120° sector near the first line measures
-  // 120° (not the 60° beside it), and a typed value sets that angle. Dragged into the 60° sector beside it, the label measures
-  // 60° less what was typed there, the geometry unchanged, as one Undo step.
+  // 120° (not the 60° beside it), and a typed value sets that angle. Dragged into the 60° sector beside it, only the label
+  // moves: the dimension still measures the obtuse angle as typed (shown so all through the drag), as one Undo step.
   await fresh(page); await create(page);
   await tool(page, 'Line'); await typedPoint(page, 10, 10); await typedSize(page, 20, 0); await page.keyboard.press('Escape');
   await typedPoint(page, 10, 10); await typedSize(page, 20, 120); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
@@ -217,12 +217,20 @@ export async function exerciseSketchSolver(page, mode) {
     const shown = s.constraints.find((c) => c.id === d.id), g = dimensionGeometry(s, shown);
     const [u1, u2] = [lineDir(s, entity(s, e1.id)), lineDir(s, entity(s, e2.id))].map((v) => v.map((k) => k / Math.hypot(...v)));
     const mid = [u2[0] - u1[0], u2[1] - u1[1]].map((k, i, m) => k / Math.hypot(...m));
-    const from = await at(page, labelPoint(s, shown)), to = await at(page, [g.anchor[0] + 14 * mid[0], g.anchor[1] + 14 * mid[1]]);
-    const grab = [box.x + box.width / 2, box.y + box.height / 2];
+    const to0 = [g.anchor[0] + 14 * mid[0], g.anchor[1] + 14 * mid[1]], from = await at(page, labelPoint(s, shown)), to = await at(page, to0);
+    const grab = [box.x + box.width / 2, box.y + box.height / 2], before = await text.textContent();
+    assert.match(before, /^100(\.0+)?°$/, 'the typed value is shown');
     await page.mouse.move(...grab); await page.mouse.down();
-    await page.mouse.move(grab[0] + (to.x - from.x), grab[1] + (to.y - from.y), { steps: 8 }); await page.mouse.up();
-    const after = await draft(page), turned = after.constraints.find((c) => c.id === d.id);
-    near(turned.value, 80, 1e-9, 'the 60° sector beside it now measures 180° less 100°');
+    await page.mouse.move(grab[0] + (to.x - from.x), grab[1] + (to.y - from.y), { steps: 8 });
+    assert.equal(await text.textContent(), before, 'the value shown while the label is dragged');
+    await page.mouse.up();
+    const after = await draft(page), moved = after.constraints.find((c) => c.id === d.id);
+    const { label: movedLabel, ...movedRest } = moved, { label: shownLabel, ...shownRest } = shown;
+    assert.deepEqual(movedRest, shownRest, 'flip, sense and value as they were: only the label moves');
+    assert.notDeepEqual(movedLabel, shownLabel, 'the label moved');
+    assert.ok(Math.hypot(movedLabel[0] - (to0[0] - g.anchor[0]), movedLabel[1] - (to0[1] - g.anchor[1])) < 0.5, `the label is in the sector beside it: ${movedLabel}`);
+    assert.equal(await text.textContent(), before, 'the value shown after the drag');
+    near(angleOf(after), 100, 1e-5, 'the lines keep the typed angle');
     assert.deepEqual(after.points, s.points, 'the label drag moves no geometry');
     await page.getByRole('button', { name: 'Draft Undo', exact: true }).click();
     assert.deepEqual((await draft(page)).constraints.find((c) => c.id === d.id), shown, 'one Undo step back');

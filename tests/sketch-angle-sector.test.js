@@ -1,12 +1,12 @@
 // The Sketch Dimension tool's angle between two lines measures the sector (of the four the two lines make) that its label is in,
-// for lines at any angle, not only square ones; the arc and the text are drawn in that sector, typing a value sets that angle,
-// and dragging the label into a sector beside it measures the angle there (one Undo step, the geometry unchanged). A dimension
-// stored before keeps its meaning: it is stored as it always was (`flip`, `sense`, `value`, `label`), and solves and draws as
-// it did.
+// for lines at any angle, not only square ones; the arc and the text are drawn in that sector and typing a value sets that angle.
+// The sector is chosen when the dimension is placed: dragging its label afterwards only moves the label, into any sector, for
+// driving and driven dimensions alike (a driving dimension is a model parameter, dim.<id>). A dimension stored before keeps its
+// meaning: it is stored as it always was (`flip`, `sense`, `value`, `label`), and solves and draws as it did.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dimensionFor, dimensionGeometry, labelPoint, relabel } from '../src/sketch-dimension.js';
-import { constraintResidual, setDimension, solveSketch, validateSketch } from '../src/sketch-solver.js';
+import { dimensionFor, dimensionGeometry, labelPoint } from '../src/sketch-dimension.js';
+import { setDimension, setDriven, solveSketch, validateSketch } from '../src/sketch-solver.js';
 import { createSketchDraft } from '../src/sketch-draft.js';
 import { coordinates } from '../src/sketch-model.js';
 import { parseProject, serializeProject } from '../src/project.js';
@@ -154,42 +154,72 @@ test('a sketch saved before opens with the same angle value, solved geometry and
   close(between(dragged, 1, -1), 60, 1e-6, 'the 60° sector after a drag');
 });
 
-test('dragging an angle\'s label into the sector beside it measures the angle there, in one Undo step', () => {
+// The arcs below are pinned to what the build before the sector change (main, sketch-dimension.js dimensionGeometry) draws for
+// the same stored dimension: the label drag does not change how a dimension is drawn.
+const round6 = (p) => p.map((v) => Math.round(v * 1e6) / 1e6);
+const at = (alpha, r = 8) => [r * Math.cos(alpha * DEG), r * Math.sin(alpha * DEG)];
+
+test('dragging an angle\'s label only moves the label, into any sector or within its own, in one Undo step', () => {
   const s = pair(60, [0, 0]);
-  const at = (alpha, r = 8) => [r * Math.cos(alpha * DEG), r * Math.sin(alpha * DEG)];
   const pick = dimensionFor(s, [{ id: 'e1' }, { id: 'e2' }], at(30));
+  assert.deepEqual(pick.spec, { type: 'angle', lines: ['e1', 'e2'], sense: 1 });
   const draft = createSketchDraft(s), added = draft.constrain({ ...pick.spec, value: 60, label: at(30) });
   assert.equal(added.ok, true, added.error);
   const placed = draft.sketch, id = added.constraint, of = (t) => t.constraints.find((k) => k.id === id);
-  // Into the 120° sector beside it: 120°, the geometry as it was, one Undo step.
-  assert.equal(draft.label(id, at(100)).ok, true);
-  const turned = draft.sketch;
-  assert.deepEqual(turned.points, placed.points, 'the geometry does not change');
-  assert.equal(of(turned).value, 120);
-  assert.equal(of(turned).flip, true);
-  assert.ok(constraintResidual(turned) < 1e-9);
-  const g = dimensionGeometry(turned, of(turned));
-  close(Math.abs(g.sweep) / DEG, 120, 1e-9, 'the arc');
-  assert.ok(arcContains(g, 100 * DEG), 'the arc contains the label');
-  // Typing a value now sets the 120° sector's angle.
-  close(between(ok(setDimension(turned, id, 100)), -1, 1), 100, 1e-6, 'typed 100° in the 120° sector');
+  // The arc as main draws it, for the label in each place: [start, sweep] (radians), its centre the lines' intersection.
+  const arcs = {
+    // The 120° sector beside it (counter-clockwise from the second line): drawn in the 60° sector it measures.
+    100: [0, 1.0471975511965976],
+    // The opposite 60° sector: drawn there, the same angle.
+    210: [-3.141592653589793, 1.0471975511965976],
+    // The other 120° sector beside it (clockwise from the first line): drawn in the 60° sector it measures.
+    300: [0, 1.0471975511965976],
+    // A small move within its own sector.
+    35: [0, 1.0471975511965976],
+  };
+  for (const [where, [start, sweep]] of Object.entries(arcs)) {
+    const what = `label dragged to ${where}°`, target = at(Number(where));
+    assert.equal(draft.label(id, target).ok, true, what);
+    const moved = draft.sketch, c = of(moved);
+    // `flip`, `sense` and `value` byte for byte as placed; only `label` changes, and nothing else in the sketch.
+    assert.deepEqual(c, { ...of(placed), label: round6(target) }, what);
+    assert.equal(JSON.stringify(moved), JSON.stringify({ ...placed, constraints: placed.constraints.map((k) => (k.id === id ? c : k)) }), `${what}: only the label changes`);
+    const g = dimensionGeometry(moved, c);
+    assert.equal(g.start, start, `${what}: arc start`); assert.equal(g.sweep, sweep, `${what}: arc sweep`);
+    assert.deepEqual(g.centre, [0, 0], `${what}: arc centre`);
+    close(g.r, 8, 1e-6, `${what}: arc radius`);
+    const text = labelPoint(moved, c);
+    close(text[0], target[0], 1e-6, `${what}: text u`); close(text[1], target[1], 1e-6, `${what}: text v`);
+    // One Undo step back to the dimension as placed, and Redo to the moved label.
+    draft.undo();
+    assert.deepEqual(draft.sketch, placed, `${what}: one Undo step`);
+    draft.redo();
+    assert.deepEqual(draft.sketch, moved, `${what}: Redo`);
+    draft.undo();
+  }
+  // Driven (a reference) or set by an expression: the same, only the label moves.
+  const driven = createSketchDraft(ok(setDriven(placed, id, true)));
+  const before = of(driven.sketch);
+  driven.label(id, at(100));
+  assert.deepEqual(of(driven.sketch), { ...before, label: round6(at(100)) }, 'driven');
+  const fx = createSketchDraft({ ...placed, expressions: { [`dim.${id}`]: '60 deg' } });
+  fx.label(id, at(100));
+  assert.deepEqual(of(fx.sketch), { ...of(placed), label: round6(at(100)) }, 'set by an expression');
+  assert.deepEqual(fx.sketch.expressions, { [`dim.${id}`]: '60 deg' }, 'the expression is kept');
+});
+
+test('a dimension saved with its label beside the sector it measures keeps measuring it when the label is dragged a little', () => {
+  // saved(): the label at 6° from the first line, inside the 120° sector; the dimension measures the 60° sector beside it.
+  const s = saved(), draft = createSketchDraft(s);
+  assert.equal(draft.label('c100', [7.6, 1.6]).ok, true);
+  const c = draft.sketch.constraints.find((k) => k.id === 'c100');
+  assert.deepEqual(c, { type: 'angle', lines: ['e1', 'e2'], flip: true, sense: -1, value: 60, label: [7.6, 1.6], id: 'c100' });
+  // Solved as it was: nothing moves.
+  assert.deepEqual(ok(solveSketch(draft.sketch)).points, saved().points);
+  // Drawn as main draws it: the same arc as before the drag (from 0° to -60°), its radius the label's new distance.
+  assert.deepEqual(dimensionGeometry(draft.sketch, c), { kind: 'angle', centre: [0, 0], r: 7.766595135579039, start: 0, sweep: -1.0471975511965976, anchor: [0, 0], offset: [4.330127018912467, -2.500000000016845] });
+  const g0 = dimensionGeometry(s, s.constraints[0]), g1 = dimensionGeometry(draft.sketch, c);
+  assert.equal(g1.start, g0.start); assert.equal(g1.sweep, g0.sweep);
   draft.undo();
-  assert.deepEqual(draft.sketch, placed, 'one Undo step back to the 60° dimension');
-  // Into the opposite sector: the same 60°, only the label moves.
-  draft.label(id, at(210));
-  assert.deepEqual(of(draft.sketch), { ...of(placed), label: at(210).map((v) => Math.round(v * 1e6) / 1e6) });
-  assert.ok(arcContains(dimensionGeometry(draft.sketch, of(draft.sketch)), 210 * DEG), 'drawn in the opposite sector');
-  // Onto the intersection (no direction): only the label moves.
-  assert.deepEqual(relabel(placed, of(placed), [0, 0]), { ...of(placed), label: [0, 0] });
-  // Set by an expression: the expression keeps its meaning, only the label moves.
-  const withExpression = { ...placed, expressions: { [`dim.${id}`]: '60 deg' } };
-  assert.deepEqual(relabel(withExpression, of(placed), at(100)), { ...of(placed), label: at(100) });
-  // Driven (a reference): it measures the new sector.
-  const driven = { ...of(placed), driven: true };
-  const measured = relabel(placed, driven, at(100));
-  close(measured.value, 120, 1e-9, 'driven');
-  assert.equal(measured.flip, true);
-  // Other dimensions: only the label moves.
-  const length = { id: 'L', type: 'length', line: 'e1', value: 20 };
-  assert.deepEqual(relabel(placed, length, [1, 2]), { ...length, label: [1, 2] });
+  assert.deepEqual(draft.sketch, s, 'one Undo step');
 });

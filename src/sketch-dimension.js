@@ -194,26 +194,6 @@ export function dimensionGeometry(sketch, c) {
   } catch { /* fall through */ }
   return null;
 }
-// A dimension with its label moved to `offset` (from its anchor, as stored in `label`). An angle then measures the sector the
-// label is in, as when it was placed: dragged into a sector beside the one it measured, it measures the angle there instead
-// (`flip` turned, `sense` and `value` as the Dimension tool would give there: 180° less the angle, so the geometry stays as it
-// is and still satisfies it). Into the opposite sector the angle is the same and only the label moves. The angle is kept as
-// it is (only the label moves) where the label has no direction (on the intersection), where it is set by an expression
-// (sketch.expressions, which keeps its meaning), and where it measures more than 180° (typed so).
-export function relabel(sketch, c, offset) {
-  const next = { ...c, label: offset };
-  if (c.type !== 'angle' || !(Math.hypot(...offset) > 1e-9)) return next;
-  if (!c.driven && sketch.expressions?.[`dim.${c.id}`] !== undefined) return next;
-  const g = dimensionGeometry(sketch, c);
-  if (!g) return next;
-  const r = dimensionFor(sketch, c.lines.map((id) => ({ id })), add(g.anchor, offset));
-  if (r.spec?.type !== 'angle' || Boolean(r.spec.flip) === Boolean(c.flip)) return next;
-  const value = c.driven ? r.value : Math.round((180 - c.value) * 1e9) / 1e9;
-  if (!(c.value > 0 && c.value < 180 && value > 0 && value < 180)) return next;
-  const { flip, ...rest } = next;
-  void flip;
-  return { ...rest, ...(r.spec.flip ? { flip: true } : {}), sense: r.spec.sense, value };
-}
 export function labelPoint(sketch, c) {
   const g = dimensionGeometry(sketch, c);
   if (!g) return null;

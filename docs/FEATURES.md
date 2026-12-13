@@ -677,8 +677,8 @@ SOLID. The right panel contains options and properties only.
   the move is refused, with the *Locked by sketch constraints* message). The message is the same all through one drag: it
   is shown only while the drag has moved nothing and the move cannot either; once a move of the drag has moved the
   geometry, a move that would leave the circle where it is shown (straight towards the line again in the column the drag
-  began in, the circle back where it began) is taken silently, the circle staying where it is, and every move shows and
-  accepts exactly what it did before; a line end dragged to where the line could only be on the circle's other side stays on the
+  began in, the circle back where it began) is refused without a message, the sketch staying as shown; which moves are
+  accepted or refused, and what each shows, is as before; a line end dragged to where the line could only be on the circle's other side stays on the
   line, at the point of it nearest the pointer. Where the side cannot be kept (a circle or arc of free size whose centre
   point is dragged across a line that cannot move, wherever the pointer is beyond it and whatever else the sketch holds;
   moved by its centre handle, which keeps its size, one of free size only exactly one radius beyond such a line), the move
@@ -706,11 +706,11 @@ SOLID. The right panel contains options and properties only.
   label just inside the 120° sector of lines at 120° measures 120°, not the 60° beside it), as the drawing dimension
   tool does; its arc and text are drawn in that sector and a typed value sets that sector's angle. A label exactly on a
   line counts as in the sector on the side of the other line's direction; one on the intersection, or none (two lines
-  selected and dimensioned from the panel), measures the sector between the two lines' directions. Dragging an angle's
-  label into a sector beside the one it measures makes it measure the angle there (180° less the angle, so the geometry
-  does not move; a driven angle measures it), in the same Undo step as the drag; into the opposite sector only the label
-  moves. An angle set by an expression, one typed over 180°, or a label dragged onto the intersection keeps its angle and
-  only the label moves. An angle is stored as before (whether the second line is taken the other way round, the turn's
+  selected and dimensioned from the panel), measures the sector between the two lines' directions. The sector is chosen
+  when the dimension is placed: dragging the label afterwards only moves the label (one Undo step), into any sector,
+  for driving and driven dimensions alike, so the value, and any expression that uses it, does not change. Wherever the
+  label is, the arc is drawn, as before, at the label's distance from where the lines meet, in the sector measured, or in
+  the one opposite it when the label's direction is nearer the middle of that one. An angle is stored as before (whether the second line is taken the other way round, the turn's
   sense, the value and the label's offset), so a sketch saved before opens, solves and is drawn exactly as it was. Arc length and offset distances are dimensions too. The panel's
   **Set dimension** still dimensions the selection with the typed value.
 - **Over-constraint**: a constraint or driving dimension that conflicts with what is there, or that

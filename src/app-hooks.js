@@ -18,7 +18,10 @@ export let selectionAllowed;
 export let roundLineText;
 export let relativePoint;
 export let editable;
+export let clearExtraSelection;
+export let shellLineText;
+export let closeMenu;
 
 export function provideHooks(hooks) {
-  ({ canStartCommand, render, messageField, refuse, noteInPanel, renderGizmoField, confirmAndRefocus, cancelAll, confirm, current, toNumber, setInput, selectionAllowed, roundLineText, relativePoint, editable } = hooks);
+  ({ canStartCommand, render, messageField, refuse, noteInPanel, renderGizmoField, confirmAndRefocus, cancelAll, confirm, current, toNumber, setInput, selectionAllowed, roundLineText, relativePoint, editable, clearExtraSelection, shellLineText, closeMenu } = hooks);
 }

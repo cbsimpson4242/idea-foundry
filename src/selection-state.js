@@ -22,3 +22,7 @@ export function setSelectedPlaneId(value) { selectedPlaneId = value; }
 // are kept as they were here.
 export function assignSelection(next) { ({ body: selection, component: selectedComponentIds, face: selectedKeys, edge: selectedEdgeKeys, vertex: selectedVertexKeys, sketch: selectedSketchKeys } = next); }
 export function assignPickableSelection(pickable) { ({ faces: selectedKeys, edges: selectedEdgeKeys, vertices: selectedVertexKeys } = pickable); }
+export let selectionSignature;
+export function setSelectionSignature(value) { selectionSignature = value; }
+export let cycleMemory = null;
+export function setCycleMemory(value) { cycleMemory = value; }

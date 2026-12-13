@@ -53,7 +53,6 @@ import { roundLabel } from './round.js';
 import { featureProvider, instantPreview } from './instant-preview.js';
 import { buildFaceProxy, editedFaces } from './face-proxy.js';
 import { buildFaceExtrudeProxy, buildMixedExtrudeProxy, buildPrimitiveProxy, buildProfileExtrudeProxy } from './extrude-proxy.js';
-import { buildShellProxy } from './shell-proxy.js';
 import { buildHoleProxy } from './hole-preview.js';
 import { createEdgeLayer } from './edge-layer.js';
 import { createRoundGizmo } from './round-gizmo.js';
@@ -101,9 +100,9 @@ import './modify.css';
 import { createModifyUI } from './modify-ui.js';
 import { isFaceOp } from './face-ops.js';
 import { isSplit } from './split.js';
-import { MIN_SHELL_THICKNESS, describeShell, isShell, shellEqual, shellFaceReference, validateShell } from './shell.js';
+import { MIN_SHELL_THICKNESS, describeShell, isShell, shellEqual } from './shell.js';
 import { createShellGizmo } from './shell-gizmo.js';
-import { exactFacesOf, faceId, handleAnchor, isShellBody, newShellSession, pickBody as pickShellBody, pickFace as pickShellFace, resolveFaces, samePicture, sessionFromFeature, shellHandles, shellOfSession, withDirection } from './shell-session.js';
+import { exactFacesOf, faceId, isShellBody, samePicture, shellOfSession } from './shell-session.js';
 import { createProjectUI } from './project-ui.js';
 import { createRecoveryUI } from './recovery-ui.js';
 import { updatedText } from './reload.js';
@@ -156,12 +155,13 @@ import './panels.css';
 import { analysisStore, installBrowserFolders, renderAnalysis } from './browser-folders.js';
 import { setSolidAnalysisUI, solidAnalysisUI, drag, editor, extrudeSession, faceSession, kernelState, moveSession, planeSession, positionDrag, roundSession, setDrag, setEditor, setExtrudeSession, setFaceSession, setKernelState, setMoveSession, setPlaneSession, setPositionDrag, setRoundSession, setShellSession, shellSession, assetUI, combineSession, gizmoField, highlighted, inspectUI, lastPointer, libraryUI, modifyUI, notice, pressPullArmed, setAssetUI, setCombineSession, setGizmoField, setHighlighted, setInspectUI, setLibraryUI, setModifyUI, setNotice, setPressPullArmed, setSketchUI, setSplitUI, setViewport, setViewportError, sketchUI, splitUI, viewportError, viewport } from './app-state.js';
 import { provideHooks } from './app-hooks.js';
-import { DRAG_SETTLE_MS, dragFrameFits, handleDragging, renderedShape, scheduleDragRender, setDragPreviewTimer, setFullRendered, setProfileDragging, stopDragPreviewTimer } from './drag-frames.js';
-import { lastValues, nonZero, planeValueName, positive, rememberCommitted, rememberedText, viewPreferences } from './remembered-values.js';
+import { DRAG_SETTLE_MS, dragFrameFits, renderedShape, scheduleDragRender, setDragPreviewTimer, setFullRendered, setProfileDragging, stopDragPreviewTimer } from './drag-frames.js';
+import { nonZero, planeValueName, positive, rememberCommitted, rememberedText, viewPreferences } from './remembered-values.js';
 import { container, status } from './app-elements.js';
-import { assignPickableSelection, assignSelection, preselectEdgeKey, preselectKey, selectedComponentIds, selectedEdgeKeys, selectedKeys, selectedPlaneId, selectedSketchKeys, selectedVertexKeys, selection, setPreselectEdgeKey, setPreselectKey, setSelectedComponentIds, setSelectedEdgeKeys, setSelectedKeys, setSelectedPlaneId, setSelectedSketchKeys, setSelectedVertexKeys, setSelectionList } from './selection-state.js';
+import { assignPickableSelection, assignSelection, preselectEdgeKey, preselectKey, selectedComponentIds, selectedEdgeKeys, selectedKeys, selectedPlaneId, selectedSketchKeys, selectedVertexKeys, selection, setPreselectEdgeKey, setPreselectKey, setSelectedComponentIds, setSelectedEdgeKeys, setSelectedKeys, setSelectedPlaneId, setSelectedSketchKeys, setSelectedVertexKeys, setSelectionList, cycleMemory, selectionSignature, setCycleMemory, setSelectionSignature } from './selection-state.js';
 import { activeRoundSet, armedEdges, armedFillet, autoFillet, beginRound, candidateRound, clickedPlace, dismissArmedFillet, edgeClickAt, editRound, frameOfRecord, installRoundUI, isRoundValid, renderRound, roundAngle, roundButton, roundDragStart, roundEnd, roundFromEdges, roundGizmo, roundGizmoState, roundHeldNote, roundInstant, roundKey, roundLimitKey, roundPacer, roundPairShown, roundPickAt, roundPickBody, roundProxyMemo, roundRightClick, roundSetsOf, roundShowsB, roundSize, roundSize2, selectedEdgeRecords, setArmedEdges, setAutoFillet, setAutoFilletDismissed, setLastEdgeClick, setRoundGizmo, setRoundSize, startAutoRound, startRound, switchRoundKind } from './round-ui.js';
 import { committedStep, instantCommand, lastStep, proxyOf } from './instant-command.js';
+import { afterShellChange, candidateShell, editShell, installShellPanel, installShellUI, isShellValid, modifyShellItem, renderShell, setShellGizmo, shellBusy, shellButton, shellCommand, shellFaceRecords, shellGizmo, shellGizmoHost, shellGizmoState, shellHoverRecord, shellInside, shellInstant, shellInvalidReason, shellOutside, shellPickAt, shellPickBodyId } from './shell-ui.js';
 
 provideHooks({
   canStartCommand, render, messageField, refuse, noteInPanel, renderGizmoField, confirmAndRefocus, cancelAll, confirm,
@@ -169,6 +169,7 @@ provideHooks({
   current: (...args) => current(...args), toNumber: (...args) => toNumber(...args), setInput: (...args) => setInput(...args),
   selectionAllowed: (...args) => selectionAllowed(...args), roundLineText: (...args) => roundLineText(...args),
   relativePoint: (...args) => relativePoint(...args), editable: (...args) => editable(...args),
+  clearExtraSelection: (...args) => clearExtraSelection(...args), shellLineText: (...args) => shellLineText(...args), closeMenu: (...args) => closeMenu(...args),
 });
 const $ = (selector) => document.querySelector(selector);
 const planeError = $('#plane-error');
@@ -348,24 +349,6 @@ const splitButton = $('#tool-split');
 const formButtons = { revolve: $('#tool-revolve'), sweep: $('#tool-sweep'), loft: $('#tool-loft') };
 const formMenuItems = { revolve: $('#create-menu-revolve'), sweep: $('#create-menu-sweep'), loft: $('#create-menu-loft') };
 const modifySplitItem = $('#modify-menu-split');
-const shellButton = $('#tool-shell');
-const modifyShellItem = $('#modify-menu-shell');
-const shellPanel = $('#shell-panel');
-const shellFacesButton = $('#shell-faces');
-const shellFacesClear = $('#shell-faces-clear');
-const shellBodyButton = $('#shell-body');
-const shellBodyClear = $('#shell-body-clear');
-const shellDirectionButtons = [...shellPanel.querySelectorAll('[data-shell-direction]')];
-const shellKindButtons = [...shellPanel.querySelectorAll('[data-shell-kind]')];
-const shellInsideRow = $('#shell-inside-row');
-const shellOutsideRow = $('#shell-outside-row');
-const shellInside = $('#shell-inside');
-const shellOutside = $('#shell-outside');
-const shellTangent = $('#shell-tangent');
-const shellNote = $('#shell-note');
-const shellOk = $('#shell-ok');
-const shellCancel = $('#shell-cancel');
-const shellGizmoHost = $('#shell-gizmo');
 const edgeLayerHost = $('#edge-layer');
 const roundGizmoHost = $('#round-gizmo');
 const planeButton = $('#tool-plane');
@@ -787,7 +770,6 @@ let timelineUI;
 let patternSpeedupUI = null;
 // Idle face selection: keys of selected faces, the face under the pointer, and the left
 // press that may become a selection click (a drag past a few pixels is not a click).
-let selectionSignature;
 // The other selectable kinds (selectedKeys are faces, selectedEdgeKeys edges, `selection` bodies): vertices by key, components by
 // id (their bodies are also in `selection`), sketch curves by `sketch|entity`. `preselectOther` is the vertex, body, component or
 // sketch curve under the pointer or a Browser row; `cycleMemory` remembers a select-through step; `selectView` is what picks read.
@@ -795,7 +777,6 @@ let preselectOther = null;
 // What the last render worked out that hover does not change (see renderHover), or null before the first render.
 let hoverContext = null;
 let edgeHoverShown = null;
-let cycleMemory = null;
 // The last plain or Shift click that took an edge or a face ({ id, x, y, time, mesh }): a second click on that entity soon after, at
 // the same spot, is a double-click and selects its tangent chain (edge-chain.js for edges; the kernel's smooth face adjacency, through
 // face-chain.js, for faces). `faceChainAsk` is the face chain the kernel is working out ({ mesh, before }), so a newer click, a model
@@ -899,11 +880,6 @@ let extrudeInputSerial = 0; // tells one face Extrude's frozen input mesh from t
 // `field` is the active selection field ('target' | 'tools'); `inputMesh` is the model before the
 // combine, whose bodies are the ones that can be picked. The draft in the editor is the combine feature.
 let combineToolSignature = '';
-// Shell (Modify > Shell): see shell-session.js. { field: 'faces' | 'body', body, faces (exact references into inputMesh), direction, kind,
-// tangentChain, texts: { inside, outside }, notice, inputMesh, inputRevision, hover, drag: null | 'inside' | 'outside' }. `inputMesh` is the model
-// BEFORE the shell: faces are picked, tinted and re-resolved on it because the live preview no longer has the faces being removed.
-let shellGizmo;
-let shellGizmoState = { handles: [], disabled: false };
 // An action outside any command that was refused or failed (a Fillet start on a selection it cannot round, a component change, a
 // joint drag): the canvas notice says it (docs/MESSAGES.md), not the status line. It lasts until the user acts next (userActed: a
 // press or a key, not navigation, the wheel, Tab or one inside the notice), the open commands change, another message replaces
@@ -997,17 +973,6 @@ function profileInstant(state) {
   const { feature, plane, profiles, explicit } = extrusion;
   return instantPreview({ provider: featureProvider({ kind: 'profile-extrude', candidate: isValid(feature) ? feature : null, base: lastStep(state) ? extrusion.base ?? null : null,
     committed: committedStep(state), equal: profileEqual, build: (mesh, f) => buildProfileExtrudeProxy(mesh, f, { plane, profiles, infer: !explicit }) }), state, memo: profileCommand.memo });
-}
-// Shell (shell-proxy.js): the removed faces left out and the rest of the body's surface offset in (and out), with rims.
-const shellCommand = instantCommand({
-  instant: (state) => shellInstant(state),
-  candidate: () => (shellSession && editor.state.draft?.type === 'shell' && isShellValid() ? candidateShell() : null),
-  ready: () => Boolean(shellSession) && !shellSession.confirming && editor.state.draft?.type === 'shell' && !editor.state.pending,
-});
-function shellInstant(state) {
-  if (!shellSession || state.draft?.type !== 'shell' || !isShellValid()) return null;
-  return instantPreview({ provider: featureProvider({ kind: 'shell', candidate: candidateShell(), base: lastStep(state) ? shellSession.inputMesh ?? null : null,
-    committed: committedStep(state), equal: featureEqual, build: proxyOf(buildShellProxy) }), state, memo: shellCommand.memo });
 }
 let edgeLayer;
 let patternUI;
@@ -1233,7 +1198,7 @@ function clearAllSelection() {
   setSelectedPlaneId(null);
   insertUI?.select(null);
   clearExtraSelection();
-  cycleMemory = null;
+  setCycleMemory(null);
   setNotice('');
   render(editor.state);
 }
@@ -1282,9 +1247,9 @@ function onSelectClick(info) {
     const near = cycleMemory && Math.hypot(cycleMemory.x - at.x, cycleMemory.y - at.y) <= 4 ? cycleMemory : null;
     const step = cycleNext(stack, near, info.alt ? currentSelection() : emptySelection());
     choice = step.candidate;
-    cycleMemory = step.memory ? { ...step.memory, x: at.x, y: at.y } : null;
+    setCycleMemory(step.memory ? { ...step.memory, x: at.x, y: at.y } : null);
   } else {
-    cycleMemory = null;
+    setCycleMemory(null);
     choice = chooseCandidate(selectionCandidates(at), options);
   }
   if (!choice) {
@@ -1360,7 +1325,7 @@ function onSelectBox(rect, info) {
   const items = gatherBoxItems({ viewport, mesh: selectView.mesh, assembly: selectView.assembly, sketch: sketchUI?.idleGeometry() ?? [], options });
   const picks = boxSelect(items, rect, options);
   container.dataset.selectBox = JSON.stringify({ mode: rect.crossing ? 'crossing' : 'window', hits: picks.length });
-  cycleMemory = null;
+  setCycleMemory(null);
   lastChainClick = null;
   faceChainAsk = null;
   if (!picks.length) return; // a box that takes nothing leaves the selection as it is
@@ -1390,7 +1355,7 @@ function renderHover({ fromRender = true } = {}) {
   if (context.idleTint) {
     const signature = JSON.stringify([tintShown.map(faceKey), Array.isArray(preShown) ? preShown.map(faceKey) : faceKey(preShown)]);
     if (viewport && signature !== selectionSignature) {
-      selectionSignature = signature;
+      setSelectionSignature(signature);
       viewport.setFaceSelection(tintShown, preShown);
     }
   }
@@ -1918,7 +1883,7 @@ try {
   selectUI = createSelectUI({
     container, canvas: viewport.canvas, bar: selectMenu, trigger: selectMenuButton, box: $('#select-box'),
     allowed: () => pickingAllowed(editor.state),
-    onClick: onSelectClick, onBox: onSelectBox, onOptions: () => { cycleMemory = null; render(editor.state); }, onClear: () => clearAllSelection(),
+    onClick: onSelectClick, onBox: onSelectBox, onOptions: () => { setCycleMemory(null); render(editor.state); }, onClear: () => clearAllSelection(),
   });
   setRoundGizmo(createRoundGizmo(roundGizmoHost, viewport, {
     onStart(id) {
@@ -1978,7 +1943,7 @@ try {
       if (!cancelled && !follow) gizmoField?.focus();
     },
   }));
-  shellGizmo = createShellGizmo(shellGizmoHost, viewport, {
+  setShellGizmo(createShellGizmo(shellGizmoHost, viewport, {
     onStart(id) {
       if (!shellSession || !editor.state.draft || editor.state.pending) return false;
       letGoGizmoField();
@@ -2005,7 +1970,7 @@ try {
       render(editor.state);
       if (!cancelled) gizmoField?.focus();
     },
-  });
+  }));
   // Typed handles: one pill / field for the Move gizmo (Move/Copy and a new primitive's position), Fillet / Chamfer, Shell and the
   // face gizmo (Press Pull's push and tilts, face Extrude's distance and taper, the construction plane's number).
   setGizmoField(createGizmoField(container, { onInput: typedGizmoField, onTab: tabGizmoField, onFocus: () => { turnedFieldEdit = null; }, before: $('#box-panel'),
@@ -2786,7 +2751,7 @@ function render(state, { drag: dragging = false } = {}) {
     // Read-only hook: the ids of the bodies drawn (hidden ones are not), in model order.
     container.dataset.shownBodies = (viewMesh?.bodies ?? []).map(({ id }) => id).join(',');
     setHighlighted(undefined); // face triangles move with the mesh
-    selectionSignature = undefined;
+    setSelectionSignature(undefined);
   }
   viewport?.setInstantPreview(instant && viewMesh ? instant.proxy : null);
   viewport?.setGhost(creating && createUI.kind === 'hole' ? createUI.ghost() : null);
@@ -2869,7 +2834,7 @@ function render(state, { drag: dragging = false } = {}) {
   const signature = extrudeTinting ? JSON.stringify(['extrude', extrudeSession.inputRevision, extrudeTint.map(faceId), extrudeHover ? faceId(extrudeHover) : null]) : modifying ? modifyUI.faceSignature() : splitting ? splitUI.faceSignature() : panelUI ? panelUI.faceSignature() : pattering ? patternUI.faceSignature() : shelling ? JSON.stringify(['shell', shellSession.inputRevision, shellTint.map(faceId), shellHover ? faceId(shellHover) : null])
     : null; // the idle tints (selected faces and what is under the pointer) are drawn by renderHover
   if (viewport && signature !== null && signature !== selectionSignature) {
-    selectionSignature = signature;
+    setSelectionSignature(signature);
     if (extrudeTinting) viewport.setInputFaceSelection(extrudeTint, extrudeHover);
     else if (modifying) { const tint = modifyUI.faceTint(); viewport.setInputFaceSelection(tint.selected, tint.hover); }
     else if (splitting) { const tint = splitUI.faceTint(); viewport.setInputFaceSelection(tint.selected, tint.hover); }
@@ -4227,173 +4192,9 @@ function tabGizmoField(backwards) {
   }
   return false;
 }
-
-
 installRoundUI();
-// ---- Shell (Modify > Shell) ---------------------------------------------------------------
-// Command first or select first: pick the exact faces to remove (curved ones too) on the canvas, or a body in the Browser (or in
-// Body mode) to hollow it with no opening. Faces and the body are picked on `inputMesh`, the frozen model before the shell, so they stay
-// editable while the live OCCT preview, which no longer contains the faces being removed, is shown. Inside, Outside or Both each have a
-// precise thickness field and a canvas handle; OK/Enter is one history step, Esc restores. Function declarations on purpose:
-// render() reads them before the rest of this file has run.
-function isShellValid() {
-  if (!shellSession) return false;
-  try { validateShell(shellOfSession(shellSession, 'x')); return true; } catch { return false; }
-}
-function shellInvalidReason() {
-  try { validateShell(shellOfSession(shellSession, 'x')); return ''; } catch (cause) { return cause instanceof Error ? cause.message : String(cause); }
-}
-function candidateShell() { return shellOfSession(shellSession, editor.state.draft.id); }
-function shellFaceRecords(session) {
-  return session.inputMesh && session.body ? resolveFaces(session.inputMesh, session.body, session.faces).filter(Boolean) : [];
-}
-function shellHoverRecord(session) {
-  return session.hover && session.inputMesh ? session.inputMesh.faces.find((face) => face.body === session.hover.body && face.index === session.hover.index) ?? null : null;
-}
-function shellBodyName(state, id) {
-  const bodies = (shellSession?.inputMesh ?? state.mesh)?.bodies ?? [];
-  const index = bodies.findIndex((body) => body.id === id);
-  return index < 0 ? id : `Body${index + 1}`;
-}
-function shellBusy() {
-  return !shellSession || !editor.state.draft || editor.state.pending || kernelState !== 'ready';
-}
-// Keeps the preview in step with the selection and values: a valid shell previews, an incomplete one shows the model to pick from.
-// Nothing here touches history.
-function afterShellChange() {
-  const state = editor.state;
-  if (!shellSession || !state.draft || state.pending) return;
-  // A typed value or a new selection asks for its exact build at once.
-  shellCommand.pacer.cancel();
-  if (isShellValid()) void editor.preview(candidateShell());
-  else editor.discardPreview();
-  // A drag that has no instant preview draws its next frame with the drag (drawDragFrame).
-  if (handleDragging()) scheduleDragRender(); else render(editor.state);
-}
-function shellPickAt(event) {
-  if (shellBusy()) return;
-  if (shellSession.field === 'body') {
-    const id = viewport.pickBody(event.clientX, event.clientY);
-    if (!id) return;
-    Object.assign(shellSession, pickShellBody(shellSession, id));
-  } else {
-    const face = viewport.pickInputFace(event.clientX, event.clientY);
-    if (!face) return;
-    Object.assign(shellSession, pickShellFace(shellSession, face));
-  }
-  afterShellChange();
-}
-// A Browser row: the whole body, closed.
-function shellPickBodyId(id) {
-  if (shellBusy() || !id || !(shellSession.inputMesh ?? editor.state.mesh)?.bodies.some((body) => body.id === id)) return;
-  Object.assign(shellSession, pickShellBody(shellSession, id));
-  afterShellChange();
-}
-function setShellThickness(side, text) {
-  if (!shellSession || !editor.state.draft || editor.state.pending) return;
-  shellSession.texts[side] = text;
-  shellSession.notice = '';
-  afterShellChange();
-}
-function beginShell(index, session, inputMesh) {
-  setShellSession(session);
-  shellSession.inputMesh = inputMesh;
-  shellSession.hover = null;
-  setSelectedKeys([]);
-  setSelectedEdgeKeys([]);
-  setPreselectKey(null);
-  setPreselectEdgeKey(null);
-  setSelectionList([]);
-  setSelectedPlaneId(null);
-  clearExtraSelection();
-  cycleMemory = null;
-  setNotice('');
-  const started = shellSession;
-  if (!editor.begin(index === null ? shellOfSession(started) : null, index)) setShellSession(null);
-  setHighlighted(undefined);
-  selectionSignature = undefined;
-  render(editor.state);
-  if (!shellSession) return;
-  // A re-edit reads its faces from the model as it was before the shell, where the stored references were made.
-  if (!inputMesh) {
-    void editor.inputMesh().then((mesh) => {
-      if (shellSession !== started || !mesh) return;
-      started.inputMesh = mesh;
-      started.inputRevision++;
-      const missing = started.faces.length - shellFaceRecords(started).length;
-      if (missing) started.notice = `${missing === 1 ? '1 face no longer matches' : `${missing} faces no longer match`} the model before this step: clear and pick them again.`;
-      render(editor.state);
-    });
-  }
-  if (isShellValid()) void editor.preview(candidateShell());
-}
-function startShell() {
-  closeMenu();
-  if (!canStartCommand({ bodies: 1 })) return;
-  const state = editor.state;
-  // Select-then-command: selected faces become the faces to remove (every exact piece of each), a selected body the body to hollow.
-  const picked = resolveSelection(selectedKeys, state.mesh?.faces ?? []).filter((face) => isShellBody(state.mesh, face.body));
-  const faces = picked.length ? exactFacesOf(picked, state.mesh) : [];
-  const body = faces[0]?.body ?? selection.find((id) => isShellBody(state.mesh, id)) ?? '';
-  // Thicknesses and direction as last committed (remembered.js), else the built-in 2 mm inside.
-  const thickness = (side) => rememberedText(`shell.${side}`, '', { test: (value) => value >= MIN_SHELL_THICKNESS });
-  const expressions = Object.fromEntries([['insideThickness', thickness('inside')], ['outsideThickness', thickness('outside')]].filter(([, text]) => text));
-  const direction = lastValues.get('shell.direction', 'inside', (value) => ['inside', 'outside', 'both'].includes(value));
-  beginShell(null, newShellSession({ body, faces: faces.map((face) => shellFaceReference(face)), direction, expressions }), state.mesh);
-}
-function editShell(index) {
-  const feature = editor.state.features[index];
-  if (!isShell(feature)) return;
-  beginShell(index, sessionFromFeature(feature), null);
-}
-function renderShell(state, { unavailable, shelling, historical = false }) {
-  shellPanel.hidden = !shellSession;
-  if (!shellSession) {
-    shellGizmoState = { handles: [], disabled: false };
-    shellGizmo?.update(shellGizmoState);
-    return;
-  }
-  const session = shellSession;
-  const locked = !shelling || state.pending || unavailable;
-  const count = session.faces.length;
-  shellFacesButton.textContent = count ? (count === 1 ? '1 face' : `${count} faces`) : 'Select';
-  shellFacesButton.dataset.active = String(session.field === 'faces');
-  shellFacesButton.setAttribute('aria-pressed', String(session.field === 'faces'));
-  shellFacesButton.disabled = locked;
-  shellFacesClear.hidden = !count;
-  shellFacesClear.disabled = locked;
-  shellBodyButton.textContent = session.body ? shellBodyName(state, session.body) : 'Select';
-  shellBodyButton.dataset.active = String(session.field === 'body');
-  shellBodyButton.setAttribute('aria-pressed', String(session.field === 'body'));
-  shellBodyButton.disabled = locked;
-  shellBodyClear.hidden = !session.body;
-  shellBodyClear.disabled = locked;
-  shellDirectionButtons.forEach((button) => { button.setAttribute('aria-pressed', String(button.dataset.shellDirection === session.direction)); button.disabled = locked; });
-  shellKindButtons.forEach((button) => { button.setAttribute('aria-pressed', String(button.dataset.shellKind === session.kind)); button.disabled = locked; });
-  shellInsideRow.hidden = session.direction === 'outside';
-  shellOutsideRow.hidden = session.direction === 'inside';
-  for (const [side, input] of [['inside', shellInside], ['outside', shellOutside]]) {
-    setInput(input, session.texts[side]);
-    input.readOnly = locked || Boolean(session.drag);
-    input.setAttribute('aria-invalid', String(Boolean(state.error) && shelling));
-  }
-  shellTangent.checked = session.tangentChain;
-  shellTangent.disabled = locked;
-  const shellMessage = shellLineText(state);
-  showPanelMessage(shellNote, shellMessage, { command: 'shell', ok: shellOk, field: messageField('shell', shellMessage) });
-  shellOk.disabled = locked || !isShellValid();
-  // Thickness handles stand on the first picked face (or the body's main face) of the frozen model.
-  const key = `${session.body}|${session.inputRevision}|${session.faces.map((face) => face.index)}`;
-  if (session.anchorKey !== key) { session.anchorKey = key; session.anchor = handleAnchor(session); }
-  shellGizmoState = { handles: historical ? [] : shellHandles(session, session.anchor, formatMm), disabled: state.pending || unavailable, fieldAt: session.fieldHandle ?? null };
-  shellGizmo?.update(shellGizmoState);
-  renderGizmoField();
-}
-shellButton.addEventListener('click', startShell);
-modifyShellItem.addEventListener('click', startShell);
-shellOk.addEventListener('click', () => { void confirm(); });
-shellCancel.addEventListener('click', cancelAll);
-shellFacesButton.addEventListener('click', () => { if (!shellBusy()) { shellSession.field = 'faces'; shellSession.notice = ''; render(editor.state); } });
+
+installShellUI();
 // ---- Split Body (Modify > Split Body) -----------------------------------------------------
 // Select the body (or a body is preselected), then pick the splitting tool. The session lives in split-ui.js.
 function startSplit() {
@@ -4469,35 +4270,7 @@ function startPressPull() {
 }
 modifySplitItem.addEventListener('click', startSplit);
 splitCancelButton.addEventListener('click', cancelAll);
-shellBodyButton.addEventListener('click', () => { if (!shellBusy()) { shellSession.field = 'body'; shellSession.notice = ''; render(editor.state); } });
-shellFacesClear.addEventListener('click', () => {
-  if (shellBusy()) return;
-  Object.assign(shellSession, { faces: [], field: 'faces', notice: '' });
-  afterShellChange();
-});
-shellBodyClear.addEventListener('click', () => {
-  if (shellBusy()) return;
-  Object.assign(shellSession, { body: '', faces: [], field: 'body', notice: '' });
-  afterShellChange();
-});
-shellDirectionButtons.forEach((button) => button.addEventListener('click', () => {
-  if (shellBusy()) return;
-  Object.assign(shellSession, withDirection(shellSession, button.dataset.shellDirection), { notice: '' });
-  afterShellChange();
-}));
-shellKindButtons.forEach((button) => button.addEventListener('click', () => {
-  if (shellBusy()) return;
-  shellSession.kind = button.dataset.shellKind;
-  afterShellChange();
-}));
-shellTangent.addEventListener('change', () => {
-  if (shellBusy()) return;
-  shellSession.tangentChain = shellTangent.checked;
-  afterShellChange();
-});
-shellInside.addEventListener('input', () => setShellThickness('inside', shellInside.value));
-shellOutside.addEventListener('input', () => setShellThickness('outside', shellOutside.value));
-modifyShellItem.title = 'Shell — hollow a body, optionally removing faces';
+installShellPanel();
 
 // ---- Construction planes ----------------------------------------------------------------
 // Construct ▸ pick a type, then pick each reference (a plane, face, edge, axis, vertex or cylinder)
@@ -4997,7 +4770,7 @@ if (viewport) {
     // Starting a command ends any idle selection: it was only the seed of the two fields.
     prepare: () => {
       setSelectedKeys([]); setSelectedEdgeKeys([]); setPreselectKey(null); setPreselectEdgeKey(null); setSelectionList([]); setSelectedPlaneId(null);
-      clearExtraSelection(); cycleMemory = null; setNotice(''); setHighlighted(undefined); selectionSignature = undefined;
+      clearExtraSelection(); setCycleMemory(null); setNotice(''); setHighlighted(undefined); setSelectionSignature(undefined);
     },
     // An edge of a body (not of a box) is fixed at its picked position; origin axes and box edges are symbolic.
     referenceContext: {
@@ -5012,7 +4785,7 @@ if (viewport) {
   const componentBodyIds = (id) => componentRows(assemblyOf(editor.state.metadata), editor.state.mesh?.bodies.map(({ id: body }) => body) ?? []).find((row) => row.id === id)?.bodies ?? [];
   alignUI = createAlignUI({
     editor, viewport, formatMm, changed: () => render(editor.state), canStart: () => canStartCommand({ bodies: 1 }), canEdit: () => canStartCommand({ skip: ['pattern'] }),
-    prepare: () => { setSelectedKeys([]); setSelectedEdgeKeys([]); setPreselectKey(null); setPreselectEdgeKey(null); setSelectionList([]); setSelectedPlaneId(null); clearExtraSelection(); setNotice(''); setHighlighted(undefined); selectionSignature = undefined; },
+    prepare: () => { setSelectedKeys([]); setSelectedEdgeKeys([]); setPreselectKey(null); setPreselectEdgeKey(null); setSelectionList([]); setSelectedPlaneId(null); clearExtraSelection(); setNotice(''); setHighlighted(undefined); setSelectionSignature(undefined); },
     pickMesh: () => displayedMesh ?? editor.state.mesh, sketches: () => pickableSketches(editor.state), bodyName: (id) => bodyName(editor.state, id),
     ownerOf: ownerComponentOf, componentBodies: componentBodyIds, componentName: (id) => assemblyOf(editor.state.metadata).components.find((item) => item.id === id)?.name ?? id,
     centreOf: (bodies) => selectionCentre(editor.state.mesh, bodies),
@@ -5020,7 +4793,7 @@ if (viewport) {
   alignUI.attachListeners();
   assembleUI = createAssembleUI({
     editor, viewport, container, changed: () => render(editor.state), canStart: () => canStartCommand(), kernelReady: () => kernelState === 'ready',
-    prepare: () => { setSelectedKeys([]); setSelectedEdgeKeys([]); setPreselectKey(null); setPreselectEdgeKey(null); setSelectionList([]); setSelectedPlaneId(null); clearExtraSelection(); setNotice(''); setHighlighted(undefined); selectionSignature = undefined; },
+    prepare: () => { setSelectedKeys([]); setSelectedEdgeKeys([]); setPreselectKey(null); setPreselectEdgeKey(null); setSelectionList([]); setSelectedPlaneId(null); clearExtraSelection(); setNotice(''); setHighlighted(undefined); setSelectionSignature(undefined); },
     notify: moduleNotify, displayName, getSelection: () => selection, showSketching: () => Boolean(sketchUI?.active),
     selectClick: (event) => { const rect = container.getBoundingClientRect(); onSelectClick({ clientX: event.clientX, clientY: event.clientY, x: event.clientX - rect.left, y: event.clientY - rect.top, additive: event.ctrlKey || event.metaKey || event.shiftKey, toggle: event.ctrlKey || event.metaKey, alt: event.altKey, shift: event.shiftKey }); },
     editStep: (index) => editExisting(index), deleteStep: (id) => timelineUI?.requestDelete(id),
@@ -5056,7 +4829,7 @@ if (viewport) {
     gizmoHost: modifyGizmoHost,
     prepare: () => {
       setSelectedKeys([]); setSelectedEdgeKeys([]); setPreselectKey(null); setPreselectEdgeKey(null); setSelectionList([]); setSelectedPlaneId(null); setPressPullArmed(false);
-      clearExtraSelection(); cycleMemory = null; setNotice(''); setHighlighted(undefined); selectionSignature = undefined;
+      clearExtraSelection(); setCycleMemory(null); setNotice(''); setHighlighted(undefined); setSelectionSignature(undefined);
     },
     // Split Face can use the curves of a sketch before this step.
     sketches: (state) => featuresBefore(state, state.draftIndex ?? Infinity).filter((feature) => feature.type === 'sketch' && feature.timelineSuppressed !== true).map((feature) => ({ id: feature.id, name: displayName(state.features, feature.id) })),
@@ -5069,7 +4842,7 @@ if (viewport) {
     // Starting a command ends any idle selection: it was only the seed of the fields.
     prepare: () => {
       setSelectedKeys([]); setSelectedEdgeKeys([]); setPreselectKey(null); setPreselectEdgeKey(null); setSelectionList([]); setSelectedPlaneId(null);
-      clearExtraSelection(); cycleMemory = null; setNotice(''); setHighlighted(undefined); selectionSignature = undefined;
+      clearExtraSelection(); setCycleMemory(null); setNotice(''); setHighlighted(undefined); setSelectionSignature(undefined);
     },
   });
   formUI.attachListeners();
@@ -5079,7 +4852,7 @@ if (viewport) {
     sketchHidden: (id) => Boolean(sketchUI?.isHidden(id)),
     prepare: () => {
       setSelectedKeys([]); setSelectedEdgeKeys([]); setPreselectKey(null); setPreselectEdgeKey(null); setSelectionList([]); setSelectedPlaneId(null);
-      clearExtraSelection(); cycleMemory = null; setNotice(''); setHighlighted(undefined); selectionSignature = undefined;
+      clearExtraSelection(); setCycleMemory(null); setNotice(''); setHighlighted(undefined); setSelectionSignature(undefined);
     },
   });
   createUI.attachListeners();
@@ -5264,7 +5037,7 @@ function fileErrorText() {
 }
 // The session state that belongs to the document on screen: selection, hover, notices and the analyses of the Browser.
 function clearSessionState() {
-  setSelectedKeys([]); setSelectedEdgeKeys([]); setSelectionList([]); setSelectedPlaneId(null); setPreselectKey(null); setPreselectEdgeKey(null); cycleMemory = null;
+  setSelectedKeys([]); setSelectedEdgeKeys([]); setSelectionList([]); setSelectedPlaneId(null); setPreselectKey(null); setPreselectEdgeKey(null); setCycleMemory(null);
   clearExtraSelection(); sketchUI?.clearProfileSelection(); sketchUI?.resetHidden();
   for (const item of analysisStore.list()) analysisStore.remove(item.id);
   setNotice(''); projectNote = '';
@@ -5302,7 +5075,7 @@ function showDocument(doc) {
   doc.engineNotice = '';
   applyView(doc.view);
   setHighlighted(undefined);
-  selectionSignature = undefined;
+  setSelectionSignature(undefined);
   render(editor.state);
   if (runProgress) drawProgress();
   if (viewport) {

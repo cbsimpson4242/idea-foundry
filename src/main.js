@@ -47,7 +47,7 @@ import { isConstruction } from './construction.js';
 import { isAxisOrPoint } from './construction-axes.js';
 import { constructionMarks } from './construct-scene.js';
 import { publishMarks } from './construction-picks.js';
-import { applySelectMode, selectModeActive, selectModeForKey, toggleSelectMode } from './selection.js';
+import { applySelectMode, selectModeActive, toggleSelectMode } from './selection.js';
 import { isDisplayFeature } from './display-features.js';
 import { createInsertUI } from './insert-ui.js';
 import './insert.css';
@@ -58,7 +58,7 @@ import { createPatternUI } from './pattern-ui.js';
 import { createPatternSpeedupUI } from './pattern-speedup-ui.js';
 import { createSolidAnalysisUI } from './solid-analysis-ui.js';
 import { createInspectUI } from './inspect-ui.js';
-import { analysisMenuCommands, commandForShiftShortcut, commandForShortcut, isViewCommand } from './analysis.js';
+import { analysisMenuCommands, isViewCommand } from './analysis.js';
 import { applyComponentAction, assemblyOf, bodyColorMap, componentRows, featureOwners, hiddenBodySet, meshGroupColors, ownerOf as componentOfBody } from './component-model.js';
 import { isBodyHidden } from './components.js';
 import { filterMeshBodies } from './display-mesh.js';
@@ -68,13 +68,13 @@ import { isAssetFeature } from './asset-features.js';
 import { createAssetUI } from './asset-ui.js';
 import { createLibraryUI } from './library-ui.js';
 import { installRibbon } from './ribbon.js';
-import { installRibbonToggle, isRibbonToggleKey } from './ribbon-toggle.js';
-import { createCommandPalette, isPaletteKey, isPaletteSpace, trackKeyboardFocus } from './command-palette.js';
+import { installRibbonToggle } from './ribbon-toggle.js';
+import { createCommandPalette, trackKeyboardFocus } from './command-palette.js';
 import { collectCommands } from './command-palette.js';
 import { comboOf, createKeymap } from './keymap.js';
-import { isXrayKey, readDisplayStyle, toggleXray, writeDisplayStyle } from './display-style.js';
+import { readDisplayStyle, writeDisplayStyle } from './display-style.js';
 import { VIEW_FACES } from './view-orientation.js';
-import { createPins, createRadialMenu, isRadialKey } from './radial-menu.js';
+import { createPins, createRadialMenu } from './radial-menu.js';
 import { switchPlan } from './command-flow.js';
 import './shell.css';
 import './split.css';
@@ -131,13 +131,13 @@ import { createCanvasNotice, failedSteps, fieldOf, routeMessages, showPanelMessa
 import { createBrowserPanel } from './browser-panel-ui.js';
 import './panels.css';
 import { analysisStore, installBrowserFolders, renderAnalysis } from './browser-folders.js';
-import { setSolidAnalysisUI, solidAnalysisUI, drag, editor, extrudeSession, faceSession, kernelState, moveSession, planeSession, positionDrag, roundSession, setDrag, setEditor, setExtrudeSession, setFaceSession, setKernelState, setMoveSession, setPlaneSession, setPositionDrag, setRoundSession, setShellSession, shellSession, assetUI, combineSession, gizmoField, highlighted, inspectUI, lastPointer, libraryUI, modifyUI, notice, pressPullArmed, setAssetUI, setCombineSession, setGizmoField, setHighlighted, setInspectUI, setLibraryUI, setModifyUI, setNotice, setPressPullArmed, setSketchUI, setSplitUI, setViewport, setViewportError, sketchUI, splitUI, viewportError, viewport, createUI, displayedMesh, formUI, insertUI, patternUI, setCreateUI, setDisplayedMesh, setFormUI, setInsertUI, setPatternUI, faceGizmo, faceGizmoCentre, setFaceGizmo, gizmo, setGizmo, alignUI, assembleUI, positionable, setAlignUI, setAssembleUI, setPositionable, setSupportPlane, supportPlane, historicalEdit, positionTexts, setHistoricalEdit, setPositionTexts, kernelDetail, kernelError, patternSpeedupUI, projectUI, recoveryUI, setKernelDetail, setKernelError, setPatternSpeedupUI, setProjectUI, setRecoveryUI, setStoreUI, storeUI, appearanceUI, drawingUI, materialUI, setAppearanceUI, setDrawingUI, setMaterialUI, setThreadUI, threadUI, activeType, setActiveType, edgeLayer, setEdgeLayer } from './app-state.js';
+import { setSolidAnalysisUI, solidAnalysisUI, drag, editor, extrudeSession, faceSession, kernelState, moveSession, planeSession, positionDrag, roundSession, setDrag, setEditor, setExtrudeSession, setFaceSession, setKernelState, setMoveSession, setPlaneSession, setPositionDrag, setRoundSession, setShellSession, shellSession, assetUI, combineSession, gizmoField, highlighted, inspectUI, lastPointer, libraryUI, modifyUI, notice, pressPullArmed, setAssetUI, setCombineSession, setGizmoField, setHighlighted, setInspectUI, setLibraryUI, setModifyUI, setNotice, setPressPullArmed, setSketchUI, setSplitUI, setViewport, setViewportError, sketchUI, splitUI, viewportError, viewport, createUI, displayedMesh, formUI, insertUI, patternUI, setCreateUI, setDisplayedMesh, setFormUI, setInsertUI, setPatternUI, faceGizmo, faceGizmoCentre, setFaceGizmo, gizmo, setGizmo, alignUI, assembleUI, positionable, setAlignUI, setAssembleUI, setPositionable, setSupportPlane, supportPlane, historicalEdit, positionTexts, setHistoricalEdit, setPositionTexts, kernelDetail, kernelError, patternSpeedupUI, projectUI, recoveryUI, setKernelDetail, setKernelError, setPatternSpeedupUI, setProjectUI, setRecoveryUI, setStoreUI, storeUI, appearanceUI, drawingUI, materialUI, setAppearanceUI, setDrawingUI, setMaterialUI, setThreadUI, threadUI, activeType, setActiveType, edgeLayer, setEdgeLayer, assembleBrowser, componentUI, parametersUI, propertiesBody, setAssembleBrowser, setComponentUI, setDisplayStyleBeforeXray, setParametersUI, setPropertiesBody, setTimelineUI, timelineUI } from './app-state.js';
 import { provideHooks } from './app-hooks.js';
 import { DRAG_SETTLE_MS, renderedShape, scheduleDragRender, setDragPreviewTimer, setFullRendered, setProfileDragging, stopDragPreviewTimer } from './drag-frames.js';
 import { positive, rememberedText, viewPreferences } from './remembered-values.js';
 import { container, status, SLOTS, cornerHandles, heightHandle, labelInputs, labels, overlay, POSITION, positionInputs, assembleTools, canvasButton, measureButton, modifyAppearanceItem, pressPullButton, validateItem } from './app-elements.js';
 import { assignPickableSelection, preselectEdgeKey, preselectKey, selectedComponentIds, selectedEdgeKeys, selectedKeys, selectedPlaneId, selectedSketchKeys, selectedVertexKeys, selection, setPreselectEdgeKey, setPreselectKey, setSelectedComponentIds, setSelectedEdgeKeys, setSelectedKeys, setSelectedPlaneId, setSelectedSketchKeys, setSelectedVertexKeys, setSelectionList, selectionSignature, setCycleMemory, setSelectionSignature } from './selection-state.js';
-import { armedEdges, armedFillet, autoFillet, beginRound, candidateRound, clickedPlace, dismissArmedFillet, editRound, frameOfRecord, installRoundUI, isRoundValid, renderRound, roundAngle, roundButton, roundDragStart, roundEnd, roundFromEdges, roundGizmo, roundGizmoState, roundHeldNote, roundInstant, roundKey, roundLimitKey, roundPacer, roundPairShown, roundPickAt, roundPickBody, roundProxyMemo, roundRightClick, roundSetsOf, roundSize, roundSize2, selectedEdgeRecords, setArmedEdges, setAutoFillet, setAutoFilletDismissed, setRoundGizmo, setRoundSize, startAutoRound, startRound, switchRoundKind } from './round-ui.js';
+import { armedEdges, armedFillet, autoFillet, beginRound, candidateRound, clickedPlace, editRound, frameOfRecord, installRoundUI, isRoundValid, renderRound, roundAngle, roundButton, roundDragStart, roundEnd, roundFromEdges, roundGizmo, roundGizmoState, roundHeldNote, roundInstant, roundLimitKey, roundPacer, roundPairShown, roundPickAt, roundPickBody, roundProxyMemo, roundRightClick, roundSetsOf, roundSize, roundSize2, selectedEdgeRecords, setArmedEdges, setAutoFillet, setAutoFilletDismissed, setRoundGizmo, setRoundSize, startAutoRound, startRound, switchRoundKind } from './round-ui.js';
 import { committedStep, instantCommand, lastStep } from './instant-command.js';
 import { afterShellChange, candidateShell, editShell, installShellPanel, installShellUI, isShellValid, modifyShellItem, renderShell, setShellGizmo, shellBusy, shellButton, shellCommand, shellFaceRecords, shellGizmo, shellGizmoHost, shellGizmoState, shellHoverRecord, shellInside, shellInstant, shellInvalidReason, shellOutside, shellPickAt, shellPickBodyId } from './shell-ui.js';
 import { applyPlanePick, candidatePlane, constructionScene, editPlane, hiddenPlanes, hoverPlaneId, installConstructionUI, placePlaneLabels, planeButton, planeCandidate, planeEffects, planeGizmo, planeGizmoHost, planeGizmoState, planeToolState, planeValue, renameBrowserRow, renderConstruction, renderPlane, resolvedDocument, resolvedPreview, setHiddenPlanes, setHoverPlaneId, setLastLivePlane, setPlaneGizmo } from './construction-ui.js';
@@ -149,14 +149,15 @@ import { letGoGizmoField, renderGizmoField, setGizmoFieldLater, setPositionField
 import { activeDoc, createDocument, createHiddenDocument, documentList, homePose, kernel, setActiveDoc, setHomePose, setSwitching, switching, whenReady } from './open-documents.js';
 import { commandNote, dismissNotice, fileFailures, flowNoteOf, installMessageListeners, installSafetyNet, lastingCommands, moduleNotify, noticeDismissed, panelLineText, previewName, refusal, refuse, repairStep, setCommandNote, setRefusal, setShownFileFailure, setStatusWritten, setUnexpectedError, shownFileFailure, unexpectedError } from './message-routing.js';
 import { drawProgress, drawingStatusChanged, installEngineStatus, loadingText, pendingText, runProgress, runTimer, setRunBegan, setRunProgress, setRunTimer, stopOperation, syncEngineActions, trackPending } from './engine-status.js';
-import { FLOW_NEEDS, canStartCommand, clearFlowNotice, commandKey, flowBlock, flowBusyText, flowCommandButton, flowEngine, flowNotice, flowSwitchable, installCommandFlow, leaveOpenCommand, openCommand, openWork, pressCommand, radialFixedItems, renderCommandFlow, repeatButton, runningCommands, sayBlocked, setFlowNotice } from './command-flow-ui.js';
+import { FLOW_NEEDS, canStartCommand, flowBlock, flowBusyText, flowEngine, flowNotice, flowSwitchable, installCommandFlow, leaveOpenCommand, openCommand, openWork, radialFixedItems, renderCommandFlow, runningCommands, sayBlocked, setFlowNotice } from './command-flow-ui.js';
 import { RIGHT_CLICK_PX, applyPicks, atEvent, bodyName, chooseAt, clearAllSelection, clearExtraSelection, commitSelection, currentSelection, describeFace, edgeLayerState, hoverEntity, onSelectBox, onSelectClick, pickingAllowed, preselectOther, referenceAt, renderHover, selectOptions, selectUI, selectView, selectionAllowed, selectionCandidates, selectionText, setHoverContext, setPreselectOther, setSelectUI, setSelectView, shownBodyIds, updateHover } from './canvas-selection.js';
+import { installKeyboard } from './keyboard-shortcuts.js';
 
 provideHooks({
   render, messageField, confirmAndRefocus, cancelAll, confirm, choosePlane, startModify, clickBody, setBodySelection, editExisting, focusAfterEnd,
   // Arrow functions declared further down: called through, so a call reaches them once they exist, as it did before.
   current: (...args) => current(...args), toNumber: (...args) => toNumber(...args), setInput: (...args) => setInput(...args),
-  relativePoint: (...args) => relativePoint(...args), editable: (...args) => editable(...args),
+  relativePoint: (...args) => relativePoint(...args),
   closeMenu: (...args) => closeMenu(...args),
   isValid: (...args) => isValid(...args),
   fieldsOf: (...args) => fieldsOf(...args),
@@ -196,9 +197,7 @@ const selectButton = $('#select-tool');
 const selectMenuButton = $('#select-menu-button');
 const selectMenu = $('#select-bar');
 // Assemble (assemble-ui.js): New Component, Joint, As-built Joint, Joint Origin, Rigid Group, Drive Joints, Joint Limits, Motion Link.
-let assembleBrowser;
 // Modify > Change Parameters (parameters-ui.js): a docked, non-modal dialog; it changes the document only through editor.changeParameters.
-let parametersUI;
 const modifyAlignItem = $('#modify-menu-align');
 const assembleMenuButton = $('#assemble-menu-button');
 const assembleMenu = $('#assemble-menu');
@@ -208,7 +207,6 @@ const modifyManageMaterialsItem = $('#modify-menu-manage-materials');
 const modifyParametersItem = $('#modify-menu-parameters');
 const bodyContext = $('#body-context');
 const propertiesPanel = $('#properties-panel');
-let propertiesBody = null;
 const patternButton = $('#tool-pattern');
 const patternMenuItems = { rect: $('#modify-menu-pattern-rect'), circ: $('#modify-menu-pattern-circ'), path: $('#modify-menu-pattern-path') };
 const modifyMenuButton = $('#modify-menu-button');
@@ -327,7 +325,6 @@ let pendingOperation = 'new';
 let pointer = null;
 let pressed = null;
 let bodiesSignature = '';
-let timelineUI;
 // The support face's centre marker, its latest state, and what the pointer snaps to before the first click (anchorSnap in
 // centre-snap.js: the support face's centre or a circle centre, or null).
 let centerMarker;
@@ -399,7 +396,6 @@ function holeInstant(state) {
     committed: committedStep(state), equal: featureEqual, build: (mesh) => buildHoleProxy(mesh, drawn.candidate, drawn.axes, drawn.depths) }), state, memo: holeCommand.memo });
 }
 // Inspect > Measure: a read-only command with its own selection; see inspect-ui.js.
-let componentUI;
 // Insert ▸ Canvas, SVG, DXF and Decal (insert-ui.js).
 // Linked parts (parts-ui.js).
 let partsUI;
@@ -2027,7 +2023,7 @@ function renderProperties(state) {
   propertiesPanel.hidden = !propertiesBody;
   if (!propertiesBody) return;
   const body = state.mesh?.bodies.find((item) => item.id === propertiesBody);
-  if (!body) { propertiesBody = null; propertiesPanel.hidden = true; return; }
+  if (!body) { setPropertiesBody(null); propertiesPanel.hidden = true; return; }
   const assembly = assemblyOf(state.metadata);
   const materials = materialsOf(state.metadata);
   const material = bodyMaterial(materials, body.id, ownerChainOf(assembly));
@@ -2085,7 +2081,7 @@ bodyContext.addEventListener('click', (event) => {
   const id = bodyContext.dataset.body;
   bodyContext.hidden = true;
   if (!action || !id) return;
-  if (action === 'properties') { propertiesBody = id; render(editor.state); return; }
+  if (action === 'properties') { setPropertiesBody(id); render(editor.state); return; }
   if (action === 'visibility') { setBodiesHidden(selection.includes(id) ? selection : [id], event.target.closest('[data-body-action]').dataset.hide === 'true'); return; }
   if (action === 'show-all') { showAllBodies(); return; }
   const targets = selection.includes(id) ? [...selection] : [id];
@@ -2105,7 +2101,7 @@ bodiesEye.addEventListener('click', () => {
   if (!ids.length) return;
   setBodiesHidden(ids, ids.some((id) => !isBodyHidden(assembly, id)));
 });
-$('#properties-close').addEventListener('click', () => { propertiesBody = null; render(editor.state); });
+$('#properties-close').addEventListener('click', () => { setPropertiesBody(null); render(editor.state); });
 function startAppearance() { closeMenu(); if (appearanceUI?.open()) render(editor.state); }
 function startMaterial(manage = false) { closeMenu(); if (materialUI?.open({ manage })) render(editor.state); }
 function startAlign() {
@@ -2249,12 +2245,12 @@ if (viewport) {
     editStep: (index) => editExisting(index), deleteStep: (id) => timelineUI?.requestDelete(id),
   }));
   assembleUI.attachListeners();
-  assembleBrowser = createAssembleBrowser({
+  setAssembleBrowser(createAssembleBrowser({
     editor, folder: $('#browser-joints'), assemble: assembleUI, displayName, edit: (index) => editExisting(index),
     drive: (id) => startAssemble('drive', { joint: id }), limits: (id) => startAssemble('limits', { joint: id }),
     rename: (id) => { const row = document.querySelector(`.joint-row[data-joint="${id}"]`); const button = row?.querySelector('.joint-name'); if (row && button) renameBrowserRow(row, button, id, displayName(editor.state.features, id)); },
     remove: (id) => timelineUI?.requestDelete(id), changed: () => render(editor.state),
-  });
+  }));
   setAppearanceUI(createAppearanceUI({
     editor, viewport, container, changed: () => render(editor.state), canStart: () => canStartCommand(),
     getSelection: () => {
@@ -2272,7 +2268,7 @@ if (viewport) {
     densityOf: (id) => densityOfBody(editor.state, id), volumeOf: (id) => exactVolumeOf(editor.state, id), bodyName: (id) => bodyName(editor.state, id),
   }));
   materialUI.attachListeners();
-  parametersUI = createParametersUI({ editor, changed: () => render(editor.state), selectFeature: (id) => timelineUI?.select(id) });
+  setParametersUI(createParametersUI({ editor, changed: () => render(editor.state), selectFeature: (id) => timelineUI?.select(id) }));
   parametersUI.attachListeners();
   setModifyUI(createModifyUI({
     editor, viewport, formatMm, kernelReady: () => kernelState === 'ready', changed: () => render(editor.state), canStart: () => canStartCommand(),
@@ -2360,7 +2356,7 @@ if (viewport) setLibraryUI(createLibraryUI({
   getMeshBodies: () => editor.state.mesh?.bodies ?? [], getSelection: () => selection, getActiveComponent: () => componentUI?.active ?? 'root',
   canStart: () => canStartCommand(), notify: moduleNotify, changed: () => render(editor.state),
 }));
-if (viewport && solidAnalysisUI) componentUI = createComponentUI({
+if (viewport && solidAnalysisUI) setComponentUI(createComponentUI({
   // The local library's mark; a linked part's link (kind 'project') has its own (partOf).
   linkOf: (body) => { const link = editor.state.mesh?.bodies.find((item) => item.id === body)?.link; return link && !link.kind ? link : null; },
   linkStatus: (link) => libraryUI?.linkStatus(link) ?? 'unknown',
@@ -2377,7 +2373,7 @@ if (viewport && solidAnalysisUI) componentUI = createComponentUI({
   ground: (id, on) => { void assembleUI?.ground(id, on).then(() => render(editor.state)); },
   changed: () => render(editor.state),
   notify: moduleNotify,
-});
+}));
 if (viewport) setSketchUI(createSketchUI({
   instant: { begin: () => { setProfileDragging(true); profileCommand.pacer.begin(); }, live: () => profileCommand.live(),
     end: () => { setProfileDragging(false); profileCommand.pacer.end(); scheduleDragRender(); }, cancel: () => profileCommand.pacer.cancel(), shown: () => Boolean(profileShown) },
@@ -2509,7 +2505,7 @@ function showDocument(doc) {
   if (inspectUI?.active) inspectUI.close();
   if (solidAnalysisUI?.active) solidAnalysisUI.close();
   libraryUI?.closeSimilar({ restoreFocus: false });
-  propertiesBody = null;
+  setPropertiesBody(null);
   documentList.setActive(doc);
   setActiveDoc(doc);
   setKernelState(doc.kernelState);
@@ -2690,7 +2686,7 @@ void recoveryUI.start();
 // Speed Up Pattern (pattern-speedup-ui.js): the timeline step menu, Modify ▸ Speed Up Patterns and the slow-pattern hint.
 setPatternSpeedupUI(createPatternSpeedupUI({ target: () => ({ key: activeDoc, editor: activeDoc.editor, kernel: activeDoc.kernel }), container, menuItem: $('#modify-menu-pattern-speedup'), changed: () => render(editor.state), closeMenus: () => closeMenu() }));
 // Edit Feature on a timeline tile opens the same editor the matching tool uses.
-timelineUI = createTimelineUI({ editor, onEdit: (index) => editExisting(index), stepActions: { speedup: patternSpeedupUI.menuAction } });
+setTimelineUI(createTimelineUI({ editor, onEdit: (index) => editExisting(index), stepActions: { speedup: patternSpeedupUI.menuAction } }));
 render(editor.state);
 
 // ---- Command lifecycle -------------------------------------------------------
@@ -3312,14 +3308,13 @@ document.addEventListener('contextmenu', (event) => { if (radialMenu.open || onC
 // Display style (display-style.js): the canvas control opens a short menu; the palette lists the same entries; Alt+Z flips X-Ray.
 const displayStyleButton = $('#display-style-button');
 const displayStyleMenu = $('#display-style-menu');
-let displayStyleBeforeXray = 'shaded';
 const closeDisplayStyleMenu = () => { displayStyleMenu.hidden = true; displayStyleButton.setAttribute('aria-expanded', 'false'); };
 function setDisplayStyle(id, { remember = true } = {}) {
   if (!viewport) return;
   const before = viewport.displayStyle;
   viewport.setDisplayStyle(id);
   const now = viewport.displayStyle;
-  if (now === 'xray' && before !== 'xray') displayStyleBeforeXray = before;
+  if (now === 'xray' && before !== 'xray') setDisplayStyleBeforeXray(before);
   for (const item of displayStyleMenu.querySelectorAll('[data-display-style]')) item.setAttribute('aria-checked', String(item.dataset.displayStyle === now));
   displayStyleButton.dataset.style = now;
   if (remember) writeDisplayStyle(window.localStorage, now);
@@ -3814,180 +3809,9 @@ redoButton.addEventListener('click', () => { if (!drawingUI?.editing) void edito
 // While a sketch is being drawn, Fit frames the model along the current view (as Fusion's Fit does), so the sketch's square,
 // orthographic plan view stays; elsewhere it returns to the Home direction.
 fitButton.addEventListener('click', () => viewport?.fit(!['draw', 'spat'].includes(container.dataset.sketchPhase)));
-const editable = (target) => target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"]');
-// An open modal dialog (any <dialog> shown with showModal: the project name, export, timeline, Cancel Sketch and any added later)
-// owns the keyboard: no shortcut and no command underneath may act on its keys.
-const modalDialogOpen = () => [...document.querySelectorAll('dialog[open]')].some((dialog) => { try { return dialog.matches(':modal'); } catch { return true; } });
-// Enter on a button of a command panel (or the sketch ribbon) that was reached with the keyboard presses that button, as on any
-// page: Cancel cancels, an option button toggles. The panel's OK button, and a button that only kept the focus after a mouse
-// click, still let Enter mean OK.
-const pressesFocusedButton = (event) => {
-  if (event.key !== 'Enter' || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return false;
-  const button = event.target instanceof HTMLElement ? event.target.closest('button') : null;
-  if (!button || button.disabled || button.id.endsWith('-ok') || !button.closest('section[id$="-panel"], #sketch-ribbon')) return false;
-  return reachedByKeyboard(button);
-};
-// The keys that only change the picture: they work during a sketch and during Pattern too, where every other key is the command's.
-function displayKey(event) {
-  if (editable(event.target)) return false;
-  // Numpad views: 1 front, 3 right, 7 top, with Ctrl the opposite side; 0 home.
-  if (!event.repeat && VIEW_KEYS[comboOf(event)] && viewport) { event.preventDefault(); viewFaceButtons.get(VIEW_KEYS[comboOf(event)]).click(); return true; }
-  // ` opens the radial menu at the pointer (hold, move, release; or tap and click).
-  if (isRadialKey(event) && !document.querySelector('dialog[open]')) {
-    event.preventDefault();
-    if (!event.repeat) {
-      const box = container.getBoundingClientRect();
-      radialMenu.openAt(lastPointer.inside ? lastPointer.x : box.left + box.width / 2, lastPointer.inside ? lastPointer.y : box.top + box.height / 2, { hold: radialGestureAllowed() ? 'key' : null });
-    }
-    return true;
-  }
-  return false;
-}
-window.addEventListener('keydown', (event) => {
-  if (event.isComposing) return;
-  if (modalDialogOpen()) return;
-  // A key after a blocked start ends its notice (the key may give a new one).
-  if (!['Shift', 'Control', 'Alt', 'Meta', 'AltGraph'].includes(event.key)) clearFlowNotice();
-  // The open command palette or radial menu owns the keyboard: its own handler takes every key.
-  if (commandPalette.open || radialMenu.open) return;
-  if (isRibbonToggleKey(event)) { event.preventDefault(); if (!event.repeat) ribbonToggle.toggle(); return; }
-  // A timeline dialog or menu owns the keyboard (Esc, Enter, arrows) until it closes.
-  if (timelineUI?.modalOpen()) return;
-  if (isPaletteKey(event)) { event.preventDefault(); if (!event.repeat) commandPalette.show(); return; }
-  // Alt+Z flips X-Ray on and off, in any state: it changes the picture only.
-  if (isXrayKey(event) && !editable(event.target)) { event.preventDefault(); if (!event.repeat) setDisplayStyle(toggleXray(viewport?.displayStyle, displayStyleBeforeXray)); return; }
-  // Space opens it too, in a sketch as well, unless a field or a keyboard-focused control wants the key or a dialog is open.
-  if (isPaletteSpace(event, reachedByKeyboard) && !document.querySelector('dialog[open]')) { event.preventDefault(); if (!event.repeat) commandPalette.show(); return; }
-  // Shift+Space lists only what can run right now, given what is selected.
-  if (event.key === ' ' && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !editable(event.target) && !document.querySelector('dialog[open]')) {
-    event.preventDefault();
-    if (!event.repeat) commandPalette.show({ available: true });
-    return;
-  }
-  // Esc abandons a box being dragged and leaves the selection as it was.
-  if (event.key === 'Escape' && selectUI?.cancelBox()) { event.preventDefault(); return; }
-  if (pressesFocusedButton(event)) return;
-  // Pattern and a sketch take their own keys; of the rest only the display keys get through (no Solid shortcut starts a second command).
-  if (patternUI?.active) {
-    if (patternUI.key(event)) { if (event.key === 'Escape' && !patternUI.active) focusAfterEnd(); }
-    else if (!commandKey(event)) displayKey(event);
-    return;
-  }
-  if (insertUI?.key(event)) return;
-  if (roundKey(event)) return;
-  const { phase } = current().state;
-  // A key the user assigned in the palette runs its command ahead of any built-in key of the same name. A field keeps its
-  // typing, a size being typed keeps its digits, and a key whose command is not offered here falls through to the built-ins.
-  if (keymap.size && !editable(event.target) && !document.querySelector('dialog[open]') && !((phase === 'size' || sketchUI?.typingSize) && /^[-0-9.]$/.test(event.key))) {
-    const assigned = keymap.commandFor(comboOf(event));
-    const command = assigned ? collectCommands(document).find((item) => item.key === assigned) : null;
-    if (command) {
-      event.preventDefault();
-      event.stopPropagation();
-      // A Solid command that cannot start says why (command flow); any other unavailable command stays quiet as before.
-      if (!event.repeat && (!command.disabled || flowCommandButton(command.button) || command.button === repeatButton)) pressCommand(command.button);
-      return;
-    }
-  }
-  // The Drawing workspace takes its own keys (Esc, Enter, Delete, F, Undo / Redo); no modeling key reaches the hidden model.
-  if (drawingUI?.active) { drawingUI.key(event); return; }
-  // A sketch takes its own keys. Its profile Extrude is a Solid command like any other: a command key accepts it and starts that command.
-  if (sketchUI?.active) { if (!sketchUI.key(event) && !(sketchUI.extrudeOptions && commandKey(event))) displayKey(event); return; }
-  const state = editor.state;
-  // Esc with no command open stops a Speed Up Pattern check first (pattern-speedup-ui.js): an edit waiting behind it then goes first.
-  if (event.key === 'Escape' && !commandOpen() && patternSpeedupUI?.cancel()) { event.preventDefault(); event.stopPropagation(); return; }
-  // Esc stops a long operation that runs with no command open (Undo, a marker move, Delete, Open…): nothing is changed.
-  if (event.key === 'Escape' && state.pending && !state.draft && !commandOpen()) {
-    event.preventDefault();
-    event.stopPropagation();
-    if (!event.repeat) stopOperation();
-    return;
-  }
-  if (event.key === 'Escape' && assembleUI?.dragCancel()) { event.preventDefault(); return; }
-  if (event.key === 'Escape' && (!selectMenu.hidden || !createMenu.hidden || !modifyMenu.hidden || !constructMenu.hidden || !inspectMenu.hidden || !insertMenu.hidden || !assembleMenu.hidden)) { const wasSelectOpen = !selectMenu.hidden; closeMenu(); if (wasSelectOpen) selectMenuButton.focus(); event.preventDefault(); return; }
-  if (event.key === 'Escape' && componentUI?.menuOpen) return;
-  if (libraryUI?.key(event)) return;
-  if (appearanceUI?.key(event) || materialUI?.key(event) || parametersUI?.key(event)) return;
-  if (event.key === 'Escape' && !propertiesPanel.hidden) { propertiesBody = null; render(editor.state); event.preventDefault(); return; }
-  if (event.key === 'Escape' && assetUI?.active) { event.preventDefault(); event.stopPropagation(); assetUI.cancel(); render(editor.state); return; }
-  if (event.key === 'Enter' && !event.repeat && assetUI?.kind === 'stl-batch' && !editor.state.pending) { event.preventDefault(); event.stopPropagation(); void confirm(); return; }
-  if(solidAnalysisUI?.active && solidAnalysisUI.key(event))return;
-  if (inspectUI?.active && inspectUI.key(event)) return;
-  if (event.key === 'Escape' && assembleBrowser?.menuOpen) return;
-  if (assembleUI?.active && (event.key === 'Escape' || event.key === 'Enter') && assembleUI.key(event)) return;
-  if ((state.draft || moveSession || extrudeEmpty || combineSession || planeSession || alignUI?.active || phase !== 'idle') && (event.key === 'Escape' || event.key === 'Enter')) {
-    if (event.key === 'Enter' && !state.draft && phase !== 'size') return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.repeat) return;
-    if (event.key === 'Escape') cancelAll();
-    else if (state.draft) void confirmAndRefocus();
-    else if (current().commitTyped()) enterEdit();
-    return;
-  }
-  if (phase === 'size' && /^[-0-9.]$/.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey && !editable(event.target)) {
-    // Fusion lets you type a size straight away: digits land in the first size field.
-    event.preventDefault();
-    labelInputs.length.focus();
-    labelInputs.length.value = event.key;
-    labelInputs.length.dispatchEvent(new Event('input', { bubbles: true }));
-    return;
-  }
-  // Esc puts an armed Fillet away and keeps the selection, as Esc aborts Plasticity's auto-invoked Fillet; a second Esc clears.
-  if (event.key === 'Escape' && phase === 'idle' && !state.draft && armedEdges && !roundSession) {
-    event.preventDefault();
-    if (!event.repeat) dismissArmedFillet();
-    return;
-  }
-  if (event.key === 'Escape' && phase === 'idle' && !state.draft && (selectionSize(currentSelection()) || selectedPlaneId || sketchUI?.selectedProfile || notice)) {
-    event.preventDefault();
-    clearAllSelection();
-    return;
-  }
-  if (editable(event.target)) return;
-  // Delete removes what is selected on the canvas (not Backspace); a timeline tile, a Browser row or a field keeps its own Delete.
-  if (event.key === 'Delete' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && deleteTargetsViewport(event)) {
-    event.preventDefault();
-    if (!event.repeat) void deleteSelection();
-    return;
-  }
-  if (displayKey(event)) return;
-  // 1 to 5 set the selection mode; Shift adds or removes that kind. Only while clicking selects (not in a command or a sketch).
-  if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat && /^Digit[1-5]$/.test(event.code) && pickingAllowed(editor.state)) {
-    const mode = selectModeForKey(event.code.slice(5));
-    if (mode && setSelectMode(mode.id, event.shiftKey)) { event.preventDefault(); return; }
-  }
-  // S searches commands, as Fusion's shortcut box does (inside a sketch S is the Select tool, taken above).
-  if (event.key.toLowerCase() === 's' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !event.repeat) {
-    event.preventDefault();
-    commandPalette.show();
-    return;
-  }
-  // V is Fusion's Toggle Visibility: it hides the selected bodies.
-  if (event.key.toLowerCase() === 'v' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !event.repeat && phase === 'idle' && !state.draft && selection.length) {
-    event.preventDefault();
-    hideSelectedBodies();
-    return;
-  }
-  const viewShortcut = event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat && kernelState === 'ready' ? commandForShiftShortcut(event.key) : null;
-  if (viewShortcut) { event.preventDefault(); startAnalysis(viewShortcut.id); return; }
-  // Fusion's command keys (F Fillet, M Move, E Extrude, Q Press Pull, A Appearance, I Measure, J Joint, Shift+J As-built Joint)
-  // press their ribbon button: with a command open that accepts it first, and a command that cannot start says why.
-  if (commandKey(event)) return;
-  const analysisShortcut = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !event.repeat && phase === 'idle' ? commandForShortcut(event.key) : null;
-  if (analysisShortcut) {
-    event.preventDefault();
-    startAnalysis(analysisShortcut.id);
-    return;
-  }
-  if (!(event.ctrlKey || event.metaKey) || event.altKey || kernelState !== 'ready' || phase !== 'idle' || planeSession || inspectUI?.active || solidAnalysisUI?.active || assetUI?.active || libraryUI?.active) return;
-  const key = event.key.toLowerCase();
-  if (key === 'z' || key === 'y') {
-    event.preventDefault();
-    if (key === 'y' || event.shiftKey) void editor.redo();
-    else void editor.undo();
-  }
-}, { capture: true });
+installKeyboard({
+  createMenu, selectMenuButton, selectMenu, assembleMenu, propertiesPanel, modifyMenu, inspectMenu, insertMenu, constructMenu, current, closeMenu, startAnalysis, commandOpen, ribbonToggle, keymap, radialMenu, commandPalette, radialGestureAllowed, VIEW_KEYS, viewFaceButtons, setSelectMode, reachedByKeyboard, deleteTargetsViewport, deleteSelection, hideSelectedBodies, enterEdit, focusAfterEnd, confirmAndRefocus, cancelAll, confirm, setDisplayStyle,
+});
 window.addEventListener('pagehide', (event) => {
   if (!event.persisted) { kernel.dispose(); viewport?.dispose(); }
 });

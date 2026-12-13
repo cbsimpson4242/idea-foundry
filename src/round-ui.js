@@ -18,7 +18,7 @@ import { expressionRecorder } from './expression-field.js';
 import { createExactPacer, createProxyMemo, instantPreview } from './instant-preview.js';
 import { container, status } from './app-elements.js';
 import { changedRoundTexts, roundStartSize, roundTexts, roundTouched, smallerRoundStart, startedRoundTexts } from './round-start.js';
-import { cancelAll, confirmAndRefocus, current, editable, messageField, relativePoint, render, setInput, toNumber, confirm } from './app-hooks.js';
+import { cancelAll, confirmAndRefocus, current, messageField, relativePoint, render, setInput, toNumber, confirm } from './app-hooks.js';
 import { assetUI, combineSession, editor, extrudeSession, faceSession, gizmoField, inspectUI, kernelState, lastPointer, libraryUI, modifyUI, moveSession, planeSession, roundSession, setHighlighted, setNotice, setPressPullArmed, setRoundSession, sketchUI, solidAnalysisUI, splitUI, viewportError, viewport } from './app-state.js';
 import { MIN_ROUND_SIZE, chamferTypeOf, edgeKey, edgeMatches, radiusTypeOf, roundEqual } from './round.js';
 import { DRAG_SETTLE_MS, renderInDrag, scheduleDragRender } from './drag-frames.js';
@@ -26,6 +26,7 @@ import { AUTO_FILLET_PREFERENCE, autoFilletEdges, roundSessionKey, selectionKey,
 import { renderGizmoField } from './typed-handles.js';
 import { noteInPanel, refuse, roundLineText } from './message-routing.js';
 import { selectionAllowed } from './canvas-selection.js';
+import { editable } from './keyboard-shortcuts.js';
 const $ = (selector) => document.querySelector(selector);
 const roundError = $('#round-error');
 // Not named *-note or *-error: the command-flow notice takes the first such line of the open panel.

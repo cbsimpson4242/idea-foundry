@@ -112,3 +112,15 @@ export let activeType = 'box';
 export function setActiveType(value) { activeType = value; }
 export let edgeLayer;
 export function setEdgeLayer(value) { edgeLayer = value; }
+export let assembleBrowser;
+export function setAssembleBrowser(value) { assembleBrowser = value; }
+export let parametersUI;
+export function setParametersUI(value) { parametersUI = value; }
+export let propertiesBody = null;
+export function setPropertiesBody(value) { propertiesBody = value; }
+export let timelineUI;
+export function setTimelineUI(value) { timelineUI = value; }
+export let componentUI;
+export function setComponentUI(value) { componentUI = value; }
+export let displayStyleBeforeXray = 'shaded';
+export function setDisplayStyleBeforeXray(value) { displayStyleBeforeXray = value; }

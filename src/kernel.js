@@ -2511,7 +2511,14 @@ function patternBodies(feature, bodies, history) {
 const instances = createInstanceKernel({
   failure,
   placedShape: (shape, place) => movedShape(shape, moveMotion(moveOf(place))),
-  namedCopy: (shape, definition, prefix) => { const sets = namesOf(definition); return sets ? namedRecord(shape, copyNames(sets, prefix)) : undefined; },
+  // An instance's faces: the definition's names under its step as a copy's (`<step>:copy#<name>`), or, placed by a Components pattern,
+  // under its instance as a pattern copy's (`<pattern>#<key>:<name>`).
+  namedCopy: (shape, definition, instance) => { const sets = namesOf(definition); return sets ? namedRecord(shape, instance.key !== undefined ? instanceNames(sets, instance.prefix, instance.key) : copyNames(sets, instance.prefix)) : undefined; },
+  patternLayout: (feature, bodies, history) => {
+    const resolver = createPatternReferenceResolver(history, bodies);
+    try { return timed('pattern:layout', () => patternTransforms(feature, resolver)); } finally { resolver.dispose(); }
+  },
+  withLayout: (body, metadata) => withPatternLayout(body, metadata),
   displayOf: (definition, place) => { const source = sourceDisplay(definition); return source ? { instance: { source, move: moveOf(place) } } : undefined; },
   carried: (definition, place) => {
     const move = moveOf(place), point = (p) => applyMove(move, p);
@@ -2526,7 +2533,7 @@ function applyFeature(feature, bodies, history = []) {
   const layouts = layoutsOf(bodies);
   // Instances (instance-kernel.js): instance steps, and every other step kept away from instance bodies it may not change, with each
   // instance following its definition afterwards.
-  const next = instances.guard(feature, bodies, (given) => applyFeatureGeometry(feature, given, history));
+  const next = instances.guard(feature, bodies, (given) => applyFeatureGeometry(feature, given, history), history);
   // Layout belongs to document history, not to one surviving shape. Keep it
   // through downstream moves, Boolean replacement and dress-ups as well.
   return next.map(body => withLayouts(body, bodies, layouts));

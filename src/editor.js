@@ -8,6 +8,7 @@ import { deletionImpact, timelinePlan } from './timeline.js';
 import { deepFreeze, jsonEqual, stateFreezing } from './immutable.js';
 import { nameBodies } from './body-mention.js';
 import { withTargets } from './extrude-targets.js';
+import { reconcileComponentPatterns } from './component-pattern.js';
 import { applyFaceRefresh } from './face-names.js';
 
 // Undo/Redo visits document transactions. The timeline marker is an independent view
@@ -296,7 +297,10 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
       const commit = nextCursor === null;
       if (commit) nextMetadata = settled(document, nextMetadata);
       const ready = prepared(document, nextMetadata);
-      if (commit) document = ready.document;
+      if (commit) {
+        document = ready.document;
+        nextMetadata = reconcileComponentPatterns(nextMetadata, features(), document);
+      }
       if (strict) refuseNewParameterErrors(nextMetadata, document);
       // The kernel pins the result of an accepted document (`accepted`) until the next one: Inspect and Export ask about it while
       // previews come and go (kernel.js createDocumentEvaluator).

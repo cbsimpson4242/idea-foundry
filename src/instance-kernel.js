@@ -16,12 +16,22 @@
 // A step may name an instance body only to move it, refer to it or remove it (instance.js INSTANCE_SAFE_TYPES); any other step that
 // names one fails, and every other step runs without the instance bodies, so no Boolean, extent or pattern reaches one. They are
 // handed on after the step's own bodies.
-import { INSTANCE_SAFE_TYPES, instanceBodyId } from './instance.js';
+//
+// A Components pattern (pattern.js objectType 'components'; component-pattern.js; docs/INSTANCES.md, A2) is an instance step for each
+// instance of its layout: every body of its components gives one instance body per instance (not the seed, not a suppressed one),
+// `<pattern>:<key>:<body>` (pattern.js patternInstanceId, as a Bodies pattern's copy), placed by the instance's transform. Its record
+// carries `instance.key`, so its faces are named as a pattern's copy's (`<pattern>#<key>:<name>`, topology-names.js instanceNames)
+// and stay those of instance <key> whatever the quantity or suppression. A body of the pattern that is itself an instance places
+// that instance's definition again, from where that instance is (its placement, then the pattern's transform), as Paste does.
+import { INSTANCE_SAFE_TYPES, MAX_INSTANCE_BODIES, instanceBodyId } from './instance.js';
 import { IDENTITY, compose, inverse, moveOf, transformOfMove } from './joint-math.js';
+import { isComponentPattern, patternInstanceId } from './pattern.js';
+import { patternPlacement } from './component-pattern.js';
 
-// `kit`: what kernel.js lends: { failure(feature, text), placedShape(shape, place), namedCopy(shape, defBody, prefix), displayOf(defBody,
-// place), carried(defBody, place) (threads, fastener, link and marks carried by the placement), isRigidStep(feature), free(shape),
-// isMesh(body) }.
+// `kit`: what kernel.js lends: { failure(feature, text), placedShape(shape, place), namedCopy(shape, defBody, instance) (the names
+// under `instance.prefix`, and `instance.key` for a pattern's), displayOf(defBody, place), carried(defBody, place) (threads, fastener,
+// link and marks carried by the placement), isRigidStep(feature), free(shape), isMesh(body), patternLayout(feature, bodies, history)
+// (pattern.js patternTransforms with the step's references resolved), withLayout(body, metadata) (a pattern's layout on a body) }.
 export function createInstanceKernel(kit) {
   const isInstance = (body) => Boolean(body.instance);
   const liveDefinitions = (bodies) => new Set(bodies.filter(isInstance).map((body) => body.instance.of));
@@ -34,7 +44,7 @@ export function createInstanceKernel(kit) {
       delete record.lineage;
       delete record.display;
       delete record.names;
-      const names = kit.namedCopy(shape, definition, fields.instance.prefix);
+      const names = kit.namedCopy(shape, definition, fields.instance);
       if (names) record.names = names;
       const display = kit.displayOf(definition, place);
       if (display) record.display = display;
@@ -90,9 +100,47 @@ export function createInstanceKernel(kit) {
   }
   const plain = (body) => { const record = { ...body }; delete record.instance; return record; };
 
+  // A Components pattern: `layout` is its instances (pattern.js patternTransforms).
+  function patternInstances(feature, bodies, layout) {
+    const fail = (text) => { throw kit.failure(feature, text); };
+    const copies = layout.filter((transform) => !transform.seed && !transform.suppressed);
+    const byId = new Map(bodies.map((body) => [body.id, body]));
+    const seeds = feature.bodies.map((id) => {
+      const body = byId.get(id);
+      if (!body) fail(`Body ${id} no longer exists.`);
+      if (kit.isMesh(body) || !body.shape) fail(`Body ${id} is a mesh: only exact bodies can be placed again. Convert it to a solid first, or pattern the bodies.`);
+      if (!body.instance) return { id, definition: body, from: IDENTITY };
+      const definition = byId.get(body.instance.of);
+      if (!definition) fail(`Body ${body.instance.of}, the definition of ${id}, no longer exists.`);
+      return { id, definition, from: body.instance.place };
+    });
+    if (seeds.length * copies.length > MAX_INSTANCE_BODIES) fail(`A Components pattern places at most ${MAX_INSTANCE_BODIES} bodies: ${seeds.length} bodies × ${copies.length} instances is too many.`);
+    const ids = new Set(bodies.map((body) => body.id));
+    const created = [];
+    try {
+      for (const transform of copies) {
+        const motion = patternPlacement(transform);
+        for (const seed of seeds) {
+          const own = patternInstanceId(feature, transform.key, seed.id);
+          if (ids.has(own)) fail(`Generated body id ${own} already exists.`);
+          ids.add(own);
+          const place = compose(motion, seed.from);
+          created.push(made(seed.definition, place, { id: own, instance: { of: seed.definition.id, prefix: feature.id, key: transform.key, place }, pose: compose(place, seed.definition.pose ?? IDENTITY) }));
+        }
+      }
+    } catch (error) { created.forEach((body) => kit.free(body.shape)); throw error; }
+    return [...bodies, ...created];
+  }
+
   // Run one step (`run(bodies)`), keeping every instance right.
-  function guard(feature, bodies, run) {
+  function guard(feature, bodies, run, history = []) {
     if (feature.type === 'make-independent' || feature.type === 'instance-definition') return changeInstances(feature, bodies);
+    if (isComponentPattern(feature)) {
+      const layout = kit.patternLayout(feature, bodies, history), metadata = { id: feature.id, instances: layout };
+      const placed = patternInstances(feature, bodies, layout);
+      const next = bodies.some(isInstance) ? after(feature, bodies, placed) : placed;
+      return next.map((body) => kit.withLayout(body, metadata));
+    }
     // No instance yet: only an instance step itself changes anything here.
     if (!bodies.some(isInstance)) return feature.type === 'instance' ? placeInstances(feature, bodies) : run(bodies);
     if (feature.type === 'instance') return after(feature, bodies, placeInstances(feature, bodies));
@@ -158,7 +206,7 @@ export function createInstanceKernel(kit) {
         if (was && sameShape(definition, was)) {
           // The same exact shape (a new handle on it): at most its names changed.
           if (sameNames(definition, was)) { out.push(body); continue; }
-          const record = { ...body }, names = kit.namedCopy(body.shape, definition, body.instance.prefix);
+          const record = { ...body }, names = kit.namedCopy(body.shape, definition, body.instance);
           if (names) record.names = names; else delete record.names;
           out.push(record);
           continue;
@@ -183,9 +231,10 @@ export function createInstanceKernel(kit) {
   // An instance moved rigidly by `move` ({ t, r, pivot }): its placement takes the motion.
   const movedPlace = (instance, move) => ({ ...instance, place: compose(transformOfMove(move), instance.place) });
 
-  // What the model reports: [{ body, of, step, place }] (place as a move), or null when there is no instance.
+  // What the model reports: [{ body, of, step, place, key? }] (place as a move; key: the instance of a Components pattern `step`), or
+  // null when there is no instance.
   function report(bodies) {
-    const list = bodies.filter(isInstance).map((body) => ({ body: body.id, of: body.instance.of, step: body.instance.prefix, place: moveOf(body.instance.place) }));
+    const list = bodies.filter(isInstance).map((body) => ({ body: body.id, of: body.instance.of, step: body.instance.prefix, place: moveOf(body.instance.place), ...(body.instance.key !== undefined ? { key: body.instance.key } : {}) }));
     return list.length ? list : null;
   }
 

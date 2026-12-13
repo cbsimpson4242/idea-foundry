@@ -674,7 +674,11 @@ SOLID. The right panel contains options and properties only.
   against a fixed line a circle of set size whose centre point is dragged stays against the line, under the pointer along
   it, and one moved by its centre handle slides along it under the pointer from the start of the drag, whether or not the
   pointer has crossed the line (moved straight towards the line before anything has moved, it has nowhere to slide and
-  the move is refused); a line end dragged to where the line could only be on the circle's other side stays on the
+  the move is refused, with the *Locked by sketch constraints* message). The message is the same all through one drag: it
+  is shown only while the drag has moved nothing and the move cannot either; once a move of the drag has moved the
+  geometry, a move that would leave the circle where it is shown (straight towards the line again in the column the drag
+  began in, the circle back where it began) is refused without a message, the sketch staying as shown; which moves are
+  accepted or refused, and what each shows, is as before; a line end dragged to where the line could only be on the circle's other side stays on the
   line, at the point of it nearest the pointer. Where the side cannot be kept (a circle or arc of free size whose centre
   point is dragged across a line that cannot move, wherever the pointer is beyond it and whatever else the sketch holds;
   moved by its centre handle, which keeps its size, one of free size only exactly one radius beyond such a line), the move
@@ -694,10 +698,20 @@ SOLID. The right panel contains options and properties only.
   vertical instead when the label is dragged beside it), a circle (diameter), an arc (radius), an
   ellipse (the radius of the nearer axis), two points (aligned, horizontal or vertical distance by
   where the label is), a point and a line, two parallel lines (their distance) or two other lines
-  (the angle in the label's quadrant); circles and arcs stand for their centres in distances. Click
+  (the angle of the sector the label is in); circles and arcs stand for their centres in distances. Click
   where the label goes; the value editor opens on it (Enter applies). Labels drag, double-click to
   edit, and select for Delete; a selected radius can be shown as a diameter and back, and any
-  dimension can be made driven. Arc length and offset distances are dimensions too. The panel's
+  dimension can be made driven. An angle between two lines (or their extensions, where the lines do not reach each
+  other) measures the sector, of the four the two lines make, that the label is in, at any angle between the lines (a
+  label just inside the 120° sector of lines at 120° measures 120°, not the 60° beside it), as the drawing dimension
+  tool does; its arc and text are drawn in that sector and a typed value sets that sector's angle. A label exactly on a
+  line counts as in the sector on the side of the other line's direction; one on the intersection, or none (two lines
+  selected and dimensioned from the panel), measures the sector between the two lines' directions. The sector is chosen
+  when the dimension is placed: dragging the label afterwards only moves the label (one Undo step), into any sector,
+  for driving and driven dimensions alike, so the value, and any expression that uses it, does not change. Wherever the
+  label is, the arc is drawn, as before, at the label's distance from where the lines meet, in the sector measured, or in
+  the one opposite it when the label's direction is nearer the middle of that one. An angle is stored as before (whether the second line is taken the other way round, the turn's
+  sense, the value and the label's offset), so a sketch saved before opens, solves and is drawn exactly as it was. Arc length and offset distances are dimensions too. The panel's
   **Set dimension** still dimensions the selection with the typed value.
 - **Over-constraint**: a constraint or driving dimension that conflicts with what is there, or that
   is already determined by it, is refused with a message naming those constraints, and the last

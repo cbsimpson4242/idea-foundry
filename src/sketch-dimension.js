@@ -6,7 +6,7 @@
 // beside it, as in Fusion), a circle its diameter, an arc its radius, an ellipse the radius of the
 // axis nearest the pick; two points a distance (aligned, horizontal or vertical by where the label
 // is), a point and a line their distance, two parallel lines their distance and two other lines the
-// angle between them in the quadrant the label is in; circles and arcs stand for their centres in
+// angle between them in the sector the label is in; circles and arcs stand for their centres in
 // distances. constraintFor() maps picks to each constraint kind. Pure maths, no DOM.
 import { coordinates, curveOf, entityOf, entityPointIds, isDimension, ORIGIN, pointOf, X_AXIS, Y_AXIS } from './sketch-model.js';
 import { arcMiddle, arcSpan, distance } from './sketch-geometry.js';
@@ -78,11 +78,16 @@ export function dimensionFor(sketch, picks, label) {
     const [d1, d2] = [first, second].map((pick) => { const [a, b] = lineEnds(sketch, pick.id); return sub(b, a); });
     const sine = Math.abs(cross(unit(d1), unit(d2)));
     if (sine < 1e-6) return done({ type: 'distance', lines: [first.id, second.id] });
-    // The quadrant of the label about the intersection chooses which angle is measured.
+    // The sector of the label about the intersection chooses which angle is measured: of the four sectors the two lines (or
+    // their extensions) make, the one between the half-lines ±d1 and ±d2 whose positive combination is the label's direction
+    // (toward = a d1 + b d2: the signs of a and b), as the drawing dimension tool does (drawing-measure.js). The signs of the
+    // dot products with d1 and d2 tell the sector only where the lines are square. A label on a line counts as in the sector
+    // on the side of the other line's direction; one on the intersection (no direction) or none at all, the sector of d1 + d2.
+    // Stored as before: `flip` where the signs differ, `sense` the turn from d1 to the other half-line.
     const [a1, b1] = lineEnds(sketch, first.id), [a2, b2] = lineEnds(sketch, second.id);
     const x = intersect(a1, b1, a2, b2) ?? a1;
     const toward = label ? sub(label, x) : add(unit(d1), unit(d2));
-    const s1 = dot(toward, d1) >= 0 ? 1 : -1, s2 = dot(toward, d2) >= 0 ? 1 : -1;
+    const [s1, s2] = sectorSigns(toward, d1, d2);
     const v1 = scale(d1, s1), v2 = scale(d2, s2);
     const theta = Math.atan2(cross(v1, v2), dot(v1, v2));
     const spec = { type: 'angle', lines: [first.id, second.id], ...(s1 !== s2 ? { flip: true } : {}), sense: theta >= 0 ? 1 : -1 };
@@ -100,6 +105,11 @@ export function dimensionFor(sketch, picks, label) {
   if (p === q) return { error: 'These share a centre: their distance is zero.' };
   const orient = label ? orientFor(pointAt(sketch, p), pointAt(sketch, q), label) : 'aligned';
   return done({ type: 'distance', points: [p, q], ...(orient !== 'aligned' ? { orient } : {}) });
+}
+// The signs along d1 and d2 of the sector `toward` is in (toward = a d1 + b d2; a or b of 0 counts as positive).
+function sectorSigns(toward, d1, d2) {
+  const den = cross(d1, d2);
+  return [cross(toward, d2) / den >= 0 ? 1 : -1, cross(d1, toward) / den >= 0 ? 1 : -1];
 }
 function intersect(a, b, c, d) {
   const r = sub(b, a), s = sub(d, c), den = cross(r, s);

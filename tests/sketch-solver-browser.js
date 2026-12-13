@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { createProjector } from './projection.js';
 import { planePoint } from '../src/frames.js';
 import { splineModel, splinePoint } from '../src/sketch-curves.js';
+import { dimensionGeometry, labelPoint } from '../src/sketch-dimension.js';
 
 import { armFileChooser } from './file-chooser.js';
 import { originPlane } from './origin-pick.js';
@@ -192,6 +193,48 @@ export async function exerciseSketchSolver(page, mode) {
   assert.equal((await draft(page)).constraints.find((c) => c.id === d.id).value, 8, 'undo the typed value');
   await page.getByRole('button', { name: 'Draft Redo', exact: true }).click();
   assert.equal((await draft(page)).constraints.find((c) => c.id === d.id).value, 9);
+  // An obtuse angle: lines at 0° and 120° from (10, 10), the label placed inside the 120° sector near the first line measures
+  // 120° (not the 60° beside it), and a typed value sets that angle. Dragged into the 60° sector beside it, only the label
+  // moves: the dimension still measures the obtuse angle as typed (shown so all through the drag), as one Undo step.
+  await fresh(page); await create(page);
+  await tool(page, 'Line'); await typedPoint(page, 10, 10); await typedSize(page, 20, 0); await page.keyboard.press('Escape');
+  await typedPoint(page, 10, 10); await typedSize(page, 20, 120); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+  {
+    const polar = (deg, r) => [10 + r * Math.cos(deg * Math.PI / 180), 10 + r * Math.sin(deg * Math.PI / 180)];
+    d = await dimensionAt(page, [polar(0, 10), polar(120, 10)], polar(10, 14));
+    s = await draft(page);
+    assert.equal(d.type, 'angle');
+    near(d.value, 120, 1e-6, 'the obtuse sector');
+    const [e1, e2] = d.lines.map((id) => entity(s, id)), angleOf = (t) => { const [u, v] = [lineDir(t, entity(t, e1.id)), lineDir(t, entity(t, e2.id))]; return Math.acos((u[0] * v[0] + u[1] * v[1]) / Math.hypot(...u) / Math.hypot(...v)) * 180 / Math.PI; };
+    near(angleOf(s), 120, 1e-5, 'the lines as drawn');
+    const edit = page.getByLabel('Edit dimension value', { exact: true });
+    await edit.waitFor({ state: 'visible' }); await edit.fill('100'); await edit.press('Enter'); await edit.waitFor({ state: 'detached' });
+    s = await draft(page);
+    near(angleOf(s), 100, 1e-5, 'typed 100° sets the obtuse sector');
+    // Drag the label into the 60° sector beside it (between 120° and 180° from the first line).
+    const text = page.locator(`.sk-dimension[data-dimension="${d.id}"]`), box = await boxOf(text);
+    // Towards the middle of that sector (between the second line and the first one's other way), 14 from where they meet.
+    const shown = s.constraints.find((c) => c.id === d.id), g = dimensionGeometry(s, shown);
+    const [u1, u2] = [lineDir(s, entity(s, e1.id)), lineDir(s, entity(s, e2.id))].map((v) => v.map((k) => k / Math.hypot(...v)));
+    const mid = [u2[0] - u1[0], u2[1] - u1[1]].map((k, i, m) => k / Math.hypot(...m));
+    const to0 = [g.anchor[0] + 14 * mid[0], g.anchor[1] + 14 * mid[1]], from = await at(page, labelPoint(s, shown)), to = await at(page, to0);
+    const grab = [box.x + box.width / 2, box.y + box.height / 2], before = await text.textContent();
+    assert.match(before, /^100(\.0+)?°$/, 'the typed value is shown');
+    await page.mouse.move(...grab); await page.mouse.down();
+    await page.mouse.move(grab[0] + (to.x - from.x), grab[1] + (to.y - from.y), { steps: 8 });
+    assert.equal(await text.textContent(), before, 'the value shown while the label is dragged');
+    await page.mouse.up();
+    const after = await draft(page), moved = after.constraints.find((c) => c.id === d.id);
+    const { label: movedLabel, ...movedRest } = moved, { label: shownLabel, ...shownRest } = shown;
+    assert.deepEqual(movedRest, shownRest, 'flip, sense and value as they were: only the label moves');
+    assert.notDeepEqual(movedLabel, shownLabel, 'the label moved');
+    assert.ok(Math.hypot(movedLabel[0] - (to0[0] - g.anchor[0]), movedLabel[1] - (to0[1] - g.anchor[1])) < 0.5, `the label is in the sector beside it: ${movedLabel}`);
+    assert.equal(await text.textContent(), before, 'the value shown after the drag');
+    near(angleOf(after), 100, 1e-5, 'the lines keep the typed angle');
+    assert.deepEqual(after.points, s.points, 'the label drag moves no geometry');
+    await page.getByRole('button', { name: 'Draft Undo', exact: true }).click();
+    assert.deepEqual((await draft(page)).constraints.find((c) => c.id === d.id), shown, 'one Undo step back');
+  }
   // Fully constrained state: the rectangle anchored at the origin with its two sizes.
   await fresh(page); await create(page);
   await rect(page, [5, 5], [20, 10]);
@@ -350,6 +393,34 @@ export async function exerciseSketchSolver(page, mode) {
   near(pt(s, tc.c)[0], snapped([-6, 2])[0], 1e-6, 'towards the fixed line: the circle slid along it under the pointer');
   near(pt(s, tc.c)[1], 5, 1e-6, 'towards the fixed line: one radius above it');
   tangencyHolds(s);
+  // One drag, the message the same all through it: straight towards the fixed line from rest is refused with the message
+  // (nothing can move); sideways the circle slides; back in the column the drag began in and towards the line again, the
+  // circle stays where it is shown and no message comes back.
+  {
+    const c0 = pt(s, tc.c);
+    // Zoomed in on the circle (the wheel) until the visible grid is fine enough for the pointer to be put a few mm apart.
+    const gridNow = () => page.evaluate(() => {
+      const [position, target] = JSON.parse(document.querySelector('#viewport canvas').dataset.camera);
+      return 10 ** Math.floor(Math.log10(Math.hypot(...position.map((v, i) => v - target[i])) / 6)) / 2;
+    });
+    for (let i = 0; i < 20 && (await gridNow()) > 1; i++) { const q = await at(page, c0); await page.mouse.move(q.x, q.y); await page.mouse.wheel(0, -240); await page.waitForTimeout(50); }
+    assert.ok((await gridNow()) <= 1, `grid ${await gridNow()}`);
+    const box = await boxOf(page.locator('[data-sketch-handle="move"] .sk-handle-hit'));
+    const from = await at(page, c0), x = box.x + box.width / 2, y = box.y + box.height / 2;
+    const pointer = async (p, steps = 6) => { const q = await at(page, p); await page.mouse.move(x + q.x - from.x, y + q.y - from.y, { steps }); };
+    const message = () => page.locator('#sketch-error').evaluate((node) => (node.hidden ? '' : node.textContent));
+    await page.mouse.move(x, y); await page.mouse.down();
+    await pointer([c0[0], 3]);
+    assert.match(await message(), /^Locked by sketch constraints/, 'straight towards the line from rest: refused, with the message');
+    await pointer([c0[0] + 4, 3]);
+    assert.equal(await message(), '', 'sideways: the circle slides, no message');
+    near(pt(await draft(page), tc.c)[0], c0[0] + 4, 1e-6, 'sideways: slid along the line under the pointer');
+    await pointer([c0[0], 3]); await pointer([c0[0], 2]);
+    assert.equal(await message(), '', 'back in the column the drag began in, towards the line: no message comes back');
+    assert.deepEqual(pt(await draft(page), tc.c), c0, 'shown where the drag began');
+    await page.mouse.up();
+    s = await draft(page); assert.deepEqual(pt(s, tc.c), c0);
+  }
   await page.keyboard.press('Escape'); await finish(page);
   console.log(`PASS ${mode}: a circle Tangent to a line, dragged by its centre across it, keeps its side (free line pushed, fixed line slid along), also moved towards the line`);
 

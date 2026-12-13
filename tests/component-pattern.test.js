@@ -11,6 +11,7 @@ import { validateAssembly } from '../src/components.js';
 import { PROJECT_VERSION, parseProject, projectVersionFor, serializeProject } from '../src/project.js';
 import { evaluateDocument, initializeKernel } from '../src/kernel.js';
 import { resolveFeatures } from '../src/document.js';
+import { createEditor } from '../src/editor.js';
 import { featureReferences, timelinePlan } from '../src/timeline.js';
 
 before(async () => initializeKernel({ wasmBinary: await readFile(new URL(import.meta.resolve('replicad-opencascadejs/wasm'))) }));
@@ -126,4 +127,59 @@ test('the timeline reads a Components pattern\'s sources from its bodies, never 
   const missing = timelinePlan([box(), pattern()], 2);
   assert.equal(missing.states[1].status, 'error');
   assert.match(missing.states[1].error, /f2/);
+});
+
+async function patternEditor(original = assembly()) {
+  const editor = createEditor({ evaluate: async (resolved) => evaluateDocument(resolved), cancel() {} });
+  const loaded = await editor.load({ features: [box(), { ...box('f2'), v: 40 }], metadata: { assembly: original } });
+  assert.equal(loaded.ok, true, loaded.error);
+  assert.ok(editor.begin(pattern()));
+  assert.equal(await editor.apply(editor.state.draft), true, editor.state.error);
+  assert.equal(editor.state.mesh.instances.length, 4);
+  return editor;
+}
+
+test('deleting a pattern or changing it to Bodies removes just its generated rows in the same Undo step', async () => {
+  const original = assembly([{ ...root, id: 'f3:other', name: 'Other', parent: 'root' }], [{ body: 'f3:other:body', component: 'f3:other' }]);
+  const editor = await patternEditor(original);
+  const linked = editor.state.metadata.assembly;
+  assert.equal(linked.components.length, 5);
+  assert.equal(await editor.setFeatureSuppressed(2, true), true);
+  assert.deepEqual(editor.state.metadata.assembly, linked);
+  assert.equal(await editor.undo(), true);
+  assert.equal(await editor.deleteFeature(2), true);
+  assert.deepEqual(editor.state.metadata.assembly, original);
+  assert.equal(editor.state.mesh.bodies.length, 2);
+  assert.equal(await editor.undo(), true);
+  assert.deepEqual(editor.state.metadata.assembly, linked);
+  assert.equal(editor.state.mesh.instances.length, 4);
+  assert.equal(await editor.redo(), true);
+  assert.deepEqual(editor.state.metadata.assembly, original);
+  assert.equal(await editor.undo(), true);
+  assert.ok(editor.begin(null, 2));
+  const independent = pattern({ objectType: 'bodies', objects: ['f1', 'f2'] });
+  delete independent.bodies;
+  assert.equal(await editor.apply(independent), true, editor.state.error);
+  assert.deepEqual(editor.state.metadata.assembly, original);
+  assert.equal(editor.state.mesh.bodies.length, 6);
+  assert.equal(await editor.undo(), true);
+  assert.deepEqual(editor.state.metadata.assembly, linked);
+  assert.equal(await editor.deleteFeature(0, { dependents: 'delete' }), true);
+  assert.deepEqual(editor.state.metadata.assembly, original);
+});
+
+test('parameter edits update ownership and deletion keeps added bodies and children', async () => {
+  const editor = await patternEditor();
+  const [first, second] = editor.state.features;
+  const more = pattern({ directions: [{ reference: { origin: 'X' }, count: 4, spacing: 50 }] });
+  assert.equal(await editor.changeParameters({ features: [first, second, more] }), true, editor.state.error);
+  const tree = structuredClone(editor.state.metadata.assembly);
+  assert.equal(tree.components.length, 5);
+  assert.equal(tree.owners.length, 8);
+  tree.components.push({ ...root, id: 'child', name: 'Child', parent: 'f3:1,0:component-1' });
+  tree.owners.push({ body: 'f9', component: 'f3:2,0:component-1' });
+  assert.equal(await editor.replaceDocument(editor.state.features, { ...editor.state.metadata, assembly: tree }), true);
+  assert.equal(await editor.deleteFeature(2), true);
+  assert.deepEqual(editor.state.metadata.assembly.components.map(({ id }) => id), ['root', 'component-1', 'f3:1,0:component-1', 'f3:2,0:component-1', 'child']);
+  assert.deepEqual(editor.state.metadata.assembly.owners, [...assembly().owners, { body: 'f9', component: 'f3:2,0:component-1' }]);
 });

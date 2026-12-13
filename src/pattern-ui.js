@@ -13,7 +13,7 @@ import { originPatternReference, edgePatternReference } from './pattern-referenc
 import { AXIS_PROMPT, DIRECTION_PROMPT, axisCandidateLabel, axisSegment, constructionSegment, patternAxisReference, pickAxisCandidate } from './axis-pick.js';
 import { NEW_PATTERN_BOOLEANS, combinesBooleans } from './pattern-speedup.js';
 import { assemblyOf, componentRows, ownerOf, ROOT } from './component-model.js';
-import { componentPatternMetadata, componentPatternSources, componentPatternSummary } from './component-pattern.js';
+import { componentPatternSources, componentPatternSummary } from './component-pattern.js';
 
 const $ = id => document.getElementById(id);
 
@@ -460,8 +460,8 @@ export function createPatternUI({ editor, viewport, container, changed, kernel =
     session = {
       objectType: feature.objectType, objects: [...feature.objects], kind: feature.kind,
       field: 'objects',
-      // Components: the step as it was (its components are kept or removed against it) and the bodies it stored.
-      ...(feature.objectType === 'components' ? { previous: feature, bodies: [...feature.bodies], storedComponents: { objects: JSON.stringify(feature.objects), bodies: [...feature.bodies] } } : {}),
+      // Components: keep the stored body selection while the component selection stays the same.
+      ...(feature.objectType === 'components' ? { bodies: [...feature.bodies], storedComponents: { objects: JSON.stringify(feature.objects), bodies: [...feature.bodies] } } : {}),
       directions: feature.kind === 'rectangular'
         ? feature.directions.map(d => ({ reference: d.reference, refLabel: labelForPatternRef(d.reference), count: d.count, spacing: d.spacing, mode: d.mode ?? 'spacing', distribution: d.distribution ?? feature.distribution ?? 'one-direction' }))
         : [defaultDir('X'), defaultDir('Y')],
@@ -571,13 +571,7 @@ export function createPatternUI({ editor, viewport, container, changed, kernel =
       return false;
     }
     const feature = candidate();
-    // A Components pattern commits the components of its instances with the step, as one Undo step (component-pattern.js).
-    let options;
-    if (feature.objectType === 'components') {
-      try { options = { metadata: componentPatternMetadata(editor.state.metadata, feature, session.previous ?? null) }; }
-      catch (error) { session.notice = `The components of the pattern could not be made: ${error instanceof Error ? error.message : String(error)}`; changed?.(); renderPanel(editor.state, { unavailable: false }); return false; }
-    }
-    const applied = await editor.apply(feature, options);
+    const applied = await editor.apply(feature);
     if (applied) { handles.end();session = null;handleHost.replaceChildren();handleHost.setAttribute('hidden',''); if (overlayHost) { overlayHost.replaceChildren(); overlayHost.setAttribute('hidden',''); } }
     return Boolean(applied);
   }

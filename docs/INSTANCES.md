@@ -119,11 +119,11 @@ would change it, becomes independent with Make Independent, Move with Create Cop
 that exists; at a later step, as in A1, removing or splitting the definition. Step reuse replays the step and every step after it
 (`stepReach` gives a Components pattern no narrower reach).
 
-### Metadata (`component-pattern.js`, `pattern-ui.js`)
+### Metadata (`component-pattern.js`, `editor.js`)
 
 Each instance of each picked component has its own component, id `<pattern>:<k>:<component>` (stable through quantity and
 suppression edits), named as Paste names an instance (`Bracket:2`, the first free name), under the picked component's parent. The
-panel commits them with the step (`editor.apply(feature, { metadata })`, one Undo step): `componentPatternAssembly` keeps the
+editor commits them with the step after evaluating parameters (one Undo step): `componentPatternAssembly` keeps the
 components of instances that remain (name, colour, visibility, grounding), adds components for new instances and removes those of
 instances that are gone, unless the user has since given one other bodies or child components. Picking (`componentPatternSources`)
 refuses the root, a component with sub-components, one with a mesh body or no bodies at the step, and the pattern's own results. An
@@ -141,7 +141,7 @@ Browser pick, preview, OK, Undo/Redo, quantity edit, Esc, suppression, an edit o
 ### Known limits of Pattern > Components
 
 - Components with sub-components (nested instances) are refused, as in A1.
-- Deleting or suppressing the step in the timeline does not change the metadata: its components stay in the Browser, without bodies.
+- Suppressing a whole step keeps its Browser rows for restoration. Deleting it or switching object type removes its empty rows and leaves any added bodies and child components in place.
 - A component the step made keeps its id when unsuppressed again, but a new component (fresh name and colour) when it was removed.
 - Rotated placements copy geometry (C1: only translations share it).
 

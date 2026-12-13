@@ -9,14 +9,15 @@
 // Instance bodies are `<pattern>:<key>:<body>` (pattern.js patternInstanceId) and their components `<pattern>:<key>:<component>`
 // (componentPatternComponentId), so the bodies and components of instance <key> keep their ids whatever the quantity, the spacing or
 // the suppression of the other instances: references, colours, visibility and joints made on one stay with it.
-import { patternKeys } from './pattern.js';
+import { jsonEqual } from './immutable.js';
+import { isComponentPattern, patternKeys, validatePattern } from './pattern.js';
 import { compose, rotation, translation, IDENTITY } from './joint-math.js';
-import { instanceName } from './instance.js';
-import { assemblyOf, ownerOf, withAssembly } from './component-model.js';
+import { instanceName, MAX_INSTANCE_BODIES } from './instance.js';
+import { assemblyOf, withAssembly } from './component-model.js';
 
 // The project version that first stores a Components pattern (project.js): version 25 refuses the object type.
 export const COMPONENT_PATTERN_VERSION = 26;
-export const usesComponentPatterns = (features) => (features ?? []).some((feature) => feature?.type === 'pattern' && feature.objectType === 'components');
+export const usesComponentPatterns = (features) => (features ?? []).some(isComponentPattern);
 
 // A pattern instance's transform (pattern.js patternTransforms: rotate about rotation.point, then translate) as a rigid transform
 // { R, t } (joint-math.js), the placement of an instance made by it.
@@ -51,12 +52,17 @@ export function componentPatternSources({ components, assembly, rows, kinds = ne
   return { sources, bodies: sources.flatMap((source) => source.bodies) };
 }
 
+function copyKeys(feature) {
+  const suppressed = new Set(feature.suppressed ?? []);
+  return patternKeys(feature).slice(1).filter((key) => !suppressed.has(key));
+}
+
 // The components a Components pattern step makes: one per picked component per instance (not the seed, not a suppressed one),
 // [{ id, key, source, bodies }] in layout order. `owners`: body id -> the picked component owning it (from componentPatternSources, or
 // the metadata when the step was made).
 export function plannedComponents(feature, owners) {
-  const seed = patternKeys(feature)[0], suppressed = new Set(feature.suppressed ?? []);
-  const keys = patternKeys(feature).filter((key) => key !== seed && !suppressed.has(key));
+  const keys = copyKeys(feature);
+  if (feature.bodies.length * keys.length > MAX_INSTANCE_BODIES) throw new Error(`A Components pattern places at most ${MAX_INSTANCE_BODIES} bodies.`);
   const sources = feature.objects.map((component) => ({ component, bodies: feature.bodies.filter((body) => owners.get(body) === component) })).filter((item) => item.bodies.length);
   return keys.flatMap((key) => sources.map(({ component, bodies }) => ({
     id: componentPatternComponentId(feature.id, key, component), key, source: component,
@@ -71,19 +77,24 @@ export function plannedComponents(feature, owners) {
 // `assembly` is validated (components.js) by the caller's withAssembly.
 export function componentPatternAssembly({ assembly, feature, previous = null, owners }) {
   const next = structuredClone(assembly);
-  const planned = plannedComponents(feature, owners);
+  const planned = feature ? plannedComponents(feature, owners) : [];
   const plannedIds = new Set(planned.map((item) => item.id));
-  const madeBodies = (step) => (step ? new Set(plannedComponents(step, owners).flatMap((item) => item.bodies)) : new Set());
-  const ours = new Set([...madeBodies(previous), ...planned.flatMap((item) => item.bodies)]);
-  const prefix = `${feature.id}:`;
-  // The pattern's own bodies leave every component; each planned component gets its own back below.
-  next.owners = next.owners.filter((owner) => !ours.has(owner.body) && !owner.body.startsWith(prefix));
-  // Components this step made and makes no longer.
-  const stale = next.components.filter((component) => component.id.startsWith(prefix) && !plannedIds.has(component.id));
-  for (const component of stale) {
-    const used = next.owners.some((owner) => owner.component === component.id) || next.components.some((item) => item.parent === component.id);
-    if (!used) next.components = next.components.filter((item) => item.id !== component.id);
+  const plannedBodies = new Set(planned.flatMap((item) => item.bodies));
+  // Use the old recipe, even when a source body has since moved to a different component.
+  // A common id prefix alone is insufficient evidence that a row belongs to this step.
+  const oldBodies = new Set(), stale = new Set();
+  if (previous) {
+    for (const key of copyKeys(previous)) {
+      for (const body of previous.bodies) oldBodies.add(`${previous.id}:${key}:${body}`);
+      for (const source of previous.objects) {
+        const id = componentPatternComponentId(previous.id, key, source);
+        if (!plannedIds.has(id)) stale.add(id);
+      }
+    }
   }
+  next.owners = next.owners.filter(({ body }) => !oldBodies.has(body) && !plannedBodies.has(body));
+  const used = new Set([...next.owners.map((owner) => owner.component), ...next.components.map((item) => item.parent)]);
+  next.components = next.components.filter(({ id }) => !stale.has(id) || used.has(id));
   const names = next.components.map((component) => component.name);
   for (const item of planned) {
     if (!next.components.some((component) => component.id === item.id)) {
@@ -98,18 +109,49 @@ export function componentPatternAssembly({ assembly, feature, previous = null, o
   return next;
 }
 
-// The document metadata a Components pattern step commits with (its own Undo step): `metadata` as it is, the step as it will be, and
-// as it was (null for a new step). The bodies' owners are read from the component tree.
-export function componentPatternMetadata(metadata, feature, previous = null) {
-  const assembly = assemblyOf(metadata);
-  const owners = new Map(feature.bodies.map((body) => [body, ownerOf(assembly, body)?.id ?? 'root']));
-  return withAssembly(metadata, componentPatternAssembly({ assembly, feature, previous, owners }));
+// Reconcile on commit, after expressions resolve. This includes parameter edits, deletion of
+// dependents and switching object type. Undo, Redo and marker moves use the saved tree as-is.
+export function reconcileComponentPatterns(metadata, before, after) {
+  if (!usesComponentPatterns(before) && !usesComponentPatterns(after)) return metadata;
+  const prior = new Map(before.filter(isComponentPattern).map((step) => [step.id, step]));
+  const patterns = after.filter(isComponentPattern);
+  const current = new Set(patterns.map((step) => step.id));
+  let assembly;
+  function update(feature, previous) {
+    if (previous) validatePattern(previous);
+    if (feature) validatePattern(feature);
+    if (previous && feature && jsonEqual(previous.objects, feature.objects) &&
+        jsonEqual(previous.bodies, feature.bodies) && jsonEqual(copyKeys(previous), copyKeys(feature))) return;
+    assembly ??= assemblyOf(metadata);
+    const owners = new Map(assembly.owners.map(({ body, component }) => [body, component]));
+    if (feature) {
+      const oldKeys = previous ? copyKeys(previous) : [];
+      for (const body of feature.bodies) {
+        if (feature.objects.includes(owners.get(body))) continue;
+        // A stored body can have moved after the pattern was created. Recover its source
+        // from a surviving placement when several components were patterned together.
+        const source = feature.objects.find((id) => oldKeys.some((key) =>
+          owners.get(`${previous.id}:${key}:${body}`) === componentPatternComponentId(previous.id, key, id)));
+        owners.set(body, source ?? (feature.objects.length === 1 ? feature.objects[0] : null));
+        if (!owners.get(body)) throw new Error('Select the components to pattern again to update their bodies.');
+      }
+    }
+    assembly = componentPatternAssembly({ assembly, feature, previous, owners });
+  }
+  for (const step of [...prior.values()].reverse()) {
+    if (!current.has(step.id)) update(null, step);
+  }
+  for (const step of patterns) {
+    const previous = prior.get(step.id);
+    if (previous === step) continue;
+    update(step, previous);
+  }
+  return assembly ? withAssembly(metadata, assembly) : metadata;
 }
 
 // The panel's summary of what a Components pattern makes: "Makes 4 instances of Bracket that follow its edits".
 export function componentPatternSummary(feature, names) {
-  const seed = patternKeys(feature)[0], suppressed = new Set(feature.suppressed ?? []);
-  const count = patternKeys(feature).filter((key) => key !== seed && !suppressed.has(key)).length;
+  const count = copyKeys(feature).length;
   const list = feature.objects.map((id) => names(id));
   const which = list.length === 1 ? list[0] : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`;
   return `Makes ${count === 1 ? '1 instance' : `${count} instances`} of ${which} that follow${count === 1 ? 's' : ''} every edit of the definition`;

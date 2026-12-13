@@ -95,7 +95,7 @@ async function placeAgain(editor, evaluator, doc, name = 'Bracket (2)') {
 async function update(editor, doc) {
   const st = editor.state;
   const part = linkedParts(st.features, { bodies: st.mesh.bodies, metadata: st.metadata, position: st.timelinePosition, instances: st.mesh.instances ?? null }).find((item) => item.id === PART);
-  const plan = planUpdate(part, doc, { metadata: st.metadata, allIds: st.mesh.bodies.map((body) => body.id) });
+  const plan = planUpdate(part, doc, { features: st.features, metadata: st.metadata, allIds: st.mesh.bodies.map((body) => body.id) });
   if (!plan.entries.length) return { plan, ok: false };
   const result = await editor.insertFeatures(plan.entries.map(({ after, feature }) => ({ after, feature })), plan.metadataFor, plan.replaceFor);
   return { plan, ok: result.ok, error: result.error, ids: result.ids };
@@ -282,4 +282,48 @@ test('Break Link, Make Independent, the bill of materials and the saved file', a
   assert.equal(refused.ok, false);
   assert.match(refused.plan.refused[0].reason, /^Bracket \(2\), placed from it, was made independent: updating it would change that copy too/);
   assert.equal(editor.state.features, features);
+});
+
+test('whole-component moves follow added and removed bodies while a lost individual target fails and Undo restores it', async (t) => {
+  const { editor, evaluator } = editorOf();
+  t.after(() => evaluator.dispose());
+  const first = save(3, [plate(), pin()]);
+  await insertFirst(editor, first);
+  const original = componentForBody(assemblyOf(editor.state.metadata), 'f1').id;
+  const shift = async (component, ids, delta) => {
+    const feature = { ...move('f0', ids, delta), ...(component ? { components: [component] } : {}) };
+    const result = await editor.insertFeatures([{ feature }]);
+    assert.ok(result.ok, result.error);
+    return result.ids[0];
+  };
+  const sourceMove = await shift(original, ['f1', 'f1.2'], [40, 0, 0]);
+  const placed = await placeAgain(editor, evaluator, first);
+  const own = (body) => `${placed.id}:${body}`;
+  const placedMove = await shift(placed.component, [own('f1'), own('f1.2')], [0, 60, 0]);
+  const added = await update(editor, save(4, [plate(), pin(), washer()]));
+  assert.ok(added.ok, added.error);
+  const washerId = `${added.ids[0]}.3`;
+  const step = (id) => editor.state.features.find((feature) => feature.id === id);
+  assert.deepEqual(step(sourceMove).bodies, ['f1', 'f1.2', washerId]);
+  assert.deepEqual(step(placedMove).bodies, ['f1', 'f1.2', washerId].map(own));
+  const washerBounds = boundsOf(run([{ ...insertFeature(save(4, [washer()])), id: 'f1' }]), 'f1');
+  const offset = (x, y) => washerBounds.map((value, i) => value + [x, y, 0][i % 3]);
+  near(boundsOf(editor.state.mesh, washerId), offset(40, 0), 1e-4, 'new washer on moved definition');
+  near(boundsOf(editor.state.mesh, own(washerId)), offset(0, 60), 1e-4, 'new washer on moved placement');
+  const detail = await shift(null, [own('f1.2')], [0, 0, 10]);
+  const before = editor.state;
+  const removed = await update(editor, save(5, [plate(), washer()]));
+  assert.ok(removed.ok, removed.error);
+  assert.deepEqual(step(sourceMove).bodies, ['f1', washerId]);
+  assert.deepEqual(step(placedMove).bodies, ['f1', washerId].map(own));
+  assert.deepEqual(step(detail).bodies, [own('f1.2')]);
+  const errors = editor.state.featureStates.filter((state) => state.status === 'error');
+  assert.equal(errors.length, 1);
+  assert.match(errors[0].error, /no longer exists|missing/i);
+  near(boundsOf(editor.state.mesh, own(washerId)), offset(0, 60), 1e-4, 'washer stays on placement');
+  assert.ok(await editor.undo());
+  assert.deepEqual(editor.state.features, before.features);
+  assert.deepEqual(editor.state.metadata, before.metadata);
+  assert.ok(editor.state.featureStates.every((state) => state.status === 'active'));
+  near(boundsOf(editor.state.mesh, own('f1.2')), boundsOf(before.mesh, own('f1.2')), 1e-5, 'pin restored');
 });

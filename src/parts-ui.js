@@ -506,16 +506,25 @@ export function createPartsUI(host) {
     const step = reuseStep(plan);
     const probe = nextFeatureId(st.features);
     const features = resolveFeatures([...geometryFeatures(st), { ...step, id: probe }]);
+    const checkCurrent = () => {
+      check(signal);
+      if (host.activeDoc() !== doc || doc.closed) throw new Error('the tab changed while the part was being checked');
+      if (ed.state.documentId !== mark || ed.state.timelinePosition !== st.timelinePosition) throw new Error('the document changed while the part was being checked');
+      if (!host.canStart()) throw new Error('another command was started meanwhile');
+    };
     let answer;
     for (let attempt = 0; ; attempt++) {
-      check(signal);
+      checkCurrent();
       try { answer = await doc.kernel.analyze(features, { op: 'partCompare', bodies: plan.bodies.map((body) => instanceBodyId(probe, body)), geometry: geometry.bodies.map((body) => body.brep) }); break; }
-      catch (error) { if (askAgain(error, attempt, signal, doc)) { await sleep(120 * (attempt + 1)); continue; } return { reason: `it could not be checked (${String(error.message).replace(/\.$/, '')})` }; }
+      catch (error) {
+        checkCurrent();
+        if (askAgain(error, attempt, signal, doc)) { await sleep(120 * (attempt + 1)); continue; }
+        return { reason: `it could not be checked (${String(error.message).replace(/\.$/, '')})` };
+      }
     }
+    checkCurrent();
     if (!answer?.match) return { reason: `placed again it would not be exactly this save of the part (${answer?.reason ?? 'no answer'})` };
-    if (answer.order.some((at, index) => at !== index)) return { reason: 'placed again its bodies would not keep the part\'s order' };
-    if (ed.state.documentId !== mark || doc.closed) return { reason: 'the document changed while it was being checked' };
-    if (!host.canStart()) throw new Error('another command was started meanwhile');
+    if (answer.order.some((at, index) => at !== index)) return { reason: "placed again its bodies would not keep the part's order" };
     const name = insertionName(st.metadata, geometry.project.name);
     const allIds = st.mesh?.bodies.map((body) => body.id) ?? [];
     let component = null;
@@ -607,7 +616,7 @@ export function createPartsUI(host) {
     if (before.timelinePosition !== before.features.length) return fail(`Could not update "${geometry.project.name}": the timeline marker was moved; move it to the end and try again. Nothing was changed.`);
     const featureName = namer(before);
     const statusBefore = new Map(before.features.map((feature, index) => [feature.id, before.featureStates[index]?.status]));
-    const plan = planUpdate(part, geometry, { metadata: before.metadata, allIds: before.mesh?.bodies.map((body) => body.id) ?? [], featureNames: featureName });
+    const plan = planUpdate(part, geometry, { features: before.features, metadata: before.metadata, allIds: before.mesh?.bodies.map((body) => body.id) ?? [], featureNames: featureName });
     const refusedText = plan.refused.map(({ insertion, reason }) => `${insertion.state.componentName} was not updated: ${reason}`);
     if (!plan.entries.length) return fail(`"${geometry.project.name}" was not updated. ${refusedText.join(' ')}`);
     const result = await ed.insertFeatures(plan.entries.map(({ after, feature }) => ({ after, feature })), plan.metadataFor, plan.replaceFor);

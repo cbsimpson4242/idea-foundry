@@ -437,7 +437,7 @@ export function matchBodies(before, after) {
 // pattern, an instance step placing only some of its bodies), or with a placement made independent, is refused as a whole, with the
 // reason: never one placement left behind or a copy changed that should not be.
 const listOf = (names) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0] ?? '');
-export function planUpdate(part, doc, { metadata, allIds, featureNames = (id) => id }) {
+export function planUpdate(part, doc, { metadata, allIds, features = [], featureNames = (id) => id }) {
   const entries = [];
   const refused = [];
   const names = doc.bodies.map((body) => body.name);
@@ -494,7 +494,37 @@ export function planUpdate(part, doc, { metadata, allIds, featureNames = (id) =>
     });
     return next;
   };
-  const replaceFor = (ids) => entries.flatMap((entry, index) => (entry.reshaped ? entry.placements.map((placement) => ({ id: placement.step, feature: { ...placement.feature, bodies: createdIds({ ...entry.feature, id: ids[index] }) } })) : []));
+  // A Move of a component stores the body list from the day it was made. Keep that
+  // list in sync with the definition and its whole placements. A move of specific
+  // bodies still targets those bodies, even if the new save has removed one.
+  const replaceFor = (ids) => {
+    const replacements = new Map();
+    const moves = features.filter((step) => step.type === 'move' && step.components?.length && !step.copy);
+    function updateMoves(component, before, after) {
+      if (!component || component === ROOT) return;
+      const removed = new Set(before.filter((id) => !after.includes(id)));
+      const added = after.filter((id) => !before.includes(id));
+      for (const move of moves) {
+        if (!move.components.includes(component) || !before.every((id) => move.bodies.includes(id))) continue;
+        const current = replacements.get(move.id) ?? move;
+        const bodies = current.bodies.filter((id) => !removed.has(id));
+        replacements.set(move.id, { ...current, bodies: [...bodies, ...added] });
+      }
+    }
+    entries.forEach((entry, index) => {
+      if (!entry.reshaped) return;
+      const created = createdIds({ ...entry.feature, id: ids[index] });
+      updateMoves(entry.insertion.state.component, entry.insertion.state.targets, created);
+      for (const placement of entry.placements) {
+        replacements.set(placement.step, { ...placement.feature, bodies: created });
+        const own = (id) => `${placement.step}:${id}`;
+        const before = placement.bodies.map(own);
+        const component = componentForBody(assembly, before[0])?.id;
+        updateMoves(component, before, created.map(own));
+      }
+    });
+    return [...replacements].map(([id, feature]) => ({ id, feature }));
+  };
   const before = part.insertions[0]?.bodies.length ?? 0;
   return { entries, refused, metadataFor, replaceFor, counts: { before, after: doc.bodies.length } };
 }

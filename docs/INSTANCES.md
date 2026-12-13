@@ -330,7 +330,9 @@ need no change. When the save adds or removes bodies:
 
 - each instance step placing the **whole** insertion is rewritten in the same transaction (`replaceFor(ids)`) to name the new
   definition bodies (`createdIds` of the update step), and its component gains or loses those instance bodies
-  (`ownershipAfterReplace`), with the part's looks on new ones;
+  (`ownershipAfterReplace`), with the part's looks on new ones.
+- A Move of the whole component updates its body list in the same transaction, so newly added bodies travel with
+  their component. A Move of specific bodies keeps its original targets. Create Copy retains its original selection.
 - an insertion with a Components pattern placement, or an instance step that places only some of its bodies, is **refused** with the
   step named, and nothing of it changes.
 

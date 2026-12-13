@@ -258,6 +258,81 @@ export function nameSet(names) {
   return list.length ? list : null;
 }
 
+// The faces of a body that a lookup of stored edge names `names` (resolveEdge by name) depends on: every face with a name (in any of
+// its views: marks off) that is one of the stored names' face names, or is one of them as the versions before copy and role names gave
+// it (earlierName), either way round. resolveEdge by name visits only the edges whose name shares a face name with the stored one
+// (directly or as earlierName gives it: lookupOf), and each of those has a face among these; the stored order of every edge it visits
+// is counted among the edges of its group (viewEdgeNames: the same pair, or the same pair as earlierPair gives it), each of which has a
+// face among these too. So the edges with a face among these, named and resolved on their own (in the body's edge order), give the
+// same edge as all of the body's edges do (tests/reference-names-subset.test.js). `sets`: the body's face name sets by face index,
+// with the kernel's marks. -> a Set of face indices.
+export function facesNamed(sets, names) {
+  const wanted = wantedNames(names.flatMap((name) => name?.faces ?? []));
+  const out = new Set();
+  (sets ?? []).forEach((set, index) => { if (namesMeet(set, wanted)) out.add(index); });
+  return out;
+}
+// The face names of `lists` (name sets) and those names as earlier versions gave them (earlierName): what facesNamed compares with.
+const wantedNames = (lists) => {
+  const wanted = new Set();
+  for (const set of lists) for (const value of set) {
+    wanted.add(value);
+    const plain = earlierName(value);
+    if (plain) wanted.add(plain);
+  }
+  return wanted;
+};
+// Does a face's name set (with the kernel's marks) hold a name of `wanted`, as it is or as earlierName gives it (marks off)?
+const namesMeet = (set, wanted) => Boolean(set?.some((raw) => { const value = unmarked(raw); if (wanted.has(value)) return true; const plain = earlierName(value); return Boolean(plain) && wanted.has(plain); }));
+// The two sets of faces an edge carrying exactly the stored name `name` lies between (its first face set's faces, its second's, as
+// facesNamed reads them): every edge resolveEdge by name finds by its exact name, and every edge its stored order is counted among,
+// has one face in each (an edge of exactly the name, or of its group, has faces whose names are the stored ones, as they are or as
+// earlierName gives them). -> [Set, Set] of face indices.
+export function facePairsNamed(sets, name) {
+  return name.faces.map((set) => {
+    const wanted = wantedNames([set]);
+    const out = new Set();
+    (sets ?? []).forEach((faces, index) => { if (namesMeet(faces, wanted)) out.add(index); });
+    return out;
+  });
+}
+// Is edge name `candidate` (an edge's name, as edgeNamesWithPrior gives it) exactly the stored name `name` (resolveEdge's first rule
+// by name: its two face sets, compared as earlier versions gave them for a plain stored name)?
+export function exactlyNamed(name, candidate) {
+  if (!candidate) return false;
+  const wanted = edgePair(name.faces[0], name.faces[1]);
+  const faces = plainPair(wanted) ? earlierPair(candidate.faces) : candidate.faces;
+  return Boolean(faces) && samePair(faces, wanted);
+}
+
+// Which edge a stored edge name `name` means, by its name alone (resolveEdge without coordinates: its exact name, its stored order
+// among edges of the same names, or the one edge whose names meet it; never the clearly nearest of several), read from parts of a
+// body's edges rather than all of them (a Move's, an Align's or a construction step's reference, reference-names-kernel.js).
+// `sets`: the body's face name sets (with marks); `also`: the other names the same reference stores (a vertex's `meets`), whose
+// faces the parts may hold too; `partOf(only)`: the body's edges `only` asks for, named: { items: [{ m, faces }] (in the body's
+// edge order), names, prior, main (edgeNamesWithPrior of the items), resolver? }. `only`: { pairs: [[Set, Set]] } (the edges between
+// the faces of a name's two face sets: facePairsNamed), then, where that finds no edge of exactly the name, { faces: Set } (every
+// edge of the faces of the names: facesNamed). Each part holds every edge the lookup by name depends on, so the edge found is the
+// one a lookup over all of the body's edges finds (tests/reference-names-subset.test.js).
+// -> { part, at (the edge's position in part.items) }, null (not found), or { named: false } where the body's faces have no name in
+// the view the stored name is read against (namedInView).
+export function edgeByName(name, sets, partOf, also = []) {
+  if (!namedInView(sets, name)) return { named: false };
+  const names = [name, ...also.filter(Boolean)];
+  const stages = [{ pairs: names.map((item) => facePairsNamed(sets, item)) }, { faces: facesNamed(sets, names) }];
+  for (const only of stages) {
+    const part = partOf(only);
+    const match = resolveEdge({ a: NOWHERE, m: NOWHERE, b: NOWHERE, name }, part.items, part.names, () => false, { prior: part.prior, main: part.main, resolver: part.resolver ?? null });
+    const byName = match?.by === 'name';
+    // The first part settles it only where it finds the edge by its exact name (or its order among those): the edges whose names only
+    // meet the stored one, and the order of every edge of the name, are all in the second.
+    if (only.pairs && !(byName && exactlyNamed(name, viewOf(name, part.names, part.prior, part.main)[match.index]))) continue;
+    return byName ? { part, at: match.index } : null;
+  }
+  return null;
+}
+const NOWHERE = [NaN, NaN, NaN];
+
 // The unordered pair of name sets of an edge's two faces, in a fixed order, or null when either face has no name.
 export function edgePair(first, second) {
   if (!first || !second) return null;
@@ -458,6 +533,19 @@ function lookupOf(resolver, list) {
 export const INSTANCE_VIEW = 23;
 // Which list of names a stored name is matched against: all of them (`full: 23`), version 22's (`full: true`), or the release's.
 export const viewOf = (name, names, prior, main) => (name.full === INSTANCE_VIEW ? names : name.full ? main ?? names : prior ?? names);
+// Does a body with face name sets `sets` name any face in the view a stored edge name `name` is read against (viewOf over the lists
+// edgeNamesWithPrior gives: every view holds the earlier view's names; then `full: 23` the public names, `full: true` version 22's,
+// a name without the mark the release's)? Read from the faces alone, without the body's edges.
+export function namedInView(sets, name) {
+  if (!sets?.some(Boolean)) return false;
+  if (!sets.some(hasMarks)) return true;
+  if (onlyInstances(sets)) return name.full === INSTANCE_VIEW && sets.some((set) => Boolean(publicNames(set)));
+  if (sets.some((set) => Boolean(earlierNames(set)))) return true;
+  const given = priorSets(sets);
+  const kept = given ? mainSets(sets) : null;
+  const view = name.full === INSTANCE_VIEW ? sets : name.full ? kept ?? sets : given ?? sets;
+  return view.some((set) => Boolean(publicNames(set)));
+}
 // The names a pick on each of a body's roundable edges stores: its name (edgeNames), marked `full` where the release gives the edge
 // another name or none (`prior`, priorEdgeNames, null where nothing differs), so it is matched against all of the names; where they
 // are the same, the release's name as the release stores it, unmarked. -> a list parallel to `names`.

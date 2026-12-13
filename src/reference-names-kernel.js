@@ -13,12 +13,15 @@
 // geometry; a snapshot: never) and otherwise refused; it never takes whatever item the stored index now gives (the index guard's rule
 // for an unchanged count). Where the body has no names in that view (a step not named yet made it last), today's guard is unchanged.
 //
-// What a found item gives is read from the body's edge table (kernel.js edgeTableOf: every edge's ends, midpoint, kind and circle,
-// worked out once per body shape) and the face facts kept with the shape's name index (face-names-kernel.js faceFacts), computed as
-// today's resolver computes them (move-kernel.js resolveRefGeometry), so the names add no walk over the body's edges or faces per
-// reference: on a body of a thousand faces such a walk costs more than the Move itself.
+// What a found item gives is read from the body's edge table (kernel.js edgeTableOf: the edges' ends, midpoints, kinds and circles)
+// and the face facts kept with the shape's name index (face-names-kernel.js faceFacts), computed as today's resolver computes them
+// (move-kernel.js resolveRefGeometry). Of the edge table only the parts the stored names need are worked out (topology-names.js
+// edgeByName: the edges between the faces of an edge name's two face sets, and only where that does not settle it every edge of
+// those faces; a Move reference's stored edge alone for the strict rule), once per body shape: the body is walked by hash and
+// identity (each edge's index and faces), and the exact records of its other edges, which on a body of a thousand faces cost more
+// than the Move itself and on a shape a later step replaces would serve nothing else, are not made (docs/TOPOLOGY_NAMING.md, *Cost*).
 import { namesOf } from './topology-names-kernel.js';
-import { edgeNamesWithPrior, resolveEdge, viewOf } from './topology-names.js';
+import { edgeByName, edgeNamesWithPrior } from './topology-names.js';
 import { faceFacts, faceNamesInView, findNamedFace } from './face-names-kernel.js';
 import { AXIS_SURFACES } from './move-kernel.js';
 import { curveFromSamples } from './construction.js';
@@ -35,48 +38,56 @@ const close = (p, q, tolerance = 1e-6) => isVector(p) && isVector(q) && p.every(
 const unitOf = (v) => { const length = Math.hypot(...v); return length > 0 ? v.map((value) => value / length) : v; };
 const gone = (what, body) => `The ${what} on ${body} that this step references no longer exists. Edit the step and select it again.`;
 
-// A body's roundable edges with their names in the three views, kept per body shape and name record (a shape never changes under
-// a body record), so the names are worked out once per shape rather than once per reference, and a stored name is matched through
-// an index of the names (the edges sharing a face name with it: resolveEdge's `resolver`), not by a walk over every edge.
+// Parts of a body's edges with their names in the three views (topology-names.js edgeByName asks for them), kept per body shape and
+// name record (a shape never changes under a body record) and per part, so a part's names are worked out once per shape rather than
+// once per reference, and a stored name is matched through an index of the names (the edges sharing a face name with it:
+// resolveEdge's `resolver`), not by a walk over every edge. A part is read from that part of the body's edge table (`edgeTable(body,
+// only)`, kernel.js edgeTableOf: the whole table where the body's display record holds it, edge-table-kernel.js tablePart
+// otherwise); `rows`: edge indices whose rows are read as well (a Move reference's stored edge).
 const shapeEdgeNames = new WeakMap();
-function edgesOf(body, edgeTable) {
-  const sets = namesOf(body);
-  if (!sets) return null;
+// (The same parts asked in another order are one part: a vertex's two edges are looked for in the part of both names.)
+const keyOf = (only, rows) => {
+  const list = (set) => [...set].sort((a, b) => a - b).join(',');
+  const part = only.pairs ? `p${only.pairs.map(([first, second]) => `${list(first)}/${list(second)}`).sort().join(';')}` : `f${list(only.faces)}`;
+  return `${part}|${list(new Set(rows))}`;
+};
+function partOf(body, edgeTable, sets, only, rows = []) {
   let held = shapeEdgeNames.get(body.shape);
   if (!held || held.sets !== sets) {
-    const table = edgeTable(body);
-    const items = table.roundable;
-    const { names, prior, main } = edgeNamesWithPrior(items.map((item) => ({ m: item.m, faces: item.faceIndices })), sets);
-    held = { sets, table, items, names, prior, main, resolver: { lookups: new Map() } };
+    held = { sets, whole: null, parts: new Map() };
     shapeEdgeNames.set(body.shape, held);
   }
-  return held;
+  if (held.whole) return held.whole;
+  const key = keyOf(only, rows);
+  if (held.parts.has(key)) return held.parts.get(key);
+  const table = edgeTable(body, { ...only, edges: new Set(rows) });
+  const items = table.roundable.map((item) => ({ m: item.m, faces: item.faceIndices, edge: item.edge }));
+  const { names, prior, main } = edgeNamesWithPrior(items, sets);
+  const entry = { table, items, names, prior, main, resolver: { lookups: new Map() } };
+  if (table.partial) held.parts.set(key, entry); else held.whole = entry;
+  return entry;
 }
-// No coordinates: resolveEdge then decides by the name alone (its stored order, or one edge meeting the name), never by where the edge
-// was (its exact coordinates, or the clearly nearest of several edges of the name). NaN compares false with everything.
-const NOWHERE = [NaN, NaN, NaN];
-const noMatch = () => false;
-// The edge a stored edge name means on `body`: -> { index (in the body's edge list), edge (its table entry), count }, null (not
-// found), or { named: false } where the body's edges have no name in the view the stored name is read against.
-function namedEdge(body, name, edgeTable) {
-  const edges = edgesOf(body, edgeTable);
-  if (!edges) return { named: false };
-  const list = viewOf(name, edges.names, edges.prior, edges.main);
-  if (!list.some(Boolean)) return { named: false };
-  const match = resolveEdge({ a: NOWHERE, m: NOWHERE, b: NOWHERE, name }, edges.items, edges.names, noMatch, { prior: edges.prior, main: edges.main, resolver: edges.resolver });
-  if (!match || match.by !== 'name') return null;
-  const index = edges.items[match.index].edge;
-  return { index, edge: edges.table.edges[index], count: edges.table.edges.length };
+// The edge a stored edge name means on `body` (edgeByName; `also`: the reference's other stored names): -> { index (in the body's
+// edge list), edge (its row), count }, null (not found), or { named: false } where the body's faces have no name in the view the
+// stored name is read against.
+function namedEdge(body, edgeTable, name, also = []) {
+  const sets = namesOf(body);
+  if (!sets) return { named: false };
+  const found = edgeByName(name, sets, (only) => partOf(body, edgeTable, sets, only), also);
+  if (!found || found.named === false) return found;
+  const { table } = found.part;
+  const index = found.part.items[found.at].edge;
+  return { index, edge: table.edges[index], count: table.edgeCount };
 }
 // An edge's ends as OpenCascade orients it (today's resolver reads `start` / `end`), from its table entry.
 const endsOf = ({ a, b, sa }) => ({ start: sa ? a : b, end: sa ? b : a });
 // The vertex a stored edge name and the name of another edge that ends there mean: the one end of the first edge that the other
-// shares. -> { index, end, point, count }, null (either edge not found), { named: false }, or { refused } where both are found but no
-// longer meet at exactly one end.
-function namedVertex(body, name, meets, edgeTable, storedEnd) {
-  const first = namedEdge(body, name, edgeTable);
+// shares. -> { index, end, point, edge (the first edge's row), count }, null (either edge not found), { named: false }, or { refused }
+// where both are found but no longer meet at exactly one end.
+function namedVertex(body, edgeTable, name, meets, storedEnd) {
+  const first = namedEdge(body, edgeTable, name, [meets]);
   if (!first || first.named === false) return first;
-  const other = namedEdge(body, meets, edgeTable);
+  const other = namedEdge(body, edgeTable, meets, [name]);
   if (!other || other.named === false) return null;
   if (other.index === first.index) return { refused: true };
   const ends = endsOf(first.edge);
@@ -85,7 +96,7 @@ function namedVertex(body, name, meets, edgeTable, storedEnd) {
   const shared = Object.entries(ends).filter(([, point]) => touches(point)).map(([end]) => end);
   if (closed ? !shared.length : shared.length !== 1) return { refused: true };
   const end = closed ? storedEnd : shared[0];
-  return { index: first.index, end, point: ends[end], count: first.count };
+  return { index: first.index, end, point: ends[end], edge: first.edge, count: first.count };
 }
 
 const WHAT = { vertex: 'vertex', midpoint: 'edge', center: 'circular edge', edge: 'edge', 'face-center': 'face', 'face-axis': 'cylindrical, conical or toroidal face', face: 'flat face' };
@@ -119,6 +130,34 @@ function sameAt(ref, at) {
   return close(at.origin, ref.at.origin) && close(unitOf(at.normal), unitOf(ref.at.normal));
 }
 
+// What item `index` of `body` gives a Move reference `stored` (`end`: a vertex's): { at, source?, count }, or null. On an edge or a
+// vertex, `row` is the edge's row (its table entry) and `count` the body's edge count.
+function itemGeometry(body, stored, index, end, row = null, count = 0) {
+  if (FACE_KINDS.has(stored.kind)) { const info = faceFacts(body, index); return info ? { ...faceAt(stored.kind, info, stored), count: info.count } : null; }
+  const found = row ? edgeAt(stored.kind, row, end) : null;
+  return found ? { ...found, count } : null;
+}
+// The strict rule of a named Move reference whose name does not find its item on a body that has names: taken only where the item at
+// its stored index is still exactly as stored, else the repairable error; never whatever the stored index now gives (the index
+// guard's rule for an unchanged count). An item that lost its name (the body has names, the item none) is not found either.
+function stillStored(body, ref, edgeTable) {
+  const stored = ref.stored;
+  const onFace = FACE_KINDS.has(stored.kind);
+  try {
+    let there;
+    if (onFace) there = itemGeometry(body, stored, stored.face, stored.end);
+    else {
+      // The stored edge's row alone (edge-table-kernel.js tablePart: no other edge's record is made).
+      const sets = namesOf(body);
+      const table = sets ? partOf(body, edgeTable, sets, { faces: new Set() }, [stored.edge]).table : edgeTable(body, { faces: new Set(), edges: new Set([stored.edge]) });
+      there = itemGeometry(body, stored, stored.edge, stored.end, table.edges[stored.edge] ?? null, table.edgeCount);
+    }
+    if (there?.at && sameAt(stored, there.at)) return { fields: {}, still: true };
+  } catch { /* the stored item cannot be read: gone */ }
+  return { refused: gone(WHAT[stored.kind], ref.body) };
+}
+const FACE_KINDS = new Set(['face-center', 'face-axis', 'face']);
+
 // A Move's or an Align's named reference (face-names.js namedReferences, `form: 'move'`). -> { fields, still } (the reference's index,
 // count, `at` and a vertex's end now; `still`: as stored), null (today's guard decides), or { refused: message }.
 function namedMoveRef(bodies, ref, edgeTable) {
@@ -128,13 +167,6 @@ function namedMoveRef(bodies, ref, edgeTable) {
   const onFace = ref.entity === 'face';
   const key = onFace ? 'face' : 'edge';
   const what = WHAT[stored.kind];
-  // What the item at `index` gives the reference (`end`: a vertex's), or null.
-  const geometryAt = (index, end) => {
-    if (onFace) { const info = faceFacts(body, index); return info ? { ...faceAt(stored.kind, info, stored), count: info.count } : null; }
-    const table = edgeTable(body), entry = table.edges[index];
-    const found = entry ? edgeAt(stored.kind, entry, end) : null;
-    return found ? { ...found, count: table.edges.length } : null;
-  };
   let found;
   if (onFace) {
     if (!faceNamesInView(body, ref.name)) found = { named: false };
@@ -143,17 +175,13 @@ function namedMoveRef(bodies, ref, edgeTable) {
       const face = findNamedFace(bodies, ref.body, ref.name, 'face', { index: stored.face, ...(center ? { center } : {}) });
       found = face && face.body === ref.body ? { index: face.index } : null;
     }
-  } else if (ref.entity === 'vertex') found = namedVertex(body, ref.name, ref.meets, edgeTable, stored.end);
-  else found = namedEdge(body, ref.name, edgeTable);
+  } else if (ref.entity === 'vertex') found = namedVertex(body, edgeTable, ref.name, ref.meets, stored.end);
+  else found = namedEdge(body, edgeTable, ref.name);
   if (found?.named === false) return null; // no names to tell by: today's guard, unchanged
   if (found?.refused) return { refused: gone(what, ref.body) };
-  if (!found) {
-    // Not found on a body that has names: the item is gone, unless it is still exactly where it was stored.
-    const there = geometryAt(stored[key], stored.end);
-    return there?.at && sameAt(stored, there.at) ? { fields: {}, still: true } : { refused: gone(what, ref.body) };
-  }
+  if (!found) return stillStored(body, ref, edgeTable); // not found on a body that has names: the item is gone, unless it is still exactly as stored
   const end = found.end ?? stored.end;
-  const now = geometryAt(found.index, end);
+  const now = itemGeometry(body, stored, found.index, end, found.edge, found.count);
   if (!now?.at) return { refused: gone(what, ref.body) };
   // An edge picked straight (its line) or circular (its axis) must still be so.
   if (stored.kind === 'edge' && (now.source === 'line') !== stored.straight) return { refused: gone(stored.straight ? 'straight edge' : 'circular edge', ref.body) };
@@ -168,14 +196,14 @@ function namedSnapshot(bodies, ref, edgeTable) {
   const body = bodies.find((item) => item.id === ref.body && item.shape);
   if (!body) return null;
   if (stored.xyz) {
-    const found = namedVertex(body, ref.name, ref.meets, edgeTable, 'start');
+    const found = namedVertex(body, edgeTable, ref.name, ref.meets, 'start');
     if (found?.named === false) return null;
     if (!found || found.refused) return { refused: gone('vertex', ref.body) };
     return { value: { xyz: [...found.point] }, still: close(found.point, stored.xyz) };
   }
   if (stored.segment || stored.curve) {
     const what = stored.segment ? 'straight edge' : 'circular edge';
-    const found = namedEdge(body, ref.name, edgeTable);
+    const found = namedEdge(body, edgeTable, ref.name);
     if (found?.named === false) return null;
     if (!found) return { refused: gone(what, ref.body) };
     if (stored.segment) {
@@ -230,7 +258,8 @@ function circleSnapshot(body, index, stored) {
 }
 
 // The kernel's finding of a named Move, Align or construction reference (face-names.js namedReferences, `kind: 'item'`), for
-// face-names-kernel.js refreshStep. `edgeTable(body)`: the body's edge table (kernel.js edgeTableOf, kept with its display record).
+// face-names-kernel.js refreshStep. `edgeTable(body, only)`: the part `only` of the body's edge table (kernel.js edgeTableOf,
+// edge-table-kernel.js computeEdgeTable; the whole table where its display record holds it).
 export function namedItem(bodies, ref, edgeTable) {
   return ref.form === 'move' ? namedMoveRef(bodies, ref, edgeTable) : namedSnapshot(bodies, ref, edgeTable);
 }

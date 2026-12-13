@@ -981,7 +981,7 @@ function refreshNamedFaces(features, index, bodies, onChange = null) {
 function refreshNamedStep(features, index, bodies, onChange) {
   const feature = features[index];
   if (refreshFailures.has(feature.id)) throw failure(feature, refreshFailures.get(feature.id));
-  const refreshed = refreshStep(feature, bodies, historyBefore(features, index), { namedLine, namedItem: (list, ref) => namedItem(list, ref, (body) => edgeTableOf(body.shape, body.display ?? null, { keep: true })) });
+  const refreshed = refreshStep(feature, bodies, historyBefore(features, index), { namedLine, namedItem: (list, ref) => namedItem(list, ref, (body, only) => edgeTableOf(body.shape, body.display ?? null, { only })) });
   if (!refreshed) return;
   if (refreshed.refused) throw failure(feature, refreshed.refused);
   const { list, failures } = reresolveFrom(features, index, refreshed.raw, historyBefore(features, index));
@@ -1409,19 +1409,17 @@ const MARK_MATCH = 1e-4;
 // lets the display mesh itself be reused), and as a guard the table is only used for a shape with the hash (TShape and location)
 // of the one it was made from; bindEdgeTable also checks the face and edge counts. No handle is held: the shape is freed with its
 // checkpoint as before.
-// A table asked with `keep` for a shape that has no display record yet (a named Move or construction reference found during the
-// replay, reference-names-kernel.js) is kept with the shape itself until its display record asks, so meshing does not work it out
-// again (only those: the tables of every intermediate shape a checkpoint holds are not kept).
+// A named Move or construction reference found during the replay (reference-names-kernel.js) asks with `only` for the part of the
+// table it reads (edge-table-kernel.js computeEdgeTable): the whole table where the display record already holds it, else that part,
+// worked out for the lookup and not kept (the shape it is asked of is often one a later step replaces, never displayed).
 const edgeTables = new WeakMap();
-const shapeTables = new WeakMap();
-function edgeTableOf(shape, display = null, { keep = false } = {}) {
+function edgeTableOf(shape, display = null, { only = null } = {}) {
   const held = display ? edgeTables.get(display) : null;
   const hash = shape.hashCode;
   if (held && held.hash === hash) return held.table;
-  const early = shapeTables.get(shape);
-  const table = early && early.hash === hash ? early.table : computeEdgeTable(shape, { cache: recordCache });
-  if (display) { edgeTables.set(display, { table, hash }); if (early) shapeTables.delete(shape); }
-  else if (keep) shapeTables.set(shape, { table, hash });
+  if (only) return computeEdgeTable(shape, { cache: recordCache, only });
+  const table = computeEdgeTable(shape, { cache: recordCache });
+  if (display) edgeTables.set(display, { table, hash });
   return table;
 }
 

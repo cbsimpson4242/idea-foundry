@@ -212,6 +212,7 @@ function edgeSamples(edge) {
 
 // The whole table of a shape. `options.stats` (an object) counts how the normals were found ({ pcurve, projected });
 // `options.cache` (createRecordCache) serves what an identical edge with identical faces had before.
+// `options.only`: a part of the table, for finding a named reference (reference-names-kernel.js), tablePart below.
 // -> { faceCount, edgeCount, roundable: [...], edges: [...] }, plain data:
 //   roundable[i] = { edge (index in the body's edge list), faceIndices, a, m, b, d, frame: { faces (face indices, A first), u, n,
 //                    convex, k, kind, middle, a, b, tangent? | circle? }, points (its display samples) }, in the order the kernel
@@ -221,7 +222,8 @@ function edgeSamples(edge) {
 // Values may be shared with the cache (frozen): read them, never change them.
 export function computeEdgeTable(shape, options = {}) {
   const oc = getOC();
-  const { stats = null, cache = null } = options;
+  const { stats = null, cache = null, only = null } = options;
+  if (only) return tablePart(shape, only, options);
   const cached = (kind, handles, compute) => (cache ? cache.get(kind, handles, compute) : compute());
   const faces = shapeFaces(shape);
   const edges = shapeEdges(shape);
@@ -273,6 +275,115 @@ export function computeEdgeTable(shape, options = {}) {
     free(owned);
     free(faces);
     free(edges);
+  }
+}
+
+// A part of the table (computeEdgeTable with `options.only`): `roundable` holds the roundable edges whose two faces are as `only`
+// says, the very records of the whole table in its order, and `edges` the rows of those edges and of the edges `only.edges` (edge
+// indices), without samples; every other entry of `edges` is empty, and `edges.length` is still the body's edge count. `only`:
+//   { faces: Set }            the edges with a face among `faces`;
+//   { pairs: [[Set, Set]] }   the edges with one face in the first set of a pair and the other in its second;
+//   edges: Set (optional)     the edge indices whose rows are wanted besides.
+// The body is walked as the whole table walks it (every face's edges, each sub-shape once, in OpenCascade's explorer order), but by
+// hash and identity alone: only the edges the part holds, their faces and the edges whose rows are wanted are made into replicad
+// shapes, measured and looked up in the record cache. -> { faceCount, edgeCount, roundable, edges, partial: true }.
+function tablePart(shape, only, { stats = null, cache = null } = {}) {
+  const oc = getOC();
+  const cached = (kind, handles, compute) => (cache ? cache.get(kind, handles, compute) : compute());
+  const hashOf = (item) => oc.ReplicadShapeHasher.HashCode(item, HASH_CODE_MAX);
+  const raw = [];
+  const owned = [];
+  const props = new Map();
+  const keys = new Map();
+  const wrap = (item) => { const shaped = cast(item); owned.push(shaped); return shaped; };
+  const takes = only.faces ? (indices) => indices.some((index) => only.faces.has(index))
+    : (indices) => only.pairs.some(([first, second]) => (first.has(indices[0]) && second.has(indices[1])) || (second.has(indices[0]) && first.has(indices[1])));
+  const near = only.faces ? (index) => only.faces.has(index) : (index) => only.pairs.some(([first, second]) => first.has(index) || second.has(index));
+  try {
+    // Each sub-shape of `of` once, at its first occurrence (exploreUnique's order), as OpenCascade shapes (held in `raw`).
+    const unique = (of, kind) => {
+      const explorer = new oc.TopExp_Explorer(of, oc.TopAbs_ShapeEnum[`TopAbs_${kind}`], oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
+      const buckets = new Map();
+      const out = [];
+      try {
+        while (explorer.More()) {
+          const item = explorer.Current();
+          const hash = hashOf(item);
+          const bucket = buckets.get(hash);
+          if (bucket?.some((kept) => kept.IsSame(item))) item.delete();
+          else { raw.push(item); out.push({ item, hash }); if (bucket) bucket.push(item); else buckets.set(hash, [item]); }
+          explorer.Next();
+        }
+      } finally { explorer.delete(); }
+      return out;
+    };
+    const faces = unique(shape.wrapped ?? shape, 'FACE').map(({ item }) => item);
+    // The edges of the faces the part is about, by hash: each with every face it bounds (in face order), as the whole table groups
+    // them (by hash, in first-seen order, then by identity).
+    const entries = new Map();
+    faces.forEach((face, faceIndex) => {
+      if (!near(faceIndex)) return;
+      for (const { item, hash } of unique(face, 'EDGE')) {
+        const bucket = entries.get(hash) ?? entries.set(hash, []).get(hash);
+        if (!bucket.some((entry) => entry.first.IsSame(item))) bucket.push({ first: item, hash, local: [], indices: [], seen: Infinity });
+      }
+    });
+    const hashSeen = new Map();
+    let position = 0;
+    faces.forEach((face, faceIndex) => {
+      for (const { item, hash } of unique(face, 'EDGE')) {
+        position++;
+        if (!hashSeen.has(hash)) hashSeen.set(hash, position);
+        const entry = entries.get(hash)?.find((candidate) => candidate.first.IsSame(item));
+        if (!entry) continue;
+        entry.seen = Math.min(entry.seen, position);
+        entry.local.push(item);
+        entry.indices.push(faceIndex);
+      }
+    });
+    // The body's edges: the index of each edge of the part, and the rows asked for.
+    const wanted = new Map(); // hash -> entries of the part
+    const parted = [...entries.values()].flat().filter((entry) => entry.indices.length === 2 && entry.indices[0] !== entry.indices[1] && takes(entry.indices));
+    for (const entry of parted) (wanted.get(entry.hash) ?? wanted.set(entry.hash, []).get(entry.hash)).push(entry);
+    const rowsWanted = only.edges ?? new Set();
+    const bodyEdges = new Map(); // edge index -> its OpenCascade shape
+    const edgeList = unique(shape.wrapped ?? shape, 'EDGE');
+    edgeList.forEach(({ item, hash }, index) => {
+      const entry = wanted.get(hash)?.find((candidate) => candidate.first.IsSame(item));
+      if (entry) entry.index = index;
+      if (entry || rowsWanted.has(index)) bodyEdges.set(index, item);
+    });
+    const faceOf = new Map();
+    const faceAt = (index) => faceOf.get(index) ?? faceOf.set(index, wrap(faces[index])).get(index);
+    const faceProps = (index) => props.get(index) ?? props.set(index, new oc.BRepGProp_Face(faceAt(index).wrapped, false)).get(index);
+    const faceKey = (index) => keys.get(index) ?? keys.set(index, cache ? surfaceKey(faceAt(index)) ?? faceAt(index) : null).get(index);
+    // In the whole table's order: by the first occurrence of the edge's hash, then of the edge.
+    parted.sort((x, y) => hashSeen.get(x.hash) - hashSeen.get(y.hash) || x.seen - y.seen);
+    const roundable = [];
+    const isRoundable = new Set();
+    for (const entry of parted) {
+      if (entry.index === undefined) throw new Error('an edge of a face is not an edge of its body');
+      const local = entry.local.map(wrap);
+      const edge = local[0];
+      const { indices } = entry;
+      const found = cached('frame', [edge, ...local, ...indices.map(faceKey)],
+        () => roundableEdge(edge, indices.map((index, side) => ({ face: faceAt(index), props: () => faceProps(index), local: local[side] })), stats));
+      if (!found) continue;
+      isRoundable.add(entry.index);
+      roundable.push({ ...found, edge: entry.index, faceIndices: indices, frame: { ...found.frame, faces: found.frame.faces.map((side) => indices[side]) } });
+    }
+    const rows = new Array(edgeList.length);
+    for (const index of new Set([...isRoundable, ...rowsWanted])) {
+      if (!bodyEdges.has(index)) continue;
+      const edge = wrap(bodyEdges.get(index));
+      rows[index] = cached('edge', [edge], () => edgeRow(edge));
+    }
+    return { faceCount: faces.length, edgeCount: edgeList.length, roundable, edges: rows, partial: true };
+  } finally {
+    free([...props.values()]);
+    free([...keys.values()].filter((key) => key instanceof SurfaceKey));
+    free(owned);
+    free(raw);
   }
 }
 

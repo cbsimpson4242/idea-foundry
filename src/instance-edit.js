@@ -14,11 +14,11 @@
 import { applyMove } from './move-math.js';
 import { instanceIndex } from './instance.js';
 
-// How far a carried point may be from the picked one: placements are stored as Euler angles to 1e-9°, so a carried point differs
-// from the instance's own exact one by far less than a micrometre on a model of metres.
-const tolerance = (point) => 1e-6 * Math.max(10, ...point.map(Math.abs));
+// Allow for the rounding of the placement's Euler angles. Translation away from the
+// origin must not increase the distance at which a different pick is accepted.
+const tolerance = 1e-5; // mm
 const close = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === 3 && b.length === 3 && a.every(Number.isFinite) &&
-  b.every(Number.isFinite) && Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) <= tolerance(b);
+  b.every(Number.isFinite) && Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) <= tolerance;
 
 // `mesh`: the evaluated model the picks were made on (a session's input mesh); `names(body)`: the name to show for a body (its
 // component's). -> { isInstance(body), definitionOf(body), face(record), edge(record, list), body(id), placements(body) }.
@@ -36,9 +36,11 @@ export function instanceEdits(mesh, names = (body) => body) {
     const own = (mesh.faces ?? []).filter((item) => item.body === record.body);
     const theirs = (mesh.faces ?? []).filter((item) => item.body === entry.of);
     const count = (list) => list[0]?.faceCount ?? new Set(list.map((item) => item.index)).size;
-    if (!found.length || count(own) !== count(theirs)) return stale(record.body, 'face');
+    if (!found.length || count(own) !== count(theirs) ||
+        (record.faceCount != null && record.faceCount !== count(own)) ||
+        !own.some((item) => item.index === record.index && close(item.center, record.center))) return stale(record.body, 'face');
     // Several display pieces of one exact face share its index and exact centre: any one stands for the face.
-    const definition = found.find((item) => Array.isArray(record.center) ? close(applyMove(entry.place, item.center ?? []), record.center) : !item.center);
+    const definition = found.find((item) => Array.isArray(item.center) && close(applyMove(entry.place, item.center), record.center));
     return definition ? { record: definition } : stale(record.body, 'face');
   }
   // An edge record of an instance -> { record } (the definition's record in `list`, the list the pick was made in), or { problem }.

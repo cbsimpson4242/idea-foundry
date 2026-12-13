@@ -192,3 +192,34 @@ test('the warning counts every placement of each definition the step changes', (
   assert.deepEqual([...INSTANCE_FACE_EDITS].sort(), ['delete-face', 'offset-face']);
   assert.match(placedFaceRefusal('Draft', 'Bracket:2', 'Bracket'), /^Draft cannot be picked on Bracket:2, a placement of Bracket: its direction or tool is in world coordinates\. Pick the faces on Bracket/);
 });
+
+test('a distant placement still rejects a shifted pick and a pick from a different face count', () => {
+  const mesh = run([box(), place('f2', ['f1'], [50000, 0, 0])]);
+  const edits = instanceEdits(mesh);
+  const face = mesh.faces.find((item) => item.body === 'f2:f1');
+  const edge = mesh.edges.find((item) => item.body === 'f2:f1');
+  const shifted = ([x, y, z]) => [x + 0.01, y, z];
+  assert.equal(edits.face(face).record.body, 'f1');
+  assert.equal(edits.edge(edge).record.body, 'f1');
+  assert.match(edits.face({ ...face, center: shifted(face.center) }).problem, /could not be matched/);
+  assert.match(edits.face({ ...face, faceCount: 7 }).problem, /could not be matched/);
+  assert.match(edits.edge({ ...edge, a: shifted(edge.a), b: shifted(edge.b), m: shifted(edge.m) }).problem, /could not be matched/);
+  const missing = { ...mesh, faces: mesh.faces.map((item) => ({ ...item, center: null })) };
+  assert.match(instanceEdits(missing).face({ ...face, center: null }).problem, /could not be matched/);
+});
+
+test('a cosmetic thread picked on a patterned rod reaches every placement and preserves pattern face names', () => {
+  const features = [rod('f1', 0), { id: 'f2', type: 'pattern', kind: 'rectangular', objectType: 'components',
+    objects: ['component-1'], bodies: ['f1'], directions: [{ reference: { origin: 'X' }, count: 3, spacing: 50 }] }];
+  const mesh = run(features);
+  const side = mesh.faces.find((face) => face.body === 'f2:2,0:f1' && face.cylinder);
+  const picked = instanceEdits(mesh).face(side).record;
+  assert.equal(picked.body, 'f1');
+  const thread = { ...defaultThread(picked.cylinder), id: 'f3', faces: [threadFaceReference(picked)] };
+  const result = run([...features, thread]);
+  assert.deepEqual(result.cosmeticThreads.map((item) => item.body).sort(), ['f1', 'f2:1,0:f1', 'f2:2,0:f1']);
+  assert.equal(instanceEditWarning(editedBodies(thread), [result], () => 'Rod'), 'Edits all 3 instances of Rod');
+  const namesOf = (model) => model.faces.filter((face) => face.body.startsWith('f2:')).map((face) => face.name);
+  assert.ok(namesOf(mesh).some(Boolean));
+  assert.deepEqual(namesOf(result), namesOf(mesh));
+});

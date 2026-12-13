@@ -1752,11 +1752,13 @@ function roundBodies(feature, bodies) {
           const bodyFaces = shape.faces;
           try {
             const swept = entries.map((entry) => ({ item: entry.item, name: entry.name, ...sweepSetbacks(feature, entry.item, entry.set, radiusOf(entry)) }));
-            recovered = timed('round:sweep', () => sweepRound(shape, swept, { faces: bodyFaces, feature, names: faceNames }));
+            recovered = timed('round:sweep', () => sweepRound(shape, swept, { faces: bodyFaces, feature, names: faceNames, strict: editedFeatures.has(feature.id) }));
           } catch (failed) {
             if (failed instanceof SweepUnsupported) { /* OpenCascade's answer stands */ } else {
               let measured = null;
-              try { measured = failed?.faceWidth && sized ? sizeLimitMessage(sized, word, bodyFaces, { most: true }) : null; } catch { measured = null; }
+              try { measured = (failed?.faceWidth || failed?.stray) && sized ? sizeLimitMessage(sized, word, bodyFaces, { most: true }) : null; } catch { measured = null; }
+              // A fillet that would cut into another face past a narrow one: where, and the size that ends on that face.
+              if (failed?.stray) throw tooLarge(measured ? `${failed.message}: ${measured}` : `${failed.message}. Use a smaller ${word}.`);
               throw tooLarge(measured || failed?.message || 'it cannot be built');
             }
           } finally { free(bodyFaces); }

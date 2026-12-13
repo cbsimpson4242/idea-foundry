@@ -584,14 +584,17 @@ export const axisFoot = (p, x) => { const length = size3(x), along = (p[0] * x[0
 // 1e-9 of the largest coordinate of a line, which differ by at most about 5e-9 of the largest coordinate of the points on the lines
 // (`reachOf` gives those points; the foot alone can be near the origin while the points are far along the axis). `reach` is taken as
 // 1e-8 of the largest coordinate, with room to spare, so a body of many holes of one radius is not compared all with all and no size
-// of model loses a pair.
+// of model loses a pair. An item whose radius or points are not all finite numbers (NaN, ±Infinity) is one `same` takes with nothing:
+// it is left out of the buckets and of the largest coordinate, and takes its own turn in the items' order, a group of its own.
 export function sameGroups(items, same, pointOf, reachOf = (item) => [pointOf(item)]) {
   if (!items.length) return [];
   const points = items.map(pointOf);
+  const reaches = items.map(reachOf);
+  const finite = items.map((item, at) => Number.isFinite(item.r) && points[at].every(Number.isFinite) && reaches[at].every((point) => point.every(Number.isFinite)));
   // The largest coordinate by a loop: a spread of every coordinate into one Math.max call overflows the call stack on a body of
   // some tens of thousands of circles.
   let largest = 1;
-  for (const item of items) for (const point of reachOf(item)) for (const value of point) largest = Math.max(largest, Math.abs(value));
+  items.forEach((_, at) => { if (finite[at]) for (const point of reaches[at]) for (const value of point) largest = Math.max(largest, Math.abs(value)); });
   const reach = 1e-8 * largest;
   const size = Math.max(1e-3, 1e-6 * largest);
   const cellsOf = (point) => point.map((value) => [Math.floor((value - reach) / size), Math.floor((value + reach) / size)]);
@@ -599,6 +602,7 @@ export function sameGroups(items, same, pointOf, reachOf = (item) => [pointOf(it
   const buckets = new Map();
   const keyOf = (radius, i, j, k) => `${radius}|${i},${j},${k}`;
   items.forEach((item, at) => {
+    if (!finite[at]) return;
     const point = points[at], key = keyOf(radiusKey(item.r), ...point.map((value) => Math.floor(value / size)));
     (buckets.get(key) ?? buckets.set(key, []).get(key)).push(at);
   });
@@ -606,6 +610,7 @@ export function sameGroups(items, same, pointOf, reachOf = (item) => [pointOf(it
   const groups = [];
   items.forEach((item, at) => {
     if (!left[at]) return;
+    if (!finite[at]) { left[at] = 0; groups.push([item]); return; }
     const [[i0, i1], [j0, j1], [k0, k1]] = cellsOf(points[at]);
     const [r0, r1] = radiusKeys(item.r);
     const members = [at];

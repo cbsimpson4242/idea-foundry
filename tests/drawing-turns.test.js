@@ -355,6 +355,36 @@ test('pieces of one cylinder or circle are grouped as the walk over every pair g
   }
 });
 
+test('a piece with a coordinate or radius that is not a finite number groups with nothing and takes its own turn; the rest group as before', () => {
+  const finite = [
+    { x: [0, 0, 1], p: [5, 5, 0], r: 3, o: 1, w: 1 }, { x: [0, 0, -1], p: [5, 5, 40], r: 3, o: 1, w: 1 },
+    { x: [1, 0, 0], p: [0, 2, 2], r: 3, o: 1, w: 1 }, { x: [1, 0, 0], p: [9, 2, 2], r: 3, o: 1, w: 1 },
+  ];
+  const odd = [
+    { x: [0, 0, 1], p: [5, 5, NaN], r: 3, o: 1, w: 1 }, { x: [0, 0, 1], p: [5, Infinity, 0], r: 3, o: 1, w: 1 },
+    { x: [0, 0, 1], p: [5, 5, 0], r: NaN, o: 1, w: 1 }, { x: [NaN, 0, 1], p: [5, 5, 0], r: 3, o: 1, w: 1 },
+    { x: [0, 0, 1], p: [-Infinity, 5, 0], r: Infinity, o: 1, w: 1 },
+  ];
+  // (sameCylinder alone would take two pieces with infinite coordinates or radii as one: Infinity is within 1e-9 of Infinity times
+  // anything. The walk here takes a piece with any coordinate or radius not finite with nothing.)
+  const isFinitePiece = (y) => [y.r, ...y.x, ...y.p].every(Number.isFinite);
+  const finiteSame = (u, v) => isFinitePiece(u) && isFinitePiece(v) && sameCylinder(u, v);
+  for (const order of [[...odd, ...finite], [...finite, ...odd], [finite[0], odd[0], finite[2], odd[1], finite[1], odd[2], odd[3], finite[3], odd[4]]]) {
+    const actual = indicesOf(order, sameGroups(order, sameCylinder, cylinderPoint, cylinderReach));
+    assert.deepEqual(actual, indicesOf(order, walked(order, finiteSame)), 'as the walk over every pair groups them');
+    // Each odd piece alone, in its place in the items' order; the finite ones in their two groups.
+    for (const item of odd) assert.ok(actual.some((group) => group.length === 1 && order[group[0]] === item));
+    assert.equal(actual.filter((group) => group.length === 2).length, 2);
+    assert.deepEqual(actual.map((group) => group[0]), [...actual.map((group) => group[0])].sort((a, b) => a - b), 'groups in the order of their first item');
+    // The same again: deterministic.
+    assert.deepEqual(indicesOf(order, sameGroups(order, sameCylinder, cylinderPoint, cylinderReach)), actual);
+  }
+  // Circles too; and a group of odd pieces only.
+  const circles = [{ c: [1, 1, 1], x: [0, 0, 1], r: 2 }, { c: [NaN, 1, 1], x: [0, 0, 1], r: 2 }, { c: [1, 1, 1], x: [0, 0, -1], r: 2 }];
+  assert.deepEqual(indicesOf(circles, sameGroups(circles, sameCircle, (edge) => edge.c)), [[0, 2], [1]]);
+  assert.deepEqual(indicesOf(odd, sameGroups(odd, sameCylinder, cylinderPoint, cylinderReach)), [[0], [1], [2], [3], [4]]);
+});
+
 test('radii within the tolerance on either side of a bucket boundary are one cylinder', () => {
   for (const [r, s] of [[9.999999949999, 9.999999950001], [99999.99949999, 99999.99950001], [0.99999999499, 0.99999999501], [1 - 4e-10, 1 + 4e-10]]) {
     const items = [{ x: [0, 0, 1], p: [5, 5, 0], r, o: 1, w: 1 }, { x: [0, 0, 1], p: [5, 5, 30], r: s, o: 1, w: 1 }];

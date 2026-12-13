@@ -303,9 +303,9 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
   connected or not, as the *union* of their angular spans about the axis, never their sum: two pieces over the same half are half a
   turn with nothing opposite, and pieces whose spans meet end to end (within 1e-9 of a turn), or a closed face's span from 0 to 2π, are
   a whole turn. A circle's pieces lie in one plane. A cylinder's lie at places along its axis, and a face is a diameter where the
-  cylinder covers a direction and its opposite at some place along the axis within the face's own extent (a band thinner than 1e-6 mm
-  is no band): a shaft's face beside a keyway is a whole turn where it closes (and the keyway band more than half one: Ø either way, as
-  a machinist measures across it), every band of a shaft between ring grooves is Ø, a double-D shaft (Ø10 with flats 7 apart: two lands
+  cylinder covers a direction and its opposite at some place along the axis within the face's own extent (a band thinner than 1e-6 mm,
+  or than 1e-12 of the largest coordinate of the pieces' points on the axis where that is more, is no band): a shaft's face beside a
+  keyway is a whole turn where it closes (and the keyway band more than half one: Ø either way, as a machinist measures across it), every band of a shaft between ring grooves is Ø, a double-D shaft (Ø10 with flats 7 apart: two lands
   of about 89°, 178° together) is Ø, as is a shaft milled square with four corner lands, two half holes facing each other on one axis
   at different heights are half a turn each with nothing opposite at any place (R), a fillet a quarter (R), a bar end rounded by two
   quarter rounds half a turn with nothing opposite (R). A face's extent is its parameter range along the axis (`drawing-kernel.js
@@ -507,7 +507,8 @@ of two half faces and two opposite quarter faces given Ø; the pieces grouped by
 ends, a 200° pocket wall, a hole wall and a boss of one radius on one axis, two half holes at different heights, a double-D shaft, a
 shaft milled square, a bar end rounded by two quarter rounds; a dimension already placed keeps its kind; no centre mark on a round
 seen from the top; the union of spans and what of it is opposite itself, against sampled directions; the tolerance between R and Ø on
-both sides; the grouping at 1e3, 1e6 and 1e8 mm and across radius buckets), `tests/drawing-frames.test.js` (records made by hand: a
+both sides; the grouping at 1e3, 1e6 and 1e8 mm and across radius buckets, a piece with a coordinate that is not a finite number
+grouped with nothing), `tests/drawing-frames.test.js` (records made by hand: a
 cylinder's or circle's pieces described with either axis direction, a left-handed frame, any X reference, any point on the axis and
 any direction of the whole, brought into one frame: opposite halves, the same half twice, a double-D's lands, bands along the axis),
 `tests/naming-marks.test.js` (no

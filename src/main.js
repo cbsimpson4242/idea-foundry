@@ -13,12 +13,12 @@ import { restartEngines, stepReuseEnabled } from './step-reuse-setting.js';
 import { createPrimitiveTool } from './primitive-tool.js';
 import { DEFAULT_HEIGHT, formatMm, rectBetween, rectCorners, snapPoint } from './box-params.js';
 import { SNAP_PIXELS, handlePerPixel, handleSnapStep, snapDrag, snapFrom, snapStep } from './drag-snap.js';
-import { FACE_NAMES, canonicalPlane, frameOf, liftPlane, planePoint, samePlane } from './frames.js';
+import { FACE_NAMES, canonicalPlane, frameOf, liftPlane, planePoint } from './frames.js';
 import { describeFeature, featureEqual, isFaceEdit, isMove, isPlane, isRound, nextFeatureId, resolveFeatures, validateFeature } from './document.js';
 import { REDRAW_MS, nextDetailChange, progressDetail } from './evaluation-progress.js';
 import { anchorWorld, liftOf, positionAt, shiftFeature, supportOf, withPosition } from './position.js';
 import { createTimelineUI } from './timeline-ui.js';
-import { displayName, featuresBefore, geometryFeatures, movedLater as movedLaterIn, previewDocument, timelinePositionOf, touchedLater } from './timeline-view.js';
+import { displayName, featuresBefore, geometryFeatures, movedLater as movedLaterIn, timelinePositionOf, touchedLater } from './timeline-view.js';
 import { createGizmo } from './move-gizmo.js';
 import { createCenterMarker } from './center-marker.js';
 import { createCentreMarkers } from './centre-markers.js';
@@ -58,12 +58,12 @@ import { createEdgeLayer } from './edge-layer.js';
 import { createRoundGizmo } from './round-gizmo.js';
 import { AUTO_FILLET_PREFERENCE, selectionKey } from './round-auto.js';
 import { heldSize, limitFor } from './round-limit.js';
-import { circleReference, cylinderReference, edgeReference, planeAnchor, planeHandle, referenceGeometry, referenceLabel, vertexReference } from './construction.js';
-import { createConstructionTool, methodResult } from './construction-tool.js';
+import { edgeReference, referenceGeometry } from './construction.js';
+import { methodResult } from './construction-tool.js';
 import { isConstruction } from './construction.js';
 import { isAxisOrPoint } from './construction-axes.js';
-import { constructCandidate, constructionMarks } from './construct-scene.js';
-import { pickMark, publishMarks, publishedMarks } from './construction-picks.js';
+import { constructionMarks } from './construct-scene.js';
+import { pickMark, publishMarks } from './construction-picks.js';
 import { kindEnabled, applySelectMode, selectModeActive, selectModeForKey, toggleSelectMode } from './selection.js';
 import { isDisplayFeature } from './display-features.js';
 import { createInsertUI } from './insert-ui.js';
@@ -130,7 +130,7 @@ import { TAB_HANDLES, componentKey, handleComponents, hasObjects, missingReferen
 import { createGizmoField, formatFieldValue, parseFieldText } from './gizmo-field.js';
 import { focusSoon, ringOrder, takesTyping } from './typed-focus.js';
 import { isWorldAxes, pivotSnap, refGeometry, refLabel, rotateAboutVector, WORLD_AXES } from './move-refs.js';
-import { pickPivotEntity, pickReference, snapshotName } from './move-pick.js';
+import { pickPivotEntity, pickReference } from './move-pick.js';
 import { createMoveMarkers, markersOf } from './move-markers.js';
 import { createAlignUI } from './align-ui.js';
 import { createAssembleUI } from './assemble-ui.js';
@@ -153,26 +153,27 @@ import { createFileFailures } from './file-failures.js';
 import { createBrowserPanel } from './browser-panel-ui.js';
 import './panels.css';
 import { analysisStore, installBrowserFolders, renderAnalysis } from './browser-folders.js';
-import { setSolidAnalysisUI, solidAnalysisUI, drag, editor, extrudeSession, faceSession, kernelState, moveSession, planeSession, positionDrag, roundSession, setDrag, setEditor, setExtrudeSession, setFaceSession, setKernelState, setMoveSession, setPlaneSession, setPositionDrag, setRoundSession, setShellSession, shellSession, assetUI, combineSession, gizmoField, highlighted, inspectUI, lastPointer, libraryUI, modifyUI, notice, pressPullArmed, setAssetUI, setCombineSession, setGizmoField, setHighlighted, setInspectUI, setLibraryUI, setModifyUI, setNotice, setPressPullArmed, setSketchUI, setSplitUI, setViewport, setViewportError, sketchUI, splitUI, viewportError, viewport } from './app-state.js';
+import { setSolidAnalysisUI, solidAnalysisUI, drag, editor, extrudeSession, faceSession, kernelState, moveSession, planeSession, positionDrag, roundSession, setDrag, setEditor, setExtrudeSession, setFaceSession, setKernelState, setMoveSession, setPlaneSession, setPositionDrag, setRoundSession, setShellSession, shellSession, assetUI, combineSession, gizmoField, highlighted, inspectUI, lastPointer, libraryUI, modifyUI, notice, pressPullArmed, setAssetUI, setCombineSession, setGizmoField, setHighlighted, setInspectUI, setLibraryUI, setModifyUI, setNotice, setPressPullArmed, setSketchUI, setSplitUI, setViewport, setViewportError, sketchUI, splitUI, viewportError, viewport, createUI, displayedMesh, formUI, insertUI, patternUI, setCreateUI, setDisplayedMesh, setFormUI, setInsertUI, setPatternUI } from './app-state.js';
 import { provideHooks } from './app-hooks.js';
 import { DRAG_SETTLE_MS, dragFrameFits, renderedShape, scheduleDragRender, setDragPreviewTimer, setFullRendered, setProfileDragging, stopDragPreviewTimer } from './drag-frames.js';
-import { nonZero, planeValueName, positive, rememberCommitted, rememberedText, viewPreferences } from './remembered-values.js';
+import { nonZero, positive, rememberCommitted, rememberedText, viewPreferences } from './remembered-values.js';
 import { container, status } from './app-elements.js';
 import { assignPickableSelection, assignSelection, preselectEdgeKey, preselectKey, selectedComponentIds, selectedEdgeKeys, selectedKeys, selectedPlaneId, selectedSketchKeys, selectedVertexKeys, selection, setPreselectEdgeKey, setPreselectKey, setSelectedComponentIds, setSelectedEdgeKeys, setSelectedKeys, setSelectedPlaneId, setSelectedSketchKeys, setSelectedVertexKeys, setSelectionList, cycleMemory, selectionSignature, setCycleMemory, setSelectionSignature } from './selection-state.js';
 import { activeRoundSet, armedEdges, armedFillet, autoFillet, beginRound, candidateRound, clickedPlace, dismissArmedFillet, edgeClickAt, editRound, frameOfRecord, installRoundUI, isRoundValid, renderRound, roundAngle, roundButton, roundDragStart, roundEnd, roundFromEdges, roundGizmo, roundGizmoState, roundHeldNote, roundInstant, roundKey, roundLimitKey, roundPacer, roundPairShown, roundPickAt, roundPickBody, roundProxyMemo, roundRightClick, roundSetsOf, roundShowsB, roundSize, roundSize2, selectedEdgeRecords, setArmedEdges, setAutoFillet, setAutoFilletDismissed, setLastEdgeClick, setRoundGizmo, setRoundSize, startAutoRound, startRound, switchRoundKind } from './round-ui.js';
 import { committedStep, instantCommand, lastStep, proxyOf } from './instant-command.js';
 import { afterShellChange, candidateShell, editShell, installShellPanel, installShellUI, isShellValid, modifyShellItem, renderShell, setShellGizmo, shellBusy, shellButton, shellCommand, shellFaceRecords, shellGizmo, shellGizmoHost, shellGizmoState, shellHoverRecord, shellInside, shellInstant, shellInvalidReason, shellOutside, shellPickAt, shellPickBodyId } from './shell-ui.js';
+import { applyPlanePick, candidatePlane, constructionScene, editPlane, hiddenPlanes, hoverPlaneId, installConstructionUI, placePlaneLabels, planeButton, planeCandidate, planeEffects, planeGizmo, planeGizmoHost, planeGizmoState, planeToolState, planeValue, renameBrowserRow, renderConstruction, renderPlane, resolvedDocument, resolvedPreview, setHiddenPlanes, setHoverPlaneId, setLastLivePlane, setPlaneGizmo } from './construction-ui.js';
 
 provideHooks({
-  canStartCommand, render, messageField, refuse, noteInPanel, renderGizmoField, confirmAndRefocus, cancelAll, confirm,
+  canStartCommand, render, messageField, refuse, noteInPanel, renderGizmoField, confirmAndRefocus, cancelAll, confirm, choosePlane,
   // Arrow functions declared further down: called through, so a call reaches them once they exist, as it did before.
   current: (...args) => current(...args), toNumber: (...args) => toNumber(...args), setInput: (...args) => setInput(...args),
   selectionAllowed: (...args) => selectionAllowed(...args), roundLineText: (...args) => roundLineText(...args),
   relativePoint: (...args) => relativePoint(...args), editable: (...args) => editable(...args),
   clearExtraSelection: (...args) => clearExtraSelection(...args), shellLineText: (...args) => shellLineText(...args), closeMenu: (...args) => closeMenu(...args),
+  candidateMove: (...args) => candidateMove(...args), planeLineText: (...args) => planeLineText(...args),
 });
 const $ = (selector) => document.querySelector(selector);
-const planeError = $('#plane-error');
 
 const fitButton = $('#fit');
 // Box and Cylinder have ribbon buttons; Sphere, Torus and Coil are in the Create menu only (null buttons).
@@ -351,26 +352,9 @@ const formMenuItems = { revolve: $('#create-menu-revolve'), sweep: $('#create-me
 const modifySplitItem = $('#modify-menu-split');
 const edgeLayerHost = $('#edge-layer');
 const roundGizmoHost = $('#round-gizmo');
-const planeButton = $('#tool-plane');
 const constructMenuButton = $('#construct-menu-button');
 const constructMenu = $('#construct-menu');
 const constructItems = [...constructMenu.querySelectorAll('[data-method]')];
-const planePanel = $('#plane-panel');
-const planeTitle = $('#plane-title');
-const planeMethod = $('#plane-method');
-const planeSlotRows = [...planePanel.querySelectorAll('.slot-row')];
-const planeSlots = [0, 1, 2].map((index) => ({ label: $(`#plane-slot-label-${index}`), button: $(`#plane-slot-${index}`), clear: $(`#plane-slot-clear-${index}`) }));
-const planeValueRow = $('#plane-value-row');
-const planeValueLabel = $('#plane-value-label');
-const planeValue = $('#plane-value');
-const planeOptionRow = $('#plane-option-row');
-const planeOption = $('#plane-option');
-const planeValueUnit = $('#plane-value-unit');
-const planeOk = $('#plane-ok');
-const planeCancel = $('#plane-cancel');
-const planeGizmoHost = $('#plane-gizmo');
-const planeLabelHost = $('#plane-labels');
-const constructionRow = $('#browser-construction');
 
 // One tool per primitive; only the active one ever leaves `idle`.
 const tools = Object.fromEntries(PRIMITIVE_TYPES.map((type) => [type, createPrimitiveTool(type)]));
@@ -751,7 +735,6 @@ let kernelError = '';
 let kernelDetail = {};
 // An error nothing else handled (the window's error and unhandledrejection listeners below).
 let unexpectedError = '';
-let displayedMesh = null;
 let overlayMode = null;
 let shown = null; // resolved feature drawn by the edit overlay (carries its concrete `plane`)
 let texts = {};
@@ -975,12 +958,9 @@ function profileInstant(state) {
     committed: committedStep(state), equal: profileEqual, build: (mesh, f) => buildProfileExtrudeProxy(mesh, f, { plane, profiles, infer: !explicit }) }), state, memo: profileCommand.memo });
 }
 let edgeLayer;
-let patternUI;
 let threadUI;
 // Split Body (Modify > Split Body): see split-ui.js. Its session lives there; main.js hands it the viewport, the editor and a few callbacks.
 // Offset Face, Draft, Scale, Split Face, Delete and Remove (modify-ui.js); Press Pull routes to it, to Fillet or to Extrude.
-let formUI;
-let createUI;
 // Create > Hole (create-ui.js, hole-preview.js): while the exact preview of the hole's current values is not on screen (a drag of the
 // centre or the depth arrow, a typed value), the model before the hole is drawn with each hole cut out exactly per fragment and its
 // walls drawn in, at once. A drag asks for the exact build when the pointer rests or lets go. The ghost (create-ui.js ghost) shows
@@ -1000,29 +980,15 @@ function holeInstant(state) {
 // Inspect > Measure: a read-only command with its own selection; see inspect-ui.js.
 let componentUI;
 // Insert ▸ Canvas, SVG, DXF and Decal (insert-ui.js).
-let insertUI;
 // Linked parts (parts-ui.js).
 let partsUI;
 let libraryOpenPending = new URLSearchParams(window.location.search).has('library');
 let libraryEnsured = false;
 let meshGroupsOn = false;
 let edgeLayerState = { selected: [], preselect: [] };
-// Construction planes. The tool (pure) holds the method, the picked references and the number;
-// `planeSession` is the open command: { hasDraft, drag, hover }. Until every required reference is picked
-// there is no editor draft (nothing to preview); afterwards the draft in the editor is the `plane` feature.
-// `hiddenPlanes` is a view setting (Browser eye), never part of history.
-const planeToolState = createConstructionTool();
-let planeGizmo;
-let planeGizmoState = { center: null, frame: null };
-let planeLabelState = { labels: [], dots: [] };
-let hiddenPlanes = new Set();
-let hoverPlaneId = null;
-let constructionSignature = '';
 // Resolved feature lists, newest first (resolvedOrNull), and the `features` test hook of the last document rendered (render): the
 // editor's feature lists are immutable (editor.js), so both are remembered by identity.
-let resolvedCache = [];
 let featuresHook = { features: null, text: null };
-let lastLivePlane = null;
 let sceneSignature = '';
 let marksSignature = '';
 
@@ -1975,7 +1941,7 @@ try {
   // face gizmo (Press Pull's push and tilts, face Extrude's distance and taper, the construction plane's number).
   setGizmoField(createGizmoField(container, { onInput: typedGizmoField, onTab: tabGizmoField, onFocus: () => { turnedFieldEdit = null; }, before: $('#box-panel'),
     avoid: '#move-panel, #box-panel, #round-panel, #shell-panel, #extrude-panel, #plane-panel, #view-controls, #select-modes, #doc-banner, #nav-bar, #dimensions .dim-label, #dimensions .handle, #extrude-label-2, #extrude-gizmo-2 [data-handle]' }));
-  planeGizmo = createFaceGizmo(planeGizmoHost, viewport, {
+  setPlaneGizmo(createFaceGizmo(planeGizmoHost, viewport, {
     onStart({ type, index } = {}) {
       if (!planeSession?.handle || !editor.state.draft || editor.state.pending) return false;
       const start = candidatePlane();
@@ -2006,7 +1972,7 @@ try {
       render(editor.state);
       if (!cancelled) gizmoField?.focus();
     },
-  });
+  }));
 } catch (error) {
   setViewportError(`Viewport failed: ${error.message}`);
   viewControls.hidden = true;
@@ -2643,7 +2609,7 @@ function render(state, { drag: dragging = false } = {}) {
   const threading = Boolean(threadUI?.active) && threadDraft;
   const patternDraft = state.draft?.type === 'pattern';
   const pattering = Boolean(patternUI?.active) && patternDraft;
-  if (planeSession?.hasDraft && !planeDraft) { planeGizmo?.cancelDrag(); setPlaneSession(null); planeToolState.cancel(); lastLivePlane = null; }
+  if (planeSession?.hasDraft && !planeDraft) { planeGizmo?.cancelDrag(); setPlaneSession(null); planeToolState.cancel(); setLastLivePlane(null); }
   const planing = Boolean(planeSession);
   const combiningDraft = state.draft?.type === 'combine';
   if (combineSession && !combiningDraft) setCombineSession(null);
@@ -2747,7 +2713,7 @@ function render(state, { drag: dragging = false } = {}) {
   if (dragTarget && dragTarget.base === mesh) viewMesh = draggedMesh(viewMesh, dragTarget.ids, dragTarget.from, dragTarget.to);
   if (viewport && viewMesh !== displayedMesh) {
     viewport.setMesh(viewMesh);
-    displayedMesh = viewMesh;
+    setDisplayedMesh(viewMesh);
     // Read-only hook: the ids of the bodies drawn (hidden ones are not), in model order.
     container.dataset.shownBodies = (viewMesh?.bodies ?? []).map(({ id }) => id).join(',');
     setHighlighted(undefined); // face triangles move with the mesh
@@ -4272,482 +4238,6 @@ modifySplitItem.addEventListener('click', startSplit);
 splitCancelButton.addEventListener('click', cancelAll);
 installShellPanel();
 
-// ---- Construction planes ----------------------------------------------------------------
-// Construct ▸ pick a type, then pick each reference (a plane, face, edge, axis, vertex or cylinder)
-// in the viewport or Browser, in any order. When the references are complete the plane becomes a
-// provisional timeline feature: drag its arrow or arc, or type the number; Enter makes it one Undo
-// step, Esc discards it. Planes are shown amber, can be hidden from the Browser, and can be used as
-// the support of a Box or Cylinder and as the reference of later planes.
-// Resolved features of a feature list from the editor state, remembered by the identity of the list's features: the editor's
-// features are immutable (editor.js), so the same features resolve the same way. A few lists are kept, because one render asks
-// for several (the accepted geometry, what sits before an edited step, the previewed document). `null` when it cannot resolve.
-function sameFeatures(a, b) { return a === b || (a.length === b.length && a.every((feature, index) => feature === b[index])); }
-function resolvedOrNull(features) {
-  let entry = resolvedCache.find((item) => sameFeatures(item.features, features));
-  if (!entry) {
-    let value = null;
-    try { value = resolveFeatures(features); } catch { value = null; }
-    entry = { features, value };
-    resolvedCache = [entry, ...resolvedCache.slice(0, 3)];
-  }
-  return entry.value;
-}
-function resolvedDocument(features) { return resolvedOrNull(features) ?? []; }
-// The previewed document resolved (previewDocument), or the accepted geometry when there is no preview or it cannot resolve.
-function resolvedPreview(state) { return (state.previewFeature ? resolvedOrNull(previewDocument(state)) : null) ?? resolvedDocument(geometryFeatures(state)); }
-// What a plane under construction can refer to: every feature before it.
-function planeContext(state) {
-  // Only geometry that is in the model at that point: nothing after the marker, suppressed or broken.
-  const before = resolvedDocument(featuresBefore(state, planeToolState.state.index ?? Infinity));
-  return { before, ids: new Set(state.features.map(({ id }) => id)) };
-}
-function planeLabel(feature) { return describeFeature(feature).replace(/^Plane · /, ''); }
-function candidatePlane() {
-  const draft = editor.state.draft;
-  return isConstruction(draft) ? planeToolState.toFeature(draft.id) : null;
-}
-// What a click would pick for the wanted reference kind at the pointer: { kind, ref, hover }.
-function planeCandidateFor(kind, event, state) {
-  const { before } = planeContext(state);
-  const x = event.clientX;
-  const y = event.clientY;
-  // Construction axes and points, sketch geometry, curved faces, circles of any body and points on faces (construct-scene.js).
-  const extra = viewport && constructCandidate(kind, event, {
-    viewport, before, editing: planeToolState.state.id, pickEdge: (px, py) => viewport.pickEdge(px, py, EDGE_PICK_PX), mesh: displayedMesh ?? state.mesh,
-    resolvePlane: (ref) => { try { return resolveFeatures([...before, { id: '__probe', type: 'plane', method: 'offset', support: ref, distance: 0 }]).at(-1).plane; } catch { return null; } },
-  });
-  if (extra) return extra;
-  if (['center', 'revolved', 'facepoint'].includes(kind)) return null;
-  if (kind === 'plane') {
-    const pick = viewport.pickSupport(x, y);
-    if (!pick) return null;
-    if (pick.kind === 'origin') return { kind, ref: { origin: pick.name }, hover: { origin: pick.name } };
-    if (pick.kind === 'construction') return { kind, ref: { construction: pick.id }, hover: { construction: pick.id } };
-    return { kind, ref: pick.face.ref ? { face: pick.face.ref } : { frame: pick.face.plane }, name: pick.face.ref ? null : storedFaceName(pick.face.name, pick.face.body), hover: { face: pick.face } };
-  }
-  // A snapshot of a named edge or vertex stores its persistent name beside it (move-pick.js snapshotName; the step's `refNames`).
-  const mesh = displayedMesh ?? state.mesh;
-  const named = (candidate, where) => { const name = snapshotName(mesh, candidate.ref, where); return name ? { ...candidate, name } : candidate; };
-  if (kind === 'line') {
-    const edge = viewport.pickEdge(x, y, EDGE_PICK_PX);
-    if (edge && edge.points.length === 6) return named({ kind, ref: edgeReference(edge.a, edge.b, before, { moved: edge.moved }), hover: { edge } }, { edge });
-    const axis = viewport.pickAxis(x, y);
-    return axis ? { kind, ref: { axis }, hover: { ref: { axis } } } : null;
-  }
-  if (kind === 'point') {
-    const vertex = viewport.pickVertex(x, y);
-    return vertex ? named({ kind, ref: vertexReference(vertex.point, before, { moved: vertex.moved }), hover: { point: vertex.point } }, { body: vertex.body }) : null;
-  }
-  if (kind === 'path') {
-    const edge = viewport.pickEdge(x, y, EDGE_PICK_PX);
-    if (!edge) return null;
-    if (edge.points.length === 6) return named({ kind, ref: edgeReference(edge.a, edge.b, before, { moved: edge.moved }), hover: { edge } }, { edge });
-    const circle = edge.moved ? null : circleReference(edge.points, before);
-    return circle ? { kind, ref: circle, hover: { edge } } : null;
-  }
-  if (kind === 'cylinder') {
-    const face = viewport.pickFace(x, y);
-    if (!face || face.plane || face.moved) return null;
-    const point = viewport.pickPoint(x, y);
-    const ref = point && cylinderReference(point, before);
-    return ref ? { kind, ref, hover: { face } } : null;
-  }
-  return null;
-}
-function planeCandidate(event, state) {
-  const wanted = planeToolState.wants();
-  if (!wanted) return null;
-  for (const kind of [wanted, ...planeToolState.wantsAny().filter((other) => other !== wanted)]) {
-    const candidate = planeCandidateFor(kind, event, state);
-    if (candidate) return candidate;
-  }
-  return null;
-}
-// Highlights for the references chosen so far and for the candidate under the pointer.
-function planeEffects(state, mesh) {
-  const ctx = planeContext(state);
-  const half = modelFocus(state.mesh).size / 2;
-  const accepted = mesh === state.mesh;
-  const fx = { tint: [], hoverFace: null, lines: [], hoverLines: [], dots: [], originPlane: null, constructionIds: new Set(), hoverConstruction: null, hoverOrigin: null };
-  const facesOf = (ref) => (accepted ? (state.mesh?.faces ?? []).filter((face) => (ref.face
-    ? face.ref && face.ref.feature === ref.face.feature && face.ref.normal === ref.face.normal
-    : face.plane && samePlane(face.plane, ref.frame))) : []);
-  for (const { ref: picked, kind } of planeToolState.state.slots) {
-    if (!picked) continue;
-    // A point on a face shows its face (or plane) and a dot where it was clicked.
-    const ref = kind === 'facepoint' ? picked.plane : picked;
-    if (kind === 'facepoint') { try { const plane = resolveFeatures([...ctx.before, { id: '__probe', type: 'plane', method: 'offset', support: ref, distance: 0 }]).at(-1).plane; fx.dots.push({ point: planePoint(plane, picked.at[0], picked.at[1], 0), kind: 'chosen' }); } catch { /* not drawn */ } }
-    if (ref.origin) fx.originPlane = fx.originPlane ?? ref.origin;
-    else if (ref.construction) fx.constructionIds.add(ref.construction);
-    else if (ref.face || ref.frame) fx.tint.push(...facesOf(ref));
-    else {
-      const geometry = referenceGeometry(ref, ctx, half);
-      if (geometry?.points) fx.lines.push(geometry.points);
-      if (geometry?.point) fx.dots.push({ point: geometry.point, kind: 'chosen' });
-    }
-  }
-  const hover = planeSession?.hover?.hover;
-  if (hover && !planeSession.drag) {
-    if (hover.origin) fx.hoverOrigin = hover.origin;
-    else if (hover.construction) fx.hoverConstruction = hover.construction;
-    else if (hover.face) fx.hoverFace = accepted ? hover.face : null;
-    else if (hover.edge) fx.hoverLines.push(hover.edge.points);
-    else if (hover.ref) { const geometry = referenceGeometry(hover.ref, ctx, half); if (geometry?.points) fx.hoverLines.push(geometry.points); }
-    else if (hover.samples) fx.hoverLines.push(hover.samples);
-    else if (hover.point) fx.dots.push({ point: hover.point, kind: 'pre' });
-  }
-  return fx;
-}
-// The amber patches to draw: every visible plane of the document, with the one being made or edited
-// shown live (it replaces its accepted self while edited).
-function constructionScene(state, mesh, fx, support) {
-  // Draw every dependent plane from the same successful preview that supplied the solid mesh (or the accepted reference geometry
-  // when it cannot resolve). Never use the raw draft here: a failed reference/kernel replay must retain the last good scene.
-  const resolved = resolvedPreview(state);
-  const { focus, size } = modelFocus(mesh);
-  const ids = new Set(state.features.map(({ id }) => id));
-  const draftPlane = Boolean(planeSession) && state.draft?.type === 'plane';
-  const items = [];
-  const statusOf = (id) => (fx?.hoverConstruction === id || hoverPlaneId === id || support.hover === id ? 'hover'
-    : selectedPlaneId === id || fx?.constructionIds.has(id) || support.chosen === id ? 'selected' : 'normal');
-  resolved.forEach((feature, index) => {
-    if (!isPlane(feature) || hiddenPlanes.has(feature.id) || (draftPlane && feature.id === state.draft.id)) return;
-    items.push({ id: feature.id, plane: feature.plane, size, state: statusOf(feature.id), label: displayName(state.features, feature.id),
-      center: planeAnchor(feature, { before: resolved.slice(0, index), ids }, focus) });
-  });
-  if (draftPlane) {
-    const draft = state.previewFeature ?? (state.error ? lastLivePlane : state.draftResolved) ?? lastLivePlane;
-    if (draft?.plane) {
-      lastLivePlane = draft;
-      const before = resolvedDocument(featuresBefore(state, state.draftIndex ?? Infinity));
-      const position = timelinePositionOf(state);
-      const withDraft = state.draftIndex === null ? [...state.features.slice(0, position), draft, ...state.features.slice(position)] : state.features.map((feature, index) => (index === state.draftIndex ? draft : feature));
-      items.push({ id: draft.id, plane: draft.plane, size, state: 'live', center: planeAnchor(draft, { before, ids }, focus),
-        label: `${displayName(withDraft, draft.id)} · ${planeLabel(draft)}` });
-    }
-  }
-  return items;
-}
-function syncPlane() {
-  const state = editor.state;
-  const tool = planeToolState.state;
-  if (planeSession.hasDraft) {
-    const feature = candidatePlane();
-    if (feature) void editor.preview(feature);
-    else if (tool.index === null) { planeSession.hasDraft = false; lastLivePlane = null; editor.cancel(); }
-    render(editor.state);
-    return;
-  }
-  const feature = planeToolState.toFeature('draft');
-  if (feature) {
-    const { id, ...seed } = feature;
-    if (editor.begin(seed)) {
-      planeSession.hasDraft = true;
-      void editor.preview(candidatePlane());
-      render(editor.state);
-      if (planeToolState.state.valueSpec) { planeValue.focus(); planeValue.select(); }
-      return;
-    }
-  }
-  render(state);
-}
-function applyPlanePick(kind, ref, name = null) {
-  const state = editor.state;
-  if (!planeSession || state.pending || kernelState !== 'ready' || planeSession.drag) return false;
-  if (!planeToolState.pick(kind, ref, name)) return false;
-  planeSession.hover = null;
-  syncPlane();
-  return true;
-}
-function canStartPlane() {
-  return canStartCommand({ skip: ['pattern'] });
-}
-// The current idle selection (one flat face, one edge, one construction plane) seeds the first matching slot.
-function prefillPlane(state) {
-  const [face, ...others] = resolveSelection(selectedKeys, state.mesh?.faces ?? []);
-  if (face?.plane && !others.length) planeToolState.pick('plane', face.ref ? { face: face.ref } : { frame: face.plane }, face.ref ? null : storedFaceName(face.name, face.body));
-  const edge = selectedEdgeRecords(state.mesh)[0];
-  if (edge && edge.points.length === 6) {
-    const ref = edgeReference(edge.a, edge.b, resolvedDocument(geometryFeatures(state)), { moved: edge.moved });
-    const name = snapshotName(state.mesh, ref, { edge });
-    if (!planeToolState.pick('line', ref, name)) planeToolState.pick('path', ref, name);
-  }
-  if (selectedPlaneId) {
-    const type = geometryFeatures(state).find((feature) => feature.id === selectedPlaneId)?.type;
-    planeToolState.pick(type === 'axis' ? 'line' : type === 'point' ? 'point' : 'plane', { construction: selectedPlaneId });
-  }
-}
-// A new plane, axis or point takes the value last committed for its method (remembered.js), else the method's own default.
-function rememberedPlaneValue() {
-  const tool = planeToolState.state;
-  if (!tool.valueSpec || tool.index !== null) return;
-  const unit = tool.valueSpec.unit === 'deg' ? 'deg' : tool.valueSpec.unit === 'mm' ? 'mm' : '';
-  const text = rememberedText(planeValueName(tool.method, tool.optionSpec ? tool.option : null), '', { unit });
-  if (text) planeToolState.setValue(text);
-}
-function startPlane(method) {
-  closeMenu();
-  if (!canStartPlane()) return;
-  planeToolState.start(method);
-  rememberedPlaneValue();
-  setPlaneSession({ hasDraft: false, drag: null, hover: null });
-  const state = editor.state;
-  prefillPlane(state);
-  setSelectedKeys([]);
-  setSelectedEdgeKeys([]);
-  setSelectionList([]);
-  setPreselectKey(null);
-  setPreselectEdgeKey(null);
-  setSelectedPlaneId(null);
-  setNotice('');
-  setHighlighted(undefined);
-  syncPlane();
-}
-function editPlane(index) {
-  const state = editor.state;
-  const feature = state.features[index];
-  if (!isConstruction(feature) || !canStartPlane()) return;
-  planeToolState.load(feature, index);
-  setPlaneSession({ hasDraft: false, drag: null, hover: null });
-  setSelectedKeys([]);
-  setSelectedEdgeKeys([]);
-  setSelectionList([]);
-  setSelectedPlaneId(null);
-  if (!editor.begin(null, index)) { setPlaneSession(null); planeToolState.cancel(); return; }
-  planeSession.hasDraft = true;
-  setHighlighted(undefined);
-  render(editor.state);
-  if (planeToolState.state.valueSpec) { planeValue.focus(); planeValue.select(); }
-}
-function clickPlaneRow(id) {
-  const state = editor.state;
-  const rowType = geometryFeatures(state).find((feature) => feature.id === id)?.type;
-  // A construction axis or point row goes to whichever field of the running command takes an axis or a point.
-  if (rowType === 'axis' || rowType === 'point') {
-    const wanted = rowType === 'axis' ? 'line' : 'point';
-    // Move's reference fields (rotation axis, from / to points) take the row as a construction reference.
-    if (moveSession?.phase === 'edit' && moveSession.field && !editor.state.pending) {
-      const wantAxis = moveSession.field === 'axis';
-      if (wantAxis !== (rowType === 'axis')) return;
-      const mark = publishedMarks().find((item) => item.id === id);
-      if (!mark) return;
-      const dir = wantAxis ? mark.b.map((value, axis) => value - mark.a[axis]) : null;
-      moveSession[moveSession.field] = wantAxis
-        ? { kind: 'construction-axis', construction: id, at: { point: [...mark.a], dir: dir.map((value) => value / Math.hypot(...dir)) } }
-        : { kind: 'construction-point', construction: id, at: [...mark.point] };
-      moveSession.field = moveSession.field === 'from' && moveSession.type === 'point' && !moveSession.to ? 'to' : null;
-      moveSession.notice = '';
-      void editor.preview(candidateMove());
-      render(editor.state);
-      return;
-    }
-    for (const ui of [splitUI, modifyUI, formUI, createUI, patternUI]) if (ui?.active && typeof ui.pickConstructionRow === 'function') { if (ui.pickConstructionRow(id, rowType)) render(editor.state); return; }
-    if (planeSession) { if (planeToolState.wantsAny().includes(wanted) && id !== planeToolState.state.id) applyPlanePick(wanted, { construction: id }); return; }
-    if (inspectUI?.active && typeof inspectUI.pickConstructionRow === 'function') { inspectUI.pickConstructionRow(id); return; }
-    if (state.draft || state.pending) return;
-    setSelectedPlaneId(selectedPlaneId === id ? null : id);
-    setSelectedKeys([]); setSelectedEdgeKeys([]); setSelectionList([]);
-    clearExtraSelection();
-    render(state);
-    return;
-  }
-  if (insertUI?.active) { if (insertUI.pickPlaneRow({ construction: id })) render(editor.state); return; }
-  if (splitUI?.active) { splitUI.pickPlaneRow({ construction: id }); return; }
-  if (modifyUI?.active) { modifyUI.pickPlaneRow({ construction: id }); return; }
-  if (formUI?.active) { formUI.pickPlaneRow({ construction: id }); return; }
-  if (createUI?.active) { createUI.pickPlaneRow({ construction: id }); return; }
-  if (planeSession && planeToolState.wantsAny().includes('plane')) { applyPlanePick('plane', { construction: id }); return; }
-  if (current().state.phase === 'plane' || sketchUI?.planePicking) {
-    const plane = resolvedDocument(geometryFeatures(state)).find((feature) => feature.id === id)?.plane;
-    if (plane) choosePlane({ plane, placement: { construction: id } });
-    return;
-  }
-  if (planeSession || state.draft || state.pending) return;
-  setSelectedPlaneId(selectedPlaneId === id ? null : id);
-  setSelectedKeys([]);
-  setSelectedEdgeKeys([]);
-  setSelectionList([]);
-  clearExtraSelection();
-  render(state);
-}
-// Browser ▸ Construction: one row per plane, axis and point, an eye to show or hide it (view only, no history); double-click
-// (or F2 on the row) renames it as the timeline does.
-function renderConstruction(state) {
-  const items = geometryFeatures(state).filter(isConstruction);
-  constructionRow.hidden = items.length === 0;
-  const names = items.map(({ id, type }) => [id, type, displayName(state.features, id), hiddenPlanes.has(id), selectedPlaneId === id]);
-  // Selection changes only an attribute: the rows stay, so a double-click (rename) lands on the row it started on.
-  const signature = JSON.stringify(names.map((item) => item.slice(0, 4)));
-  for (const button of document.querySelectorAll('.cplane-row .plane-row')) button.dataset.selected = String(selectedPlaneId === button.dataset.planeId);
-  if (signature === constructionSignature) return;
-  constructionSignature = signature;
-  document.querySelectorAll('.cplane-row').forEach((row) => row.remove());
-  let after = constructionRow;
-  const icons = { plane: 'i-plane', axis: 'i-axis', point: 'i-cpoint' };
-  for (const [id, type, name, hidden, selected] of names) {
-    const row = document.createElement('li');
-    row.className = 'tree-row depth-2 cplane-row';
-    row.dataset.plane = id;
-    row.dataset.kind = type;
-    const eye = document.createElement('button');
-    eye.className = 'eye-button';
-    eye.type = 'button';
-    eye.setAttribute('aria-pressed', String(!hidden));
-    eye.setAttribute('aria-label', `${name} visibility`);
-    eye.title = `Show or hide ${name}`;
-    eye.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-eye" /></svg>';
-    eye.addEventListener('click', () => {
-      if (hiddenPlanes.has(id)) hiddenPlanes.delete(id); else hiddenPlanes.add(id);
-      render(editor.state);
-    });
-    const button = document.createElement('button');
-    button.className = 'plane-row';
-    button.type = 'button';
-    button.dataset.planeId = id;
-    button.dataset.hidden = String(hidden);
-    button.dataset.selected = String(selected);
-    button.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#${icons[type]}" /></svg>`;
-    const label = document.createElement('span');
-    label.className = 'row-label';
-    label.textContent = name;
-    button.append(label);
-    button.title = `${name}: click to select or use it; double-click or F2 to rename`;
-    button.addEventListener('click', () => clickPlaneRow(id));
-    const rename = () => renameBrowserRow(row, button, id, name);
-    button.addEventListener('dblclick', (event) => { event.preventDefault(); rename(); });
-    button.addEventListener('keydown', (event) => { if (event.key === 'F2') { event.preventDefault(); event.stopPropagation(); rename(); } });
-    row.append(eye, button);
-    after.after(row);
-    after = row;
-  }
-}
-// Inline rename of a Browser row (construction geometry, canvases, decals): the same undoable rename as the timeline's.
-function renameBrowserRow(row, button, id, name) {
-  const state = editor.state;
-  if (state.pending || state.draft) return;
-  const index = state.features.findIndex((feature) => feature.id === id);
-  if (index < 0) return;
-  const input = document.createElement('input');
-  input.className = 'browser-rename';
-  input.value = name;
-  input.setAttribute('aria-label', `Rename ${name}`);
-  button.hidden = true;
-  row.append(input);
-  input.focus();
-  input.select();
-  let done = false;
-  const finish = (commit) => {
-    if (done) return;
-    done = true;
-    const value = input.value.trim();
-    input.remove();
-    button.hidden = false;
-    constructionSignature = '';
-    if (commit && value && value !== name) void editor.renameFeature(index, value.slice(0, 160));
-    else render(editor.state);
-  };
-  input.addEventListener('keydown', (event) => {
-    event.stopPropagation();
-    if (event.key === 'Enter') { event.preventDefault(); finish(true); }
-    if (event.key === 'Escape') { event.preventDefault(); finish(false); }
-  });
-  input.addEventListener('blur', () => finish(true));
-}
-function refName(state) { return (id) => displayName(state.features, id); }
-function renderPlane(state, { unavailable, fx, items }) {
-  const draftPlane = Boolean(planeSession) && isConstruction(state.draft);
-  planePanel.hidden = !planeSession;
-  planeButton.setAttribute('aria-pressed', String(Boolean(planeSession)));
-  const tool = planeToolState.state;
-  if (planeSession) {
-    planeTitle.textContent = tool.label.toUpperCase();
-    planePanel.dataset.method = tool.method;
-    planeMethod.value = tool.method;
-    planeMethod.disabled = tool.index !== null || state.pending || unavailable;
-    planeSlotRows.forEach((row, index) => {
-      const slot = tool.slots[index];
-      row.hidden = !slot;
-      if (!slot) return;
-      const { label, button, clear } = planeSlots[index];
-      label.textContent = slot.label;
-      button.textContent = referenceLabel(slot.ref, refName(state), (id) => state.features.find((feature) => feature.id === id)?.type);
-      button.dataset.active = String(tool.active === index);
-      button.dataset.filled = String(Boolean(slot.ref));
-      button.disabled = state.pending || unavailable;
-      clear.setAttribute('aria-label', `Clear ${slot.label}`);
-      clear.hidden = !slot.ref || (tool.index !== null && !slot.optional) || state.pending;
-    });
-    const spec = tool.valueSpec;
-    planeValueRow.hidden = !spec;
-    if (spec) {
-      planeValueLabel.textContent = spec.label;
-      planeValueUnit.textContent = spec.unit;
-      planeValue.setAttribute('aria-label', `Construction ${spec.label}`);
-      setInput(planeValue, tool.value);
-      planeValue.readOnly = !draftPlane || state.pending || unavailable || Boolean(planeSession.drag);
-      planeValue.setAttribute('aria-invalid', String(Boolean(state.error) && draftPlane));
-    }
-  } else {
-    setInput(planeValue, '');
-  }
-  // Point Along Path: proportional or physical distance.
-  const optionSpec = planeSession ? tool.optionSpec : null;
-  planeOptionRow.hidden = !optionSpec;
-  if (optionSpec) {
-    if (planeOption.value !== tool.option) planeOption.value = tool.option;
-    planeOption.disabled = state.pending || unavailable;
-  }
-  planePanel.setAttribute('aria-label', planeSession ? `Construction ${tool.result}` : 'Construction geometry');
-  planeOk.disabled = !draftPlane || state.pending || unavailable;
-  showPanelMessage(planeError, planeLineText(state), { command: state.draft?.type ?? 'plane' });
-  // Arrow (distance, position along a line) or arc (angle, position round a circle) for the live plane.
-  let handle = null;
-  if (draftPlane && state.draftResolved?.type === 'plane') {
-    const ids = new Set(state.features.map(({ id }) => id));
-    handle = planeHandle(state.draftResolved, { before: resolvedDocument(featuresBefore(state, state.draftIndex ?? Infinity)), ids }, modelFocus(state.mesh).focus);
-  }
-  planeGizmoState = handle
-    ? { center: handle.center, frame: handle.frame, only: handle.type === 'push' ? 'push' : 'tilt', tiltStart: handle.tiltStart ?? null, disabled: state.pending || unavailable }
-    : { center: null, frame: null };
-  if (planeSession) planeSession.handle = handle;
-  planeGizmo?.update(planeGizmoState);
-  renderGizmoField();
-  planeLabelState = {
-    labels: items.map(({ id, label, state: status, center, size, plane }) => {
-      const { up } = frameOf(plane);
-      return { id, text: label, state: status, point: center.map((value, axis) => value - up[axis] * size * 0.42) };
-    }),
-    dots: fx?.dots ?? [],
-  };
-}
-// Names float over their planes; picked and hovered vertices get a dot. Reused elements, no churn.
-function placePlaneLabels() {
-  const { labels, dots } = planeLabelState;
-  const area = { width: container.clientWidth, height: container.clientHeight };
-  const sync = (selector, wanted, build) => {
-    const existing = [...planeLabelHost.querySelectorAll(selector)];
-    while (existing.length > wanted) existing.pop().remove();
-    while (existing.length < wanted) { const element = build(); planeLabelHost.append(element); existing.push(element); }
-    return existing;
-  };
-  sync('.plane-label', labels.length, () => Object.assign(document.createElement('span'), { className: 'plane-label' })).forEach((element, index) => {
-    const { id, text, state: status, point } = labels[index];
-    const at = viewport.project(point);
-    element.hidden = !at.visible;
-    if (element.textContent !== text) element.textContent = text;
-    element.dataset.state = status;
-    element.dataset.plane = id;
-    element.style.left = `${Math.max(40, Math.min(area.width - 40, at.x))}px`;
-    element.style.top = `${Math.max(12, Math.min(area.height - 12, at.y))}px`;
-  });
-  sync('.pick-dot', dots.length, () => Object.assign(document.createElement('span'), { className: 'pick-dot' })).forEach((element, index) => {
-    const at = viewport.project(dots[index].point);
-    element.hidden = !at.visible;
-    element.dataset.kind = dots[index].kind === 'pre' ? 'pre' : 'chosen';
-    element.style.left = `${at.x}px`;
-    element.style.top = `${at.y}px`;
-  });
-}
 
 documentList.add(firstDocument);
 activeDoc = firstDocument;
@@ -4762,7 +4252,7 @@ installExpressionFields(document);
 // features before the marker that are unsuppressed and built. Future, suppressed and broken steps are never part of it.
 const activeDocument = () => resolveFeatures(geometryFeatures(editor.state));
 if (viewport) threadUI = createThreadUI({editor,viewport,changed:()=>render(editor.state)});
-if (viewport) { patternUI = createPatternUI({editor, viewport, container, kernel, changed: () => render(editor.state)}); patternUI.attachListeners(); }
+if (viewport) { setPatternUI(createPatternUI({editor, viewport, container, kernel, changed: () => render(editor.state)})); patternUI.attachListeners(); }
 if (viewport) {
   const splitContext = (state) => ({ before: resolvedDocument(featuresBefore(state, state.draftIndex ?? Infinity)), ids: new Set(state.features.map(({ id }) => id)) });
   setSplitUI(createSplitUI({
@@ -4836,7 +4326,7 @@ if (viewport) {
     vertexCandidates: (mesh) => vertexRecords(mesh).map((vertex) => ({ point: vertex.point })),
   }));
   modifyUI.attachListeners();
-  formUI = createFormUI({
+  setFormUI(createFormUI({
     editor, viewport, container, formatMm, kernelReady: () => kernelState === 'ready', changed: () => render(editor.state), canStart: () => canStartCommand(),
     sketchHidden: (id) => Boolean(sketchUI?.isHidden(id)),
     // Starting a command ends any idle selection: it was only the seed of the fields.
@@ -4844,9 +4334,9 @@ if (viewport) {
       setSelectedKeys([]); setSelectedEdgeKeys([]); setPreselectKey(null); setPreselectEdgeKey(null); setSelectionList([]); setSelectedPlaneId(null);
       clearExtraSelection(); setCycleMemory(null); setNotice(''); setHighlighted(undefined); setSelectionSignature(undefined);
     },
-  });
+  }));
   formUI.attachListeners();
-  createUI = createCreateUI({
+  setCreateUI(createCreateUI({
     editor, viewport, container, formatMm, kernelReady: () => kernelState === 'ready', changed: () => render(editor.state), canStart: () => canStartCommand(),
     instant: { live: () => holeCommand.live(), end: () => holeCommand.end() },
     sketchHidden: (id) => Boolean(sketchUI?.isHidden(id)),
@@ -4854,7 +4344,7 @@ if (viewport) {
       setSelectedKeys([]); setSelectedEdgeKeys([]); setPreselectKey(null); setPreselectEdgeKey(null); setSelectionList([]); setSelectedPlaneId(null);
       clearExtraSelection(); setCycleMemory(null); setNotice(''); setHighlighted(undefined); setSelectionSignature(undefined);
     },
-  });
+  }));
   createUI.attachListeners();
 }
 if (viewport) {
@@ -4894,14 +4384,14 @@ if (viewport) setAssetUI(createAssetUI({
   getSelection: () => selection, canStart: () => canStartCommand(), notify: moduleNotify, changed: () => render(editor.state),
   selectBodies: (ids) => setBodySelection(ids),
 }));
-if (viewport) insertUI = createInsertUI({
+if (viewport) setInsertUI(createInsertUI({
   editor, viewport, container, formatMm, kernelReady: () => kernelState === 'ready',
   changed: () => render(editor.state),
   canStart: () => idleForInsert(editor.state),
   prepare: () => { setSelectedKeys([]); setSelectedEdgeKeys([]); setPreselectKey(null); setPreselectEdgeKey(null); setSelectionList([]); setSelectedPlaneId(null); clearExtraSelection(); closeMenu(); },
   sketchUI: () => sketchUI, timeline: () => timelineUI,
   notify: moduleNotify,
-});
+}));
 for (const item of insertMenuItems) item.addEventListener('click', () => { closeMenu(); void insertUI?.start(item.dataset.insert); });
 for (const item of document.querySelectorAll('[data-sketch-insert]')) item.addEventListener('click', () => { void insertUI?.start(item.dataset.sketchInsert); });
 canvasButton?.addEventListener('click', () => { closeMenu(); void insertUI?.start('canvas'); });
@@ -5007,7 +4497,7 @@ async function leaveSketch() {
 // The camera and what the Browser shows of a document, kept while its tab is not shown.
 const captureView = () => ({ pose: viewport?.viewPose() ?? null, hiddenPlanes: [...hiddenPlanes], hiddenSketches: sketchUI?.hiddenIds?.() ?? [], tree: componentUI?.viewState?.() ?? null });
 function applyView(view) {
-  hiddenPlanes = new Set(view?.hiddenPlanes ?? []);
+  setHiddenPlanes(new Set(view?.hiddenPlanes ?? []));
   sketchUI?.setHidden?.(view?.hiddenSketches ?? []);
   componentUI?.restoreViewState?.(view?.tree ?? null);
 }
@@ -5490,7 +4980,7 @@ function cancelAll() {
   setShellSession(null);
   setPlaneSession(null);
   planeToolState.cancel();
-  lastLivePlane = null;
+  setLastLivePlane(null);
   setSelectedPlaneId(null);
   setCombineSession(null);
   patternUI?.cancel();
@@ -5560,7 +5050,7 @@ async function confirm() {
   if (isConstruction(state.draft) && !state.pending && kernelState === 'ready') {
     planeGizmo?.cancelDrag();
     const feature = candidatePlane();
-    if (planeSession && feature && await editor.apply(feature)) { setPlaneSession(null); planeToolState.cancel(); lastLivePlane = null; render(editor.state); }
+    if (planeSession && feature && await editor.apply(feature)) { setPlaneSession(null); planeToolState.cancel(); setLastLivePlane(null); render(editor.state); }
     return;
   }
   if (state.draft?.type === 'round' && !state.pending && kernelState === 'ready') {
@@ -6422,44 +5912,7 @@ constructMenuButton.addEventListener('click', () => {
   constructMenu.hidden = !open;
   constructMenuButton.setAttribute('aria-expanded', String(open));
 });
-constructItems.forEach((item) => item.addEventListener('click', () => startPlane(item.dataset.method)));
-planeButton.addEventListener('click', () => startPlane('offset'));
-
-planeOk.addEventListener('click', () => { void confirm(); });
-planeCancel.addEventListener('click', cancelAll);
-planeMethod.addEventListener('change', () => {
-  if (!planeSession || planeToolState.state.index !== null || editor.state.pending) return;
-  if (!planeToolState.setMethod(planeMethod.value)) return;
-  rememberedPlaneValue();
-  if (planeSession.hasDraft) { planeSession.hasDraft = false; lastLivePlane = null; editor.cancel(); }
-  planeSession.hover = null;
-  render(editor.state);
-});
-planeOption.addEventListener('change', () => {
-  if (!planeSession || editor.state.pending) return;
-  if (!planeToolState.setOption(planeOption.value)) return;
-  rememberedPlaneValue();
-  const feature = candidatePlane();
-  if (feature) void editor.preview(feature);
-  render(editor.state);
-});
-planeValue.addEventListener('input', () => {
-  if (!planeSession || editor.state.pending) return;
-  planeToolState.setValue(planeValue.value);
-  const feature = candidatePlane();
-  if (feature) void editor.preview(feature);
-});
-planeSlots.forEach(({ button, clear }, index) => {
-  button.addEventListener('click', () => {
-    if (!planeSession || editor.state.pending) return;
-    if (planeToolState.setActive(index)) render(editor.state);
-  });
-  clear.addEventListener('click', () => {
-    if (!planeSession || editor.state.pending) return;
-    planeToolState.clear(index);
-    syncPlane();
-  });
-});
+installConstructionUI({ constructItems });
 modifyMenuButton.addEventListener('click', () => {
   const open = modifyMenu.hidden;
   closeMenu();
@@ -6741,7 +6194,6 @@ const sameSupport = (a, b) => (a?.face ?? null) === (b?.face ?? null) && JSON.st
   && JSON.stringify(a?.placement ?? null) === JSON.stringify(b?.placement ?? null);
 // Pointer picks for idle selection live in select-pick.js (vertices, then edges, then sketch curves, then the front surface; on a face a
 // fillet or chamfer made only a very near edge wins, so that thin face can still be clicked to reopen its round).
-const EDGE_PICK_PX = 7;
 function placePrompt() {
   if (!pointer) return;
   prompt.style.left = `${Math.min(pointer.x + 18, container.clientWidth - 200)}px`;
@@ -6855,7 +6307,7 @@ if (viewport) {
       const planeId = !navigating && !choice && !overProfile ? referenceAt(event.clientX, event.clientY) : null;
       if (key !== preselectKey || edgeKey !== preselectEdgeKey || planeId !== hoverPlaneId || other?.kind !== preselectOther?.kind || other?.key !== preselectOther?.key) {
         const planeChanged = planeId !== hoverPlaneId;
-        setPreselectKey(key); setPreselectEdgeKey(edgeKey); hoverPlaneId = planeId; preselectOther = other;
+        setPreselectKey(key); setPreselectEdgeKey(edgeKey); setHoverPlaneId(planeId); preselectOther = other;
         if (planeChanged) render(editor.state);
         else updateHover();
       }
@@ -6890,7 +6342,7 @@ if (viewport) {
     if (planeSession?.hover) { planeSession.hover = null; render(editor.state); }
     if (preselectKey || preselectEdgeKey || hoverPlaneId || (preselectOther && !selectUI?.boxing)) {
       const planeChanged = Boolean(hoverPlaneId);
-      setPreselectKey(null); setPreselectEdgeKey(null); hoverPlaneId = null; preselectOther = null;
+      setPreselectKey(null); setPreselectEdgeKey(null); setHoverPlaneId(null); preselectOther = null;
       if (planeChanged) render(editor.state);
       else updateHover();
     }

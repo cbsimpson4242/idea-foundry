@@ -60,3 +60,13 @@ export function setHighlighted(value) { highlighted = value; }
 
 // ---- Where the pointer last was over the canvas (main.js's canvas listeners keep it up to date) ----
 export const lastPointer = { x: 0, y: 0, inside: false, shift: false };
+export let displayedMesh = null;
+export function setDisplayedMesh(value) { displayedMesh = value; }
+export let patternUI;
+export function setPatternUI(value) { patternUI = value; }
+export let formUI;
+export function setFormUI(value) { formUI = value; }
+export let createUI;
+export function setCreateUI(value) { createUI = value; }
+export let insertUI;
+export function setInsertUI(value) { insertUI = value; }

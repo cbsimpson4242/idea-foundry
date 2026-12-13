@@ -24,3 +24,8 @@ export const validateItem = document.createElement('button');
 validateItem.id = 'inspect-menu-validate'; validateItem.type = 'button'; validateItem.setAttribute('role', 'menuitem'); validateItem.disabled = true;
 validateItem.innerHTML = '<svg aria-hidden="true"><use href="#i-measure" /></svg>Validate Imported Body…';
 export const pressPullButton = $('#tool-press-pull');
+// The primitive panel, its option rows and size fields, and the view controls the overlay keeps clear of.
+export const primitiveOptions = $('#primitive-options');
+export const panel = $('#box-panel');
+export const panelInputs = { length: $('#panel-length'), width: $('#panel-width'), height: $('#panel-height') };
+export const viewControls = $('#view-controls');

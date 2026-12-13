@@ -7,23 +7,17 @@ export let messageField;
 export let confirmAndRefocus;
 export let cancelAll;
 export let confirm;
-export let current;
-export let toNumber;
-export let setInput;
 export let relativePoint;
 export let closeMenu;
 export let choosePlane;
-export let isValid;
-export let fieldsOf;
 export let startModify;
 export let clickBody;
 export let setBodySelection;
-export let candidate;
 export let candidateFaceSafe;
 export let editExisting;
 export let focusAfterEnd;
 export let activeDocument;
 
 export function provideHooks(hooks) {
-  ({ render, messageField, confirmAndRefocus, cancelAll, confirm, current, toNumber, setInput, relativePoint, closeMenu, choosePlane, isValid, fieldsOf, startModify, clickBody, setBodySelection, candidate, candidateFaceSafe, editExisting, focusAfterEnd, activeDocument } = hooks);
+  ({ render, messageField, confirmAndRefocus, cancelAll, confirm, relativePoint, closeMenu, choosePlane, startModify, clickBody, setBodySelection, candidateFaceSafe, editExisting, focusAfterEnd, activeDocument } = hooks);
 }

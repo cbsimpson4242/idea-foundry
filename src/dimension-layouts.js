@@ -5,8 +5,8 @@ import { LABEL_HEIGHT, LABEL_WIDTH, leaderEnd, placeLabel } from './overlay-layo
 import { PRIMITIVES, primitiveHasHeight } from './primitives.js';
 import { placeSketchHandle } from './sketch-handles.js';
 import { cornerHandles, heightHandle, labels, leaders } from './app-elements.js';
-import { fieldsOf } from './app-hooks.js';
 import { gizmo, viewport } from './app-state.js';
+import { fieldsOf } from './primitive-ui.js';
 const unit = (from, to, fallback) => {
   const length = Math.hypot(to.x - from.x, to.y - from.y);
   return length < 1e-6 ? fallback : { x: (to.x - from.x) / length, y: (to.y - from.y) / length };

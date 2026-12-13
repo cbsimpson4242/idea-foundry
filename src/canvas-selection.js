@@ -16,9 +16,10 @@ import { facesOfBodies, gatherBoxItems, gatherCandidates } from './select-pick.j
 import { boxSelect, candidateStack, chooseCandidate, cycleNext, defaultSelectOptions, emptySelection, kindEnabled, mergeSelection, pickId, selectableEdges } from './selection.js';
 import { displayName, geometryFeatures } from './timeline-view.js';
 import { container } from './app-elements.js';
-import { activeDocument, current, relativePoint, render } from './app-hooks.js';
+import { activeDocument, relativePoint, render } from './app-hooks.js';
 import { alignUI, appearanceUI, assembleUI, assetUI, combineSession, createUI, displayedMesh, drawingUI, edgeLayer, editor, extrudeSession, faceSession, formUI, insertUI, inspectUI, libraryUI, materialUI, modifyUI, moveSession, patternUI, planeSession, roundSession, setNotice, setPressPullArmed, shellSession, sketchUI, solidAnalysisUI, splitUI, viewport } from './app-state.js';
 import { assignSelection, cycleMemory, preselectEdgeKey, preselectKey, selectedComponentIds, selectedEdgeKeys, selectedKeys, selectedPlaneId, selectedSketchKeys, selectedVertexKeys, selection, selectionSignature, setCycleMemory, setSelectedComponentIds, setSelectedEdgeKeys, setSelectedKeys, setSelectedPlaneId, setSelectedSketchKeys, setSelectedVertexKeys, setSelectionList, setSelectionSignature } from './selection-state.js';
+import { current } from './primitive-ui.js';
 // Idle face selection: keys of selected faces, the face under the pointer, and the left
 // press that may become a selection click (a drag past a few pixels is not a click).
 // The other selectable kinds (selectedKeys are faces, selectedEdgeKeys edges, `selection` bodies): vertices by key, components by

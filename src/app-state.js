@@ -124,3 +124,11 @@ export let componentUI;
 export function setComponentUI(value) { componentUI = value; }
 export let displayStyleBeforeXray = 'shaded';
 export function setDisplayStyleBeforeXray(value) { displayStyleBeforeXray = value; }
+export let viewCube;
+export function setViewCube(value) { viewCube = value; }
+export let centerMarker;
+export function setCenterMarker(value) { centerMarker = value; }
+export let centerMarkerState = null;
+export function setCenterMarkerState(value) { centerMarkerState = value; }
+export let centreMarkers;
+export function setCentreMarkers(value) { centreMarkers = value; }

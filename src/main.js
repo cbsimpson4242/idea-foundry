@@ -1,17 +1,14 @@
-import { storedFaceName } from './face-names.js';
 import { createThreadUI } from './thread-ui.js';
 import './style.css';
 import { createSketchUI } from './sketch-ui.js';
 import './sketch-text-font-loader.js';
 import { createViewCube } from './view-cube.js';
 import { createViewport } from './viewport.js';
-import { expressionRecorder, fieldExpression, fieldNumber, installExpressionFields, refreshExpressionFields, updateParameterContext } from './expression-field.js';
-import { createPrimitiveTool } from './primitive-tool.js';
-import { DEFAULT_HEIGHT, formatMm, rectBetween, rectCorners, snapPoint } from './box-params.js';
-import { SNAP_PIXELS, handlePerPixel, handleSnapStep, snapDrag, snapFrom, snapStep } from './drag-snap.js';
-import { FACE_NAMES, frameOf, liftPlane, planePoint } from './frames.js';
-import { describeFeature, featureEqual, isFaceEdit, isMove, isPlane, isRound, nextFeatureId, resolveFeatures, validateFeature } from './document.js';
-import { anchorWorld, liftOf, positionAt, shiftFeature, supportOf, withPosition } from './position.js';
+import { fieldExpression, fieldNumber, installExpressionFields, refreshExpressionFields, updateParameterContext } from './expression-field.js';
+import { DEFAULT_HEIGHT, formatMm, snapPoint } from './box-params.js';
+import { snapFrom } from './drag-snap.js';
+import { describeFeature, featureEqual, isFaceEdit, isMove, isPlane, isRound, nextFeatureId, resolveFeatures } from './document.js';
+import { liftOf, shiftFeature, supportOf, withPosition } from './position.js';
 import { createTimelineUI } from './timeline-ui.js';
 import { displayName, featuresBefore, geometryFeatures, movedLater as movedLaterIn, timelinePositionOf, touchedLater } from './timeline-view.js';
 import { createGizmo } from './move-gizmo.js';
@@ -28,14 +25,14 @@ import { profileSketchesBefore } from './extrude-pick.js';
 import { commitOnce } from './extrude-infer.js';
 import { dragPivot, isMoveValid, rotateAbout, translateBy } from './move-math.js';
 import { draggedMesh } from './move-drag-view.js';
-import { PRIMITIVES, PRIMITIVE_TYPES, normalizePrimitive, primitiveHasHeight } from './primitives.js';
-import { coilSpan, coilStores } from './coil.js';
+import { PRIMITIVES, PRIMITIVE_TYPES, primitiveHasHeight } from './primitives.js';
+import { coilStores } from './coil.js';
 import { faceKey, resolveSelection } from './face-selection.js';
 import { chooseCandidate, describeSelection, emptySelection, kindsInSelection, selectionSize, vertexRecords, selectableEdges } from './selection.js';
 import { createSelectUI } from './select-ui.js';
 import { roundLabel } from './round.js';
 import { featureProvider, instantPreview } from './instant-preview.js';
-import { buildPrimitiveProxy, buildProfileExtrudeProxy } from './extrude-proxy.js';
+import { buildProfileExtrudeProxy } from './extrude-proxy.js';
 import { buildHoleProxy } from './hole-preview.js';
 import { createEdgeLayer } from './edge-layer.js';
 import { createRoundGizmo } from './round-gizmo.js';
@@ -111,7 +108,7 @@ import './parameters.css';
 import { createParametersUI } from './parameters-ui.js';
 import { missingReference, moveFeature, movePrompt, moveTexts } from './move-session.js';
 import { createGizmoField } from './gizmo-field.js';
-import { focusSoon, ringOrder } from './typed-focus.js';
+import { focusSoon } from './typed-focus.js';
 import { isWorldAxes, rotateAboutVector, WORLD_AXES } from './move-refs.js';
 import { pickReference } from './move-pick.js';
 import { createMoveMarkers } from './move-markers.js';
@@ -131,37 +128,35 @@ import { createCanvasNotice, failedSteps, fieldOf, routeMessages, showPanelMessa
 import { createBrowserPanel } from './browser-panel-ui.js';
 import './panels.css';
 import { analysisStore, installBrowserFolders, renderAnalysis } from './browser-folders.js';
-import { setSolidAnalysisUI, solidAnalysisUI, drag, editor, extrudeSession, faceSession, kernelState, moveSession, planeSession, positionDrag, roundSession, setDrag, setEditor, setExtrudeSession, setFaceSession, setKernelState, setMoveSession, setPlaneSession, setPositionDrag, setRoundSession, setShellSession, shellSession, assetUI, combineSession, gizmoField, highlighted, inspectUI, lastPointer, libraryUI, modifyUI, notice, pressPullArmed, setAssetUI, setCombineSession, setGizmoField, setHighlighted, setInspectUI, setLibraryUI, setModifyUI, setNotice, setPressPullArmed, setSketchUI, setSplitUI, setViewport, setViewportError, sketchUI, splitUI, viewportError, viewport, createUI, displayedMesh, formUI, insertUI, patternUI, setCreateUI, setDisplayedMesh, setFormUI, setInsertUI, setPatternUI, faceGizmo, faceGizmoCentre, setFaceGizmo, gizmo, setGizmo, alignUI, assembleUI, positionable, setAlignUI, setAssembleUI, setPositionable, setSupportPlane, supportPlane, historicalEdit, positionTexts, setHistoricalEdit, setPositionTexts, kernelDetail, kernelError, patternSpeedupUI, projectUI, recoveryUI, setKernelDetail, setKernelError, setPatternSpeedupUI, setProjectUI, setRecoveryUI, setStoreUI, storeUI, appearanceUI, drawingUI, materialUI, setAppearanceUI, setDrawingUI, setMaterialUI, setThreadUI, threadUI, activeType, setActiveType, edgeLayer, setEdgeLayer, assembleBrowser, componentUI, parametersUI, propertiesBody, setAssembleBrowser, setComponentUI, setDisplayStyleBeforeXray, setParametersUI, setPropertiesBody, setTimelineUI, timelineUI } from './app-state.js';
+import { setSolidAnalysisUI, solidAnalysisUI, drag, editor, extrudeSession, faceSession, kernelState, moveSession, planeSession, positionDrag, roundSession, setEditor, setExtrudeSession, setFaceSession, setKernelState, setMoveSession, setPlaneSession, setPositionDrag, setRoundSession, setShellSession, shellSession, assetUI, combineSession, gizmoField, highlighted, inspectUI, lastPointer, libraryUI, modifyUI, notice, pressPullArmed, setAssetUI, setCombineSession, setGizmoField, setHighlighted, setInspectUI, setLibraryUI, setModifyUI, setNotice, setPressPullArmed, setSketchUI, setSplitUI, setViewport, setViewportError, sketchUI, splitUI, viewportError, viewport, createUI, displayedMesh, formUI, insertUI, patternUI, setCreateUI, setDisplayedMesh, setFormUI, setInsertUI, setPatternUI, faceGizmo, setFaceGizmo, gizmo, setGizmo, alignUI, assembleUI, positionable, setAlignUI, setAssembleUI, setPositionable, setSupportPlane, supportPlane, historicalEdit, positionTexts, setHistoricalEdit, kernelDetail, kernelError, patternSpeedupUI, projectUI, recoveryUI, setKernelDetail, setKernelError, setPatternSpeedupUI, setProjectUI, setRecoveryUI, setStoreUI, storeUI, appearanceUI, drawingUI, materialUI, setAppearanceUI, setDrawingUI, setMaterialUI, setThreadUI, threadUI, activeType, setActiveType, setEdgeLayer, assembleBrowser, componentUI, parametersUI, propertiesBody, setAssembleBrowser, setComponentUI, setDisplayStyleBeforeXray, setParametersUI, setPropertiesBody, setTimelineUI, timelineUI, centerMarker, centerMarkerState, centreMarkers, setCenterMarker, setCenterMarkerState, setCentreMarkers, setViewCube, viewCube } from './app-state.js';
 import { provideHooks } from './app-hooks.js';
 import { DRAG_SETTLE_MS, renderedShape, scheduleDragRender, setDragPreviewTimer, setFullRendered, setProfileDragging, stopDragPreviewTimer } from './drag-frames.js';
 import { positive, rememberedText, viewPreferences } from './remembered-values.js';
-import { container, status, SLOTS, cornerHandles, heightHandle, labelInputs, labels, overlay, POSITION, positionInputs, assembleTools, canvasButton, measureButton, modifyAppearanceItem, pressPullButton, validateItem } from './app-elements.js';
+import { container, status, SLOTS, cornerHandles, heightHandle, labelInputs, labels, overlay, POSITION, positionInputs, assembleTools, canvasButton, measureButton, modifyAppearanceItem, pressPullButton, validateItem, panel, panelInputs, viewControls } from './app-elements.js';
 import { assignPickableSelection, preselectEdgeKey, preselectKey, selectedComponentIds, selectedEdgeKeys, selectedKeys, selectedPlaneId, selectedSketchKeys, selectedVertexKeys, selection, setPreselectEdgeKey, setPreselectKey, setSelectedComponentIds, setSelectedEdgeKeys, setSelectedKeys, setSelectedPlaneId, setSelectedSketchKeys, setSelectedVertexKeys, setSelectionList, selectionSignature, setCycleMemory, setSelectionSignature } from './selection-state.js';
-import { armedEdges, armedFillet, autoFillet, beginRound, candidateRound, clickedPlace, editRound, frameOfRecord, installRoundUI, isRoundValid, renderRound, roundAngle, roundButton, roundDragStart, roundEnd, roundFromEdges, roundGizmo, roundGizmoState, roundHeldNote, roundInstant, roundLimitKey, roundPacer, roundPairShown, roundPickAt, roundPickBody, roundProxyMemo, roundRightClick, roundSetsOf, roundSize, roundSize2, selectedEdgeRecords, setArmedEdges, setAutoFillet, setAutoFilletDismissed, setRoundGizmo, setRoundSize, startAutoRound, startRound, switchRoundKind } from './round-ui.js';
+import { armedEdges, armedFillet, autoFillet, beginRound, candidateRound, clickedPlace, editRound, frameOfRecord, installRoundUI, isRoundValid, renderRound, roundAngle, roundButton, roundDragStart, roundEnd, roundFromEdges, roundGizmo, roundHeldNote, roundInstant, roundLimitKey, roundPacer, roundPairShown, roundPickAt, roundPickBody, roundProxyMemo, roundRightClick, roundSetsOf, roundSize, roundSize2, selectedEdgeRecords, setArmedEdges, setAutoFillet, setAutoFilletDismissed, setRoundGizmo, setRoundSize, startAutoRound, startRound, switchRoundKind } from './round-ui.js';
 import { committedStep, instantCommand, lastStep } from './instant-command.js';
-import { afterShellChange, candidateShell, editShell, installShellPanel, installShellUI, isShellValid, modifyShellItem, renderShell, setShellGizmo, shellBusy, shellButton, shellCommand, shellFaceRecords, shellGizmo, shellGizmoHost, shellGizmoState, shellHoverRecord, shellInside, shellInstant, shellInvalidReason, shellOutside, shellPickAt, shellPickBodyId } from './shell-ui.js';
-import { applyPlanePick, candidatePlane, constructionScene, editPlane, hiddenPlanes, hoverPlaneId, installConstructionUI, placePlaneLabels, planeButton, planeCandidate, planeEffects, planeGizmo, planeGizmoHost, planeGizmoState, planeToolState, planeValue, renameBrowserRow, renderConstruction, renderPlane, resolvedDocument, resolvedPreview, setHiddenPlanes, setHoverPlaneId, setLastLivePlane, setPlaneGizmo } from './construction-ui.js';
+import { afterShellChange, candidateShell, editShell, installShellPanel, installShellUI, isShellValid, modifyShellItem, renderShell, setShellGizmo, shellBusy, shellButton, shellCommand, shellFaceRecords, shellGizmo, shellGizmoHost, shellHoverRecord, shellInside, shellInstant, shellInvalidReason, shellOutside, shellPickAt, shellPickBodyId } from './shell-ui.js';
+import { applyPlanePick, candidatePlane, constructionScene, editPlane, hiddenPlanes, hoverPlaneId, installConstructionUI, planeButton, planeCandidate, planeEffects, planeGizmo, planeGizmoHost, planeToolState, planeValue, renameBrowserRow, renderConstruction, renderPlane, resolvedDocument, resolvedPreview, setHiddenPlanes, setHoverPlaneId, setLastLivePlane, setPlaneGizmo } from './construction-ui.js';
 import { candidateCombine, combineButton, combineFeature, combineMenuItem, combinePick, editCombine, installCombineUI, isCombineValid, renderCombine } from './combine-ui.js';
-import { EXTRUDE_EMPTY_PROMPT, UNIT, candidateExtrude, editExtrude, extrudeAnchor, extrudeButton, extrudeCommand, extrudeDistance, extrudeEmpty, extrudeEmptyFace, extrudeEmptyProfile, extrudeFaceFirst, extrudeFaceIntoProfiles, extrudeFaceRecords, extrudeGizmo2, extrudeGizmo2State, extrudeHandoverPick, extrudeHoverAt, extrudeHoverRecord, extrudeInstant, extrudeMenuItem, extrudeObjectsPicking, extrudeOptions, extrudePickFace, extrudePickSession, extrudeTargetsOf, extrudeToggleProfile, followSign, installExtrudeUI, pickExtrudeObject, previewFaceExtrude, renderExtrude, setExtrudeEmpty, setExtrudeGizmo2, settleInferredObjects, startExtrude, toggleExtrudeObject } from './extrude-ui.js';
+import { EXTRUDE_EMPTY_PROMPT, UNIT, candidateExtrude, editExtrude, extrudeButton, extrudeCommand, extrudeDistance, extrudeEmpty, extrudeEmptyFace, extrudeEmptyProfile, extrudeFaceFirst, extrudeFaceIntoProfiles, extrudeFaceRecords, extrudeGizmo2, extrudeHandoverPick, extrudeHoverAt, extrudeHoverRecord, extrudeInstant, extrudeMenuItem, extrudeObjectsPicking, extrudeOptions, extrudePickFace, extrudePickSession, extrudeTargetsOf, extrudeToggleProfile, followSign, installExtrudeUI, pickExtrudeObject, previewFaceExtrude, renderExtrude, setExtrudeEmpty, setExtrudeGizmo2, settleInferredObjects, startExtrude, toggleExtrudeObject } from './extrude-ui.js';
 import { LAYOUTS } from './dimension-layouts.js';
-import { candidateFace, candidateMove, editFaceEdit, editMove, faceCommand, faceGizmoHost, faceInstant, facePickFace, gizmoCentre, gizmoHost, installMoveUI, isFaceValid, moveBase, moveButton, moveCanvasClick, moveCopyMetadata, moveDragTarget, moveMarkers, newComponentMetadata, pickableSketches, renderMove, selectionCentre, setMoveMarkers, startMove, syncMoveSelection, toggleMoveComponent, toggleMoveSketch } from './move-ui.js';
+import { candidateFace, candidateMove, editFaceEdit, editMove, faceCommand, faceGizmoHost, faceInstant, facePickFace, gizmoHost, installMoveUI, isFaceValid, moveBase, moveButton, moveCanvasClick, moveCopyMetadata, moveDragTarget, moveMarkers, newComponentMetadata, pickableSketches, renderMove, selectionCentre, setMoveMarkers, startMove, syncMoveSelection, toggleMoveComponent, toggleMoveSketch } from './move-ui.js';
 import { letGoGizmoField, renderGizmoField, setGizmoFieldLater, setPositionFieldHandle, setTurnedFieldEdit, tabGizmoField, typedGizmoField } from './typed-handles.js';
 import { activeDoc, createDocument, createHiddenDocument, documentList, homePose, kernel, setActiveDoc, setHomePose, setSwitching, switching, whenReady } from './open-documents.js';
 import { commandNote, dismissNotice, fileFailures, flowNoteOf, installMessageListeners, installSafetyNet, lastingCommands, moduleNotify, noticeDismissed, panelLineText, previewName, refusal, refuse, repairStep, setCommandNote, setRefusal, setShownFileFailure, setStatusWritten, setUnexpectedError, shownFileFailure, unexpectedError } from './message-routing.js';
 import { drawProgress, drawingStatusChanged, installEngineStatus, loadingText, pendingText, runProgress, runTimer, setRunBegan, setRunProgress, setRunTimer, stopOperation, syncEngineActions, trackPending } from './engine-status.js';
 import { FLOW_NEEDS, canStartCommand, flowBlock, flowBusyText, flowEngine, flowNotice, flowSwitchable, installCommandFlow, leaveOpenCommand, openCommand, openWork, radialFixedItems, renderCommandFlow, runningCommands, sayBlocked, setFlowNotice } from './command-flow-ui.js';
-import { RIGHT_CLICK_PX, applyPicks, atEvent, bodyName, chooseAt, clearAllSelection, clearExtraSelection, commitSelection, currentSelection, describeFace, edgeLayerState, hoverEntity, onSelectBox, onSelectClick, pickingAllowed, preselectOther, referenceAt, renderHover, selectOptions, selectUI, selectView, selectionAllowed, selectionCandidates, selectionText, setHoverContext, setPreselectOther, setSelectUI, setSelectView, shownBodyIds, updateHover } from './canvas-selection.js';
+import { RIGHT_CLICK_PX, applyPicks, atEvent, bodyName, chooseAt, clearAllSelection, clearExtraSelection, commitSelection, currentSelection, describeFace, hoverEntity, onSelectBox, onSelectClick, pickingAllowed, preselectOther, referenceAt, renderHover, selectOptions, selectUI, selectView, selectionAllowed, selectionCandidates, selectionText, setHoverContext, setPreselectOther, setSelectUI, setSelectView, shownBodyIds, updateHover } from './canvas-selection.js';
 import { installKeyboard } from './keyboard-shortcuts.js';
+import { base, baseOf, canPositionFeature, candidate, current, endDrag, fieldsOf, installPrimitiveFields, installPrimitiveHandles, isValid, loadPosition, loadTexts, optionUnit, optionsOf, overlayMode, pendingOperation, placementLabel, positionOverlay, primitiveCommand, primitiveInstant, renderOptionRows, setBase, setInput, setOverlayMode, setPendingOperation, setPrimitiveConfirming, setShown, setSizingTexts, shown, sizingTexts, supportFromPick, texts, toNumber } from './primitive-ui.js';
 
 provideHooks({
   render, messageField, confirmAndRefocus, cancelAll, confirm, choosePlane, startModify, clickBody, setBodySelection, editExisting, focusAfterEnd,
   // Arrow functions declared further down: called through, so a call reaches them once they exist, as it did before.
-  current: (...args) => current(...args), toNumber: (...args) => toNumber(...args), setInput: (...args) => setInput(...args),
   relativePoint: (...args) => relativePoint(...args),
   closeMenu: (...args) => closeMenu(...args),
-  isValid: (...args) => isValid(...args),
-  fieldsOf: (...args) => fieldsOf(...args),
-  candidate: (...args) => candidate(...args), candidateFaceSafe: (...args) => candidateFaceSafe(...args),
+  candidateFaceSafe: (...args) => candidateFaceSafe(...args),
   activeDocument: (...args) => activeDocument(...args),
 });
 const $ = (selector) => document.querySelector(selector);
@@ -170,7 +165,6 @@ const fitButton = $('#fit');
 // Box and Cylinder have ribbon buttons; Sphere, Torus and Coil are in the Create menu only (null buttons).
 const createButtons = Object.fromEntries(['box', 'cylinder', 'sphere', 'torus', 'coil'].map((type) => [type, $(`#create-${type}`)]));
 const createMenuItems = Object.fromEntries(['box', 'cylinder', 'sphere', 'torus', 'coil'].map((type) => [type, $(`#create-menu-${type}`)]));
-const primitiveOptions = $('#primitive-options');
 const createMenuButton = $('#create-menu-button');
 const createMenu = $('#create-menu');
 const undoButton = $('#undo');
@@ -179,10 +173,8 @@ const redoButton = $('#redo');
 const quickCommands = { all: $('#select-all-bodies'), invert: $('#select-invert'), none: $('#select-none'), hide: $('#hide-selected'), isolate: $('#isolate-selected'), showAll: $('#show-all-bodies') };
 // The selection-mode strip (read by render, which first runs before the rest of this module has).
 const selectModeButtons = [...document.querySelectorAll('#select-modes [data-select-mode]')];
-const panel = $('#box-panel');
 const panelTitle = $('#panel-title');
 const panelRows = Object.fromEntries(SLOTS.map((slot) => [slot, panel.querySelector(`.panel-row[data-slot="${slot}"]`)]));
-const panelInputs = { length: $('#panel-length'), width: $('#panel-width'), height: $('#panel-height') };
 const positionRows = [...panel.querySelectorAll('.panel-row[data-kind="position"]')];
 const operationSelect = $('#panel-operation');
 const placementChip = $('#placement-chip');
@@ -191,7 +183,6 @@ const okButton = $('#box-ok');
 const cancelButton = $('#box-cancel');
 const bodiesRow = $('#browser-bodies');
 const bodiesEye = $('#bodies-visibility');
-const viewControls = $('#view-controls');
 const prompt = $('#prompt');
 const selectButton = $('#select-tool');
 const selectMenuButton = $('#select-menu-button');
@@ -256,9 +247,6 @@ const constructMenuButton = $('#construct-menu-button');
 const constructMenu = $('#construct-menu');
 const constructItems = [...constructMenu.querySelectorAll('[data-method]')];
 
-// One tool per primitive; only the active one ever leaves `idle`.
-const tools = Object.fromEntries(PRIMITIVE_TYPES.map((type) => [type, createPrimitiveTool(type)]));
-const current = () => tools[activeType];
 installCommandFlow();
 
 // ---- Delete on the canvas selection ---------------------------------------------
@@ -312,26 +300,14 @@ function creatingStep(state, bodyId) {
 // A finished sketch that is shown and has something in it can be measured even when the document has no solid yet.
 const visibleSketchContent = (state) => geometryFeatures(state).some((feature) => feature.type === 'sketch' && !sketchUI?.isHidden(feature.id) && ((feature.entities?.length ?? 0) + (feature.points?.length ?? 0)) > 0);
 const sketchName = (state, id) => (state.features.some((feature) => feature.id === id && feature.type === 'sketch') ? displayName(state.features, id) : 'Sketch');
-let viewCube;
 // The kernel client's last report (kernel-client.js onState): download progress, single-threaded mode, whether Restart helps.
-let overlayMode = null;
-let shown = null; // resolved feature drawn by the edit overlay (carries its concrete `plane`)
-let texts = {};
-let base = null; // { id, type, operation, placement, u, v, lift? } of the feature being edited
-// Repositioning while the feature is provisional: the support plane (placement plane before any
-// lift), the raw world coordinates behind the Position fields, and an active gizmo drag.
-let positionWorld = [NaN, NaN, NaN];
-let pendingOperation = 'new';
 let pointer = null;
 let pressed = null;
 let bodiesSignature = '';
 // The support face's centre marker, its latest state, and what the pointer snaps to before the first click (anchorSnap in
 // centre-snap.js: the support face's centre or a circle centre, or null).
-let centerMarker;
-let centerMarkerState = null;
 let cornerSnap = null;
 // Circle centre markers while a primitive is placed (centre-markers.js), and the ones the pointer brought up before the first click.
-let centreMarkers;
 let anchorCentres = [];
 // A project note the status line shows even while a command owns it (a Save that leaves an open sketch out, recovery copies off),
 // and the source that said it; cleared by that source's next message or any change of the shown document.
@@ -340,21 +316,8 @@ let projectNoteOwner = '';
 // The source of the status line's file information while it is `notice`: { owner, text, doc }.
 let noticeFrom = null;
 let lastDocumentId = null;
-// A new Box or Cylinder (extrude-proxy.js buildPrimitiveProxy): its prism drawn over the model, a Cut cut out of it.
-let primitiveConfirming = false;
 // Whether the last render drew the sketch profile Extrude's instant preview (the sketch panel then leaves the status to main.js).
 let profileShown = false;
-const primitiveCommand = instantCommand({
-  instant: (state) => primitiveInstant(state),
-  candidate: () => { if (!editor.state.draft || !base) return null; const feature = candidate(); return isValid(feature) ? feature : null; },
-  ready: () => Boolean(editor.state.draft) && Boolean(base) && !editor.state.pending && !primitiveConfirming,
-});
-function primitiveInstant(state) {
-  if (!state.draft || !base || !supportPlane || state.draftIndex !== null || !['box', 'cylinder'].includes(state.draft.type) || state.draft.type !== base.type) return null;
-  const feature = candidate();
-  return instantPreview({ provider: featureProvider({ kind: 'primitive', candidate: isValid(feature) ? feature : null, base: state.mesh ?? null, committed: null, equal: featureEqual,
-    build: (mesh, f) => buildPrimitiveProxy(mesh, { ...f, plane: liftPlane(supportPlane, liftOf(f)) }) }), state, memo: primitiveCommand.memo });
-}
 // Sketch profile Extrude (sketch-ui.js instantExtrusion, extrude-proxy.js): the profiles' prism over the model. While the operation
 // is the kernel's inferred default, the exact preview of the same distance is the exact picture whichever operation it inferred.
 // While the kernel still infers the operation or the participating bodies (Objects), the exact preview carries what it chose.
@@ -408,191 +371,23 @@ let featuresHook = { features: null, text: null };
 let sceneSignature = '';
 let marksSignature = '';
 
-const fieldsOf = (type) => PRIMITIVES[type].fields;
-const slotKey = (type, slot) => fieldsOf(type).find((field) => field.slot === slot)?.key;
-// Typed values are numbers or expressions (expression-field.js); `unit` is what the field measures ('mm', 'deg', '' unitless).
-const toNumber = (text, unit = 'mm') => fieldNumber(text, unit);
-const optionsOf = (type) => PRIMITIVES[type].options ?? [];
-const optionUnit = (option) => (option.unit === 'deg' || option.unit === 'mm' ? option.unit : '');
-// The lift (Offset) expression of the primitive being edited: kept while the Position fields leave the lift where it was.
-let liftExpression = null;
-// What was typed into the size fields while sizing a new primitive: an expression there is kept when the edit session starts.
-let sizingTexts = {};
-// The primitive being edited: its fields and numeric options as typed, its choices as chosen, in canonical stored form, with the
-// expressions typed into its fields.
-const candidate = () => {
-  const r = expressionRecorder();
-  const feature = normalizePrimitive({ ...base, ...Object.fromEntries(fieldsOf(base.type).map(({ key }) => [key, r.num(key, texts[key])])),
-    ...Object.fromEntries(optionsOf(base.type).map((option) => [option.key, option.kind === 'number' ? r.num(option.key, texts[option.key], optionUnit(option)) : texts[option.key]])) });
-  if (liftExpression && liftExpression.value === base.lift) r.note('lift', liftExpression.text);
-  return r.attach(feature);
-};
-const isValid = (feature) => { try { validateFeature(feature); return true; } catch { return false; } };
-// A coil stores only the two of revolutions / height / pitch its type names: the third is shown derived, so a type change keeps it.
-const withDerived = (feature) => {
-  if (feature.type !== 'coil') return feature;
-  const span = coilSpan(feature);
-  return { ...feature, revolutions: feature.revolutions ?? span.revolutions, height: feature.height ?? (feature.coilType === 'spiral' ? 25 : span.height), pitch: feature.pitch ?? Math.abs(span.pitch), angle: feature.angle ?? 0 };
-};
-const loadTexts = (feature) => {
-  const full = withDerived(feature);
-  const shown = (key) => feature.expressions?.[key] ?? (Number.isFinite(full[key]) ? formatMm(full[key]) : '');
-  texts = Object.fromEntries([...fieldsOf(feature.type).map(({ key }) => [key, shown(key)]),
-    ...optionsOf(feature.type).map(({ key, kind }) => [key, kind === 'number' ? shown(key) : String(full[key] ?? '')])]);
-  liftExpression = feature.expressions?.lift ? { text: feature.expressions.lift, value: feature.lift } : null;
-};
-const setInput = (input, text) => {
-  if (input.value === text) return;
-  // Never fight the user's keystrokes: "40." and "40" are the same number mid-typing.
-  if (document.activeElement === input && input.value !== '' && Number(input.value) === Number(text)) return;
-  input.value = text;
-};
 const currentPrompt = () => (solidAnalysisUI?.planePicking() ? solidAnalysisUI.prompt() : insertUI?.active ? insertUI.prompt() : patternUI?.active && (patternUI.session?.hover || patternUI.session?.featureHover) ? patternUI.prompt() : planeSession ? planeToolState.state.prompt : modifyUI?.active ? modifyUI.prompt() : splitUI?.active ? splitUI.prompt() : formUI?.active ? formUI.prompt() : createUI?.active ? createUI.prompt() : combineSession ? (combineSession.field === 'target' ? 'Select the target body' : 'Select the tool bodies') : shellSession ? (shellSession.field === 'body' ? 'Select the body to hollow' : 'Select faces to remove (click again to deselect)') : moveSession ? movePrompt(moveSession) || current().state.prompt : extrudeEmpty ? EXTRUDE_EMPTY_PROMPT : extrudeObjectsPicking && extrudeTargetsOf() ? 'Click bodies to add them to Objects (click again to remove)' : extrudeSession && !extrudeOptions.picking ? 'Click flat faces or closed sketch profiles to add them to the extrude (click again to remove)' : current().state.prompt);
-const baseOf = (feature) => ({ id: feature.id, type: feature.type, operation: feature.operation, placement: feature.placement, u: feature.u, v: feature.v, ...(liftOf(feature) ? { lift: feature.lift } : {}) });
-function loadPosition(feature) {
-  positionWorld = anchorWorld(feature, supportPlane);
-  setPositionTexts(Object.fromEntries(POSITION.map((key, axis) => [key, formatMm(positionWorld[axis])])));
-}
-function canPositionFeature() {
-  const state = editor.state;
-  return positionable && Boolean(state.draft) && !state.pending && kernelState === 'ready' && !moveSession && !drag && !positionDrag;
-}
-
-function placementLabel(placement, features) {
-  if (placement?.origin) return `${placement.origin} plane`;
-  if (placement?.face) return `${FACE_NAMES[placement.face.normal]} face · ${displayName(features, placement.face.feature)}`;
-  if (placement?.construction) return displayName(features, placement.construction);
-  return placement?.frame ? 'Face' : 'Select';
-}
-
-// Maps what the viewport picked to a tool support: an origin-plane name, or a flat face
-// (the stored placement follows its feature when it belongs to one, else it is fixed).
-function supportFromPick(pick) {
-  if (!pick) return null;
-  if (pick.kind === 'origin') return pick.name;
-  if (pick.kind === 'construction') return { plane: pick.plane, placement: { construction: pick.id } };
-  const { face } = pick;
-  if (face.ref) return { plane: face.plane, placement: { face: face.ref }, face };
-  // A fixed plane on a named face (face-names.js) is stored with the face's name, so what sits on it follows the face when an
-  // earlier step moves it (a primitive's face reference already does).
-  const name = storedFaceName(face.name, face.body);
-  return { plane: face.plane, placement: { frame: face.plane, ...(name ? { name } : {}) }, face };
-}
 
 
 
-// The option rows of the primitive panel (a Torus's Position; a Coil's type, revolutions, pitch, angle, rotation and section), built
-// once per primitive type from its descriptor.
-let optionRowsType = null;
-function buildOptionRows(type) {
-  if (optionRowsType === type) return;
-  optionRowsType = type;
-  primitiveOptions.replaceChildren(...optionsOf(type).map((option) => {
-    const row = document.createElement('div');
-    row.className = 'panel-row';
-    row.dataset.option = option.key;
-    const label = document.createElement('span');
-    label.className = 'row-label';
-    label.textContent = option.label;
-    row.append(label);
-    if (option.kind === 'select') {
-      const select = document.createElement('select');
-      select.id = `panel-option-${option.key}`;
-      select.setAttribute('aria-label', option.label);
-      for (const value of option.values) select.append(new Option(option.labels[value], value));
-      select.addEventListener('change', () => changeOption(option.key, select.value));
-      row.append(select);
-    } else {
-      const field = document.createElement('span');
-      field.className = 'field';
-      const input = document.createElement('input');
-      Object.assign(input, { id: `panel-option-${option.key}`, type: 'number', step: 'any', inputMode: 'decimal' });
-      input.dataset.unit = optionUnit(option);
-      input.setAttribute('aria-label', option.label);
-      input.addEventListener('input', () => changeOption(option.key, input.value));
-      const unitText = document.createElement('span');
-      unitText.className = 'unit';
-      unitText.textContent = option.unit;
-      field.append(input, unitText);
-      row.append(field);
-    }
-    return row;
-  }));
-}
-function changeOption(key, value) {
-  const state = editor.state;
-  if (!state.draft || state.pending || !base) return;
-  if (base.type === 'coil' && key === 'coilType') {
-    // Keep the coil's shape: fill the value the new type stores from the old type's pair.
-    try {
-      const span = coilSpan(candidate());
-      if (Number.isFinite(span.revolutions)) texts.revolutions = formatMm(span.revolutions);
-      if (Number.isFinite(span.pitch) && span.pitch !== 0) texts.pitch = formatMm(Math.abs(span.pitch));
-      if (Number.isFinite(span.height) && span.height !== 0) texts.height = formatMm(span.height);
-    } catch { /* an incomplete coil keeps its texts */ }
-  }
-  texts[key] = value;
-  void editor.preview(candidate());
-  render(editor.state);
-}
-function renderOptionRows(type, { editing, locked, values }) {
-  buildOptionRows(type);
-  primitiveOptions.hidden = !optionsOf(type).length;
-  for (const option of optionsOf(type)) {
-    const row = primitiveOptions.querySelector(`[data-option="${option.key}"]`);
-    const control = row.querySelector('select, input');
-    row.hidden = !editing || Boolean(option.show && values && !option.show(values));
-    setInput(control, editing ? texts[option.key] ?? '' : '');
-    control.disabled = locked;
-  }
-}
-
-// `field`: place the typed value field too. After a viewport frame that did not move the camera it stays where render() (or the
-// handler that changed its value) placed it: placing it measures the page (a forced layout), which every drag frame would pay twice.
-function positionOverlay({ field = true } = {}) {
-  if (viewCube && viewport) viewCube.update(viewport.viewRotation());
-  gizmo?.update({ center: historicalEdit ? null : gizmoCentre });
-  centerMarker?.update(centerMarkerState);
-  centreMarkers?.draw();
-  const facing = faceSession ?? (extrudeSession ? extrudeAnchor() : null);
-  faceGizmo?.update({ center: historicalEdit ? null : faceGizmoCentre, frame: facing ? frameOf(facing.plane) : null, pushOnly: Boolean(extrudeSession) || Boolean(faceSession?.extraFaces.length) });
-  extrudeGizmo2?.update(extrudeSession && !historicalEdit ? extrudeGizmo2State : null);
-  edgeLayer?.update(edgeLayerState);
-  roundGizmo?.update(roundGizmoState);
-  shellGizmo?.update(shellGizmoState);
-  setGizmoFieldLater(false);
-  if (field) renderGizmoField();
-  planeGizmo?.update(planeGizmoState);
-  if (viewport) placePlaneLabels();
-  insertUI?.draw();
-  if (!viewport || overlay.hidden || !overlayMode) return;
-  const areaBox = container.getBoundingClientRect();
-  const relative = (element) => {
-    if (element.hidden) return null;
-    const box = element.getBoundingClientRect();
-    return { left: box.left - areaBox.left, top: box.top - areaBox.top, width: box.width, height: box.height };
-  };
-  const area = { width: container.clientWidth, height: container.clientHeight, obstacles: [relative(viewControls), relative(panel)].filter(Boolean) };
-  if (overlayMode === 'size') {
-    const sketch = current().sketch();
-    if (sketch) LAYOUTS[activeType].size(sketch, area);
-  } else if (shown) {
-    LAYOUTS[shown.type].edit(shown, area);
-  }
-}
 
 try {
   // After every viewport frame. The sketch layer is rebuilt only when the view moved: render() already redraws it for any sketch change
   // (sketchUI.render), and rebuilding it under a resting pointer would drop the hover highlight of the profile beneath it.
   setViewport(createViewport(container, ({ moved = true } = {}) => { positionOverlay({ field: moved }); moveMarkers?.draw(); assembleUI?.redraw(); if (moved) sketchUI?.draw(); patternUI?.draw(); formUI?.draw(); createUI?.draw(); if (createUI?.kind === 'hole') renderGizmoField(); inspectUI?.draw(); solidAnalysisUI?.draw(); }));
   container.dataset.viewport = 'ready';
-  viewCube = createViewCube($('#view-cube'), {
+  setViewCube(createViewCube($('#view-cube'), {
     onSelect: (direction) => viewport.orient(direction),
     onHome: () => viewport.home(),
-  });
+  }));
   viewCube.update(viewport.viewRotation());
-  centerMarker = createCenterMarker(container, viewport);
-  centreMarkers = createCentreMarkers(container, viewport);
+  setCenterMarker(createCenterMarker(container, viewport));
+  setCentreMarkers(createCentreMarkers(container, viewport));
   setMoveMarkers(createMoveMarkers(container, viewport));
   setGizmo(createGizmo(gizmoHost, viewport, {
     onStart(handle) {
@@ -634,7 +429,7 @@ try {
         if (snappedTo?.key !== positionDrag.centre?.key) { positionDrag.centre = snappedTo; renderAnchorCentres(); }
         const next = centred.snapped ? centred.feature : stepped;
         if (next.u === base.u && next.v === base.v && liftOf(next) === liftOf(base)) return;
-        base = withPosition(base, { u: next.u, v: next.v, lift: liftOf(next) });
+        setBase(withPosition(base, { u: next.u, v: next.v, lift: liftOf(next) }));
         loadPosition(next);
         if (!primitiveCommand.live()) void editor.preview(candidate());
         return;
@@ -1264,9 +1059,9 @@ function render(state, { drag: dragging = false } = {}) {
   const historical = Boolean(state.draft) && state.draftIndex !== null && touchedLater(state, state.draftIndex, state.draft);
   setHistoricalEdit(historical);
   setPositionable(editing && !movedLater);
-  shown = editing && !movedLater ? (state.previewFeature || (isValid(state.draftResolved) ? state.draftResolved : null)) : null;
+  setShown(editing && !movedLater ? (state.previewFeature || (isValid(state.draftResolved) ? state.draftResolved : null)) : null);
   const sizing = phase === 'size';
-  overlayMode = sizing ? 'size' : shown ? 'edit' : null;
+  setOverlayMode(sizing ? 'size' : shown ? 'edit' : null);
 
   const shownIds = mesh?.bodies.map(({ id }) => id) ?? [];
   let viewMesh = mesh === state.mesh ? acceptedView : filterMeshBodies(mesh, hiddenBodySet(assembly, shownIds));
@@ -1922,7 +1717,7 @@ function renderCenterMarker() {
   const active = centre && !sketchUI?.active && !moveSession && !planeSession && (selectedCentre || ['corner', 'size', 'edit'].includes(tool.phase));
   if (tool.phase !== 'corner') cornerSnap = null;
   if (!active) {
-    centerMarkerState = null;
+    setCenterMarkerState(null);
     container.dataset.supportCenter = '';
     centerMarker?.update(null);
     return;
@@ -1934,7 +1729,7 @@ function renderCenterMarker() {
     const feature = candidate();
     aligned = isValid(feature) && isAtCenter(footprintCentre(feature), centre);
   }
-  centerMarkerState = { world: centre.world, aligned };
+  setCenterMarkerState({ world: centre.world, aligned });
   container.dataset.supportCenter = JSON.stringify({ world: centre.world, uv: centre.uv, aligned, phase: tool.phase });
   centerMarker?.update(centerMarkerState);
 }
@@ -2781,7 +2576,7 @@ function startPrimitive(type) {
   if (sketchUI?.active || kernelState !== 'ready' || state.pending || state.draft || current().state.phase !== 'idle' || moveSession || faceSession || extrudeSession || roundSession || combineSession || splitUI?.active || planeSession || inspectUI?.active || solidAnalysisUI?.active || assetUI?.active || libraryUI?.active) return;
   sketchUI?.clearProfileSelection();
   setActiveType(type);
-  pendingOperation = 'new';
+  setPendingOperation('new');
   // Select-then-command: one selected flat face becomes the support straight away.
   const [face, ...others] = resolveSelection(selectedKeys, state.mesh?.faces ?? []);
   setSelectedKeys([]);
@@ -2790,7 +2585,7 @@ function startPrimitive(type) {
   setPreselectEdgeKey(null);
   setSelectionList([]);
   current().start();
-  sizingTexts = {};
+  setSizingTexts({});
   if (face?.plane && !others.length) current().choosePlane(supportFromPick({ kind: 'face', face }));
   setHighlighted(undefined);
   render(state);
@@ -2803,11 +2598,11 @@ function enterEdit() {
   const { features } = editor.state;
   // New features join or cut only when a model exists at the marker; ids come from the complete list.
   feature.operation = geometryFeatures(editor.state).length ? pendingOperation : 'new';
-  base = baseOf({ ...feature, id: nextFeatureId(features) });
+  setBase(baseOf({ ...feature, id: nextFeatureId(features) }));
   loadTexts(feature);
   if (height && fieldExpression(height) && Object.hasOwn(texts, 'height') && Math.abs(fieldNumber(height) - feature.height) < 1e-9) texts.height = height.trim();
   for (const [key, text] of Object.entries(sizingTexts)) if (fieldExpression(text) && Math.abs(fieldNumber(text) - feature[key]) < 1e-9) texts[key] = text.trim();
-  sizingTexts = {};
+  setSizingTexts({});
   setSupportPlane(current().state.plane);
   loadPosition(base);
   if (!editor.begin(feature)) return;
@@ -2854,14 +2649,14 @@ function editExisting(index) {
   setSelectedEdgeKeys([]);
   setPreselectKey(null);
   setSelectionList([]);
-  base = baseOf(feature);
+  setBase(baseOf(feature));
   loadTexts(feature);
   let resolvedFeature = null;
   try { resolvedFeature = resolveFeatures([...featuresBefore(state, index), feature]).at(-1); } catch { /* the support is gone: repair below */ }
   if (!resolvedFeature) {
     // The face or plane it sat on is no longer in the model: reopen it on the XY plane so it can be repaired.
     const placement = { origin: 'XY' };
-    base = baseOf({ ...feature, placement });
+    setBase(baseOf({ ...feature, placement }));
     resolvedFeature = resolveFeatures([{ ...feature, placement }]).at(-1);
   }
   setSupportPlane(supportOf(resolvedFeature));
@@ -3045,13 +2840,13 @@ async function confirm() {
   }
   if (!state.draft || state.pending || kernelState !== 'ready') return;
   // Committing evaluates the primitive exactly; the drag that ends here asks for no preview of it.
-  primitiveConfirming = true;
+  setPrimitiveConfirming(true);
   try {
     endDrag();
     gizmo?.cancelDrag();
     primitiveCommand.pacer.cancel();
     if (await editor.apply(candidate())) { current().cancel(); setHighlighted(undefined); render(editor.state); }
-  } finally { primitiveConfirming = false; }
+  } finally { setPrimitiveConfirming(false); }
 }
 function clearPlacement() {
   if (current().state.phase === 'idle') return;
@@ -3378,58 +3173,14 @@ cancelButton.addEventListener('click', cancelAll);
 operationSelect.addEventListener('change', () => {
   const operation = operationSelect.value;
   if (editor.state.draft) {
-    base = { ...base, operation };
+    setBase({ ...base, operation });
     if (!editor.state.pending) void editor.preview(candidate());
   } else {
-    pendingOperation = operation;
+    setPendingOperation(operation);
   }
 });
 
-// ---- Typed values --------------------------------------------------------------
-// Position fields move the whole feature: each world axis maps to u, v or the lift.
-for (const [index, key] of POSITION.entries()) {
-  positionInputs[key].addEventListener('input', () => {
-    if (!positionable || !editor.state.draft || editor.state.pending) return;
-    positionTexts[key] = positionInputs[key].value;
-    positionWorld[index] = toNumber(positionInputs[key].value); // an expression is evaluated; the position is stored as u, v and lift
-    base = withPosition(base, positionAt(supportPlane, positionWorld));
-    void editor.preview(candidate());
-  });
-}
-for (const slot of SLOTS) {
-  for (const input of [panelInputs[slot], labelInputs[slot]]) {
-    input.addEventListener('input', () => {
-      const state = editor.state;
-      const key = slotKey(state.draft?.type ?? activeType, slot);
-      if (!key) return;
-      if (current().state.phase === 'size') {
-        const typedKeys = PRIMITIVES[activeType].sketch.typed;
-        const at = typedKeys.indexOf(key);
-        if (at < 0) return;
-        sizingTexts[key] = input.value;
-        current().type(...typedKeys.map((_, index) => (index === at ? toNumber(input.value) : NaN)));
-        render(state);
-        return;
-      }
-      if (!state.draft || state.pending) return;
-      texts[key] = input.value;
-      void editor.preview(candidate());
-    });
-  }
-}
-// Tab and Shift+Tab go round the dimension labels shown on the canvas (a Cylinder's Diameter and Height, a Box's Length, Width and
-// Height, a Box being sized its Length and Width), never on to the panel, each with its text selected so typing replaces it: the
-// sizes are typed one after another without looking away from the model. The panel is a click away.
-overlay.addEventListener('keydown', (event) => {
-  if (event.key !== 'Tab' || event.ctrlKey || event.metaKey || event.altKey) return;
-  const shownInputs = SLOTS.map((slot) => labelInputs[slot]).filter((input) => !input.closest('[hidden]'));
-  const at = shownInputs.indexOf(event.target);
-  if (at < 0) return;
-  event.preventDefault();
-  const next = shownInputs[ringOrder(shownInputs.length, at, event.shiftKey)[0]];
-  next.focus({ preventScroll: true });
-  next.select();
-});
+installPrimitiveFields();
 
 // ---- Pointer: support pick, anchor, footprint ----------------------------------
 const relativePoint = (event) => { const box = container.getBoundingClientRect(); return { x: event.clientX - box.left, y: event.clientY - box.top }; };
@@ -3685,122 +3436,7 @@ if (viewport) {
   });
 }
 
-// ---- Handles: height arrow and corner / diameter arrows --------------------------
-// Every arrow snaps the value it changes (Height, Diameter, a torus's diameters, Length and Width) to a step chosen at the press
-// from how far a pixel is at the grabbed handle and how fast the value follows it (drag-snap.js: a diameter grows twice as fast as
-// its arrow moves, so it steps twice as coarsely), shown as the arrow's `data-snap-step`; Alt is free. Corner arrows snap the
-// Length and Width (the opposite corner stays put), not the dragged corner's position, so the panel reads round numbers. Each kind
-// of arrow keeps its last step for the next drag while it still suits the zoom (drag-snap.js), so drags at one zoom agree.
-const handleSnapSteps = {};
-function endDrag() {
-  if (!drag) return;
-  const { handle, pointerId } = drag;
-  setDrag(null);
-  if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
-  delete handle.dataset.dragging;
-  viewport?.setNavigationEnabled(true);
-  // The exact preview of where the drag let go (the instant preview holds until it arrives).
-  primitiveCommand.pacer.end();
-  render(editor.state);
-}
-function beginDrag(event, handle, kind, index = 0) {
-  if (event.button !== 0 || drag || !editor.state.draft || editor.state.pending || !shown) return;
-  event.preventDefault();
-  event.stopPropagation();
-  const start = { ...candidate(), plane: shown.plane };
-  if (!isValid(start)) return;
-  const rim = kind === 'height' ? null : PRIMITIVES[start.type].handles?.[index];
-  const resize = kind === 'height' ? 'height' : rim ? 'rim' : start.type === 'cylinder' ? 'diameter' : 'corner';
-  setDrag({ handle, kind: resize, index, pointerId: event.pointerId, x: event.clientX, y: event.clientY, start, rim });
-  const frame = frameOf(start.plane);
-  if (resize === 'height') {
-    const [u, v] = LAYOUTS[start.type].topCentre(start);
-    const normal = frame.normal.map((component) => component * Math.sign(start.height));
-    const top = planePoint(start.plane, u, v, start.height);
-    drag.vector = viewport.screenVector(top, normal);
-    drag.step = handleSnapStep(viewport, top, normal, handleSnapSteps[resize]);
-  } else {
-    const lift = resize === 'rim' ? 0 : start.height;
-    const grabbed = viewport.pointOnPlane(event.clientX, event.clientY, start.plane, lift);
-    if (!grabbed) { setDrag(null); return; }
-    const at = planePoint(start.plane, grabbed[0], grabbed[1], lift);
-    const inPlane = ([a, b]) => frame.right.map((component, axis) => component * a + frame.up[axis] * b);
-    if (resize === 'rim' || resize === 'diameter') {
-      drag.grabRadius = Math.hypot(grabbed[0] - start.u, grabbed[1] - start.v);
-      const outward = drag.grabRadius > 1e-9 ? inPlane([(grabbed[0] - start.u) / drag.grabRadius, (grabbed[1] - start.v) / drag.grabRadius]) : frame.right;
-      // How many millimetres the value changes per millimetre the arrow moves outwards: 2 for a diameter.
-      const radius = rim ? rim.radius(start) : start.diameter / 2;
-      const rate = rim ? Math.abs(rim.value(start, radius + 1) - rim.value(start, radius)) || 1 : 2;
-      drag.step = handleSnapStep(viewport, at, outward.map((component) => component / rate), handleSnapSteps[resize]);
-    } else {
-      const corners = rectCorners(start);
-      drag.fixed = corners[(index + 2) % 4];
-      drag.grab = [grabbed[0] - corners[index][0], grabbed[1] - corners[index][1]];
-      // One step for Length and Width: the coarser of the two directions, so neither changes by less than a few pixels.
-      drag.step = snapStep(Math.max(handlePerPixel(viewport, at, frame.right), handlePerPixel(viewport, at, frame.up)), SNAP_PIXELS, handleSnapSteps[resize]);
-    }
-  }
-  handleSnapSteps[resize] = drag.step;
-  handle.dataset.snapStep = String(drag.step);
-  handle.setPointerCapture(event.pointerId);
-  handle.dataset.dragging = 'true';
-  handle.focus();
-  primitiveCommand.pacer.begin();
-  viewport.setNavigationEnabled(false);
-  render(editor.state);
-}
-function moveDrag(event) {
-  if (!drag || drag.pointerId !== event.pointerId) return;
-  const { start } = drag;
-  const snap = (value) => snapDrag(value, drag.step, event.altKey);
-  // Not moved yet (a press is often followed by a move to the same pixel): nothing changes, so a value off the step does not jump.
-  if (event.clientX === drag.x && event.clientY === drag.y) return;
-  if (drag.kind === 'height') {
-    const { vector, x, y } = drag;
-    const squared = vector.x ** 2 + vector.y ** 2;
-    if (squared < 1e-9) return;
-    const delta = ((event.clientX - x) * vector.x + (event.clientY - y) * vector.y) / squared;
-    // Heights are signed along the normal; the delta is measured along the original sign.
-    const value = delta === 0 ? start.height : snap(start.height + delta * Math.sign(start.height));
-    if (value === 0 || formatMm(value) === texts.height) return;
-    texts.height = formatMm(value);
-  } else if (drag.kind === 'rim') {
-    // Press-relative: the handle's radius follows how far the pointer moved radially in the plane.
-    const point = viewport.pointOnPlane(event.clientX, event.clientY, start.plane, 0);
-    if (!point) return;
-    const { rim } = drag;
-    const value = snap(rim.value(start, rim.radius(start) + Math.hypot(point[0] - start.u, point[1] - start.v) - drag.grabRadius));
-    if (!(value > 0) || formatMm(value) === texts[rim.key]) return;
-    texts[rim.key] = formatMm(value);
-  } else if (drag.kind === 'diameter') {
-    const point = viewport.pointOnPlane(event.clientX, event.clientY, start.plane, start.height);
-    if (!point) return;
-    // Press-relative: the diameter changes by twice how far the pointer moved radially.
-    const value = snap(start.diameter + 2 * (Math.hypot(point[0] - start.u, point[1] - start.v) - drag.grabRadius));
-    if (value <= 0 || formatMm(value) === texts.diameter) return;
-    texts.diameter = formatMm(value);
-  } else {
-    const point = viewport.pointOnPlane(event.clientX, event.clientY, start.plane, start.height);
-    if (!point) return;
-    const sized = rectBetween(drag.fixed, [point[0] - drag.grab[0], point[1] - drag.grab[1]]);
-    const next = { ...sized, length: snap(sized.length), width: snap(sized.width) };
-    if (next.length === 0 || next.width === 0) return;
-    const moves = next.u !== base.u || next.v !== base.v;
-    base = { ...base, u: next.u, v: next.v };
-    loadPosition(base);
-    if (formatMm(next.length) === texts.length && formatMm(next.width) === texts.width && !moves) return;
-    texts.length = formatMm(next.length);
-    texts.width = formatMm(next.width);
-  }
-  if (!primitiveCommand.live()) void editor.preview(candidate());
-}
-[[heightHandle, 'height', 0], ...cornerHandles.map((handle, index) => [handle, 'corner', index])].forEach(([handle, kind, index]) => {
-  handle.addEventListener('pointerdown', (event) => beginDrag(event, handle, kind, index));
-  handle.addEventListener('pointermove', moveDrag);
-  for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-    handle.addEventListener(name, (event) => { if (drag?.handle === handle && drag.pointerId === event.pointerId) endDrag(); });
-  }
-});
+installPrimitiveHandles();
 window.addEventListener('blur', () => { endDrag(); modifyUI?.cancelDrag(); gizmo?.cancelDrag(); faceGizmo?.cancelDrag(); roundGizmo?.cancelDrag(); shellGizmo?.cancelDrag(); planeGizmo?.cancelDrag(); });
 
 // ---- History and keyboard -----------------------------------------------------

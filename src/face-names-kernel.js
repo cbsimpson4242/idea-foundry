@@ -146,6 +146,16 @@ export function faceNamesInView(body, name) {
   const facts = factsOf(body);
   return facts ? namesInView(facts.index, name) : false;
 }
+// The names face `index` of `body` carries in the view a stored name `name` is read against (faceCandidates' view: an unmarked name
+// also against the earlier view), or null where it carries none there (or the body has no names).
+export function faceNamesAt(body, name, index) {
+  const facts = factsOf(body);
+  if (!facts) return null;
+  const built = facts.index;
+  const view = name.full === INSTANCE_VIEW ? built : name.full ? built.main ?? built : built.prior ?? built;
+  const names = [...(view.sets[index] ?? []), ...(name.full ? [] : view.earlier?.[index] ?? [])];
+  return names.length ? names : null;
+}
 // The same on a body's face name index (face-names.js faceNameIndex).
 function namesInView(built, name) {
   if (name.full === INSTANCE_VIEW) return built.sets.some(Boolean);
@@ -343,7 +353,8 @@ export function refreshStep(feature, bodies, history, { namedLine = null, namedI
       reportLookupError(`step ${raw.id}`, ref, error);
       // A Move's, an Align's or a construction snapshot's named reference is never left to today's guard by an error in its lookup
       // (the guard would take whatever the stored index now gives): the repairable error (namedItem itself applies the strict rule).
-      found = ref.kind === 'item' ? { refused: `The ${ref.entity} on ${ref.body} that this step references no longer exists. Edit the step and select it again.` } : null;
+      // A pattern's named axis or direction likewise (namedLine applies the strict rule to an error inside its own lookup).
+      found = ref.kind === 'item' || ref.kind === 'line' ? { refused: `The ${ref.entity} on ${ref.body} that this step references no longer exists. Edit the step and select it again.` } : null;
     }
     if (found) resolved.set(ref, found);
   }

@@ -59,9 +59,9 @@ import { runSolidAnalysis } from './solid-analysis.js';
 import { readExactBodies, writeExactBodies } from './brep-transfer.js';
 import { extrudeNames, historyNames, namedBoolean, namedRecord, namesOf, primitiveNames, sameFaceNames } from './topology-names-kernel.js';
 import { builderNames, faceEditNaming, finishedNames, solidNames as namesOfSolid, startFaceEditNaming, unifyNames } from './face-ops-names-kernel.js';
-import { copyNames, edgeNamesWithPrior, edgeRecordNames, instanceMarked, instanceNames, resolveEdge, timelineRank } from './topology-names.js';
+import { copyNames, edgeNamesWithPrior, edgeRecordNames, instanceMarked, instanceNames, namedInView, resolveEdge, timelineRank, viewOf } from './topology-names.js';
 import { faceRecordNames, mergeFaceRefresh } from './face-names.js';
-import { findNamedFace, nameFaceExtrudeSides, refreshStep, reresolveFrom } from './face-names-kernel.js';
+import { faceFacts, faceNamesAt, faceNamesInView, findNamedFace, nameFaceExtrudeSides, refreshStep, reportLookupError, reresolveFrom } from './face-names-kernel.js';
 import { namedItem } from './reference-names-kernel.js';
 import { checkPatternSpeedup } from './pattern-speedup-kernel.js';
 import { writeStepFile } from './step-export-kernel.js';
@@ -996,20 +996,31 @@ function refreshNamedStep(features, index, bodies, onChange) {
 // the reference's own body only (the face as a face reference is found, findNamedFace; the edge as a round's edge is, resolveEdge, by
 // its name alone: neither its stored coordinates nor its index decide here), with the line it gives now, read by today's resolver
 // from the found index and the body's count (move-kernel.js). -> { body, index, n, at: { point, dir }, center? | a?, m?, b?, still }
-// or null (not found: today's guard decides), or { refused: message } where the name finds the face or edge but it no longer gives
-// a line of the kind picked (the face is no longer cylindrical, conical or toroidal; the edge, picked straight or circular, is no
-// longer so): the step is refused with the repairable error, never handed to the index guard, which with an unchanged count could
-// take another face or edge at the stored index.
+// or null (the body has no names in the view the stored name is read against: today's guard decides, as before names), or
+// { refused: message } where the name finds the face or edge but it no longer gives a line of the kind picked (the face is no longer
+// cylindrical, conical or toroidal; the edge, picked straight or circular, is no longer so): the step is refused with the repairable
+// error, never handed to the index guard, which with an unchanged count could take another face or edge at the stored index. Not
+// found on a body that has names (gone, or lost its name), or an error while it is looked for: the strict rule (lineStillStored).
 function namedLine(bodies, ref) {
   const body = bodies.find((item) => item.id === ref.body && item.shape);
   if (!body) return null;
-  // Still where it was stored: the same index, and its line where the stored line is (the index guard's own test, move-kernel.js).
-  const close = (p, q) => p.every((value, axis) => Math.abs(value - q[axis]) <= 1e-6 * Math.max(1, Math.abs(value), Math.abs(q[axis])));
-  const unitOf = (v) => { const length = Math.hypot(...v); return length > 0 ? v.map((value) => value / length) : v; };
-  const still = (index, at) => index === ref.stored.index && close(at.point, ref.stored.at.point) && close(unitOf(at.dir), unitOf(ref.stored.at.dir));
+  try { return findNamedLine(bodies, body, ref); } catch (error) {
+    // An error while it is looked for says nothing about the face or edge: the rule of a name not found (lineStillStored), never
+    // today's guard, which with an unchanged count takes whatever the stored index gives.
+    reportLookupError('by name', ref, error);
+    return lineStillStored(bodies, body, ref);
+  }
+}
+// Still where it was stored: the same index, and its line where the stored line is (the index guard's own test, move-kernel.js).
+const nearly = (p, q) => Array.isArray(p) && Array.isArray(q) && p.length === 3 && p.every((value, axis) => Number.isFinite(q[axis]) && Math.abs(value - q[axis]) <= 1e-6 * Math.max(1, Math.abs(value), Math.abs(q[axis])));
+const unitOfLine = (v) => { const length = Math.hypot(...v); return length > 0 ? v.map((value) => value / length) : v; };
+const sameLine = (at, stored) => nearly(at.point, stored.point) && nearly(unitOfLine(at.dir), unitOfLine(stored.dir));
+function findNamedLine(bodies, body, ref) {
+  const still = (index, at) => index === ref.stored.index && sameLine(at, ref.stored.at);
   if (ref.entity === 'face') {
+    if (!faceNamesInView(body, ref.name)) return null; // no names to tell by: today's guard, unchanged
     const face = findNamedFace(bodies, ref.body, ref.name, 'face', { index: ref.stored.index, center: ref.stored.center });
-    if (!face || face.body !== ref.body) return null;
+    if (!face || face.body !== ref.body) return lineStillStored(bodies, body, ref);
     const n = faceCount(body.shape);
     let line;
     try { line = faceAxisLine({ kind: 'face-axis', body: ref.body, face: face.index, n, at: ref.stored.at }, bodies); } catch { return { refused: lineGone(ref, 'cylindrical, conical or toroidal face') }; }
@@ -1017,14 +1028,16 @@ function namedLine(bodies, ref) {
     return { body: ref.body, index: face.index, n, at, center: face.center, still: still(face.index, at) };
   }
   const sets = namesOf(body);
-  if (!sets) return null;
+  if (!sets || !namedInView(sets, ref.name)) return null;
+  const { a, m, b } = ref.stored;
+  if (![a, m, b].every((point) => Array.isArray(point) && point.length === 3)) return null;
   const table = edgeTableOf(body.shape, body.display ?? null);
   const items = table.roundable;
   const { names, prior, main } = edgeNamesWithPrior(items.map((item) => ({ m: item.m, faces: item.faceIndices })), sets);
-  const { a, m, b } = ref.stored;
-  if (![a, m, b].every((point) => Array.isArray(point) && point.length === 3)) return null;
   const match = resolveEdge({ a, m, b, name: ref.name }, items, names, edgeMatches, { prior, main });
-  if (!match || match.by === 'coordinates') return null;
+  // Found by its name alone (its exact name, its stored order, the one edge meeting it), as a Move's reference: never the clearly
+  // nearest of several edges of the name (`name-near`) nor by the stored coordinates.
+  if (!match || match.by !== 'name') return lineStillStored(bodies, body, ref);
   const index = items[match.index].edge, n = table.edges.length, edge = table.edges[index];
   // Picked straight (its stored midpoint on the line of its ends) or circular: the edge found must still be so.
   const straight = collinear(a, m, b);
@@ -1035,6 +1048,60 @@ function namedLine(bodies, ref) {
   const at = { point: line.point, dir: line.dir };
   return { body: ref.body, index, n, at, a: [...edge.a], m: [...edge.m], b: [...edge.b], still: still(index, at) };
 }
+// The strict rule of a pattern's named axis or direction whose name does not find its face or edge on a body that has names (a Move's,
+// reference-names-kernel.js stillStored): the face or edge at the stored index is taken only where it is still exactly as stored (its
+// line, and a face's centre or an edge's ends and midpoint), no other face or edge of the body is exactly as stored too, and its own
+// name does not say it is another one (named, it shares no name with the stored one; an edge: not both of its faces' names); else the
+// repairable error. Never whatever the stored index now gives (today's guard with an unchanged count), so a lost name never moves the
+// pattern onto another line without a word.
+function lineStillStored(bodies, body, ref) {
+  const { stored } = ref;
+  const onFace = ref.entity === 'face';
+  const what = onFace ? 'cylindrical, conical or toroidal face' : collinearStored(stored) ? 'straight edge' : 'circular edge';
+  const refused = { refused: lineGone(ref, what) };
+  const meets = (names, wanted) => Boolean(names?.some((value) => wanted?.includes(value)));
+  try {
+    if (onFace) {
+      const n = faceCount(body.shape), index = stored.index;
+      if (!(index >= 0 && index < n)) return refused;
+      const exactly = (at) => {
+        const facts = faceFacts(body, at);
+        if (!facts || (Array.isArray(stored.center) && !nearly(facts.center, stored.center))) return null;
+        let line;
+        try { line = faceAxisLine({ kind: 'face-axis', body: ref.body, face: at, n, at: stored.at }, bodies); } catch { return null; }
+        return sameLine(line, stored.at) ? { line, center: facts.center } : null;
+      };
+      const there = exactly(index);
+      if (!there) return refused;
+      const own = faceNamesAt(body, ref.name, index);
+      if (own && !meets(own, ref.name.faces)) return refused;
+      for (let at = 0; at < n; at++) if (at !== index && exactly(at)) return refused;
+      return { body: ref.body, index, n, at: { point: there.line.point, dir: there.line.dir }, center: [...there.center], still: n === stored.n };
+    }
+    const table = edgeTableOf(body.shape, body.display ?? null);
+    const n = table.edges.length, index = stored.index, row = table.edges[index];
+    const exactly = (edge) => Boolean(edge) && nearly(edge.m, stored.m) && ((nearly(edge.a, stored.a) && nearly(edge.b, stored.b)) || (nearly(edge.a, stored.b) && nearly(edge.b, stored.a)));
+    if (!exactly(row)) return refused;
+    let line;
+    try { line = resolveRefGeometry({ kind: 'edge', body: ref.body, edge: index, n, at: stored.at }, bodies); } catch { return refused; }
+    if (line.kind !== 'line' || (line.source === 'line') !== collinearStored(stored) || !sameLine(line, stored.at)) return refused;
+    if (table.edges.some((edge, at) => at !== index && exactly(edge))) return refused;
+    const sets = namesOf(body);
+    if (sets) {
+      const items = table.roundable;
+      const { names, prior, main } = edgeNamesWithPrior(items.map((item) => ({ m: item.m, faces: item.faceIndices })), sets);
+      const at = items.findIndex((item) => item.edge === index);
+      const own = at >= 0 ? viewOf(ref.name, names, prior, main)[at] : null;
+      const [x, y] = own?.faces ?? [], [p, q] = ref.name.faces ?? [];
+      if (own && !((meets(x, p) && meets(y, q)) || (meets(x, q) && meets(y, p)))) return refused;
+    }
+    return { body: ref.body, index, n, at: { point: line.point, dir: line.dir }, a: [...row.a], m: [...row.m], b: [...row.b], still: n === stored.n };
+  } catch (error) {
+    reportLookupError('stored item', ref, error);
+    return refused;
+  }
+}
+const collinearStored = ({ a, m, b }) => [a, m, b].every((point) => Array.isArray(point) && point.length === 3) && collinear(a, m, b);
 // The repairable error of a pattern's axis or direction whose face or edge no longer gives its line (as move-kernel.js words a gone one).
 const lineGone = (ref, what) => `The ${what} on ${ref.body} that this step references no longer exists. Edit the step and select it again.`;
 // Do three points lie on one line (a straight edge's ends and midpoint)?

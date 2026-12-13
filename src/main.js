@@ -14,8 +14,7 @@ import { displayName, featuresBefore, geometryFeatures, movedLater as movedLater
 import { createGizmo } from './move-gizmo.js';
 import { createCenterMarker } from './center-marker.js';
 import { createCentreMarkers } from './centre-markers.js';
-import { CENTER_SNAP_PX, footprintCentre, isAtCenter, supportCenter } from './face-center.js';
-import { CENTRE_EDGE_RADIUS, anchorSnap, centreOnPlane, centresOfFace, circleEdges, concentricCentres, nextShownCentres, offeredCentres, snapDraggedToTargets, uniqueCentres } from './centre-snap.js';
+import { anchorSnap, snapDraggedToTargets } from './centre-snap.js';
 import { createFaceGizmo } from './face-gizmo.js';
 import { MAX_TILT } from './face-edit.js';
 import { withTargets } from './extrude-targets.js';
@@ -123,7 +122,7 @@ import { createCanvasNotice, failedSteps, fieldOf, routeMessages, showPanelMessa
 import { createBrowserPanel } from './browser-panel-ui.js';
 import './panels.css';
 import { analysisStore, installBrowserFolders, renderAnalysis } from './browser-folders.js';
-import { setSolidAnalysisUI, solidAnalysisUI, drag, editor, extrudeSession, faceSession, kernelState, moveSession, planeSession, positionDrag, roundSession, setEditor, setExtrudeSession, setFaceSession, setKernelState, setMoveSession, setPlaneSession, setPositionDrag, setRoundSession, setShellSession, shellSession, assetUI, combineSession, gizmoField, highlighted, inspectUI, lastPointer, libraryUI, modifyUI, notice, pressPullArmed, setAssetUI, setCombineSession, setGizmoField, setHighlighted, setInspectUI, setLibraryUI, setModifyUI, setNotice, setPressPullArmed, setSketchUI, setSplitUI, setViewport, setViewportError, sketchUI, splitUI, viewportError, viewport, createUI, displayedMesh, formUI, insertUI, patternUI, setCreateUI, setDisplayedMesh, setFormUI, setInsertUI, setPatternUI, faceGizmo, setFaceGizmo, gizmo, setGizmo, alignUI, assembleUI, positionable, setAlignUI, setAssembleUI, setPositionable, supportPlane, historicalEdit, positionTexts, setHistoricalEdit, kernelDetail, kernelError, patternSpeedupUI, projectUI, recoveryUI, setKernelDetail, setKernelError, setPatternSpeedupUI, setProjectUI, setRecoveryUI, setStoreUI, storeUI, appearanceUI, drawingUI, materialUI, setAppearanceUI, setDrawingUI, setMaterialUI, setThreadUI, threadUI, activeType, setEdgeLayer, assembleBrowser, componentUI, parametersUI, propertiesBody, setAssembleBrowser, setComponentUI, setDisplayStyleBeforeXray, setParametersUI, setPropertiesBody, setTimelineUI, timelineUI, centerMarker, centerMarkerState, centreMarkers, setCenterMarker, setCenterMarkerState, setCentreMarkers, setViewCube, viewCube } from './app-state.js';
+import { setSolidAnalysisUI, solidAnalysisUI, drag, editor, extrudeSession, faceSession, kernelState, moveSession, planeSession, positionDrag, roundSession, setEditor, setExtrudeSession, setFaceSession, setKernelState, setMoveSession, setPlaneSession, setPositionDrag, setRoundSession, setShellSession, shellSession, assetUI, combineSession, gizmoField, highlighted, inspectUI, lastPointer, libraryUI, modifyUI, notice, pressPullArmed, setAssetUI, setCombineSession, setGizmoField, setHighlighted, setInspectUI, setLibraryUI, setModifyUI, setNotice, setPressPullArmed, setSketchUI, setSplitUI, setViewport, setViewportError, sketchUI, splitUI, viewportError, viewport, createUI, displayedMesh, formUI, insertUI, patternUI, setCreateUI, setDisplayedMesh, setFormUI, setInsertUI, setPatternUI, faceGizmo, setFaceGizmo, gizmo, setGizmo, alignUI, assembleUI, positionable, setAlignUI, setAssembleUI, setPositionable, supportPlane, historicalEdit, positionTexts, setHistoricalEdit, kernelDetail, kernelError, patternSpeedupUI, projectUI, recoveryUI, setKernelDetail, setKernelError, setPatternSpeedupUI, setProjectUI, setRecoveryUI, setStoreUI, storeUI, appearanceUI, drawingUI, materialUI, setAppearanceUI, setDrawingUI, setMaterialUI, setThreadUI, threadUI, activeType, setEdgeLayer, assembleBrowser, componentUI, parametersUI, propertiesBody, setAssembleBrowser, setComponentUI, setDisplayStyleBeforeXray, setParametersUI, setPropertiesBody, setTimelineUI, timelineUI, setCenterMarker, setCentreMarkers, setViewCube, viewCube } from './app-state.js';
 import { provideHooks } from './app-hooks.js';
 import { DRAG_SETTLE_MS, renderedShape, scheduleDragRender, setDragPreviewTimer, setFullRendered, setProfileDragging, stopDragPreviewTimer } from './drag-frames.js';
 import { viewPreferences } from './remembered-values.js';
@@ -142,11 +141,12 @@ import { activeDoc, createDocument, createHiddenDocument, documentList, homePose
 import { commandNote, dismissNotice, fileFailures, flowNoteOf, installMessageListeners, installSafetyNet, lastingCommands, moduleNotify, noticeDismissed, panelLineText, previewName, refusal, refuse, repairStep, setCommandNote, setRefusal, setShownFileFailure, setStatusWritten, setUnexpectedError, shownFileFailure, unexpectedError } from './message-routing.js';
 import { drawProgress, drawingStatusChanged, installEngineStatus, loadingText, pendingText, runProgress, runTimer, setRunBegan, setRunProgress, setRunTimer, stopOperation, syncEngineActions, trackPending } from './engine-status.js';
 import { FLOW_NEEDS, canStartCommand, flowBlock, flowBusyText, flowEngine, flowNotice, flowSwitchable, installCommandFlow, leaveOpenCommand, openCommand, openWork, radialFixedItems, renderCommandFlow, runningCommands, sayBlocked, setFlowNotice } from './command-flow-ui.js';
-import { RIGHT_CLICK_PX, applyPicks, atEvent, bodyName, chooseAt, clearAllSelection, clearExtraSelection, commitSelection, currentSelection, describeFace, onSelectBox, onSelectClick, pickingAllowed, preselectOther, referenceAt, renderHover, selectOptions, selectUI, selectView, selectionAllowed, selectionCandidates, selectionText, setHoverContext, setPreselectOther, setSelectUI, setSelectView, shownBodyIds, updateHover } from './canvas-selection.js';
+import { RIGHT_CLICK_PX, applyPicks, atEvent, bodyName, chooseAt, clearAllSelection, clearExtraSelection, commitSelection, currentSelection, describeFace, onSelectBox, onSelectClick, pickingAllowed, preselectOther, referenceAt, renderHover, selectOptions, selectUI, selectionAllowed, selectionCandidates, selectionText, setHoverContext, setPreselectOther, setSelectUI, setSelectView, shownBodyIds, updateHover } from './canvas-selection.js';
 import { installKeyboard } from './keyboard-shortcuts.js';
 import { base, canPositionFeature, candidate, current, endDrag, installPrimitiveFields, installPrimitiveHandles, isValid, loadPosition, optionUnit, optionsOf, overlayMode, pendingOperation, placementLabel, positionOverlay, primitiveCommand, primitiveInstant, renderOptionRows, setBase, setInput, setOverlayMode, setPendingOperation, setShown, shown, supportFromPick, texts, toNumber } from './primitive-ui.js';
 import { cancelAll, choosePlane, clearPlacement, commandOpen, confirmAndRefocus, editExisting, endEditFromTimeline, enterEdit, focusAfterEnd, focusSizing, startPrimitive, timelineReEdit, confirm } from './command-lifecycle.js';
 import { bodiesEye, bodyVisibilityAvailable, hideSelectedBodies, placeBodyRows, renderBodies, renderSelectedRows, selectComponentBodies, setBodiesHidden, setBodySelection, showAllBodies } from './body-rows.js';
+import { anchorSignature, cornerSnap, dragTargets, renderAnchorCentres, renderCenterMarker, setCornerSnap, showAnchorCentresAt, shownAnchorCentres } from './centre-snap-ui.js';
 
 provideHooks({
   render, messageField, startModify, showBodyContext,
@@ -298,11 +298,6 @@ const sketchName = (state, id) => (state.features.some((feature) => feature.id =
 // The kernel client's last report (kernel-client.js onState): download progress, single-threaded mode, whether Restart helps.
 let pointer = null;
 let pressed = null;
-// The support face's centre marker, its latest state, and what the pointer snaps to before the first click (anchorSnap in
-// centre-snap.js: the support face's centre or a circle centre, or null).
-let cornerSnap = null;
-// Circle centre markers while a primitive is placed (centre-markers.js), and the ones the pointer brought up before the first click.
-let anchorCentres = [];
 // A project note the status line shows even while a command owns it (a Save that leaves an open sketch out, recovery copies off),
 // and the source that said it; cleared by that source's next message or any change of the shown document.
 let projectNote = '';
@@ -1562,74 +1557,6 @@ function render(state, { drag: dragging = false } = {}) {
 
 // Move/Copy panel and gizmo placement.
 const candidateFaceSafe = () => (faceSession && editor.state.draft?.type === 'face' ? candidateFace() : null);
-// Marks the centre of the face a primitive is being placed on (not the primitive's own anchor, which
-// is the cursor before the first click and the Move gizmo's pivot dot afterwards) and reports when
-// that anchor / the footprint centre sits exactly on it.
-function renderCenterMarker() {
-  const tool = current().state;
-  const selected = selectionAllowed(editor.state) ? resolveSelection(selectedKeys, editor.state.mesh?.faces ?? []) : [];
-  const selectedCentre = selected.length === 1 ? supportCenter(supportFromPick({ kind: 'face', face: selected[0] })) : null;
-  const centre = tool.faceCenter ?? selectedCentre;
-  const active = centre && !sketchUI?.active && !moveSession && !planeSession && (selectedCentre || ['corner', 'size', 'edit'].includes(tool.phase));
-  if (tool.phase !== 'corner') cornerSnap = null;
-  if (!active) {
-    setCenterMarkerState(null);
-    container.dataset.supportCenter = '';
-    centerMarker?.update(null);
-    return;
-  }
-  let aligned = false;
-  if (tool.phase === 'corner') aligned = Boolean(cornerSnap) && isAtCenter(cornerSnap.uv, centre);
-  else if (tool.phase === 'size') aligned = isAtCenter(tool.corner, centre);
-  else if (editor.state.draft && base) {
-    const feature = candidate();
-    aligned = isValid(feature) && isAtCenter(footprintCentre(feature), centre);
-  }
-  setCenterMarkerState({ world: centre.world, aligned });
-  container.dataset.supportCenter = JSON.stringify({ world: centre.world, uv: centre.uv, aligned, phase: tool.phase });
-  centerMarker?.update(centerMarkerState);
-}
-// ---- Centre snap while a primitive is placed (centre-snap.js) -----------------------------------------------------------------
-// Before the first click (a Cylinder's centre, a Box's corner) every circle that bounds the support face shows a marker at its centre,
-// and so does a circular edge near the pointer anywhere on the shown model (another body, a parallel face) or the circles bounding
-// the face under the pointer; a click near a marker puts the anchor on that circle's axis (anchorPoint). While the placed primitive is
-// dragged in its plane, its footprint centre snaps to the centre of a circle about the plane normal (the marker shows it snapped).
-// Hidden bodies are not in the shown model, and the picks leave out what a section analysis cuts away, as for Create > Hole.
-const circleEdgeLists = new WeakMap();
-function circleEdgesOf(mesh) {
-  if (!mesh) return [];
-  let list = circleEdgeLists.get(mesh);
-  if (!list) circleEdgeLists.set(mesh, list = circleEdges(mesh));
-  return list;
-}
-function shownAnchorCentres() {
-  const { support } = current().state;
-  return uniqueCentres([...(support?.face ? centresOfFace(displayedMesh, support.face) : []), ...anchorCentres]);
-}
-function showAnchorCentresAt(event) {
-  const edges = circleEdgesOf(displayedMesh);
-  if (!viewport || !edges.length) return;
-  const edge = viewport.pickInspectEdge(edges, event.clientX, event.clientY, CENTRE_EDGE_RADIUS, { stable: true });
-  const offered = edge ? offeredCentres(displayedMesh, edge, null) : offeredCentres(displayedMesh, null, viewport.pickFace(event.clientX, event.clientY));
-  anchorCentres = nextShownCentres(anchorCentres, offered, relativePoint(event), (point) => viewport.project(point));
-}
-const anchorSignature = () => JSON.stringify([cornerSnap?.kind ?? null, cornerSnap?.centre?.key ?? null, anchorCentres.map((centre) => centre.key)]);
-// What a move drag of the placed primitive snaps to: the support face's centre (face-center.js) and the circle centres about the
-// support plane's normal on the shown model, all in plane coordinates.
-function dragTargets() {
-  const faceCentre = current().state.faceCenter;
-  const circles = supportPlane ? concentricCentres(selectView.mesh, supportPlane).filter((centre) => viewport.bodyVisible(centre.body) && viewport.pointVisible(centre.point)) : [];
-  return [...(faceCentre ? [{ uv: faceCentre.uv, pixels: CENTER_SNAP_PX }] : []), ...circles.map((centre) => ({ uv: centreOnPlane(centre, supportPlane), centre }))];
-}
-function renderAnchorCentres() {
-  const { phase } = current().state;
-  if (phase !== 'corner') anchorCentres = [];
-  const snappedKey = cornerSnap?.centre?.key ?? null;
-  const list = phase === 'corner' ? shownAnchorCentres().map((centre) => ({ key: centre.key, point: centre.point, state: centre.key === snappedKey ? 'hover' : 'normal' }))
-    : positionDrag?.centre ? [{ key: positionDrag.centre.key, point: positionDrag.centre.point, state: 'snapped' }] : [];
-  centreMarkers?.update(list);
-  container.dataset.anchorSnap = phase === 'corner' && cornerSnap ? JSON.stringify({ kind: cornerSnap.kind, key: snappedKey, uv: cornerSnap.uv }) : '';
-}
 // ---- Appearance, Physical Material and Properties ------------------------------------------------------------------
 // Component ids from a body's owner up to the root.
 function ownerChainOf(assembly) {
@@ -2761,7 +2688,7 @@ if (viewport) {
       // the nearest marker or to the face centre.
       const before = anchorSignature();
       if (!(event.buttons & ~1)) showAnchorCentresAt(event);
-      cornerSnap = anchorPoint(event)?.snap ?? null;
+      setCornerSnap(anchorPoint(event)?.snap ?? null);
       if (anchorSignature() !== before) render(editor.state);
     } else if (phase === 'size') {
       const point = planeCoordinates(event);
@@ -2844,7 +2771,7 @@ if (viewport) {
     if (solidAnalysisUI?.pointerLeave()) render(editor.state);
     pointer = null;
     prompt.hidden = true;
-    if (cornerSnap) { cornerSnap = null; render(editor.state); }
+    if (cornerSnap) { setCornerSnap(null); render(editor.state); }
     if (splitUI?.pointerLeave()) render(editor.state);
     if (modifyUI?.pointerLeave()) render(editor.state);
     if (formUI?.pointerLeave()) render(editor.state);

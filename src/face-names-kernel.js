@@ -9,6 +9,7 @@ import { extrudeOnFaces, faceCandidates, faceNameIndex, facePlane, faceStillStor
 import { resolveFeatureStep, resolvePlacement, stepReplacesResolved } from './document.js';
 import { resolveSupport } from './construction.js';
 import { distance } from './extrude-kernel.js';
+import { surfaceAxis } from './display-kernel.js';
 import { frameOf, isValidPlane } from './frames.js';
 
 const free = (items) => items.forEach((item) => { try { item?.delete(); } catch { /* already freed */ } });
@@ -72,6 +73,22 @@ function facePlanes(body, facts, indices) {
     } finally { free(faces); }
   }
   return indices.map((index) => facts.info.get(index) ?? facts.planes.get(index));
+}
+// What a Move's or a construction step's reference reads of face `index` of `body` (reference-names-kernel.js): its facts (faceInfo)
+// and the axis of its surface of revolution (display-kernel.js surfaceAxis, null for any other surface), kept with the shape's facts,
+// so the body's faces are walked once per shape, not once per reference. -> { body, index, center, planar, normal?, plane?, axis,
+// count (the body's face count) }, or null (no such face, or a body without names).
+export function faceFacts(body, index) {
+  const facts = factsOf(body);
+  if (!facts) return null;
+  const [info] = faceInfo(body, facts, [index]);
+  if (!info) return null;
+  facts.axes ??= new Map();
+  if (!facts.axes.has(index)) {
+    const faces = shapeFaces(body.shape);
+    try { facts.axes.set(index, faces[index] ? surfaceAxis(faces[index]) : null); } finally { free(faces); }
+  }
+  return { ...info, axis: facts.axes.get(index), count: facts.sets.length };
 }
 // Whether `point`, taken onto a flat face's plane (as a Hole's point is), lies on face `item` of `body` (a curved face: the point
 // itself). Exact (BRepExtrema), within a micrometre-scale tolerance.

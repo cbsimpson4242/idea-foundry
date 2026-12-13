@@ -50,7 +50,7 @@ import { faceChainKeys } from './face-chain.js';
 import { facesOfBodies, gatherBoxItems, gatherCandidates } from './select-pick.js';
 import { createSelectUI } from './select-ui.js';
 import { roundLabel } from './round.js';
-import { createExactPacer, createProxyMemo, featureProvider, instantPreview } from './instant-preview.js';
+import { featureProvider, instantPreview } from './instant-preview.js';
 import { buildFaceProxy, editedFaces } from './face-proxy.js';
 import { buildFaceExtrudeProxy, buildMixedExtrudeProxy, buildPrimitiveProxy, buildProfileExtrudeProxy } from './extrude-proxy.js';
 import { buildShellProxy } from './shell-proxy.js';
@@ -156,11 +156,12 @@ import './panels.css';
 import { analysisStore, installBrowserFolders, renderAnalysis } from './browser-folders.js';
 import { setSolidAnalysisUI, solidAnalysisUI, drag, editor, extrudeSession, faceSession, kernelState, moveSession, planeSession, positionDrag, roundSession, setDrag, setEditor, setExtrudeSession, setFaceSession, setKernelState, setMoveSession, setPlaneSession, setPositionDrag, setRoundSession, setShellSession, shellSession, assetUI, combineSession, gizmoField, highlighted, inspectUI, lastPointer, libraryUI, modifyUI, notice, pressPullArmed, setAssetUI, setCombineSession, setGizmoField, setHighlighted, setInspectUI, setLibraryUI, setModifyUI, setNotice, setPressPullArmed, setSketchUI, setSplitUI, setViewport, setViewportError, sketchUI, splitUI, viewportError, viewport } from './app-state.js';
 import { provideHooks } from './app-hooks.js';
-import { DRAG_SETTLE_MS, dragFrameFits, handleDragging, renderInDrag, renderedShape, scheduleDragRender, setDragPreviewTimer, setFullRendered, setProfileDragging, stopDragPreviewTimer } from './drag-frames.js';
+import { DRAG_SETTLE_MS, dragFrameFits, handleDragging, renderedShape, scheduleDragRender, setDragPreviewTimer, setFullRendered, setProfileDragging, stopDragPreviewTimer } from './drag-frames.js';
 import { lastValues, nonZero, planeValueName, positive, rememberCommitted, rememberedText, viewPreferences } from './remembered-values.js';
 import { container, status } from './app-elements.js';
 import { assignPickableSelection, assignSelection, preselectEdgeKey, preselectKey, selectedComponentIds, selectedEdgeKeys, selectedKeys, selectedPlaneId, selectedSketchKeys, selectedVertexKeys, selection, setPreselectEdgeKey, setPreselectKey, setSelectedComponentIds, setSelectedEdgeKeys, setSelectedKeys, setSelectedPlaneId, setSelectedSketchKeys, setSelectedVertexKeys, setSelectionList } from './selection-state.js';
 import { activeRoundSet, armedEdges, armedFillet, autoFillet, beginRound, candidateRound, clickedPlace, dismissArmedFillet, edgeClickAt, editRound, frameOfRecord, installRoundUI, isRoundValid, renderRound, roundAngle, roundButton, roundDragStart, roundEnd, roundFromEdges, roundGizmo, roundGizmoState, roundHeldNote, roundInstant, roundKey, roundLimitKey, roundPacer, roundPairShown, roundPickAt, roundPickBody, roundProxyMemo, roundRightClick, roundSetsOf, roundShowsB, roundSize, roundSize2, selectedEdgeRecords, setArmedEdges, setAutoFillet, setAutoFilletDismissed, setLastEdgeClick, setRoundGizmo, setRoundSize, startAutoRound, startRound, switchRoundKind } from './round-ui.js';
+import { committedStep, instantCommand, lastStep, proxyOf } from './instant-command.js';
 
 provideHooks({
   canStartCommand, render, messageField, refuse, noteInPanel, renderGizmoField, confirmAndRefocus, cancelAll, confirm,
@@ -925,55 +926,6 @@ let lastDocumentId = null;
 let projectUI;
 let recoveryUI;
 let storeUI;
-// The instant preview of a command whose candidate is one feature (Press Pull, face Extrude, sketch profile Extrude, a new Box or
-// Cylinder): `instant(state)` is its instantPreview (or null), `candidate()` the feature OK would commit (null while invalid),
-// `ready()` whether an exact build may be asked for now, `preview(feature)` asks for it. Returns the command's proxy memo, its
-// exact-build pacer and:
-//   live()  a drag event changed the candidate: when it can be drawn instantly, the proxy is drawn at the next frame and the exact
-//           build waits for the pointer to rest or let go (true); otherwise false, and the caller previews exactly at once.
-//   end()   the command ended: forget the proxy and any pending ask.
-// `onScreen(state, feature)`: the picture on screen is already the exact one of `feature` without any preview (a face edit that
-// pushes nothing, before any preview was asked for).
-function instantCommand({ instant, candidate, ready, preview = (feature) => editor.preview(feature), equal = featureEqual, onScreen = () => false }) {
-  const memo = createProxyMemo();
-  const pacer = createExactPacer({
-    settleMs: DRAG_SETTLE_MS,
-    request: () => {
-      if (!ready()) return;
-      const state = editor.state;
-      const feature = candidate();
-      if (!feature) return;
-      // Already the exact picture of this candidate, and nothing else is being built: nothing to ask for.
-      if (!state.previewPending && !state.error && state.previewFeature && equal(state.previewFeature, feature)) { renderInDrag(state); return; }
-      void preview(feature);
-    },
-  });
-  return {
-    memo, pacer, onScreen,
-    live() {
-      const now = editor.state;
-      const shown = instant(now);
-      const feature = shown ? null : candidate();
-      // A drag event that leaves the candidate whose exact preview is on screen (the press itself) asks for nothing either.
-      const exact = !shown && Boolean(feature) && !now.error && Boolean(now.previewFeature) && equal(now.previewFeature, feature);
-      const still = !shown && Boolean(feature) && !now.error && onScreen(now, feature);
-      if (shown || still || (exact && instant({ ...now, previewFeature: null, error: '' }))) {
-        pacer.change({ live: true });
-        // What is on screen is not the exact result of this candidate from this event on, even before the next frame draws it.
-        if (shown) status.dataset.state = 'working';
-        scheduleDragRender();
-        return true;
-      }
-      pacer.cancel();
-      return false;
-    },
-    end() { pacer.cancel(); memo.clear(); },
-  };
-}
-// The proxy of a step is drawn over the model before it: a new step, or the last step shown (a later one would be missing).
-const lastStep = (state) => state.draftIndex === null || state.draftIndex === timelinePositionOf(state) - 1;
-const committedStep = (state) => (state.draftIndex !== null ? state.features[state.draftIndex] : null);
-const proxyOf = (build) => (mesh, feature) => { const proxy = build(mesh, feature); return proxy && !proxy.reason ? proxy : null; };
 // Press Pull (face edit, face-proxy.js): the face's column pushed onto its new plane, walls lengthened or shortened.
 const faceCommand = instantCommand({
   instant: (state) => faceInstant(state),

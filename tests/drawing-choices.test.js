@@ -237,6 +237,13 @@ test('a lost dimension shows its last value of this session, else its saved geom
   const [session] = [...measureSheet(sheet, results, { last: new Map([[found.annotation.id, { value: 9.5 }]]) }).values()];
   assert.equal(session.valueFrom, 'session');
   assert.equal(session.text, 'Ø9.5');
+  // Switching a lost dimension must convert the cached size, even without any live geometry.
+  for (const [oldKind, kind, value, expected] of [['diameter', 'radius', 9.5, 'R4.75'], ['radius', 'diameter', 4.75, 'Ø9.5']]) {
+    const changed = { ...sheet, annotations: [{ ...sheet.annotations[0], kind }] };
+    const last = new Map([[found.annotation.id, { value, kind: oldKind }]]);
+    const [lost] = [...measureSheet(changed, results, { last }).values()];
+    assert.equal(lost.text, expected);
+  }
   const plot = plotSheet(sheet, results, { index: 0, count: 1, last: new Map([[found.annotation.id, { value: 9.5 }]]) });
   assert.ok(plot.strokes.some((stroke) => stroke.lost && stroke.annotation === found.annotation.id), 'struck through, in the lost style');
   assert.deepEqual(sheet, before, 'measuring never writes the value into the sheet');
@@ -303,6 +310,16 @@ test('a diameter of a quarter arc or of a fillet\'s face is one arrow and a line
   assert.equal(band.state, 'ok');
   assert.ok(['p', 'q'].includes(band.shape.half), JSON.stringify(band.shape));
   assert.equal(annotationGraphics(band, DIM_STYLE, frontSheet.views[0]).fills.length, 1);
+  // Another full cylinder on the same axis, beyond this fillet, cannot supply the missing silhouette at the arrow.
+  const separate = structuredClone(front);
+  const extra = structuredClone(separate.model.f1.faces[faceIndex]);
+  delete extra.n;
+  extra.y.w = extra.y.t = 2 * Math.PI;
+  extra.y.v = [100, 110];
+  extra.c = extra.y.p.map((v, i) => v + 105 * extra.y.x[i]);
+  separate.model.f1.faces.push(extra);
+  const [isolated] = [...measureSheet(frontSheet, new Map([['v1', { result: separate, state: 'current' }]])).values()];
+  assert.equal(isolated.shape.half, band.shape.half);
   // The hole's wall from the front is whole: two arrows.
   const wallIndex = front.model.f1.faces.findIndex((face) => face.y && Math.abs(face.y.r - 4) < 1e-9);
   const wallSheet = add(sheetWith('first').drawings, sheetWith('first').id, [{ kind: 'diameter', view: 'v1', refs: [refFromSource(front, { b: 'f1', f: wallIndex })], at: [0, 15] }]).sheets[0];

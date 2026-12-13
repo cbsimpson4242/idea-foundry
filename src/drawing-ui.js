@@ -663,7 +663,7 @@ export function createDrawingUI({
   // and nothing here ever asks for a view to be computed.
   const annotationsDrawn = new Map();  // annotation id -> { signature, group }
   const resolveMemo = new WeakMap();   // result -> refs -> resolutions: a model edit resolves each view's references once
-  const lastValues = new Map();        // '<document>/<sheet>' -> Map(annotation id -> { value, trueLength } it measured while found)
+  const lastValues = new Map();        // '<document>/<sheet>' -> Map(annotation id -> { kind, value, trueLength, projected } it measured while found)
   let lastMeasured = new Map();        // annotation id -> measureSheet entry, for the sheet on screen
   const memoryOf = (sheet) => {
     const key = `${docKey()}/${sheet.id}`;
@@ -705,7 +705,7 @@ export function createDrawingUI({
     for (const item of measured.values()) {
       const id = item.annotation.id;
       // The number it measured, formatted when it is drawn (so a lost dimension follows a later change of precision or units).
-      if (item.state === 'ok' && item.annotation.kind !== 'note') memory.set(id, { value: item.value, trueLength: item.trueLength, projected: item.projected });
+      if (item.state === 'ok' && item.annotation.kind !== 'note') memory.set(id, { kind: item.annotation.kind, value: item.value, trueLength: item.trueLength, projected: item.projected });
       // Faded while its view is not current (a view that draws no bodies is current: its annotations are lost, not out of date).
       const faded = !['current', 'empty'].includes(entries.get(item.view)?.state);
       const view = sheet.views.find((other) => other.id === item.view);

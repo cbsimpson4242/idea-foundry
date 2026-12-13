@@ -265,7 +265,7 @@ export function cylinderSides(pieces, frame, n) {
   let axis = null;
   for (const y of pieces) {
     if (!y || !Array.isArray(y.a) || !Number.isFinite(y.w) || !Array.isArray(y.x)) return null;
-    if (y.w >= 2 * Math.PI - 1e-9 || (Number.isFinite(y.t) && y.t >= 2 * Math.PI - 1e-9)) return null;
+    if (y.w >= 2 * Math.PI - 1e-9) return null;
     axis ??= y.x.map((value) => value / norm3(y.x));
     const x = y.x.map((value) => value / norm3(y.x));
     // The turn about `axis` from the piece's start direction: right-handed about its own axis when `n` is 1, the other way when -1.
@@ -558,7 +558,16 @@ export function measureSheet(sheet, results, { last = null, memo = null } = {}) 
           shape = null; anchorPoint = null;
         }
         const remembered = state === 'lost' && annotation.kind !== 'note' ? last?.get(id) : null;
-        if (remembered && Number.isFinite(remembered.value)) { value = remembered.value; trueLength = remembered.trueLength; projected = remembered.projected; valueFrom = 'session'; }
+        if (remembered && Number.isFinite(remembered.value)) {
+          // The user can switch Ø/R while the reference is lost. The cached value still has the previous kind.
+          const radial = (kind) => kind === 'diameter' || kind === 'radius';
+          if (remembered.kind === undefined || remembered.kind === annotation.kind) {
+            value = remembered.value; trueLength = remembered.trueLength; projected = remembered.projected; valueFrom = 'session';
+          } else if (radial(remembered.kind) && radial(annotation.kind)) {
+            value = remembered.value * (annotation.kind === 'diameter' ? 2 : 0.5);
+            valueFrom = 'session';
+          }
+        }
         if (annotation.kind === 'note') valueFrom = undefined;
         const text = annotation.kind === 'note' ? annotation.text : valueText(annotation.kind, value, style, { trueLength, projected });
         out.set(id, { annotation, view: viewId, state, ...(reason ? { reason } : {}), ...(valueFrom ? { valueFrom } : {}), value, text, trueLength: Boolean(trueLength), projected: Boolean(projected), shape, anchor: anchorPoint, place, k, found });
@@ -580,8 +589,16 @@ function piecesOf(result, ref, record) {
   let pieces = [record];
   if (table && ref.e !== undefined && record.k === 'circle' && !(record.t >= 2 * Math.PI - 1e-9)) {
     pieces = table.edges.filter((edge) => edge === record || (edge.k === 'circle' && sameNumber(edge.r, record.r) && parallel3(edge.x, record.x) && norm3(sub3(edge.c, record.c)) <= SAME * Math.max(1, ...record.c.map(Math.abs))));
-  } else if (table && ref.f !== undefined && record.y && !(record.y.t >= 2 * Math.PI - 1e-9)) {
-    pieces = table.faces.filter((face) => face === record || (face.y && (face.y.o ?? 0) === (record.y.o ?? 0) && sameCylinder(face.y, record.y)));
+  } else if (table && ref.f !== undefined && record.y && !(record.y.w >= 2 * Math.PI - 1e-9)) {
+    // Only the pieces at the dimension line can supply a silhouette. A complete ring farther along the same shaft cannot.
+    const station = record.c;
+    pieces = table.faces.filter((face) => {
+      if (face === record) return true;
+      const y = face.y;
+      if (!y?.v || (y.o ?? 0) !== (record.y.o ?? 0) || !sameCylinder(y, record.y)) return false;
+      const along = dot3(sub3(station, y.p), y.x) / norm3(y.x);
+      return along >= Math.min(...y.v) - 1e-6 && along <= Math.max(...y.v) + 1e-6;
+    });
   }
   piecesMemo.set(record, pieces);
   return pieces;

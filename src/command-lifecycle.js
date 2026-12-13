@@ -1,5 +1,7 @@
 // The command lifecycle: starting a primitive, Edit Feature of a timeline step, and how a command ends (OK / Enter evaluates and
 // commits the current candidate as one Undo step, Esc / Cancel discards the whole session), with where the focus goes after.
+import { isInstanceFeature } from './instance.js';
+import { refuse } from './message-routing.js';
 import { isAssetFeature } from './asset-features.js';
 import { DEFAULT_HEIGHT } from './box-params.js';
 import { candidateCombine, editCombine } from './combine-ui.js';
@@ -92,6 +94,9 @@ export function editExisting(index) {
   if (sketchUI?.active || kernelState !== 'ready' || state.pending || state.draft || current().state.phase !== 'idle' || !state.features[index] || moveSession || faceSession || extrudeSession || roundSession || combineSession || splitUI?.active || modifyUI?.active || planeSession || inspectUI?.active || solidAnalysisUI?.active || assetUI?.active || libraryUI?.active || alignUI?.active || assembleUI?.active || appearanceUI?.active || materialUI?.active) return;
   const feature = state.features[index];
   if (isAssetFeature(feature)) { assetUI?.editFeature(index, document.activeElement); render(editor.state); return; }
+  // An instance step has nothing to edit in a panel: its instance is placed with Move, and Make Independent / Make Definition
+  // undo by deleting the step (instances-ui.js).
+  if (isInstanceFeature(feature)) { refuse(feature.type === 'instance' ? 'An instance is placed with Move: select its component and press M. Delete the step to remove the instance.' : 'This step has no options: delete it to undo it.'); return; }
   if (isAssemblyFeature(feature)) { assembleUI?.editExisting(index); render(editor.state); return; }
   if (isDisplayFeature(feature)) { insertUI?.editExisting(index); render(editor.state); return; }
   if (feature.type === 'sketch' || feature.type === 'profile-extrude') { sketchUI?.edit(index); return; }

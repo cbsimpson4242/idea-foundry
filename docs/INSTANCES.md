@@ -1,0 +1,98 @@
+# Instances
+
+One component placed several times, each placement following the definition's edits (Fusion's occurrences). This document
+describes what is built: stage C1 (shared geometry for rigid motions) and stage A1 (instance steps, Copy / Paste, Make Independent,
+Make Definition). How it behaves for the user: docs/FEATURES.md, *Instances*. Later stages, not built yet:
+
+- **A2**: edits picked on an instance go to the definition ("edits all N instances"), Pattern > Components (a pattern that makes
+  instances), Inspect > Bill of Materials.
+- **A3**: inserting a linked part that is already in the document as an instance of the first insertion; STEP export writing one part
+  placed several times; 3MF build items.
+- Not planned now: nested instances (an instance of a component holding instances), Edit In Place, mirrored instances, converting
+  existing copies into instances.
+
+## C1: rigid motions as locations (`src/located-shape.js`)
+
+A Move, joint, Bodies pattern copy or import placement that only translates puts the motion on the shape as an OpenCascade location
+(`TopoDS_Shape.Located`) instead of copying its geometry (`BRepBuilderAPI_Transform` with copy, which replicad's `translate` /
+`rotate` do). The moved body shares its source's surfaces, curves and triangulation.
+
+- The location is one datum (the shape's own translation plus the motion), never a chain, written as `gp_Trsf::SetValues` writes it
+  (identity matrix, scale 1).
+- **Why translations only.** The geometry cache stores bodies as OCCT binary B-rep (`brep-transfer.js`), which reads a location
+  back through `gp_Trsf::SetValues`. That divides by the cube root of the determinant and re-orthogonalises, so a rotation comes
+  back with its last bits changed, and repeating it need not settle (measured: about 40% of random rotations still changed after 20
+  rounds). A cached rotated body would then differ from a rebuild, which the cache must never allow. A translation in
+  `SetValues`' own form reads back exactly. So a motion that turns keeps the deep copy it always had.
+- What it keeps: faces and face order, face names (re-keyed to the new shape's hash, as before), volumes, the results of later
+  Booleans, the binary round trip. OpenCascade's hash and `IsSame` include the location, so a moved body and each copy are
+  different shapes, as deep copies were; `IsPartner` (same geometry, any location) is true between a source and its located copies
+  and is not used by the engine. Shared sub-shapes were already normal (clones, checkpoints and Booleans share them; Booleans that
+  may change tolerances in place work on copies, docs/STEP_REUSE.md).
+- A Move's copy is drawn from its source's display record carried through the Move (`kernel.js` `sourceDisplay` /
+  `instanceDisplay`), in every evaluation, as Bodies pattern copies already were. A body moved in place keeps the earlier rule
+  (carried only in a preview), because carrying it in an exact evaluation would make the record depend on what was cached.
+- Tests: `tests/located-shape.test.js` (located against deep copies for moved bodies, Move copies, patterns, imports and later cuts;
+  hashes; the binary round trip bit for bit; the carried Move copy record), `tests/geometry-cache.test.js` (a cache entry with
+  located bodies resumes to exactly a rebuild).
+
+## A1: instance steps
+
+### Steps (`src/instance.js`)
+
+| Step | Fields | Effect |
+| --- | --- | --- |
+| `instance` | `of` (the definition's component), `bodies` (its bodies when placed), `transform` (`{ t, r, pivot }`) | One instance body per definition body, id `<step>:<body>`, placed by `transform` from where the definition body is at this step. |
+| `make-independent` | `bodies` (instance bodies) | From here on the bodies are ordinary bodies (ids, shapes and names kept). |
+| `instance-definition` | `bodies` (instance bodies) | Each body becomes the definition its definition body was; the other instances of that body follow it; the old definition is an ordinary body. |
+
+The instance's component is ordinary component metadata (`components.js`), created in the same Undo step as the step
+(`editor.insertFeatures`). Nothing in the metadata says it is an instance; the evaluated model does (`mesh.instances`:
+`[{ body, of, step, place }]`, present only when there are instances). Project version 25 is written only when a document has one
+of these steps (`project.js`).
+
+### Engine (`src/instance-kernel.js`)
+
+An instance body record carries `instance: { of, prefix, place }`: its definition body, the step whose copy prefix names its faces,
+and its placement `place`, the rigid transform from the definition body as it is now to the instance. Its shape is the definition's
+shape carried by `place` (`located-shape.js`: a location when `place` only translates), its face names are the definition's under
+`prefix` (`topology-names.js copyNames`, as a Move copy's), its display record is the definition's carried by `place`. It has no
+lineage to its definition, so a reference picked on the definition never resolves on an instance, and one picked on an instance
+means that instance.
+
+Every step runs through `guard` (kernel.js `applyFeature` and the Extrude inference path):
+
+- Instance steps are applied there.
+- A step of a kind that may name an instance (Move, joints, rigid groups, joint origins, sketches, construction geometry, canvases
+  and decals, Remove) runs on every body. Any other step that names an instance body fails; otherwise it runs without the instance
+  bodies (so no Boolean, extent or pattern reaches one), which are handed on after its own bodies.
+- Afterwards each instance follows its definition:
+  - a rigid step (Move, joint, rigid group) that moved the definition: the motion `M` (from the definition's `pose` before and
+    after) is absorbed by the placement, `place · M⁻¹`, so the instance stays where it is;
+  - a rigid step that moved the instance: `movedBody` gives it `M · place` (and a Move's copy of an instance is another instance,
+    named under the Move);
+  - any other step that changed the definition (a different shape): the instance is made again from the definition and `place`;
+  - a step that removed a definition body, or made new bodies from one (a split), fails with the step named.
+
+Step reuse (`step-reuse.js`) reads every body for every step once a body is an instance: a step that changes a definition changes
+its instances too, whatever it names.
+
+### App (`src/instances-ui.js`)
+
+Copy / Paste / Paste New (Ctrl+C, Ctrl+V, Ctrl+Shift+V; `keyboard-shortcuts.js`, reserved in `keymap.js`), the component menu items,
+the Browser marks (`component-ui.js` hooks `instanceOf`, `instanceMenu`, `beforeRemove`) and the Delete Component dialog. Pure rules
+(what Paste may place, names, marks, refusal text) are in `instance.js`.
+
+### Tests
+
+`tests/instance-kernel.test.js` (placement, edit propagation, moves of either side, Move copies of instances, refusals, removal and
+split of a definition, Make Independent, Make Definition, step reuse, previews, checkpoints and the geometry cache against a cold
+rebuild), `tests/instance.test.js` (recipe, names, Paste rules, the file version and round trip), `npm run test:browser:instances`
+(Copy, Paste, Paste New, Make Independent, Undo and Delete Component of a definition in the app).
+
+### Known limits of A1
+
+- Fillets, chamfers, shells, threads and face edits are picked on the definition, not on an instance (A2).
+- A step refused because it names an instance names the body id in its message, not the component.
+- Step reuse replays more once a document has instances (every step after the first instance reads every body).
+- The Inspect and drawing hand-overs and the merged display mesh still hold one copy per instance (C2, C3 in the proposal).

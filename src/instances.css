@@ -1,0 +1,4 @@
+/* Instances (instances-ui.js): the Browser mark of an instance component (⧉) and of a definition (⧉ and how many instances). */
+.component-instance { flex: none; display: inline-flex; align-items: center; padding: 0 2px; border: 1px solid #7a8fa0; border-radius: 3px; color: #b9cbd8; font-size: 10px; line-height: 14px; }
+.component-instance[data-kind="definition"] { border-color: #6aa36a; color: #a9d6a0; }
+#instance-dialog p { max-width: 420px; }

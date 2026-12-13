@@ -42,3 +42,16 @@ test('randomized: seeded edits, inserts, deletes, suppressions, reorders, Undo a
     assert.ok(refreshed > 0, 'the run brought face references up to date');
   }
 });
+
+// The same with instances (docs/INSTANCES.md): blocks placed again, instances moved, copied and made independent, among every other
+// change; each result equal to a fresh rebuild, refusals included.
+test('randomized with instances: every change equals a fresh rebuild', { timeout: 5 * 60_000 }, () => {
+  const seed = Number(process.env.FUZZ_INSTANCE_SEED ?? 47);
+  let stats;
+  try { stats = fuzzSteps({ kernel, resolveFeatures, seed, operations: Number(process.env.FUZZ_OPERATIONS ?? 50), model: { ...MODEL, instances: true } }); } catch (error) {
+    error.message += `\n  replay it: FUZZ_INSTANCE_SEED=${seed} FUZZ_OPERATIONS=${error.operation ?? 50} node --test tests/step-reuse-fuzz.test.js`;
+    throw error;
+  }
+  console.log(`instances, seed ${seed}: ${JSON.stringify(stats)}`);
+  assert.ok((stats.kinds.instance ?? 0) >= 1, `an instance was placed: ${JSON.stringify(stats.kinds)}`);
+});

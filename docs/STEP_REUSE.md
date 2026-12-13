@@ -78,6 +78,7 @@ only when it is shown to read nothing that changed. Anything that cannot be show
 | Pattern of Features or Bodies | `box`, reads Moves and the records of what it repeats | As above; bodies it leaves alone come back as new records with its layout (`patternKept`). |
 | Fillet, Chamfer, Combine, Shell, Thread, Move | `ids` | They read only the bodies they name (a Shell also the timeline order, above). |
 | Anything with an extent of All, Hole Through All, tapped Hole, Mirror, joints, rigid groups, Split, imports and meshes, linked parts, Scale, Rib, Web, Boundary Fill, sketches, face edits other than those above, and any kind not listed | `all` | They read every body, or reports, or were not audited: reused only when every input is the same. |
+| Every step whose input holds an instance body, and the instance steps themselves (docs/INSTANCES.md) | `all` | A step that changes a definition body changes its instances too, whatever the step names. |
 
 ### Boolean reach (`box` steps)
 

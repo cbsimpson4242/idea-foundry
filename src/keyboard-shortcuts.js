@@ -17,7 +17,7 @@ import { alignUI, appearanceUI, assembleBrowser, assembleUI, assetUI, combineSes
 import { selectedPlaneId, selection } from './selection-state.js';
 import { render } from './render.js';
 export const editable = (target) => target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"]');
-export function installKeyboard({ createMenu, selectMenuButton, selectMenu, assembleMenu, propertiesPanel, modifyMenu, inspectMenu, insertMenu, constructMenu, current, closeMenu, startAnalysis, commandOpen, ribbonToggle, keymap, radialMenu, commandPalette, radialGestureAllowed, VIEW_KEYS, viewFaceButtons, setSelectMode, reachedByKeyboard, deleteTargetsViewport, deleteSelection, hideSelectedBodies, enterEdit, focusAfterEnd, confirmAndRefocus, cancelAll, confirm, setDisplayStyle }) {
+export function installKeyboard({ createMenu, selectMenuButton, selectMenu, assembleMenu, propertiesPanel, modifyMenu, inspectMenu, insertMenu, constructMenu, current, closeMenu, startAnalysis, commandOpen, ribbonToggle, keymap, radialMenu, commandPalette, radialGestureAllowed, VIEW_KEYS, viewFaceButtons, setSelectMode, reachedByKeyboard, deleteTargetsViewport, deleteSelection, hideSelectedBodies, enterEdit, focusAfterEnd, confirmAndRefocus, cancelAll, confirm, setDisplayStyle, instancesUI = null }) {
   // An open modal dialog (any <dialog> shown with showModal: the project name, export, timeline, Cancel Sketch and any added later)
   // owns the keyboard: no shortcut and no command underneath may act on its keys.
   const modalDialogOpen = () => [...document.querySelectorAll('dialog[open]')].some((dialog) => { try { return dialog.matches(':modal'); } catch { return true; } });
@@ -185,6 +185,8 @@ export function installKeyboard({ createMenu, selectMenuButton, selectMenu, asse
     }
     if (!(event.ctrlKey || event.metaKey) || event.altKey || kernelState !== 'ready' || phase !== 'idle' || planeSession || inspectUI?.active || solidAnalysisUI?.active || assetUI?.active || libraryUI?.active) return;
     const key = event.key.toLowerCase();
+    // Copy (Ctrl+C) a component, Paste (Ctrl+V) an instance of it, Paste New (Ctrl+Shift+V) an independent copy (instances-ui.js).
+    if ((key === 'c' || key === 'v') && !state.draft && instancesUI?.key(event)) return;
     if (key === 'z' || key === 'y') {
       event.preventDefault();
       if (key === 'y' || event.shiftKey) void editor.redo();

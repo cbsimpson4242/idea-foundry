@@ -50,6 +50,7 @@ const SUITES = [
   ['ribbon', 'tests/ribbon-browser-runner.js'],
   ['ribbon-toggle', 'tests/ribbon-toggle-browser-runner.js'],
   ['linked-parts', 'tests/linked-parts-browser-runner.js'],
+  ['instances', 'tests/instances-browser-runner.js'],
   ['command-access', 'tests/command-access-browser-runner.js'],
   ['keyboard-safety', 'tests/keyboard-safety-browser-runner.js'],
   ['command-flow', 'tests/command-flow-browser-runner.js'],

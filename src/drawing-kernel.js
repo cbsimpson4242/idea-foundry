@@ -652,7 +652,7 @@ function frameAbout(axis) {
 const angleIn = (frame, direction) => Math.atan2(dot3(direction, frame.second), dot3(direction, frame.first));
 // A circle's pieces: the union of their arcs about the common centre. An arc runs from its start `a` right-handed about its axis `x`
 // for `w`; against the frame's axis, it runs the other way from its end.
-function circleTurns(group) {
+export function circleTurns(group) {
   const frame = frameAbout(group[0].x);
   const spans = group.map((edge) => {
     const forward = dot3(edge.x, frame.x) > 0;
@@ -665,7 +665,7 @@ function circleTurns(group) {
 // ends cut it into bands (ends closer than BAND are one place: a band thinner than that is no band), and each band's turn is the
 // union of the spans of the pieces across it. A piece's `t` is the widest of the bands it is across.
 const BAND = 1e-6; // mm, at least; 1e-12 of the coordinates' size where that is more
-function cylinderTurns(group) {
+export function cylinderTurns(group) {
   if (group.length === 1) { group[0].t = Math.min(group[0].w, TAU); return; }
   const frame = frameAbout(group[0].x), origin = group[0].p;
   const tolerance = Math.max(BAND, 1e-12 * scaleOf(...group.map((y) => y.p)));

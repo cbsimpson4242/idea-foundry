@@ -393,3 +393,63 @@ export async function exerciseConstructInsert(page, mode) {
   await page.waitForFunction((n) => JSON.parse(document.querySelector('canvas').dataset.marks || '[]').length === n, 12);
   assert.equal((await images(page)).length, 2, 'the canvas and the decal are back');
 }
+
+// ---- Names: an axis, a point and a plane picked on a body that no primitive owns follow it through an upstream edit -------------------
+// The box and the cylinder carried 5 mm up by a free Move: a pick on them is a fixed snapshot (an edge's segment, a vertex's point, a
+// cylinder's surface), and stores the item's persistent name beside it (the step's `refNames`; move-pick.js snapshotName). Box 1 made
+// 10 mm longer through the timeline: the axis, the point and the plane stand on the same edge and corner, drawn where they now are.
+export async function exerciseNamedConstruction(page) {
+  directory ??= await mkdtemp(join(tmpdir(), 'foundry-construct-insert-'));
+  const path = join(directory, 'names.foundry.json');
+  const lifted = [...setup().slice(0, 2), { id: 'f3', type: 'move', bodies: ['f1', 'f2'], t: [0, 0, 5], r: [0, 0, 0], pivot: [0, 0, 0] }];
+  await writeFile(path, JSON.stringify({ format: 'idea-foundry-project', version: 1, app: 'test', name: 'Names', savedAt: new Date().toISOString(), summary: { steps: 3 }, document: { features: lifted } }));
+  await openFile(page, path, 3);
+  let count = 3;
+  const accept = async () => { await page.keyboard.press('Enter'); count += 1; await settled(page, count); return (await features(page)).at(-1); };
+
+  await construct(page, 'Axis Through Edge');
+  await clickWorld(page, [40, 0, 15]);
+  await waitPreview(page, (f) => f.method === 'axisEdge');
+  const axis = await accept();
+  assert.ok(axis.edge.segment, 'a fixed snapshot of the edge');
+  assert.equal(axis.refNames?.edge?.body, 'f1');
+  assert.deepEqual(axis.refNames.edge.name.faces, [['f1:+u'], ['f1:-v']], 'with the edge\'s name');
+
+  await construct(page, 'Point at Vertex');
+  await clickWorld(page, [40, 0, 25]);
+  await waitPreview(page, (f) => f.type === 'point' && Math.abs(f.xyz[0] - 40) < 1e-9 && Math.abs(f.xyz[2] - 25) < 1e-9);
+  const point = await accept();
+  assert.ok(point.vertex.xyz && point.refNames?.vertex?.name && point.refNames.vertex.meets, 'a vertex stores its edge\'s name and the other edge\'s');
+
+  await construct(page, 'Plane Through Two Edges');
+  await clickWorld(page, [40, 0, 15]);
+  await clickWorld(page, [20, 0, 25]);
+  await waitPreview(page, (f) => f.method === 'twoEdges');
+  const plane = await accept();
+  assert.ok(plane.refNames?.a?.name && plane.refNames?.b?.name, 'both edges named');
+
+  await construct(page, 'Axis Through Cylinder/Cone/Torus');
+  await clickWorld(page, [-60 + 10 * 0.58, -60 - 10 * 0.81, 20]);
+  await waitPreview(page, (f) => f.method === 'axisCylinder');
+  const cylinder = await accept();
+  assert.ok(cylinder.surface.surface && cylinder.refNames?.surface?.name, 'a cylinder snapshot stores the face\'s name');
+
+  // Box 1 made 10 mm longer: its right front edge and corner are at x = 50 now.
+  await tiles(page).nth(0).dblclick();
+  await page.getByLabel('Length', { exact: true }).waitFor({ state: 'visible' });
+  await page.getByLabel('Length', { exact: true }).fill('50');
+  await page.keyboard.press('Enter');
+  await settled(page, count);
+  await page.waitForFunction((id) => JSON.parse(document.querySelector('#status').dataset.features).find((f) => f.id === id)?.vertex?.xyz?.[0] === 50, point.id, { timeout: 60000 });
+  const now = await features(page);
+  const byId = (id) => now.find((feature) => feature.id === id);
+  nearPoint(byId(point.id).vertex.xyz, [50, 0, 25], 1e-9, 'the point on the moved corner');
+  for (const end of ['a', 'b']) near(byId(axis.id).edge.segment[end][0], 50, 1e-9, 'the axis on the moved edge');
+  assert.deepEqual(byId(axis.id).refNames, axis.refNames, 'the names kept');
+  near(byId(plane.id).a.segment.a[0], 50, 1e-9, 'the plane through the moved edge');
+  const drawn = (await marks(page)).find((mark) => mark.id === axis.id);
+  near(drawn.a[0], 50, 1e-6, 'the axis is drawn on the moved edge');
+  near(drawn.b[0], 50, 1e-6, 'the axis is drawn on the moved edge');
+  const shown = (await marks(page)).find((mark) => mark.id === point.id);
+  nearPoint(shown.point, [50, 0, 25], 1e-6, 'the point is drawn on the moved corner');
+}

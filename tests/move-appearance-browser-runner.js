@@ -5,10 +5,10 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { createServer, preview } from 'vite';
-import { exerciseAlign, exerciseAppearanceMaterial, exerciseCopyComponentsSketches, exerciseLegacyMoves, exerciseMoveTypes } from './move-appearance-browser.js';
+import { exerciseAlign, exerciseAppearanceMaterial, exerciseCopyComponentsSketches, exerciseLegacyMoves, exerciseMoveTypes, exerciseNamedReferences } from './move-appearance-browser.js';
 import { browserModes } from './browser-modes.js';
 
-const suites = { exerciseMoveTypes, exerciseCopyComponentsSketches, exerciseAlign, exerciseAppearanceMaterial, exerciseLegacyMoves };
+const suites = { exerciseMoveTypes, exerciseCopyComponentsSketches, exerciseAlign, exerciseNamedReferences, exerciseAppearanceMaterial, exerciseLegacyMoves };
 const only = process.env.MOVE_APPEARANCE_ONLY ? process.env.MOVE_APPEARANCE_ONLY.split(',') : Object.keys(suites);
 const modes = process.env.MOVE_APPEARANCE_DEV_ONLY ? ['development'] : browserModes();
 await mkdir('.cache', { recursive: true });

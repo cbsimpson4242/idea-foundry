@@ -143,7 +143,9 @@ approximated silhouettes of B-spline surfaces) is fitted by cubic Bezier spans w
 view's `stats.approximated` — never silently.
 
 **Centre marks and centrelines** are automatic per view and switchable: a centre mark (two crossing thin long-dash dot lines,
-2 mm beyond the circle) for every circle seen along its axis whose drawn arcs cover at least half of it; a centreline along the axis
+2 mm beyond the circle) for every circle seen along its axis whose drawn arcs cover at least half of it (the union of their spans
+about the centre on the paper: a round's top and bottom quarter arcs, drawn one over the other, are a quarter, and get no mark); a
+centreline along the axis
 of every cylinder seen from the side, 2 mm beyond its ends. Marks and lines that coincide are merged.
 
 ### Links to the model
@@ -230,8 +232,9 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
 
 - **References.** A pick takes the drawn curve's source link (`drawing-kernel.js`: body and edge or face) and the view result's
   *model table*: every edge and face of each drawn body as exact kernel geometry (an edge's ends, middle, kind, a circle's centre,
-  axis, radius and sweep; a face's box centre and size, its surface's kind, a cylinder's axis, radius and the turn it covers, a
-  plane's normal and a point of it) with its persistent topology names in the
+  axis, radius and sweep; a face's box centre and size, its surface's kind, a cylinder's axis, radius, the turn it covers and where
+  that turn starts and its extent along the axis, which side of it the material is on, a plane's normal and a point of it; the
+  turn that decides Ø or R, below) with its persistent topology names in the
   form the mesh's records carry them (`name`; where the release names the item otherwise, `priorName`; where version 22 does (a
   pattern's or a Mirror's copy, nested copies included), `mainName`: `topology-names.js edgeRecordNames`, `face-names.js
   faceRecordNames`, the helpers `kernel.js meshBodies` uses for the mesh). The reference stores the name exactly as every other picker
@@ -264,8 +267,8 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
 | Length | a straight edge (label along it) | the edge's true length (TL where it is drawn foreshortened) |
 | Horizontal / Vertical / Aligned distance | two points: edge ends, the centres of circles and arcs (a picked circle or arc stands for its centre); or one straight edge with the label dragged beside it | the distance in the view's plane, along the sheet's x, y or the line between them, chosen by where the label is as the sketch's Dimension tool chooses (`sketch-dimension.js orientFor`) |
 | Distance between parallel edges | two straight edges parallel in the view | their distance in the view's plane |
-| Diameter (Ø) | a full circle seen along its axis, or a silhouette of a full cylinder seen from the side (the pair's distance); full counts all of the body's arcs of the circle (the same centre, axis and radius), or faces of the cylinder (the same axis line and radius), together, connected or not: a hole made of two half faces (as some STEP files and Booleans give one) is full from either half or either semicircle | 2 r of the exact circle or cylinder |
-| Radius (R) | an arc seen along its axis, or a silhouette of a part of a cylinder under a full turn (a fillet's face) seen from the side, counted as for Ø (two coaxial quarter faces of one radius are half a turn: R) | r (from the axis to the silhouette on the face's side) |
+| Diameter (Ø) | a circle or an arc of more than half a turn seen along its axis, or a silhouette of a cylinder seen from the side (the pair's distance) that covers more than half a turn about its axis (the Ø / R rule below): a whole hole or shaft, a shaft with a keyway, a pocket wall of 200°, a hole made of two half faces (as some STEP files and Booleans give one) from either half or either semicircle | 2 r of the exact circle or cylinder |
+| Radius (R) | an arc of half a turn or less seen along its axis, or a silhouette of a part of a cylinder of half a turn or less (a fillet's face, a slot's half-round end) seen from the side, counted as for Ø (two coaxial quarter faces of one radius are half a turn: R) | r (from the axis to the silhouette on the face's side) |
 | Angle | two straight edges not parallel in the view, meeting within 100 widths of the paper from the view (nearly parallel edges that meet further away are refused: *These edges are so nearly parallel that they meet too far off the sheet to show their angle.*) | the angle between the drawn lines, in the sector of the two lines the label is in (the arc, its extension lines and the value all in that sector). The sector is stored with the angle when it is placed or dragged (`sector`: its half-lines' signs along the stored edges' directions), and decides while the label is on the vertex, where it has no direction: so an edge rebuilt the other way round never turns the angle into its supplement (a drag that brings the references up to date turns each stored sign with its edge's stored direction) |
 | Note | an optional leader target (a line or a point), then where the text goes | one line of text, at most 500 characters |
 
@@ -286,11 +289,28 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
 - **Circles and cylinders.** A diameter or radius needs the circle seen along its axis (drawn as a circle) or the cylinder seen from
   the side (two parallel silhouettes); a circle seen at a slant (an ellipse on paper) is refused when picked, and a dimension whose
   circle turns to a slant after an edit is marked as lost with why.
-- **Formatting.** The value is rounded to the sheet's precision (two decimals by default), trailing zeros dropped (ISO 129-1), with Ø,
-  R or ° as its kind needs; *Dimensions in millimetres* (or the sheet's units) is written once just above the title block. Units are
-  a display conversion of the millimetre values, as the Measure tool's are. A tie is rounded half away from zero as the value is
-  written, after the converted value is taken to 12 significant figures: 0.35 mm in centimetres is 0.04 (its binary product is
-  0.034999999999999996), a kernel's 1.0049999999999997 mm is 1.01, 0.2667 mm at three places of an inch 0.011.
+- **The Ø / R rule.** As drafting practice has it (ISO 129-1, ASME Y14.5: diameters for circles and arcs of more than 180°, radii
+  for arcs of 180° or less), a pick on a circle, an arc or a cylinder's silhouette gives a diameter when the circle or cylinder covers
+  more than half a turn about its axis, and a radius for half a turn or less (within 1e-9 of half a turn is half a turn). The turn
+  counts the body's pieces of one circle (the same centre, axis line and radius) or of one cylinder (the same axis line and radius,
+  and the material on the same side: a hole's wall and a boss of one radius on one axis are different surfaces) together, connected
+  or not, as the *union* of their angular spans about the axis, never their sum: two pieces over the same half are half a turn, and
+  pieces whose spans meet end to end (within 1e-9 of a turn), or a closed face's span from 0 to 2π, are a whole turn. A circle's
+  pieces lie in one plane. A cylinder's lie at places along its axis, and a face's turn is the widest the cylinder covers at any place
+  along the axis within the face's own extent (a band thinner than 1e-6 mm is no band): a shaft's face beside a keyway is a whole turn
+  where it closes (and the keyway band more than half one: Ø either way, as a machinist measures across it), every band of a shaft
+  between ring grooves is Ø, two half holes facing each other on one axis at different heights are half a turn each (R), a fillet a
+  quarter (R). A face's extent is its parameter range along the axis (`drawing-kernel.js modelTable`, from OpenCascade's UV bounds).
+  The kind is chosen when the dimension is placed (or re-attached) and stored with it (`kind`), so a dimension already on a sheet keeps
+  the Ø or R it was placed with; only a new pick, or Re-attach Dimension, takes the rule.
+- **Formatting.** The value is rounded to the sheet's precision (two decimals by default), trailing zeros dropped (ISO 129-1: 9.9996
+  at three places is 10), with Ø, R or ° as its kind needs; *Dimensions in millimetres* (or the sheet's units) is written once just
+  above the title block. Units are a display conversion of the millimetre values, as the Measure tool's are. A tie is rounded half away
+  from zero as the value is written, after the converted value is taken to 12 significant figures: 0.35 mm in centimetres is 0.04 (its
+  binary product is 0.034999999999999996), a kernel's 1.0049999999999997 mm is 1.01, 0.2667 mm at three places of an inch 0.011.
+  Where the precision asks for more figures than twelve (a large value), the value is taken to one figure past the last place shown
+  instead, at most 15 (all a double holds), so no place is lost: 123456789.12345 mm at four places is 123456789.1235. The rounding
+  is done on the decimal digits: no value is written with an exponent, and none as -0.
 
 ### Following the model
 
@@ -467,7 +487,10 @@ versions 23 and 24 together), `tests/drawing-measure.test.js`
 (the sector of an angle with its arc, kept through references brought up to date with an edge reversed, views that draw no bodies in the plot and the three writers, malformed annotations, a refreshed
 reference keeping its name, the fallback's curve and surface checks on tables made by hand), `tests/drawing-fallback.test.js` (real
 OCCT: a tube's wall lost, not moved to its bore, named and imported; a note's leader to a disc not moved to the ring around it; a hole
-of two half faces given Ø; the total turns bucketed by place as comparing them all gives them), `tests/naming-marks.test.js` (no
+of two half faces given Ø; the pieces grouped by radius and place as comparing them all groups them), `tests/drawing-turns.test.js`
+(real OCCT: the Ø / R rule on a shaft with a keyway and ring grooves, a fillet, a slot's half-round ends, a 200° pocket wall, a hole
+wall and a boss of one radius on one axis, two half holes at different heights; a dimension already placed keeps its kind; no centre
+mark on a round seen from the top; the union of spans; the grouping at 1e3, 1e6 and 1e8 mm and across radius buckets), `tests/naming-marks.test.js` (no
 internal mark, `INSTANCE_ONLY` included, in a view's model table, a pick on it or a file), `tests/record-names.test.js` (the shared
 helpers give the mesh's records; the edge resolver's index finds what a walk finds, on the naming models of patterns, Mirror and
 nested copies too), and the browser

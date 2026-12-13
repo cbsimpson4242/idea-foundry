@@ -11,7 +11,7 @@ import { resolveFeatures } from '../src/document.js';
 import { createDocumentEvaluator, evaluateDocument, initializeKernel } from '../src/kernel.js';
 import { orientationFrame, sheetFrames, viewRequest } from '../src/drawing-views.js';
 import { EMPTY_DRAWINGS, addView, addSheet } from '../src/drawing-sheet.js';
-import { measureSheet } from '../src/drawing-measure.js';
+import { measureSheet, refFromSource } from '../src/drawing-measure.js';
 import { dimensionFor } from '../src/drawing-dimension-tool.js';
 import { axisFoot, sameCircle, sameCylinder, sameGroups, turnUnion } from '../src/drawing-kernel.js';
 
@@ -161,6 +161,25 @@ test('a filleted plate seen from the top: no centre mark on the round (its top a
   const top = view([plate, { id: 'f2', type: 'round', body: 'f1', kind: 'fillet', size: 6, edges: [{ a: corner.a, m: corner.m, b: corner.b, d: corner.d }] }, hole], 'top');
   const marks = top.centres.filter((item) => item.kind === 'mark');
   assert.deepEqual(marks.map((mark) => [mark.c.map((value) => Math.round(value * 1e6) / 1e6), mark.r]), [[[15, 15], 4]], 'the hole\'s mark only');
+});
+
+test('a dimension already on a sheet keeps the Ø or R it was placed with: the kind is stored, only a new pick takes the rule', () => {
+  // As the earlier rule placed them: R on a 200° pocket wall and on a shaft with a keyway along all of it, Ø on two half holes at
+  // different heights. A file saved with them opens, measures and draws them the same.
+  const offset = 10 * Math.cos(80 * Math.PI / 180);
+  const half = (y0, y1, z0, z1) => makeCylinder(5, z1 - z0, [20, 20, z0]).intersect(makeBox([10, y0, z0], [30, y1, z1]));
+  for (const [what, solid, r, kind, text] of [
+    ['a 200° pocket wall', makeBox([0, 0, 0], [40, 40, 10]).cut(makeCylinder(10, 12, [20, 40 - offset, -1])), 10, 'radius', 'R10'],
+    ['a shaft with a keyway along all of it', makeCylinder(10, 60).cut(makeBox([-2, 7, -1], [2, 12, 61])), 10, 'radius', 'R10'],
+    ['two half holes at different heights', makeBox([0, 0, 0], [40, 40, 20]).cut(half(20, 30, -1, 8)).cut(half(10, 20, 12, 21)), 5, 'diameter', 'Ø10'],
+  ]) {
+    const front = view(part(solid), 'front');
+    const [wall] = walls(front, r);
+    const sheet = sheetWith('front');
+    const stored = { id: 'a1', kind, view: 'v1', refs: [refFromSource(front, { b: wall.body, f: wall.index })], at: [30, 30] };
+    const [item] = measureSheet({ ...sheet, annotations: [stored] }, new Map([['v1', { result: front, state: 'current' }]])).values();
+    assert.deepEqual([item.state, item.text], ['ok', text], what);
+  }
 });
 
 test('the union of angular spans: pieces meeting end to end close a turn; two pieces over the same half do not; seams', () => {

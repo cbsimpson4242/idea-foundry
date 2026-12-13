@@ -120,14 +120,20 @@ function bodiesFor(bodies, bodyId) {
   return { own: null, others: bodies.filter((body) => body.shape && successorOf(body, bodyId)).map((body) => ({ body, sibling: siblingOf(body, bodyId) })) };
 }
 
-// Does `body` have face names in the view a stored face name is read against (faceCandidates: `full: 23` all of the names, `full: true`
-// version 22's, none the release's)? Where it has none, a name that is not found says nothing about the face (a step not named yet
-// made the body last, or the release leaves it unnamed): today's guard decides as it always did (reference-names-kernel.js).
+// Does `body` have face names in the view a stored face name is read against? The views are faceCandidates' own: `full: 23` all of the
+// public names, `full: true` version 22's public names, a name without the mark the release's names together with the earlier view's
+// (the names a body had before the Shell and Thread names, kept for unmarked names only). Where it has none, a name that is not found
+// says nothing about the face (a step not named yet made the body last, or the release leaves it unnamed): today's guard decides as it
+// always did (reference-names-kernel.js).
 export function faceNamesInView(body, name) {
   const facts = factsOf(body);
-  if (!facts) return false;
-  const built = facts.index;
-  const view = name.full === INSTANCE_VIEW ? built : name.full ? built.main ?? built : built.prior ?? built;
+  return facts ? namesInView(facts.index, name) : false;
+}
+// The same on a body's face name index (face-names.js faceNameIndex).
+function namesInView(built, name) {
+  if (name.full === INSTANCE_VIEW) return built.sets.some(Boolean);
+  if (name.full) return (built.main ?? built).sets.some(Boolean);
+  const view = built.prior ?? built;
   return view.sets.some(Boolean) || Boolean(view.earlier?.some(Boolean));
 }
 

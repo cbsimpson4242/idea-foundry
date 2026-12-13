@@ -17,6 +17,7 @@ import { parseProject, projectVersionFor, serializeProject } from '../src/projec
 import { analyzeSketch } from '../src/sketch-profiles.js';
 import { sketchOf } from './sketch-fixtures.js';
 import { EDITS, casesOf, chamferEdgeOf, modelSteps, valuesOf, withoutNames } from './move-main-record.js';
+import { failOnLookupErrors } from './lookup-error-helpers.js';
 
 
 const XY = { origin: 'XY' };
@@ -62,6 +63,7 @@ const named = (mesh, { kind, step }) => (kind === 'move' ? namedMove(mesh, step)
 
 // The model as picked, its picks with names, and the chamfer the 'chamfer' edit inserts.
 let base, mesh, chamfer, cases;
+failOnLookupErrors();
 before(async () => {
   await initializeKernel({ wasmBinary: await readFile(fileURLToPath(import.meta.resolve('replicad-opencascadejs/wasm'))) });
   base = modelSteps();

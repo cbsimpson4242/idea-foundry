@@ -14,7 +14,9 @@ import { namedItem } from '../src/reference-names-kernel.js';
 import { faceNamesInView, refreshStep } from '../src/face-names-kernel.js';
 import { faceCandidates, faceNameIndex, namedReferences } from '../src/face-names.js';
 import { EARLIER_ONLY, edgeNamesWithPrior } from '../src/topology-names.js';
+import { failOnLookupErrors, takeLookupErrors } from './lookup-error-helpers.js';
 
+failOnLookupErrors();
 before(async () => initializeKernel({ wasmBinary: await readFile(fileURLToPath(import.meta.resolve('replicad-opencascadejs/wasm'))) }));
 
 // A 20 x 10 x 10 block whose faces are named `b1:f<i>` by their index, and its whole edge table.
@@ -39,6 +41,12 @@ const tableOf = (body, only) => computeEdgeTable(body.shape, { only });
 // An edge table that throws the first time it is asked (the lookup), then serves the stored edge's row.
 const failingOnce = () => { let failed = false; return (body, only) => { if (!failed) { failed = true; throw new Error('lookup failed'); } return tableOf(body, only); }; };
 const GONE = /^The edge on b1 that this step references no longer exists\. Edit the step and select it again\.$/;
+// The injected error was reported, once per lookup that threw (`count`), and nothing else was.
+const reported = (count, error) => {
+  const { count: taken, messages } = takeLookupErrors();
+  assert.equal(taken, count, messages.join('\n'));
+  for (const message of messages) assert.match(message, new RegExp(`^Named reference lookup \\(.*\\): ${error}$`));
+};
 
 test('found where it was stored: the reference stays; stored on another index, the name moves it onto its edge', () => {
   const { body, axes } = namedBlock();
@@ -53,25 +61,31 @@ test('an error inside the lookup: taken only where the stored index still holds 
   const { body, axes } = namedBlock();
   // Still exactly as stored: taken as it is.
   assert.deepEqual(namedItem([body], itemOf(axes[0]), failingOnce()), { fields: {}, still: true });
+  reported(1, 'lookup failed');
   // The stored index holds another edge (the name would have moved it): refused, never that edge, never moved.
   const elsewhere = { ...axes[0], edge: axes[1].edge, at: axes[0].at };
   assert.match(namedItem([body], itemOf(elsewhere), failingOnce()).refused, GONE);
+  reported(1, 'lookup failed');
   // The stored index's edge is not where it was stored (today's guard would take it, the count being unchanged): refused.
   const moved = { ...axes[0], at: { point: axes[0].at.point.map((value) => value + 1), dir: axes[0].at.dir } };
   assert.match(namedItem([body], itemOf(moved), failingOnce()).refused, GONE);
+  reported(1, 'lookup failed');
   // The table cannot be had at all (a body not read before): refused.
   const fresh = namedBlock();
   assert.match(namedItem([fresh.body], itemOf(fresh.axes[0]), () => { throw new Error('no table'); }).refused, GONE);
+  reported(2, 'no table'); // the lookup and the strict rule's reading of the stored edge
   // A construction snapshot: not taken at all (its strict rule).
   const snapshot = { id: 'f9', type: 'axis', method: 'axisEdge', edge: { segment: { a: [0, 0, 0], b: [20, 0, 0] } }, refNames: { edge: { body: 'b1', name: axes[0].name } } };
   const item = namedReferences(snapshot).find((ref) => ref.kind === 'item');
   assert.match(namedItem([body], item, () => { throw new Error('no table'); }).refused, /^The straight edge on b1 that this step references no longer exists\./);
+  reported(1, 'no table');
 });
 
 test('refreshStep: a named item whose finder throws refuses the step; it is never left to today\'s guard', () => {
   const { body, axes } = namedBlock();
   const result = refreshStep(moveOf(axes[0]), [body], [], { namedItem: () => { throw new Error('lookup failed'); } });
   assert.match(result?.refused ?? '', GONE);
+  reported(1, 'lookup failed');
 });
 
 test('the part of the edge table a lookup reads finds the same edge as the whole table, for every edge\'s name', () => {

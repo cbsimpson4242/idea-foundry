@@ -13,7 +13,8 @@
 // geometry; a snapshot: never) and otherwise refused; it never takes whatever item the stored index now gives (the index guard's rule
 // for an unchanged count). Where the body has no names in that view (a step not named yet made it last), today's guard is unchanged.
 //
-// An error while the item is looked for takes the strict rule too (namedItem), never today's guard.
+// An error while the item is looked for takes the strict rule too (namedItem), never today's guard; it is reported
+// (face-names-kernel.js reportLookupError), so a fault in a lookup does not pass for an item still where it was stored.
 //
 // What a found item gives is read from the body's edge table (kernel.js edgeTableOf: the edges' ends, midpoints, kinds and circles)
 // and the face facts kept with the shape's name index (face-names-kernel.js faceFacts), computed as today's resolver computes them
@@ -24,7 +25,7 @@
 // than the Move itself and on a shape a later step replaces would serve nothing else, are not made (docs/TOPOLOGY_NAMING.md, *Cost*).
 import { namesOf } from './topology-names-kernel.js';
 import { edgeByName, edgeNamesWithPrior } from './topology-names.js';
-import { faceFacts, faceNamesInView, findNamedFace } from './face-names-kernel.js';
+import { faceFacts, faceNamesInView, findNamedFace, reportLookupError } from './face-names-kernel.js';
 import { AXIS_SURFACES } from './move-kernel.js';
 import { curveFromSamples } from './construction.js';
 import { shapeEdges } from './edge-table-kernel.js';
@@ -159,7 +160,7 @@ function stillStored(body, ref, edgeTable) {
       there = itemGeometry(body, stored, stored.edge, stored.end, table.edges[stored.edge] ?? null, table.edgeCount);
     }
     if (there?.at && sameAt(stored, there.at)) return { fields: {}, still: true };
-  } catch { /* the stored item cannot be read: gone */ }
+  } catch (error) { reportLookupError('stored item', ref, error); /* the stored item cannot be read: taken as gone */ }
   return { refused: gone(WHAT[stored.kind], ref.body) };
 }
 const FACE_KINDS = new Set(['face-center', 'face-axis', 'face']);
@@ -277,7 +278,8 @@ function circleSnapshot(body, index, stored) {
 export function namedItem(bodies, ref, edgeTable) {
   try {
     return ref.form === 'move' ? namedMoveRef(bodies, ref, edgeTable) : namedSnapshot(bodies, ref, edgeTable);
-  } catch {
+  } catch (error) {
+    reportLookupError('by name', ref, error);
     return strictly(bodies, ref, edgeTable);
   }
 }

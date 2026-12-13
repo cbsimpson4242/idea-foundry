@@ -18,6 +18,23 @@ const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const unit = (a) => { const length = Math.hypot(...a); return a.map((value) => value / length); };
 const isVector = (value) => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
 
+// An exception while a named reference is looked for. The step still takes the rule an error calls for (a Move's, an Align's or a
+// construction snapshot's reference: the strict rule; any other: today's guard), so the model gives what it would without the name;
+// only an exception is reported, never an ordinary outcome (an item gone, a face no longer flat). Warned once per distinct message
+// (`where`: the step or the lookup, `ref`: the reference) and counted in `lookupErrors`, which the tests read to fail on an error
+// where none is expected (tests/lookup-error-helpers.js).
+export const lookupErrors = { count: 0, messages: [] };
+const warnedLookups = new Set();
+export function reportLookupError(where, ref, error) {
+  const what = ref ? `${ref.entity ?? ref.kind ?? 'item'} on ${ref.body ?? 'a body'}` : 'a reference';
+  const message = `Named reference lookup (${where}, ${what}): ${error instanceof Error ? error.message : String(error)}`;
+  lookupErrors.count++;
+  if (lookupErrors.messages.length < 100) lookupErrors.messages.push(message);
+  if (warnedLookups.has(message) || warnedLookups.size >= 100) return;
+  warnedLookups.add(message);
+  console.warn(message);
+}
+
 // What a body's faces are, kept per body shape (the shape never changes under a body record, and a step that changes a body makes a
 // new shape), so the names are indexed once per shape rather than once per reference and per rebuild: the name index of its name
 // sets, and the exact centre, normal and plane of each face asked about (plain values: nothing to free).
@@ -322,7 +339,8 @@ export function refreshStep(feature, bodies, history, { namedLine = null, namedI
     try {
       found = ref.kind === 'line' ? namedLine?.(bodies, ref) ?? null : ref.kind === 'item' ? namedItem?.(bodies, ref) ?? null
         : findNamedFace(bodies, ref.body, ref.name, ref.kind, ref.stored);
-    } catch {
+    } catch (error) {
+      reportLookupError(`step ${raw.id}`, ref, error);
       // A Move's, an Align's or a construction snapshot's named reference is never left to today's guard by an error in its lookup
       // (the guard would take whatever the stored index now gives): the repairable error (namedItem itself applies the strict rule).
       found = ref.kind === 'item' ? { refused: `The ${ref.entity} on ${ref.body} that this step references no longer exists. Edit the step and select it again.` } : null;

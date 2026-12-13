@@ -17,7 +17,9 @@ import { edgeResolver, resolveEdgeIn } from '../src/topology-names.js';
 import { analyzeSketch } from '../src/sketch-profiles.js';
 import { sketchOf } from './sketch-fixtures.js';
 import { modelSteps, valuesOf, withoutNames } from './move-main-record.js';
+import { failOnLookupErrors } from './lookup-error-helpers.js';
 
+failOnLookupErrors();
 before(async () => initializeKernel({ wasmBinary: await readFile(fileURLToPath(import.meta.resolve('replicad-opencascadejs/wasm'))) }));
 
 const XY = { origin: 'XY' };

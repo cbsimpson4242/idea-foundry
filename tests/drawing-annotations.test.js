@@ -167,9 +167,9 @@ test('the project file: version 24 only for sheets with dimensions or notes; eve
   assert.equal(projectVersionFor(fixture.features, styled), 24);
   const cleared = withDrawings(fixture.metadata, deleteAnnotations(annotated, sheetId, ['a1']));
   assert.equal(serializeProject({ name: fixture.name, features: fixture.features, metadata: cleared, timelinePosition: 1 }, { now: new Date(Date.UTC(2026, 0, 2)), app: 'Idea Foundry 3.0' }), fixtureText);
-  // This build reads 24 (and 25) and refuses 26 with the newer-version message.
-  assert.equal(PROJECT_VERSION, 25);
-  assert.throws(() => parseProject(text.replace('"version":24,', '"version":26,')), /newer Idea Foundry \(file version 26; this one reads up to 25\)/);
+  // This build reads 24 (and 25, 26) and refuses 27 with the newer-version message.
+  assert.equal(PROJECT_VERSION, 26);
+  assert.throws(() => parseProject(text.replace('"version":24,', '"version":27,')), /newer Idea Foundry \(file version 27; this one reads up to 26\)/);
   for (const version of [22, 23]) assert.equal(parseProject(fixtureText.replace('"version":20,', `"version":${version},`)).metadata.drawings.sheets.length, 1, `version ${version} is read`);
   // A file that claims an older version but carries annotations is refused by this build's own validation of that data only if the
   // data is wrong; the version is the writer's promise, so the release (which reads up to 22) refuses the 24 by its version check.

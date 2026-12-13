@@ -4,6 +4,8 @@ import { geometryOfRef, validateRef } from './move-refs.js';
 import { validFaceName } from './face-names.js';
 import { validEdgeName } from './topology-names.js';
 export const MAX_PATTERN_INSTANCES = 100;
+export const MAX_COMPONENT_PATTERN_BODIES = 256;
+export const isComponentPattern = f => f?.type === 'pattern' && f.objectType === 'components';
 export const isPattern = f => f?.type === 'pattern';
 export const patternInstanceId = (pattern, key, object) => `${typeof pattern === 'string' ? pattern : pattern.id}:${key}:${object}`;
 const fail = message => { throw new Error(`Pattern: ${message}`); };
@@ -66,8 +68,12 @@ export function patternKeys(f) {
 export function validatePattern(f) {
  if(typeof f.id!=='string'||!f.id) fail('feature needs an id.');
  if(!['rectangular','circular','path'].includes(f.kind)) fail('unknown kind.');
- if(!['bodies','features'].includes(f.objectType)) fail('object type must be bodies or features.');
+ if(!['bodies','features','components'].includes(f.objectType)) fail('object type must be bodies, features or components.');
  if(!Array.isArray(f.objects)||!f.objects.length||f.objects.length>256||f.objects.some(id=>typeof id!=='string'||!id)||new Set(f.objects).size!==f.objects.length||f.objects.includes(f.id)) fail('select distinct earlier objects (maximum 256).');
+ // Components (component-pattern.js; docs/INSTANCES.md, A2): `objects` are the components picked, `bodies` the bodies they own at
+ // the step (what the engine places again; it never reads components), as Move's `components` beside its `bodies`.
+ if(f.objectType==='components'){if(!Array.isArray(f.bodies)||!f.bodies.length||f.bodies.length>MAX_COMPONENT_PATTERN_BODIES||f.bodies.some(id=>typeof id!=='string'||!id||id.length>160)||new Set(f.bodies).size!==f.bodies.length)fail(`a Components pattern needs the distinct bodies of its components (maximum ${MAX_COMPONENT_PATTERN_BODIES}).`);}
+ else if(f.bodies!==undefined) fail('only a Components pattern lists bodies.');
  if(f.compute!==undefined&&f.compute!=='identical') fail('unsupported compute mode; only identical is supported.');
  // Features: 'combined' applies all the instances that change a body in one Boolean (kernel.js combinedPatternBodies): faster, the
  // same solid, its faces numbered differently. Absent: one Boolean per instance.

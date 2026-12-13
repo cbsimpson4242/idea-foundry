@@ -60,7 +60,7 @@ test('a project with an instance step is version 25 and reopens with the same mo
   assert.equal(usesInstances(plain), false);
   assert.ok(projectVersionFor(plain) < INSTANCE_VERSION);
   const features = [box(), step(), { id: 'f3', type: 'cylinder', operation: 'cut', placement: { origin: 'XY' }, u: 15, v: 10, diameter: 6, height: 30 }];
-  assert.equal(PROJECT_VERSION, 25);
+  assert.equal(PROJECT_VERSION, 26);
   assert.equal(projectVersionFor(features), 25);
   const metadata = { assembly: { version: 1, components: [{ id: 'root', name: 'Root', parent: null, hidden: false, color: null }, { id: 'component-1', name: 'Bracket', parent: 'root', hidden: false, color: null }, { id: 'component-2', name: 'Bracket:2', parent: 'root', hidden: false, color: null }], owners: [{ body: 'f1', component: 'component-1' }, { body: 'f2:f1', component: 'component-2' }] } };
   const text = serializeProject({ name: 'Instances', features, metadata, timelinePosition: features.length }, { now: new Date(0) });
@@ -70,7 +70,7 @@ test('a project with an instance step is version 25 and reopens with the same mo
   assert.deepEqual(opened.metadata.assembly.owners, metadata.assembly.owners);
   const [a, b] = [evaluateDocument(resolveFeatures(features)), evaluateDocument(resolveFeatures(opened.features))];
   assert.deepStrictEqual(b, a);
-  assert.throws(() => parseProject(text.replace('"version":25,', '"version":26,')), /newer Idea Foundry \(file version 26; this one reads up to 25\)/);
+  assert.throws(() => parseProject(text.replace('"version":25,', '"version":27,')), /newer Idea Foundry \(file version 27; this one reads up to 26\)/);
   // A version-24 file of the same document without the instance (what an older build saved) still opens as it was.
   const old = serializeProject({ name: 'Old', features: plain, timelinePosition: plain.length }, { now: new Date(0) });
   assert.deepEqual(parseProject(old).features, plain);

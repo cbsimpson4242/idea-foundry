@@ -4,6 +4,8 @@ import { formatMm } from './box-params.js';
 import { featureEqual } from './document.js';
 import { handleDragging, scheduleDragRender } from './drag-frames.js';
 import { resolveSelection } from './face-selection.js';
+import { mapRecords } from './instance-edit.js';
+import { placementEdits } from './instance-edit-ui.js';
 import { committedStep, instantCommand, lastStep, proxyOf } from './instant-command.js';
 import { featureProvider, instantPreview } from './instant-preview.js';
 import { showPanelMessage } from './messages.js';
@@ -15,7 +17,7 @@ import { closeMenu, messageField } from './app-hooks.js';
 import { editor, kernelState, setHighlighted, setNotice, setShellSession, shellSession, viewport } from './app-state.js';
 import { selectedKeys, selection, setCycleMemory, setPreselectEdgeKey, setPreselectKey, setSelectedEdgeKeys, setSelectedKeys, setSelectedPlaneId, setSelectionList, setSelectionSignature } from './selection-state.js';
 import { renderGizmoField } from './typed-handles.js';
-import { shellLineText } from './message-routing.js';
+import { refuse, shellLineText } from './message-routing.js';
 import { canStartCommand } from './command-flow-ui.js';
 import { clearExtraSelection } from './canvas-selection.js';
 import { setInput } from './primitive-ui.js';
@@ -103,18 +105,22 @@ export function shellPickAt(event) {
   if (shellSession.field === 'body') {
     const id = viewport.pickBody(event.clientX, event.clientY);
     if (!id) return;
-    Object.assign(shellSession, pickShellBody(shellSession, id));
+    // A placement of a component is hollowed through its definition: every placement is (instance-edit.js).
+    Object.assign(shellSession, pickShellBody(shellSession, placementEdits(shellSession.inputMesh ?? editor.state.mesh).body(id)));
   } else {
-    const face = viewport.pickInputFace(event.clientX, event.clientY);
-    if (!face) return;
-    Object.assign(shellSession, pickShellFace(shellSession, face));
+    const picked = viewport.pickInputFace(event.clientX, event.clientY);
+    if (!picked) return;
+    // A face of a placement is the definition's face (never another face: a pick that cannot be matched is refused).
+    const mapped = placementEdits(shellSession.inputMesh ?? editor.state.mesh).face(picked);
+    if (mapped.problem) { shellSession.notice = mapped.problem; render(editor.state); return; }
+    Object.assign(shellSession, pickShellFace(shellSession, mapped.record));
   }
   afterShellChange();
 }
 // A Browser row: the whole body, closed.
 export function shellPickBodyId(id) {
   if (shellBusy() || !id || !(shellSession.inputMesh ?? editor.state.mesh)?.bodies.some((body) => body.id === id)) return;
-  Object.assign(shellSession, pickShellBody(shellSession, id));
+  Object.assign(shellSession, pickShellBody(shellSession, placementEdits(shellSession.inputMesh ?? editor.state.mesh).body(id)));
   afterShellChange();
 }
 function setShellThickness(side, text) {
@@ -161,8 +167,13 @@ function startShell() {
   const state = editor.state;
   // Select-then-command: selected faces become the faces to remove (every exact piece of each), a selected body the body to hollow.
   const picked = resolveSelection(selectedKeys, state.mesh?.faces ?? []).filter((face) => isShellBody(state.mesh, face.body));
-  const faces = picked.length ? exactFacesOf(picked, state.mesh) : [];
-  const body = faces[0]?.body ?? selection.find((id) => isShellBody(state.mesh, id)) ?? '';
+  // Faces or a body of a placement: its definition's (instance-edit.js), refused when a face cannot be matched.
+  const edits = placementEdits(state.mesh);
+  const mapped = mapRecords(picked.length ? exactFacesOf(picked, state.mesh) : [], edits.face, (face) => `${face.body}|${face.index}`);
+  if (mapped.problem) { refuse(`Shell · ${mapped.problem}`); return; }
+  const faces = mapped.records;
+  const selectedBody = selection.find((id) => isShellBody(state.mesh, id));
+  const body = faces[0]?.body ?? (selectedBody ? edits.body(selectedBody) : '');
   // Thicknesses and direction as last committed (remembered.js), else the built-in 2 mm inside.
   const thickness = (side) => rememberedText(`shell.${side}`, '', { test: (value) => value >= MIN_SHELL_THICKNESS });
   const expressions = Object.fromEntries([['insideThickness', thickness('inside')], ['outsideThickness', thickness('outside')]].filter(([, text]) => text));

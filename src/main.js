@@ -107,7 +107,7 @@ import { DRAG_SETTLE_MS, scheduleDragRender, setDragPreviewTimer, setProfileDrag
 import { viewPreferences } from './remembered-values.js';
 import { container, status, assembleTools, canvasButton, measureButton, modifyAppearanceItem, pressPullButton, validateItem, viewControls, assembleItems, assembleMenu, assembleMenuButton, cancelButton, chamferButton, constructItems, constructMenu, constructMenuButton, createButtons, createMenu, createMenuButton, createMenuItems, edgeLayerHost, fitButton, formButtons, formMenuItems, insertItems, insertMenu, insertMenuButton, insertMenuItems, inspectMenu, inspectMenuButton, modifyAlignItem, modifyCancelButton, modifyChamferItem, modifyCommandItems, modifyGizmoHost, modifyManageMaterialsItem, modifyMaterialItem, modifyMenu, modifyMenuButton, modifyMoveItem, modifyParametersItem, modifyPressPullItem, modifyRoundItem, modifySplitItem, okButton, operationSelect, partItems, patternButton, patternMenuItems, placementClear, prompt, quickCommands, redoButton, roundGizmoHost, selectButton, selectMenu, selectMenuButton, selectModeButtons, splitButton, splitCancelButton, undoButton } from './app-elements.js';
 import { preselectEdgeKey, preselectKey, selectedComponentIds, selectedEdgeKeys, selectedKeys, selectedVertexKeys, selection, setPreselectEdgeKey, setPreselectKey, setSelectedEdgeKeys, setSelectedKeys, setSelectedPlaneId, setSelectionList, setCycleMemory, setSelectionSignature } from './selection-state.js';
-import { armedEdges, autoFillet, beginRound, clickedPlace, frameOfRecord, installRoundUI, roundAngle, roundDragStart, roundEnd, roundFromEdges, roundGizmo, roundLimitKey, roundPacer, roundPairShown, roundPickAt, roundRightClick, roundSize, roundSize2, selectedEdgeRecords, setAutoFillet, setRoundGizmo, setRoundSize, startAutoRound, startRound, switchRoundKind } from './round-ui.js';
+import { armedEdges, autoFillet, beginRound, clickedPlace, frameOfRecord, installRoundUI, roundAngle, roundDragStart, roundEnd, roundFromEdges, roundGizmo, roundLimitKey, roundPacer, roundPairShown, roundPickAt, roundRightClick, roundSize, roundSize2, selectedRoundEdges, setAutoFillet, setRoundGizmo, setRoundSize, startAutoRound, startRound, switchRoundKind } from './round-ui.js';
 import { afterShellChange, installShellPanel, installShellUI, setShellGizmo, shellBusy, shellCommand, shellGizmo, shellGizmoHost, shellInside, shellOutside, shellPickAt } from './shell-ui.js';
 import { applyPlanePick, candidatePlane, hoverPlaneId, installConstructionUI, planeCandidate, planeGizmo, planeGizmoHost, planeToolState, planeValue, renameBrowserRow, resolvedDocument, setHoverPlaneId, setPlaneGizmo } from './construction-ui.js';
 import { combinePick, installCombineUI } from './combine-ui.js';
@@ -382,7 +382,10 @@ try {
     onStart(id) {
       if (!roundSession && armedEdges) startAutoRound();
       else if (!roundSession) {
-        const picked = selectedEdgeRecords(editor.state.mesh);
+        // Edges of a placement are rounded on its definition (round-ui.js roundTargetEdges); edges that cannot be matched start nothing.
+        const mapped = selectedRoundEdges(editor.state.mesh);
+        if (mapped.problem) return false;
+        const picked = mapped.records;
         if (!picked.length || picked.some(edge => edge.roundable === false) || !selectionAllowed(editor.state) || new Set(picked.map((edge) => edge.body)).size > 1) return false;
         // The drag sets the size from the handle under the pointer: no start size to jump to on the press.
         beginRound(null, roundFromEdges(picked), picked.map((edge) => edge.points), picked.map(frameOfRecord), null, { start: false, place: clickedPlace(picked) });

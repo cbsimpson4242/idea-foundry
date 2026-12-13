@@ -204,10 +204,17 @@ export function createInstanceKernel(kit) {
           continue;
         }
         if (was && sameShape(definition, was)) {
-          // The same exact shape (a new handle on it): at most its names changed.
-          if (sameNames(definition, was)) { out.push(body); continue; }
-          const record = { ...body }, names = kit.namedCopy(body.shape, definition, body.instance);
-          if (names) record.names = names; else delete record.names;
+          // The same exact shape (a new handle on it): at most its names, or what the placement carries of it (a cosmetic thread, its
+          // marks, a fastener or link record), changed.
+          const carriedSame = CARRIED.every((key) => definition[key] === was[key]);
+          const namesSame = sameNames(definition, was);
+          if (namesSame && carriedSame) { out.push(body); continue; }
+          const record = { ...body };
+          if (!namesSame) {
+            const names = kit.namedCopy(body.shape, definition, body.instance);
+            if (names) record.names = names; else delete record.names;
+          }
+          if (!carriedSame) Object.assign(record, kit.carried(definition, body.instance.place));
           out.push(record);
           continue;
         }
@@ -225,6 +232,8 @@ export function createInstanceKernel(kit) {
     stale.forEach(kit.free);
     return out;
   }
+  // What an instance takes of its definition beside its shape (kit.carried).
+  const CARRIED = ['threads', 'fastener', 'link', 'marks'];
   const sameNames = (a, b) => a.names === b.names || (a.names?.faces ?? null) === (b.names?.faces ?? null) || JSON.stringify(a.names?.faces ?? null) === JSON.stringify(b.names?.faces ?? null);
   const sameShape = (a, b) => { try { return a.shape === b.shape || Boolean(a.shape && b.shape && a.shape.wrapped.IsSame(b.shape.wrapped)); } catch { return false; } };
 

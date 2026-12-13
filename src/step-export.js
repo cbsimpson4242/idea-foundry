@@ -5,10 +5,13 @@
 // the Browser: the top product is the project, each component with exported bodies is an assembly with its name (nested as in
 // the Browser), and each body is one part (one product) with its Browser name ("Body1", an asset's own name) and its colour. A
 // body's colour is its Appearance (or its physical material's appearance), else the colour picked for its component, exactly the
-// colour 3MF writes; face appearances are written as colours of those faces. Mesh bodies (an imported STL not converted to a
+// colour 3MF writes; face appearances are written as colours of those faces. A definition and its instances with the same appearance
+// are one part placed several times (step-export-kernel.js; each instance body's `partName` is its definition's Browser name, read
+// from the evaluated model's `mesh.instances`). Mesh bodies (an imported STL not converted to a
 // solid) have no exact geometry and are left out, by name; surface bodies are written as the exact open surfaces they are.
 import { assemblyOf, ownerOf, ROOT } from './component-model.js';
 import { projectFileName } from './project.js';
+import { instanceMap } from './export-placements.js';
 
 export const STEP_SCHEMA = 'AP242';
 export const STEP_EXTENSION = '.step';
@@ -19,7 +22,8 @@ const HEX = /^#[0-9a-f]{6}$/i;
 
 // The dialog's help: what the file keeps, and what it does not.
 export const STEP_KEPT = 'Kept: the exact solids and surfaces in millimetres (OCCT writes the B-rep, not a mesh), one part per body with its name, '
-  + 'components as assemblies with their names, body colours from Appearance or the component colour, and face appearances as face colours.';
+  + 'components as assemblies with their names, instances of a component as one part placed several times, body colours from Appearance or the '
+  + 'component colour, and face appearances as face colours.';
 export const STEP_NOT_KEPT = 'Not kept: the timeline and its parameters, sketches, construction geometry, joints and their motion (each body is '
   + 'written where it is in the model), physical materials, and mesh bodies (an imported STL not converted to a solid has no exact geometry, so it is left out by name).';
 
@@ -44,6 +48,7 @@ export function stepRequest(mesh, { metadata = null, bodyIds = null, title = '',
   const assembly = assemblyOf(metadata);
   const names = stepBodyNames(mesh);
   const chosen = bodyIds ? new Set(bodyIds) : null;
+  const instancesOf = instanceMap(mesh?.instances);
   const bodies = [];
   const leftOut = [];
   for (const body of mesh?.bodies ?? []) {
@@ -60,7 +65,8 @@ export function stepRequest(mesh, { metadata = null, bodyIds = null, title = '',
       if (Number.isInteger(index) && index >= 0 && color) faces.push([index, color]);
     }
     faces.sort((a, b) => a[0] - b[0]);
-    bodies.push({ id: body.id, name, component: owner && owner.id !== ROOT ? owner.id : null, color: colorOf(colors.get(body.id)), ...(faces.length ? { faces } : {}) });
+    const of = instancesOf.get(body.id)?.of;
+    bodies.push({ id: body.id, name, component: owner && owner.id !== ROOT ? owner.id : null, color: colorOf(colors.get(body.id)), ...(faces.length ? { faces } : {}), ...(of && names.has(of) ? { partName: names.get(of) } : {}) });
   }
   if (bodies.length > STEP_MAX_BODIES) throw new Error(`STEP export is limited to ${STEP_MAX_BODIES.toLocaleString('en-US')} bodies.`);
   // The components that hold a written body, with every ancestor up to (not including) the root: the root is the top product.
@@ -97,6 +103,8 @@ const REASONS = { mesh: 'a mesh body, no exact geometry', missing: 'not in the m
 // `failedSteps` and `leftOut` added by the caller.
 export function describeStepExport(result, fileName) {
   const parts = [`Exported ${fileName}: ${plural(result.products, 'body', 'bodies')}${result.assemblies ? ` in ${plural(result.assemblies, 'component', 'components')}` : ''}, STEP ${result.schema}, millimetres, exact geometry`];
+  if (result.shared) parts.push(`${plural(result.shared, 'body', 'bodies')} as ${plural(result.sharedParts, 'part', 'parts')} placed several times`);
+  if (result.separate?.length) parts.push(`${plural(result.separate.length, 'instance', 'instances')} written as separate parts (placement not exact)`);
   if (result.surfaces) parts.push(`${plural(result.surfaces, 'surface body', 'surface bodies')} as open surfaces`);
   if (result.colored || result.faceColored) parts.push(`${[result.colored ? plural(result.colored, 'body colour', 'body colours') : '', result.faceColored ? plural(result.faceColored, 'face colour', 'face colours') : ''].filter(Boolean).join(' and ')}`);
   if (result.scope === 'selection') parts.push('selected bodies');

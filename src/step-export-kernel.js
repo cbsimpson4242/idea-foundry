@@ -5,11 +5,19 @@
 // Every body is written from a copy of its shape (BRepBuilderAPI_Transform with copied geometry and no triangulation), so nothing
 // drawn or cached changes. The XCAF document mirrors the request (step-export.js stepRequest): the top product is the project, each
 // component an assembly with its name, each body one part with its name and colour; face colours are colours of sub-shapes of the
-// part. Every instance sits at the identity: moves and joints are already in the bodies' exact shapes, so the file has each body
-// where the model has it. A body that cannot be written exactly is refused, never approximated: mesh bodies are not asked for, and
-// one that is missing or empty is reported in `skipped`.
-import { cast, getOC } from 'replicad';
+// part. A body's occurrence sits at the identity: moves and joints are already in the bodies' exact shapes, so the file has each
+// body where the model has it. A body that cannot be written exactly is refused, never approximated: mesh bodies are not asked
+// for, and one that is missing or empty is reported in `skipped`.
+//
+// Instances (docs/INSTANCES.md, A3): the bodies the engine reports as one definition placed again (`body.instance`, never found by
+// comparing geometry) with the same appearance are written as ONE part placed several times: the part is the group's first body
+// (export-placements.js placementGroups), and every other body of the group is an occurrence of that part, in its own component,
+// with its own name, located by its placement relative to the first (an XCAF location: ITEM_DEFINED_TRANSFORMATION in the file).
+// Before sharing, each such body is checked to be that part carried by that location (every vertex, to PLACEMENT_TOLERANCE); one
+// that is not is written as a part of its own, as any other body.
+import { cast, getOC, iterTopo } from 'replicad';
 import { STEP_MAX_BODIES, STEP_NAME_LIMIT, STEP_SCHEMA } from './step-export.js';
+import { appearanceKey, placementGroups } from './export-placements.js';
 
 const HEX = /^#[0-9a-f]{6}$/i;
 // OCCT's `write.step.schema` values: 5 is AP242 (AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF in the file header).
@@ -37,6 +45,7 @@ function checkRequest(request) {
     seen.add(body.id);
     if (body.component !== null && !components.has(body.component)) throw new Error('A STEP export body names a component that is not in the request.');
     if (body.color !== null && !HEX.test(body.color ?? '')) throw new Error('A STEP export colour must be #RRGGBB.');
+    if (body.partName !== undefined && typeof body.partName !== 'string') throw new Error('A STEP export part name must be text.');
     for (const [index, color] of body.faces ?? []) if (!Number.isInteger(index) || index < 0 || !HEX.test(color ?? '')) throw new Error('A STEP export face colour needs a face index and #RRGGBB.');
   }
 }
@@ -55,6 +64,36 @@ function bareCopy(oc, shape, keep) {
   const copy = cast(raw);
   if (copy.wrapped !== raw) raw.delete();
   return copy;
+}
+
+// How far (mm, plus a part in 1e9 of the coordinate) a vertex of a placed body may be from where its part's vertex lands.
+const PLACEMENT_TOLERANCE = 1e-6;
+// The world positions of a shape's vertices, in its topology's order.
+function vertexPoints(oc, shape) {
+  const points = [];
+  for (const vertex of iterTopo(shape, 'vertex')) {
+    const point = oc.BRep_Tool.Pnt(vertex);
+    points.push([point.X(), point.Y(), point.Z()]);
+    point.delete();
+    vertex.delete();
+  }
+  return points;
+}
+const carry = ({ R, t }, p) => [0, 1, 2].map((i) => R[i][0] * p[0] + R[i][1] * p[1] + R[i][2] * p[2] + t[i]);
+// Whether `member` is `leader` carried by `relative` ({ R, t }): the same number of faces and of vertices, each vertex where the
+// leader's lands. `points` caches the leader's vertices.
+function faithful(oc, leader, member, relative, points) {
+  const faceCount = (shape) => { let count = 0; for (const face of iterTopo(shape, 'face')) { count++; face.delete(); } return count; };
+  if (faceCount(leader.wrapped) !== faceCount(member.wrapped)) return false;
+  const from = points(), to = vertexPoints(oc, member.wrapped);
+  if (!from.length || from.length !== to.length) return false;
+  return from.every((point, index) => carry(relative, point).every((value, axis) => Math.abs(value - to[index][axis]) <= PLACEMENT_TOLERANCE + 1e-9 * Math.abs(value)));
+}
+// An XCAF location for `relative` ({ R, t }).
+function locationOf(oc, { R, t }, keep) {
+  const trsf = keep(new oc.gp_Trsf());
+  trsf.SetValues(R[0][0], R[0][1], R[0][2], t[0], R[1][0], R[1][1], R[1][2], t[1], R[2][0], R[2][1], R[2][2], t[2]);
+  return keep(new oc.TopLoc_Location(trsf));
 }
 
 // STEP files are 7-bit text: characters outside ASCII are written as \X2\ (UCS-2) or \X4\ (UCS-4) runs ended by \X0\
@@ -101,8 +140,10 @@ export function asciiStep(bytes) {
 }
 
 // Writes `bodies` (the evaluated document's bodies: { id, kind, shape }) as the STEP file `request` describes. Returns
-// { step: { bytes, schema, unit, products, assemblies, surfaces, colored, faceColored, written, skipped, ms }, bodies } where
-// `bodies` is the model's summary, as the mesh exports return it.
+// { step: { bytes, schema, unit, products, parts, shared, sharedParts, assemblies, surfaces, colored, faceColored, written, skipped,
+// separate, ms }, bodies } where `bodies` is the model's summary, as the mesh exports return it. `products` counts the bodies
+// written, `parts` the part products holding them; `shared` the bodies written as occurrences of `sharedParts` shared parts;
+// `separate` the instance bodies written as parts of their own because their placement could not be written faithfully.
 export function writeStepFile(bodies, request) {
   checkRequest(request);
   const oc = getOC();
@@ -136,19 +177,58 @@ export function writeStepFile(bodies, request) {
     }
     const written = [];
     const skipped = [];
-    let surfaces = 0, colored = 0, faceColored = 0;
+    let surfaces = 0, colored = 0, faceColored = 0, parts = 0, shared = 0;
     const used = new Set();
+    // Instances: which bodies may share their group's part (export-placements.js), from the engine's own instance records.
+    const exact = (body) => Boolean(body && body.kind !== 'mesh' && body.shape);
+    const groups = placementGroups(request.bodies.filter((entry) => exact(byId.get(entry.id))).map((entry) => {
+      const instance = byId.get(entry.id).instance;
+      const placed = instance && exact(byId.get(instance.of)) ? instance : null;
+      return { id: entry.id, of: placed?.of ?? null, place: placed?.place ?? null, appearance: appearanceKey(entry.color, entry.faces ?? []) };
+    }));
+    const groupOf = new Map();
+    for (const group of groups) for (const member of group.members) groupOf.set(member.id, { group, relative: member.relative });
+    const partOf = new Map(); // group leader id -> { label, points }
+    const separate = [];
+    const sharedParts = new Set();
     for (const entry of request.bodies) {
       const body = byId.get(entry.id);
       if (!body) { skipped.push({ id: entry.id, name: entry.name, reason: 'missing' }); continue; }
       // Never approximated: a mesh body has no exact geometry, and the request does not ask for it.
       if (body.kind === 'mesh' || !body.shape) { skipped.push({ id: entry.id, name: entry.name, reason: body.kind === 'mesh' ? 'mesh' : 'empty' }); continue; }
+      const share = groupOf.get(entry.id);
+      const leader = share && share.group.leader !== entry.id ? partOf.get(share.group.leader) : null;
+      if (leader) {
+        // A placed body of a group whose part is written: one more occurrence of that part, if it is faithfully that part there.
+        if (faithful(oc, byId.get(share.group.leader).shape, body.shape, share.relative, leader.points)) {
+          const parent = entry.component === null ? top : assemblies.get(entry.component);
+          const instance = keep(shapes.AddComponent(parent, leader.label, locationOf(oc, share.relative, keep)));
+          name(instance, textOf(entry.name, entry.id));
+          if (entry.component !== null) used.add(entry.component);
+          if (body.kind === 'surface') surfaces++;
+          // Colours are on the shared part; each body placed with them is counted, as a body of its own would be.
+          if (entry.color) colored++;
+          faceColored += leader.faceColored;
+          // Once shared, the part is named after the definition (the request's part name); its occurrences keep their bodies' names.
+          if (!sharedParts.has(share.group.leader)) { sharedParts.add(share.group.leader); shared++; name(leader.label, leader.partName); }
+          shared++;
+          written.push(entry.id);
+          continue;
+        }
+        separate.push({ id: entry.id, name: entry.name });
+      } else if (share && share.group.leader !== entry.id) separate.push({ id: entry.id, name: entry.name });
       const copy = keep(bareCopy(oc, body.shape.wrapped, keep));
       const faces = copy.faces;
       try {
         if (!faces.length) { skipped.push({ id: entry.id, name: entry.name, reason: 'empty' }); continue; }
         const part = keep(shapes.AddShape(copy.wrapped, false, false));
+        parts++;
+        const leads = share?.group.leader === entry.id;
         name(part, textOf(entry.name, entry.id));
+        if (leads) {
+          let points = null;
+          partOf.set(entry.id, { label: part, partName: textOf(entry.partName ?? entry.name, entry.id), faceColored: 0, points: () => (points ??= vertexPoints(oc, body.shape.wrapped)) });
+        }
         if (entry.color) { paint(part, entry.color); colored++; }
         // Face appearances: the copy's faces are the body's faces in the same order (as for the mesh exports).
         for (const [index, color] of entry.faces ?? []) {
@@ -157,6 +237,7 @@ export function writeStepFile(bodies, request) {
           if (sub.IsNull()) continue;
           paint(sub, color);
           faceColored++;
+          if (leads) partOf.get(entry.id).faceColored++;
         }
         const parent = entry.component === null ? top : assemblies.get(entry.component);
         const instance = keep(shapes.AddComponent(parent, part, identity));
@@ -195,7 +276,7 @@ export function writeStepFile(bodies, request) {
     const bytes = asciiStep(oc.FS.readFile(file));
     if (!bytes?.length) throw new Error('OCCT wrote an empty STEP file.');
     return {
-      step: { bytes, schema: STEP_SCHEMA, unit: 'mm', products: written.length, assemblies: request.components.filter((component) => used.has(component.id)).length, surfaces, colored, faceColored, written, skipped, ms: now() - started },
+      step: { bytes, schema: STEP_SCHEMA, unit: 'mm', products: written.length, parts, shared, sharedParts: sharedParts.size, separate, assemblies: request.components.filter((component) => used.has(component.id)).length, surfaces, colored, faceColored, written, skipped, ms: now() - started },
       bodies: bodies.map((body) => ({ id: body.id, ...(body.kind ? { kind: body.kind } : {}), ...(body.name ? { name: body.name } : {}) })),
     };
   } finally {

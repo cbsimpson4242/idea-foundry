@@ -97,7 +97,7 @@ export async function exerciseInspect(page, mode = 'development') {
   assert.equal(await page.locator('#inspect-menu-button').innerText().then((text) => /INSPECT/.test(text)), true);
   await page.locator('#inspect-menu-button').click();
   assert.equal(await page.locator('#inspect-menu').isVisible(), true);
-  assert.deepEqual(await page.locator('#inspect-menu [role="menuitem"]').allInnerTexts(), ['Measure','Section Analysis','Interference','Center of Mass','Curvature Comb Analysis','Curvature Map Analysis','Environment Map Analysis','Isocurve Analysis','Zebra Analysis','Draft Analysis','Accessibility Analysis','Minimum Radius Analysis','Design Advice','Fastener Stack Analysis','Find Similar Components','Validate Imported Body…'], 'seventeen real commands plus contextual Validate, no placeholder items');
+  assert.deepEqual(await page.locator('#inspect-menu [role="menuitem"]').allInnerTexts(), ['Measure','Section Analysis','Interference','Center of Mass','Curvature Comb Analysis','Curvature Map Analysis','Environment Map Analysis','Isocurve Analysis','Zebra Analysis','Draft Analysis','Accessibility Analysis','Minimum Radius Analysis','Design Advice','Fastener Stack Analysis','Find Similar Components','Bill of Materials','Validate Imported Body…'], 'eighteen real commands plus contextual Validate, no placeholder items');
   assert.deepEqual(await page.locator('#inspect-menu [role="menuitemcheckbox"]').allInnerTexts(), ['Display Component Colors', 'Display Mesh Face Groups'], 'the two display toggles are checkable menu items');
   assert.equal(await page.locator('#inspect-menu-measure').isDisabled(), true);
   await page.keyboard.press('Escape');

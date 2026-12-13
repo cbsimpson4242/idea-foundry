@@ -44,6 +44,8 @@ export const ANALYSIS_COMMANDS = Object.freeze([
     description: 'Check inserted bolts, nuts and washers: bearing contacts, thread engagement, protrusion and part interference.' }),
   Object.freeze({ id: 'findSimilar', label: 'Find Similar Components', menu: 'inspect', icon: 'i-find-similar', retention: RETENTION.transient,
     description: 'Search the local component library for exact duplicates and geometrically similar parts (local descriptors; no cloud service).' }),
+  Object.freeze({ id: 'billOfMaterials', label: 'Bill of Materials', menu: 'inspect', icon: 'i-bom', retention: RETENTION.transient,
+    description: 'List each component with its instances, each linked part and save, and each loose body: quantity, material and exact mass. Copy it as CSV.' }),
 ]);
 
 export const analysisCommand = (id, commands = ANALYSIS_COMMANDS) => commands.find((command) => command.id === id) ?? null;

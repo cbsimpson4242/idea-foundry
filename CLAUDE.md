@@ -89,7 +89,7 @@ Which runner for which area (`npm run <script>`):
 | Timeline, Browser panel | `test:browser:timeline`, `test:browser:browser-panel` |
 | Ribbon, commands, keyboard | `test:browser:ribbon`, `test:browser:ribbon-toggle`, `test:browser:command-palette`, `test:browser:command-access`, `test:browser:command-flow`, `test:browser:keyboard-safety`, `test:browser:feedback` |
 | Views, display | `test:browser:ortho-views`, `test:browser:display-style` |
-| Inspect | `test:browser:inspect`, `test:browser:analysis`, `test:browser:section-pick`, `test:browser:section-wait`, `test:browser:section-live`, `test:browser:surface`, `test:browser:manufacturing`, `test:browser:component-inspect` |
+| Inspect | `test:browser:inspect`, `test:browser:analysis`, `test:browser:section-pick`, `test:browser:section-wait`, `test:browser:section-live`, `test:browser:surface`, `test:browser:manufacturing`, `test:browser:component-inspect`, `test:browser:bom` |
 | Meshes, STL | `test:browser:mesh-solid`, `test:browser:mesh-detail` |
 | Projects, recovery, tabs | `test:browser:project`, `test:browser:recovery`, `test:browser:reload`, `test:browser:geometry-cache`, `test:browser:document-tabs` |
 | Project store, linked parts | `test:browser:project-store`, `test:browser:linked-parts` |

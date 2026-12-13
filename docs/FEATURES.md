@@ -313,7 +313,7 @@ The Inspect menu also provides **Section Analysis**, **Interference**, **Center 
 
 ## Components, imports, hardware and the local library
 
-The Inspect catalog is complete (seventeen commands) with real prerequisites: Browser > **Components** (nested components, visibility, colors,
+The Inspect catalog is complete (eighteen commands) with real prerequisites: Browser > **Components** (nested components, visibility, colors,
 Move; **Shift+N** colors the canvas by component), **Insert** > Import Mesh (STL) / Import STEP / Generate Mesh Face
 Groups (**Shift+F** colors face groups) / Custom Bolt, Nut and Washer / Component Library, contextual **Inspect > Validate Imported Body**,
 **Fastener Stack Analysis** and **Find Similar Components** over a browser-local component library (IndexedDB; no cloud). Details, rules and
@@ -325,8 +325,8 @@ Run the browser suites with `npm run test:browser:component-inspect` (set `CHROM
 ## Instances (Copy, Paste, Paste New, Make Independent)
 
 One component placed several times, where every placement follows the definition's edits (Fusion's occurrences). Stage A1 of
-[INSTANCES.md](INSTANCES.md); the component pattern, the bill of materials, edits picked on an instance, instances of linked parts and
-STEP instancing come later (A2, A3).
+[INSTANCES.md](INSTANCES.md); the component pattern, edits picked on an instance, instances of linked parts and STEP instancing come
+later (A2, A3). The bill of materials is built (Inspect > Bill of Materials, below).
 
 - **Copy / Paste.** Select a component (its Browser row, or bodies of it) and press **Ctrl+C**, then **Ctrl+V**: an *Instance* step
   places its bodies again, as a new component named `Bracket:2` (`Bracket:3`, … the first free name) beside the original, and Move
@@ -359,6 +359,19 @@ STEP instancing come later (A2, A3).
 - **The engine.** An instance body is a real body: its definition's shape under the instance's placement (shared geometry when the
   placement only translates), with face names under the Instance step's prefix (`f7:copy#f1:end`) and its own id `f7:f1`. Step
   reuse treats every step after the first instance as reading every body, so it replays what a definition edit may reach.
+
+## Inspect > Bill of Materials
+
+**Inspect > Bill of Materials** opens a panel beside the canvas listing what the model at the timeline marker is made of, one row per
+item: a component together with its instances (*Definition and 2 instances*), a linked part per save (*Linked part, save 3*, every
+insertion of that save counted together), and each body outside components. Each row gives the quantity, the bodies per unit, the
+physical material, the exact unit volume, the unit and total mass, the placements (component names) and notes. Independent copies
+(Paste New, Move with Create Copy, Bodies pattern copies, Make Independent) are always their own rows, even with identical geometry;
+sub-components are their own rows, never also counted in their parent's. Mass is the exact OCCT volume times the density of the
+material Center of Mass uses; a body without a material, a surface or a mesh body gives its row no mass (the note says why), and the
+total then says it is incomplete. The panel follows edits, Undo, Redo and the timeline marker while it is open, opens beside a
+running command, and changes nothing in the document. **Copy CSV** copies it (every cell quoted and escaped, formula-like text
+neutralised). Rules and limits: [BOM.md](BOM.md). Browser runner: `npm run test:browser:bom`.
 
 ## Linked parts (Insert Part, Get Latest, Save as Part)
 

@@ -110,10 +110,18 @@ async function exercise(page) {
   await page.waitForFunction(() => /Copied|did not allow/.test(document.querySelector('#bom-window .bom-status')?.textContent ?? ''), null, { timeout: 10000 });
   const said = await panel.locator('.bom-status').innerText();
   const csv = /Copied/.test(said) ? await page.evaluate(() => navigator.clipboard.readText()) : await panel.locator('.bom-fallback textarea').inputValue();
-  const lines = csv.split('\r\n');
+  const lines = csv.split(/\r?\n/);
   assert.equal(lines[0], '"Item","Name","Type","Quantity","Material","Bodies per unit","Unit volume (mm3)","Unit mass (g)","Total mass (g)","Placements","Notes"');
   assert.match(lines[1], /^"1","Bracket, ""A""","Component","2","PLA","1","6000","7.44","14.88",/);
   assert.match(lines.at(-2), /^"","Total",/);
+
+  // An unavailable clipboard leaves the same report selected, with the textarea's normalised line endings.
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true }));
+  await panel.getByRole('button', { name: 'Copy CSV' }).click();
+  const area = panel.locator('.bom-fallback textarea');
+  await area.waitFor({ state: 'visible' });
+  assert.equal(await area.inputValue(), csv.replace(/\r\n/g, '\n'));
+  assert.ok(await area.evaluate((el) => document.activeElement === el && el.selectionStart === 0 && el.selectionEnd === el.value.length));
 
   // Esc closes it and returns focus.
   await panel.locator('[data-act="copy"]').focus();

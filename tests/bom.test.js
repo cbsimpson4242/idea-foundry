@@ -140,7 +140,7 @@ test('no mass is guessed: surfaces, meshes and bodies without material have none
 test('CSV: every cell quoted, quotes doubled, line breaks kept inside, formulas neutralised, numbers plain', () => {
   assert.equal(csvCell('a "b", c'), '"a ""b"", c"');
   assert.equal(csvCell('two\nlines'), '"two\nlines"');
-  for (const text of ['=SUM(A1)', '+1', '-2', '@cmd', '\tx', '\rx']) assert.equal(csvCell(text)[1], "'", text);
+  for (const text of ['=SUM(A1)', '+1', '-2', '@cmd', '\tx', '\rx', '\nx', '  =1', '\uFEFF+1']) assert.equal(csvCell(text)[1], "'", text);
   assert.equal(csvCell(-2), '"-2"', 'a number is never prefixed');
   assert.equal(csvCell(null), '""');
   assert.equal(csvCell(Number.NaN), '""');
@@ -156,4 +156,24 @@ test('CSV: every cell quoted, quotes doubled, line breaks kept inside, formulas 
   assert.ok(csv.includes('"\'=HYPERLINK(""x""),\r\nBad"'), csv);
   assert.ok(csv.includes('"1.24"'));
   assert.match(lines.at(-2), /^"","Total","","1","","1","","","1.24","",""$/);
+});
+
+test('two placements of one definition in a single component both count in the bill and CSV', () => {
+  const mesh = { bodies: [body('a'), body('i:a'), body('j:a')], instances: [inst('i:a', 'a'), inst('j:a', 'a')] };
+  const metadata = meta([comp('d', 'Pin'), comp('pair', 'Pair')], { d: ['a'], pair: ['i:a', 'j:a'] },
+    { components: { d: 'pla', pair: 'pla' } });
+  const bill = billOfMaterials({ mesh, metadata });
+  assertPartition(bill, mesh);
+  assert.deepEqual(bill.rows.map((row) => [row.quantity, row.bodiesPerUnit, row.unitVolume]), [[1, 1, 1000], [1, 2, 2000]]);
+  near(bill.totals.mass, 3.72, 'all three bodies');
+  assert.ok(bomCsv(bill).includes('"2","2000","2.48","2.48"'));
+  assert.ok(bomCsv(bill).includes('"Total","","2","","3","","","3.72"'));
+  // The definition and its own instance may also be moved into the same component.
+  const together = meta([comp('d', 'Combined')], { d: ['a', 'i:a', 'j:a'] }, { bodies: { 'i:a': 'pla', 'j:a': 'pla' } });
+  const mixed = billOfMaterials({ mesh, metadata: together });
+  assertPartition(mixed, mesh);
+  assert.equal(mixed.rows[0].name, 'Combined');
+  assert.equal(mixed.rows[0].materialMissing, 1);
+  assert.equal(mixed.rows[0].totalMass, null);
+  assert.equal(mixed.totals.complete, false);
 });

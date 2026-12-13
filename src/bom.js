@@ -86,19 +86,16 @@ export function billOfMaterials({ mesh, features = [], metadata = {}, bodyName =
 
   // Each placement: its base bodies (sorted), the body standing for each base, its materials, volumes and mass.
   const described = placements.map((placement) => {
-    const forBase = new Map();
-    let instanced = 0;
-    for (const body of placement.bodies) {
-      const base = index.isInstance(body) ? index.of(body) : body;
-      if (base !== body) instanced++;
-      forBase.set(base, body);
-    }
-    const bases = [...forBase.keys()].sort(byText);
+    // A component can own several placements of the same definition body. Sort the pairs without
+    // deduplicating the bases, so every physical body contributes its own volume and material.
+    const pairs = placement.bodies.map((id) => ({ id, base: index.of(id) ?? id }))
+      .sort((a, b) => byText(a.base, b.base) || byText(a.id, b.id));
+    const bases = pairs.map(({ base }) => base);
+    const instanced = pairs.filter(({ base, id }) => base !== id).length;
     const mixed = instanced > 0 && instanced < placement.bodies.length;
     const part = !mixed && placement.component ? linkedItem(bases, records, features) : null;
-    const identity = part ? `part:${part.id}@${part.version}` : `bodies:${JSON.stringify(bases)}`;
-    const perBody = bases.map((base) => {
-      const id = forBase.get(base);
+    const identity = mixed ? `mixed:${placement.component}` : part ? `part:${part.id}@${part.version}` : `bodies:${JSON.stringify(bases)}`;
+    const perBody = pairs.map(({ base, id }) => {
       const record = records.get(id);
       const assigned = bodyMaterial(materials, id, chain);
       const volume = Number.isFinite(record?.volume) ? Math.abs(record.volume) : null;
@@ -163,6 +160,7 @@ function rowOf(identity, cluster, { materialSplit, volumeSplit, componentName, n
   const kind = first.part ? 'part' : first.placement.component ? 'component' : 'body';
   let name;
   if (first.part) name = first.part.name;
+  else if (first.mixed) name = first.placement.name;
   else if (definition) name = definition.placement.name;
   else if (kind === 'component') {
     // Only instances here: the definition's component names the item.
@@ -175,7 +173,7 @@ function rowOf(identity, cluster, { materialSplit, volumeSplit, componentName, n
   const totalMass = problems.length ? null : cluster.reduce((total, entry) => total + entry.mass, 0);
   const notes = [];
   if (definition && instances) notes.push(`Definition and ${instances === 1 ? '1 instance' : `${instances} instances`}`);
-  else if (instances) notes.push(`${instances === 1 ? '1 instance' : `${instances} instances`} of a definition listed elsewhere or at another material`);
+  else if (instances && !first.mixed) notes.push(`${instances === 1 ? '1 instance' : `${instances} instances`} of a definition listed elsewhere or at another material`);
   if (cluster.some((entry) => entry.mixed)) notes.push('Mixes instance bodies and other bodies: listed on its own');
   if (materialSplit) notes.push('Other placements of this item have a different material');
   if (volumeSplit) notes.push(first.part ? 'Other insertions of this part and save have a different volume: changed in this design' : 'Other placements of this item have a different volume');
@@ -210,13 +208,13 @@ export function plainNumber(value, digits = 6) {
 export const materialText = (row) => (row.materials.length ? row.materials.join(', ') : 'None') + (row.materials.length && row.materialMissing ? ` (+ ${row.materialMissing === 1 ? '1 body' : `${row.materialMissing} bodies`} without)` : '');
 export const typeText = (row) => (row.kind === 'part' ? `Linked part, save ${row.part.version}` : row.kind === 'body' ? 'Body' : 'Component');
 
-// One CSV cell. Text that a spreadsheet would read as a formula (it starts with =, +, -, @, a tab or a carriage return) is prefixed
+// One CSV cell. Text that a spreadsheet would read as a formula (a formula prefix after whitespace, or an initial tab or line break) is prefixed
 // with an apostrophe; every cell is quoted, with its quotes doubled, so commas, quotes and line breaks stay inside it.
 export function csvCell(value) {
   if (value === null || value === undefined) return '""';
   if (typeof value === 'number') return Number.isFinite(value) ? `"${plainNumber(value)}"` : '""';
   let text = String(value);
-  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  if (/^(?:[\t\r\n]|\s*[=+\-@])/.test(text)) text = `'${text}`;
   return `"${text.replace(/"/g, '""')}"`;
 }
 export const CSV_COLUMNS = ['Item', 'Name', 'Type', 'Quantity', 'Material', 'Bodies per unit', 'Unit volume (mm3)', 'Unit mass (g)', 'Total mass (g)', 'Placements', 'Notes'];

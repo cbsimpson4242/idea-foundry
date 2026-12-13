@@ -17,7 +17,7 @@ materials (metadata) and its steps (for linked parts).
   of their parent's row, so nothing is counted twice. A component that owns no body (only sub-components) has no row.
 - **Items.** A placement's identity is the sorted list of its *base* bodies: an instance body stands for its definition body
   (`mesh.instances`), any other body for itself. Placements with the same identity are one item: a definition and its instances,
-  however many bodies each has. A multi-body component is one row, *Bodies per unit* says how many.
+  however many bodies each has. A multi-body component is one row. *Bodies per unit* includes each body, even when two placements of the same definition share a component.
 - **Independent copies are their own items.** Paste New and Move with Create Copy (`<step>:copy:<body>`), Bodies pattern copies
   (`<step>:<key>:<body>`) and an instance after Make Independent are ordinary bodies with their own ids. Nothing is grouped by
   geometry, so equal geometry never merges two rows. After Make Definition the former definition is an ordinary body, its own item.
@@ -55,7 +55,7 @@ beside a running command (it changes nothing) and is enabled whenever the model 
   table's footer. Esc or Close closes it and returns focus to where it was opened from.
 - **Copy CSV** writes the bill to the clipboard (`bomCsv`): RFC 4180, CRLF line ends, every cell quoted with quotes doubled (commas,
   quotes and line breaks in a name stay in their cell), text cells that a spreadsheet would read as a formula (starting with `=`,
-  `+`, `-`, `@`, a tab or a carriage return) prefixed with an apostrophe, numbers without units or exponents (volume in mm³, mass in
+  `+`, `-`, `@`, even after whitespace, or starting with a tab or line break) prefixed with an apostrophe, numbers without units or exponents (volume in mm³, mass in
   g, in the column headers), and a total line. Where the browser refuses the clipboard, the CSV is shown selected for Ctrl+C.
 
 ## Tests

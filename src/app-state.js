@@ -74,3 +74,5 @@ export let faceGizmo;
 export function setFaceGizmo(value) { faceGizmo = value; }
 export let faceGizmoCentre = null;
 export function setFaceGizmoCentre(value) { faceGizmoCentre = value; }
+export let gizmo;
+export function setGizmo(value) { gizmo = value; }

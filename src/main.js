@@ -69,7 +69,7 @@ import { isDisplayFeature } from './display-features.js';
 import { createInsertUI } from './insert-ui.js';
 import './insert.css';
 import './sketch-text.css';
-import { combineEqual, defaultSelection, isCombine, pickBody } from './combine.js';
+import { combineEqual, isCombine } from './combine.js';
 import { isPattern } from './pattern.js';
 import { createPatternUI } from './pattern-ui.js';
 import { createPatternSpeedupUI } from './pattern-speedup-ui.js';
@@ -163,6 +163,7 @@ import { activeRoundSet, armedEdges, armedFillet, autoFillet, beginRound, candid
 import { committedStep, instantCommand, lastStep, proxyOf } from './instant-command.js';
 import { afterShellChange, candidateShell, editShell, installShellPanel, installShellUI, isShellValid, modifyShellItem, renderShell, setShellGizmo, shellBusy, shellButton, shellCommand, shellFaceRecords, shellGizmo, shellGizmoHost, shellGizmoState, shellHoverRecord, shellInside, shellInstant, shellInvalidReason, shellOutside, shellPickAt, shellPickBodyId } from './shell-ui.js';
 import { applyPlanePick, candidatePlane, constructionScene, editPlane, hiddenPlanes, hoverPlaneId, installConstructionUI, placePlaneLabels, planeButton, planeCandidate, planeEffects, planeGizmo, planeGizmoHost, planeGizmoState, planeToolState, planeValue, renameBrowserRow, renderConstruction, renderPlane, resolvedDocument, resolvedPreview, setHiddenPlanes, setHoverPlaneId, setLastLivePlane, setPlaneGizmo } from './construction-ui.js';
+import { candidateCombine, combineButton, combineFeature, combineMenuItem, combinePick, editCombine, installCombineUI, isCombineValid, renderCombine } from './combine-ui.js';
 
 provideHooks({
   canStartCommand, render, messageField, refuse, noteInPanel, renderGizmoField, confirmAndRefocus, cancelAll, confirm, choosePlane,
@@ -172,6 +173,7 @@ provideHooks({
   relativePoint: (...args) => relativePoint(...args), editable: (...args) => editable(...args),
   clearExtraSelection: (...args) => clearExtraSelection(...args), shellLineText: (...args) => shellLineText(...args), closeMenu: (...args) => closeMenu(...args),
   candidateMove: (...args) => candidateMove(...args), planeLineText: (...args) => planeLineText(...args),
+  combineLineText: (...args) => combineLineText(...args), isValid: (...args) => isValid(...args),
 });
 const $ = (selector) => document.querySelector(selector);
 
@@ -289,8 +291,6 @@ const DEFAULT_EXTRUDE = 10;
 const UNIT = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 const patternButton = $('#tool-pattern');
 const patternMenuItems = { rect: $('#modify-menu-pattern-rect'), circ: $('#modify-menu-pattern-circ'), path: $('#modify-menu-pattern-path') };
-const combineButton = $('#tool-combine');
-const combineMenuItem = $('#modify-menu-combine');
 const modifyMenuButton = $('#modify-menu-button');
 const modifyMenu = $('#modify-menu');
 const measureButton = $('#tool-measure');
@@ -327,17 +327,6 @@ validateItem.addEventListener('click', () => { const invoker = inspectMenu.conta
 const inspectMenuMeasure = $('#inspect-menu-measure');
 const modifyRoundItem = $('#modify-menu-round');
 const modifyMoveItem = $('#modify-menu-move');
-const combinePanel = $('#combine-panel');
-const combineTargetButton = $('#combine-target');
-const combineTargetClear = $('#combine-target-clear');
-const combineToolsButton = $('#combine-tools');
-const combineToolsClear = $('#combine-tools-clear');
-const combineToolList = $('#combine-tool-list');
-const combineOperation = $('#combine-operation');
-const combineKeep = $('#combine-keep');
-const combineNote = $('#combine-note');
-const combineOk = $('#combine-ok');
-const combineCancel = $('#combine-cancel');
 const splitCancelButton = $('#split-cancel');
 const pressPullButton = $('#tool-press-pull');
 const chamferButton = $('#tool-chamfer');
@@ -859,10 +848,6 @@ function toggleExtrudeObject(id) {
 // to be picked. It has no draft yet; the pick continues as a profile Extrude (sketch-ui.js) or a face Extrude (extrudeSession).
 let extrudeEmpty = null;
 let extrudeInputSerial = 0; // tells one face Extrude's frozen input mesh from the next, for the face tint
-// Combine (Modify > Combine, a.k.a. Merge): { field, target, tools, operation, keep, notice, inputMesh }.
-// `field` is the active selection field ('target' | 'tools'); `inputMesh` is the model before the
-// combine, whose bodies are the ones that can be picked. The draft in the editor is the combine feature.
-let combineToolSignature = '';
 // An action outside any command that was refused or failed (a Fillet start on a selection it cannot round, a component change, a
 // joint drag): the canvas notice says it (docs/MESSAGES.md), not the status line. It lasts until the user acts next (userActed: a
 // press or a key, not navigation, the wheel, Tab or one inside the notice), the open commands change, another message replaces
@@ -1059,9 +1044,6 @@ const plainFaceExtrude = () => !extrudeSession?.profiles.length && !Object.keys(
 // Where the face Extrude's arrow stands: on its first face, or on the sketch profiles when they were picked first (a profile Extrude
 // a face was added to). { pivot, plane }.
 const extrudeAnchor = (session = extrudeSession) => session.handle ?? { pivot: session.pivot, plane: session.plane };
-const combineFeature = (id) => ({ id, type: 'combine', target: combineSession.target, tools: [...combineSession.tools], operation: combineSession.operation, keep: combineSession.keep });
-const candidateCombine = () => combineFeature(editor.state.draft.id);
-const isCombineValid = () => Boolean(combineSession) && isValid(combineFeature('x'));
 // A plain face Extrude's distance points the way its operation does (Join out, Cut in: extrude.js distanceFor).
 function distanceFollowsOperation() {
   const value = toNumber(extrudeSession.texts.distance);
@@ -5111,116 +5093,6 @@ function choosePlane(support) {
   if (current().choosePlane(support)) render(editor.state);
 }
 
-// ---- Combine (Modify > Combine) -------------------------------------------------------
-// Pick the target body, then one or more tool bodies, on the canvas or in the Browser; the active
-// field (Target or Tools) takes the next pick. The draft in the editor is the `combine` feature and
-// is previewed through OCCT whenever the selection is valid; OK/Enter is one Undo step, Esc discards.
-const inputBodies = (state) => (combineSession?.inputMesh ?? state.mesh)?.bodies ?? [];
-const inputName = (state, id) => {
-  const index = inputBodies(state).findIndex((body) => body.id === id);
-  return index < 0 ? id : `Body${index + 1}`;
-};
-// Keeps the preview in step with the selection: a valid selection previews, an incomplete one shows
-// the bodies to pick from. Nothing here touches history.
-function afterCombineChange() {
-  const state = editor.state;
-  if (!combineSession || !state.draft || state.pending) return;
-  if (isCombineValid()) void editor.preview(candidateCombine());
-  else editor.discardPreview();
-  render(editor.state);
-}
-function combineBusy() {
-  const state = editor.state;
-  return !combineSession || !state.draft || state.pending || kernelState !== 'ready';
-}
-function combinePick(id) {
-  if (combineBusy() || !id || !inputBodies(editor.state).some((body) => body.id === id)) return;
-  Object.assign(combineSession, pickBody(combineSession, id));
-  afterCombineChange();
-}
-function canStartCombine() {
-  return canStartCommand({ skip: ['pattern'], bodies: 2 });
-}
-function beginCombine(index, initial, inputMesh) {
-  setCombineSession({ field: initial.field, target: initial.target, tools: [...initial.tools], operation: initial.operation, keep: initial.keep, notice: '', inputMesh });
-  setSelectedKeys([]);
-  setSelectedEdgeKeys([]);
-  setPreselectKey(null);
-  setPreselectEdgeKey(null);
-  setSelectionList([]);
-  setNotice('');
-  const session = combineSession;
-  if (!editor.begin(index === null ? { type: 'combine', target: initial.target, tools: [...initial.tools], operation: initial.operation, keep: initial.keep } : null, index)) setCombineSession(null);
-  setHighlighted(undefined);
-  render(editor.state);
-  if (!combineSession) return;
-  // A re-edit reads its bodies from the model as it was before the combine.
-  if (!inputMesh) {
-    void editor.inputMesh().then((mesh) => {
-      if (combineSession !== session || !mesh) return;
-      session.inputMesh = mesh;
-      render(editor.state);
-    });
-  }
-  if (isCombineValid()) void editor.preview(candidateCombine());
-}
-function startCombine() {
-  closeMenu();
-  if (!canStartCombine()) return;
-  const state = editor.state;
-  const seed = defaultSelection(state.mesh.bodies.map(({ id }) => id), selection);
-  beginCombine(null, { ...seed, operation: 'join', keep: false }, state.mesh);
-}
-function editCombine(index) {
-  const state = editor.state;
-  const feature = state.features[index];
-  if (sketchUI?.active || !isCombine(feature) || kernelState !== 'ready' || state.pending || state.draft || current().state.phase !== 'idle' ||
-      moveSession || faceSession || extrudeSession || roundSession || combineSession || splitUI?.active || planeSession || inspectUI?.active || solidAnalysisUI?.active || assetUI?.active || libraryUI?.active) return;
-  beginCombine(index, { ...feature, field: 'tools' }, null);
-}
-function renderCombine(state, { unavailable, combining }) {
-  combinePanel.hidden = !combineSession;
-  if (!combineSession) { combineToolSignature = ''; combineToolList.replaceChildren(); return; }
-  const session = combineSession;
-  const locked = !combining || state.pending || unavailable;
-  combineTargetButton.textContent = session.target ? inputName(state, session.target) : 'Select';
-  combineTargetButton.dataset.active = String(session.field === 'target');
-  combineTargetButton.setAttribute('aria-pressed', String(session.field === 'target'));
-  combineTargetButton.disabled = locked;
-  combineTargetClear.hidden = !session.target;
-  combineTargetClear.disabled = locked;
-  combineToolsButton.textContent = session.tools.length ? (session.tools.length === 1 ? '1 selected' : `${session.tools.length} selected`) : 'Select';
-  combineToolsButton.dataset.active = String(session.field === 'tools');
-  combineToolsButton.setAttribute('aria-pressed', String(session.field === 'tools'));
-  combineToolsButton.disabled = locked;
-  combineToolsClear.hidden = !session.tools.length;
-  combineToolsClear.disabled = locked;
-  const signature = JSON.stringify(session.tools.map((id) => [id, inputName(state, id)]));
-  if (signature !== combineToolSignature) {
-    combineToolSignature = signature;
-    combineToolList.replaceChildren(...session.tools.map((id) => {
-      const item = document.createElement('li');
-      item.dataset.body = id;
-      const name = document.createElement('span');
-      name.textContent = inputName(state, id);
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.dataset.remove = id;
-      remove.textContent = '×';
-      remove.title = `Remove ${name.textContent} from the tools`;
-      remove.setAttribute('aria-label', `Remove ${name.textContent} from the tools`);
-      item.append(name, remove);
-      return item;
-    }));
-  }
-  combineToolList.querySelectorAll('button').forEach((button) => { button.disabled = locked; });
-  combineOperation.value = session.operation;
-  combineOperation.disabled = locked;
-  combineKeep.checked = session.keep;
-  combineKeep.disabled = locked;
-  showPanelMessage(combineNote, combineLineText(state), { command: 'combine' });
-  combineOk.disabled = locked || !isCombineValid();
-}
 function canStartPattern() {
   return canStartCommand({ bodies: 1 });
 }
@@ -5244,38 +5116,7 @@ if (patternButton) patternButton.addEventListener('click', () => startPattern('r
 if (patternMenuItems.rect) patternMenuItems.rect.addEventListener('click', () => startPattern('rectangular'));
 if (patternMenuItems.circ) patternMenuItems.circ.addEventListener('click', () => startPattern('circular'));
 if (patternMenuItems.path) patternMenuItems.path.addEventListener('click', () => startPattern('path'));
-combineButton.addEventListener('click', startCombine);
-combineMenuItem.addEventListener('click', startCombine);
-combineOk.addEventListener('click', () => { void confirm(); });
-combineCancel.addEventListener('click', cancelAll);
-combineTargetButton.addEventListener('click', () => { if (!combineBusy()) { combineSession.field = 'target'; combineSession.notice = ''; render(editor.state); } });
-combineToolsButton.addEventListener('click', () => { if (!combineBusy()) { combineSession.field = 'tools'; combineSession.notice = ''; render(editor.state); } });
-combineTargetClear.addEventListener('click', () => {
-  if (combineBusy()) return;
-  Object.assign(combineSession, { target: '', field: 'target', notice: '' });
-  afterCombineChange();
-});
-combineToolsClear.addEventListener('click', () => {
-  if (combineBusy()) return;
-  Object.assign(combineSession, { tools: [], field: 'tools', notice: '' });
-  afterCombineChange();
-});
-combineToolList.addEventListener('click', (event) => {
-  const remove = event.target instanceof Element ? event.target.closest('button[data-remove]') : null;
-  if (!remove || combineBusy()) return;
-  Object.assign(combineSession, { tools: combineSession.tools.filter((id) => id !== remove.dataset.remove), notice: '' });
-  afterCombineChange();
-});
-combineOperation.addEventListener('change', () => {
-  if (combineBusy()) return;
-  combineSession.operation = combineOperation.value;
-  afterCombineChange();
-});
-combineKeep.addEventListener('change', () => {
-  if (combineBusy()) return;
-  combineSession.keep = combineKeep.checked;
-  afterCombineChange();
-});
+installCombineUI();
 
 // ---- Move/Copy ------------------------------------------------------------------
 // Select bodies (click, Ctrl/Shift-click, or Browser rows), then the gizmo drives one rigid

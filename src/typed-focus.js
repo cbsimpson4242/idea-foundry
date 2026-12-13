@@ -1,5 +1,5 @@
 // Typed values ready at once: the small rules that put the cursor in a command's value field the moment the command needs a value,
-// and let Tab go round the values drawn on the canvas. Used by main.js (the typed handle of Shell, Fillet / Chamfer, Press Pull
+// and let Tab go round the values drawn on the canvas. Used by typed-handles.js, primitive-ui.js and command-lifecycle.js (the typed handle of Shell, Fillet / Chamfer, Press Pull
 // and face Extrude, a new primitive's dimension labels) and modify-ui.js (Offset Face's Distance).
 //
 // A field is focused once when it first becomes the value to type, never on later renders, so a click elsewhere (a face picked

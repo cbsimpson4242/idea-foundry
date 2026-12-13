@@ -836,7 +836,7 @@ export function createFormUI({ editor, viewport, container, changed, canStart, p
       input.addEventListener('input', () => { if (live()) { session.texts[key] = input.value; afterChange(); } });
     }
     el.ok.addEventListener('click', () => { void confirm().then(changed); });
-    // Cancel is main.js's: it also discards the editor draft.
+    // Cancel is command-lifecycle.js's (cancelAll): it also discards the editor draft.
   }
   return {
     panelMessage,

@@ -32,12 +32,12 @@ const INIT_MS = { parallel: 20000, single: 40000 }; // compiled, not yet ready (
 export const CANCELLED = 'Evaluation cancelled.';
 const NOT_READY = 'The geometry engine is not ready yet. Please wait a moment.';
 export const CRASHED = 'The geometry engine stopped unexpectedly and is being restarted. The model on screen is unchanged; try again in a moment.';
-// main.js shows reload.js updatedText() in its place, which knows whether Ctrl+R would bring unsaved work back.
+// render.js shows reload.js updatedText() in its place, which knows whether Ctrl+R would bring unsaved work back.
 const UPDATED = 'The app was updated. Save your work, then press Ctrl+R to reload.';
 export const REPLACED = 'The geometry engine was replaced while it was busy.';
 
 // `cacheWrites: false`: this engine reads the shapes kept on this computer but never writes or evicts any (geometry-cache.js): the
-// engines of hidden documents (main.js createHiddenDocument) that build linked parts in the background.
+// engines of hidden documents (open-documents.js createHiddenDocument) that build linked parts in the background.
 // `share()`: the store project whose shared geometry this engine reads and adds to ({ project, machine, save, command } or null;
 // geometry-share.js), asked before every evaluation and by `shareChanged()`, and told to the worker when it changes (and to every new
 // worker). A project whose fetched shapes stopped an engine ({ shared: { crashed } }), or that was rebuilt from scratch, is fetched
@@ -351,7 +351,7 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
     },
     cancelDrawing() { drawing?.cancel(new Error('Drawing views stopped.')); },
     releaseDrawing() { drawing?.dispose(); drawing = null; },
-    // The document's tab is no longer shown (main.js document tabs): its analysis worker, and the exact bodies it holds, go; the next
+    // The document's tab is no longer shown (document-switching.js): its analysis worker, and the exact bodies it holds, go; the next
     // analysis starts a fresh one. The modeling worker and its checkpoints stay.
     releaseAnalysis() { analysis.reset(); },
     // A newer answer is already known (the panel's own cache): the request still waiting is not needed. The worker is kept.

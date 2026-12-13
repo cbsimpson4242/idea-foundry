@@ -53,7 +53,7 @@ const sameModel = (stored, fresh, what) => {
 const move = (t, r = [0, 0, 0]) => ({ id: 'f9', type: 'move', bodies: ['f2'], t, r, pivot: [0, 0, 0] });
 
 // ---- Picks, as the interface makes them -------------------------------------------------------------------------------------
-// Press Pull of one flat face (main.js faceEditPick, flatFaceEntry with the face's name): plane, pivot at the face's centre, faceRef.
+// Press Pull of one flat face (move-ui.js faceEditPick, flatFaceEntry with the face's name): plane, pivot at the face's centre, faceRef.
 function pressPull(id, face, mesh, distance, tilt = [0, 0]) {
   const pieces = mesh.faces.filter((item) => item.body === face.body && item.index === face.index);
   const min = [0, 1, 2].map((axis) => Math.min(...pieces.map((item) => item.bounds.min[axis])));

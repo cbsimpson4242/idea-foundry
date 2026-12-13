@@ -739,7 +739,7 @@ export function render(state, { drag: dragging = false } = {}) {
   setData('previewBodyVolumes', state.previewFeature ? JSON.stringify((state.previewMesh?.bodies ?? []).map(({ id, volume }) => [id, volume])) : null);
   setData('previewBodies', state.previewFeature ? state.previewMesh?.bodies.length ?? 0 : null);
   // Read-only test hooks for Move/Copy: selection, the live Move draft, and per-body bounds on screen.
-  setData('openCommand', openNow?.kind ?? null); // the open command's kind (main.js openCommand), for message-place tests
+  setData('openCommand', openNow?.kind ?? null); // the open command's kind (command-flow-ui.js openCommand), for message-place tests
   setData('selected', selection.length ? JSON.stringify(selection) : null);
   setData('moving', movingEdit ? 'true' : null);
   setData('moveDraft', movingEdit ? JSON.stringify(state.draft) : null);

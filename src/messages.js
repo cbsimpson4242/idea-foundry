@@ -90,9 +90,9 @@ export const stepsKey = (steps) => (steps?.length ? `steps:${steps.map((step) =>
 // instant, so the order the panels draw in does not matter). Inputs (all optional):
 //   open        the open command ({ kind }) or null
 //   editor      the editor's error: { raw, command } (raw '' when none)
-//   panelText   what the open command's panel line shows for this state (main.js panelLineText), '' when it has none
+//   panelText   what the open command's panel line shows for this state (message-routing.js panelLineText), '' when it has none
 //   blocked     a blocked start's reason (command-flow.js), transient: it ends with the user's next action
-//   blockedLine true when the open command's panel has a line the reason can take over (main.js FLOW_LINES)
+//   blockedLine true when the open command's panel has a line the reason can take over (message-routing.js FLOW_LINES)
 //   app         failures of the app, most important first: [{ kind: 'view' | 'engine' | 'project' | 'unexpected' | 'refused' | 'drawing', text, raw }]
 //   steps       failedSteps(state)
 //   dismissed   the keys of the notices the user dismissed (a Set, or one key)

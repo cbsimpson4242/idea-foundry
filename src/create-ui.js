@@ -76,7 +76,7 @@ const ROWS = {
   'boundary-fill': ['tools', 'cells', 'operation'],
 };
 
-// `instant` (main.js instantCommand, optional): the Hole's instant preview. `live()` is asked on each drag event of a hole handle:
+// `instant` (instant-command.js instantCommand, optional): the Hole's instant preview. `live()` is asked on each drag event of a hole handle:
 // true when the event's candidate is drawn at once (hole-preview.js) and the exact build waits for the pointer to rest or let go;
 // false, and the exact preview is asked for at once as before. `end()` forgets the proxy and any pending ask.
 export function createCreateUI({ editor, viewport, container, changed, canStart, prepare, kernelReady, formatMm, sketchHidden = () => false, instant = null }) {
@@ -184,7 +184,7 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
   }
 
   // ---- Lifecycle ---------------------------------------------------------------------------------
-  // A Hole's diameter and depth as last committed (main.js remembers them, remembered.js), else the built-in defaults.
+  // A Hole's diameter and depth as last committed (remembered-values.js remembers them, remembered.js), else the built-in defaults.
   const lastValues = createRemembered();
   const rememberedSize = (name, fallback) => lastValues.get(name, fallback, (text) => typeof text === 'string' && fieldNumber(text) > 0);
   function blank(kind) {
@@ -454,7 +454,7 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
     if (geometryMemo.ghost === undefined) geometryMemo.ghost = holeGhost(value.candidate, value.axes, value.depths);
     return geometryMemo.ghost;
   }
-  // The hole candidate an exact build would be asked for now (main.js's instant command), or null.
+  // The hole candidate an exact build would be asked for now (instant-previews.js holeCommand), or null.
   const holeCandidate = () => (session?.kind === 'hole' && isDraft() && isValid() ? candidate() : null);
 
   function setRef(index, edge) {
@@ -1115,7 +1115,7 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
     }
     for (const [key, index] of [['ref1-distance', 0], ['ref2-distance', 1]]) el[key].addEventListener('input', () => { if (live() && session.refs[index]) { session.refs[index].text = el[key].value; afterChange(); } });
     el.ok.addEventListener('click', () => { void confirm().then(changed); });
-    // Cancel is main.js's: it also discards the editor draft.
+    // Cancel is command-lifecycle.js's (cancelAll): it also discards the editor draft.
   }
   return {
     panelMessage,
@@ -1127,7 +1127,7 @@ export function createCreateUI({ editor, viewport, container, changed, canStart,
     holeGeometry, ghost, holeCandidate,
     // Ask for the exact preview of the current values now (the instant command's pacer, when a drag rests).
     refresh: () => { if (session && isDraft()) afterChange(); },
-    // The hole depth's typed field at its arrow (main.js gizmoFieldView): { gizmo: { spot, obstacles }, session, key, choose, text }.
+    // The hole depth's typed field at its arrow (typed-handles.js gizmoFieldView): { gizmo: { spot, obstacles }, session, key, choose, text }.
     gizmoView: () => (session?.kind === 'hole' && isDraft() ? {
       gizmo: { spot: (key) => spots[key] ?? null, obstacles: () => boxes }, session, key: spots[session.fieldHandle] ? session.fieldHandle : null,
       choose: (key) => { session.fieldHandle = key; }, text: session.texts.depth,

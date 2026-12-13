@@ -38,7 +38,7 @@ const namedMove = (mesh, step) => MOVE_PATHS.reduce((out, path) => (at(out, path
 const edgeRecord = (mesh, ref) => (ref.segment
   ? mesh.edges.find((edge) => (near(edge.a, ref.segment.a) && near(edge.b, ref.segment.b)) || (near(edge.a, ref.segment.b) && near(edge.b, ref.segment.a)))
   : mesh.edges.find((edge) => edge.curve === 'CIRCLE' && edge.body === ref.curve.body && near(curveFromSamples(edge.points, edge.body).curve.center, ref.curve.center)));
-// A construction step with the names its pickers store (construct-scene.js / main.js: snapshotName beside each snapshot; on an axis or
+// A construction step with the names its pickers store (construct-scene.js / construction-ui.js: snapshotName beside each snapshot; on an axis or
 // a point, a plane slot's face and a point on a face's face in `refNames` too, its `faceNames` as the version before wrote them).
 function namedConstruction(mesh, step) {
   const slots = step.method === 'threePoints' ? ['p0', 'p1', 'p2'] : Object.keys(step).filter((key) => !['id', 'type', 'method', 'faceNames', 'distance', 'angle', 'position', 'along'].includes(key));

@@ -854,7 +854,7 @@ export function createAssetUI({ editor, container, kernel, viewport, resolveDocu
       renderStatus();
     },
     render: renderStatus,
-    // The text its status line shows for this state, the editor's error included (main.js routes messages by it: docs/MESSAGES.md).
+    // The text its status line shows for this state, the editor's error included (render.js routes messages by it: docs/MESSAGES.md).
     panelMessage(st = state()) { return session && !panel.hidden ? session.error || (session.began ? st.error : '') : ''; },
     // What the status line says: what the panel expects, never a problem. With the panel shown its line says the problem; the
     // sessions without a panel (the file chooser, a canvas drop) report theirs through notify(text, true), the canvas notice

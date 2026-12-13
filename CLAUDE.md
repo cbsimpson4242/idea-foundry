@@ -12,6 +12,9 @@ and no TypeScript. Geometry comes from OpenCascade (OCCT) compiled to WebAssembl
 ## Layout
 
 - `src/main.js` wires the app together; `index.html` holds the shell markup (ribbon, panels, dialogs).
+  The parts it wires (`render.js`, `command-flow-ui.js`, `command-lifecycle.js`, each command's `*-ui.js`, …) share live
+  state through `src/app-state.js` and `src/selection-state.js` (read the binding, write through its setter), page elements
+  through `src/app-elements.js`, and reach the few functions main.js keeps through `src/app-hooks.js`.
 - `src/kernel.worker.js` runs OCCT in a web worker; `src/kernel-client.js` routes requests, cancellation and
   stale-reply rejection; `src/kernel.js` evaluates the feature list into exact solids, meshes and face records.
   `src/analysis-client.js` runs Inspect analyses in a separate worker.

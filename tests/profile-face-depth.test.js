@@ -4,7 +4,7 @@ import { frameOf, planeFromNormal, planePoint } from '../src/frames.js';
 import { coplanar, profileBehindFace, rayPlaneDepth } from '../src/profile-face-depth.js';
 
 // A face Extrude's plain click on a profile over a flat face takes the face when the profile lies on it or behind it
-// (src/profile-face-depth.js, main.js extrudeFaceFirst). These rays and planes stand in for the viewport's.
+// (src/profile-face-depth.js, extrude-ui.js extrudeFaceFirst). These rays and planes stand in for the viewport's.
 const sub = (a, b) => a.map((c, i) => c - b[i]);
 const add = (a, b, s = 1) => a.map((c, i) => c + b[i] * s);
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];

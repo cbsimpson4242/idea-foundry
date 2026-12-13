@@ -53,7 +53,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 /* A narrow window keeps every app-bar button: the name goes first, then the project tab and status shrink. */
 @media (max-width: 560px) { #app-bar { gap: 6px; } .brand h1 { display: none; } .doc-tabs-bar { margin-left: 4px; } .doc-tab { min-width: 56px; padding: 0 2px 0 6px; } }
 /* The status line never shows an error (messages.js): failures are in the open panel or the canvas notice. */
-/* The geometry engine has been working for longer than a moment (data-busy, main.js), or is starting: a small spinning ring in the
+/* The geometry engine has been working for longer than a moment (data-busy, engine-status.js), or is starting: a small spinning ring in the
    accent colour before the status text, which then reads in the main text colour. */
 #status[data-busy="true"], #status[data-state="loading"] { color: var(--text); }
 #status[data-busy="true"]::before, #status[data-state="loading"]::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 6px; border: 1.5px solid var(--line-soft); border-top-color: var(--accent); border-radius: 50%; vertical-align: -1px; animation: status-spin 0.8s linear infinite; }

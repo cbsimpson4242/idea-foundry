@@ -256,7 +256,7 @@ export function createSplitUI({ editor, viewport, changed, canStart, prepare, ke
     });
     el.extend.addEventListener('change', () => { if (live()) { session.extend = el.extend.checked; session.notice = ''; afterChange(); } });
     el.ok.addEventListener('click', () => { void confirm().then(changed); });
-    // Cancel is main.js's: it also discards the editor draft.
+    // Cancel is command-lifecycle.js's (cancelAll): it also discards the editor draft.
   }
   return {
     panelMessage,

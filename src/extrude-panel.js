@@ -1,5 +1,5 @@
 // The Extrude option rows (Fusion's dialog order: Start, Direction, Extent, Distance, Taper Angle, Side 2, Operation) of the one
-// Extrude panel, which sketch-profile Extrude and face Extrude share (one instance, made by main.js). It builds the rows around the panel's existing Distance row and
+// Extrude panel, which sketch-profile Extrude and face Extrude share (one instance, made by extrude-ui.js). It builds the rows around the panel's existing Distance row and
 // Operation select, keeps their text state (extrude-options.js `optionTexts`), and owns the three object pick fields (start
 // object, side 1 object, side 2 object). It never touches the editor: the owner previews on `change` and routes a canvas pick
 // to `pick` while `picking` names a field. Ids are `${prefix}-start`, `${prefix}-direction`, ... so tests can drive them.

@@ -46,7 +46,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  // A click on a flat face inside this profile Extrude hands it over to the face Extrude (handOffExtrusion).
  const $=s=>document.querySelector(s);
  const panel=$('#sketch-panel'), layer=$('#sketch-layer'), tree=$('#browser-sketches');
- // The one Extrude panel (main.js owns it and its option rows, `extrudeOptions`); a profile Extrude fills its Distance, Operation,
+ // The one Extrude panel (extrude-ui.js owns it and its option rows, `extrudeOptions`); a profile Extrude fills its Distance, Operation,
  // note and OK while it runs.
  const distanceInput=$('#extrude-distance'),operationInput=$('#extrude-operation'),extrudeError=$('#extrude-error'),extrudeOk=$('#extrude-ok');
  const skPatPanel=$('#sketch-pattern-panel');
@@ -62,20 +62,20 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  // reach, which the kernel works out with every preview; picking a body in Objects makes the list the user's own.
  let autoTargets=false,explicitOperation=false,extrudePreview=Promise.resolve(false),extrudeAnchor=null,extrudeFrame=null,lastShown=null,extrudeInput=null,extrudeSource=null;
  // A note in the panel's line that waits for the model before the step (extrusionNotice `untilInput`), and whether this profile
- // Extrude has needed that model as a pick target for faces (wantFacePick, main.js).
+ // Extrude has needed that model as a pick target for faces (wantFacePick, extrude-ui.js).
  let inputNote='',facePick=false;
  // Each canvas arrow edits the value its current arrow names ('distance' or 'distance2'); see extrusionArrows.
  const arrowKeys=['distance','distance2'];
  const setArrowValue=(key,raw)=>{if(key==='distance')distanceInput.value=raw;else extrudeOptions.setText('distance2',raw);};
  // The taper each arrow's grip edits: side 2 of Two Sides has its own; Symmetric shares side 1's.
  const taperKey=slot=>slot===1&&extrudeOptions.texts.direction==='two'?'taper2':'taper';
- // A distance arrow drag draws its instant preview (main.js, extrude-proxy.js) when it can and asks for the exact build when the
+ // A distance arrow drag draws its instant preview (instant-previews.js, extrude-proxy.js) when it can and asks for the exact build when the
  // pointer rests or lets go (`instantHooks`: begin / live / end); otherwise each drag event previews exactly, as before.
  const gizmoHandlers=(slot)=>({start:()=>{viewport.setNavigationEnabled(false);instantHooks?.begin();},end:()=>{viewport.setNavigationEnabled(true);instantHooks?.end();},change:raw=>{if(phase!=='extrude')return;setArrowValue(arrowKeys[slot],raw);if(instantHooks?.live())liveExtrusion();else previewExtrusion();},
   taperChange:raw=>{if(phase!=='extrude')return;extrudeOptions.setText(taperKey(slot),raw);previewExtrusion();}});
  const extrudeGizmo=createProfileExtrudeGizmo(container,viewport,gizmoHandlers(0));
  const extrudeGizmo2=createProfileExtrudeGizmo(container,viewport,{...gizmoHandlers(1),id:'profile-extrude-gizmo-2',labelId:'profile-extrude-label-2',text:'Side 2 ',aria:'Canvas side 2 extrusion distance',avoid:()=>extrudeGizmo.placed});
- // A change of the shared option rows while this Extrude runs (main.js routes it here).
+ // A change of the shared option rows while this Extrude runs (extrude-ui.js routes it here).
  function extrudeOptionChanged(name){
   if(phase!=='extrude')return;
   const value=Number(distanceInput.value);
@@ -223,7 +223,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   });
   refresh();return extrudePreview;
  }
- // A drag event drawn instantly: the arrows follow the values on screen; the exact build waits (main.js asks for it).
+ // A drag event drawn instantly: the arrows follow the values on screen; the exact build waits (instant-previews.js asks for it).
  function liveExtrusion(){
   const value=candidate();error='';
   if(Number.isFinite(value.distance)&&(value.side2===undefined||Number.isFinite(value.side2.distance)))lastShown=value;
@@ -306,14 +306,14 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
    const source=geo().find(f=>f.id===justFinished.id),report=source?analyzeSketchCached(source):null;
    if(report&&!report.error&&report.profiles.length===1){profileSelection={sketch:source.id,keys:[report.profiles[0].key]};}
   }
-  // Nothing suitable selected: main.js opens Extrude empty, waiting for a profile or a face to be picked.
+  // Nothing suitable selected: extrude-ui.js opens Extrude empty, waiting for a profile or a face to be picked.
   if(!profileSelection)return false;
   if(!canStart())return true;
   const source=geo().find(f=>f.id===profileSelection.sketch);if(!source){profileSelection=null;say('The sketch is no longer in the model.');return true;}const analysis=analyzeSketchCached(source);
   if(analysis.error||!profileSelection.keys.length){say(analysis.error||'Select a closed profile.');return true;}
   beginExtrusion({type:'profile-extrude',sketch:source.id,profiles:[...profileSelection.keys],distance:10,operation:'new'});return true;
  }
- // A profile picked in the open, empty Extrude (main.js): the Extrude continues as a profile Extrude of it. { ok, error }.
+ // A profile picked in the open, empty Extrude (extrude-ui.js): the Extrude continues as a profile Extrude of it. { ok, error }.
  function extrudeProfiles(sketchId,keys){
   profileSelection={sketch:sketchId,keys:[...keys]};
   startExtrude(false);
@@ -756,7 +756,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   tool='select';positions=[];refresh();
  }
  function undo(redo=false){if(!draft||phase!=='draw')return;textUI.dismiss();draft[redo?'redo':'undo']();positions=[];selected=[];tangentStart=null;sweep=null;resetMod();resetTyping();note='';update();}
- // Returns true for the keys a sketch uses (main.js then does nothing more with them). Any other key is left to main.js, which
+ // Returns true for the keys a sketch uses (keyboard-shortcuts.js then does nothing more with them). Any other key is left to keyboard-shortcuts.js, which
  // lets through only the view keys and the radial menu key: a Solid shortcut must not start a second command from a sketch.
  function key(event){
   if(!active())return false;
@@ -833,7 +833,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
    const shortcuts={l:'line',r:'rectangle',c:'circle',a:'arc',s:'select',t:'trim',o:'offset',m:'move'};
    if(!event.ctrlKey&&!event.metaKey&&!event.altKey&&shortcuts[event.key.toLowerCase()]){setTool(shortcuts[event.key.toLowerCase()]);error='';refresh();return true;}
   }
-  // Not a sketch key: main.js passes on only the view and radial menu keys.
+  // Not a sketch key: keyboard-shortcuts.js passes on only the view and radial menu keys.
   return false;
  }
  function applyDimension(){
@@ -1062,7 +1062,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   const flags={active:active(),canStart:canStart(),idleEnabled,waiting:!active()&&extrudeWaiting(),patternPicking:Boolean(patternPicking()),phase};
   flags.idle=!flags.active&&flags.canStart&&idleEnabled;
   const picksBySketch=new Map();for(const key of idleSel){const id=key.slice(0,key.indexOf('|'));if(!picksBySketch.has(id))picksBySketch.set(id,new Set());picksBySketch.get(id).add(key);}
-  // A face Extrude open (main.js): the closed profiles of its sketch (of any shown sketch before the step while it has none) are
+  // A face Extrude open (extrude-ui.js): the closed profiles of its sketch (of any shown sketch before the step while it has none) are
   // picked like faces.
   const mix=phase===null?extrudeMix?.state()??null:null;
   const flagKey=JSON.stringify(flags);
@@ -1433,7 +1433,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
  }
  for(const [i,input] of [inputs.size,inputs.second].entries())input.addEventListener('input',()=>{const f=currentStep()?.fields[i];if(!f)return;if(input.value.trim()){typedTexts[f.key]=input.value;typedFrom[f.key]='panel';}else delete typedTexts[f.key];retype();});
  // What the open panel's message line shows for `state`: the sketch panel, the profile Extrude's panel or the sketch pattern's
- // (main.js routes the editor's error by it, from the state, not the page, as this module draws after the messages are placed).
+ // (render.js routes the editor's error by it, from the state, not the page, as this module draws after the messages are placed).
  function panelMessage(state){
   if(!phase)return '';
   return error||(phase==='extrude'?extrudeOptions.notice:'')||state.error||'';
@@ -1902,19 +1902,19 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   draw();markTree();
  }
  return {panelMessage,get active(){return active();},get planePicking(){return phase==='plane';},get selectedProfile(){return profileSelection;},get extrudeOptions(){return phase==='extrude'?extrudeOptions:null;},
-  // What a profile Extrude extrudes, for the panel's Profile chip (main.js): counts of closed profiles and open curves; null outside one.
+  // What a profile Extrude extrudes, for the panel's Profile chip (extrude-ui.js): counts of closed profiles and open curves; null outside one.
   get extrusionPick(){return phase==='extrude'&&extrusion?{profiles:extrusion.profiles.length,curves:extrusion.curves?.length??0,editing:extrusionIndex!==null}:null;},
-  // The participating bodies of the open profile Extrude, for the panel's Objects row (main.js): the list (null: every body, a step
+  // The participating bodies of the open profile Extrude, for the panel's Objects row (extrude-ui.js): the list (null: every body, a step
   // made before the list existed), the operation and whether the list is still the default. Null outside one.
   get extrudeTargets(){return phase==='extrude'&&extrusion?{targets:extrusion.targets??null,operation:operationInput.value,auto:autoTargets}:null;},
-  // A body picked for Objects (main.js): added, or removed when listed; the list is the user's own from then on.
+  // A body picked for Objects (extrude-ui.js): added, or removed when listed; the list is the user's own from then on.
   toggleExtrudeTarget(id){
    if(phase!=='extrude'||!extrusion||editor.state.pending||!TARGET_OPERATIONS.includes(operationInput.value))return false;
    // The operation on screen stays too (as when it is chosen): it is no longer re-inferred from every body, hidden ones included.
    extrusion.targets=toggleTarget(extrusion.targets??[],id);autoTargets=false;explicitOperation=true;void previewExtrusion();return true;
   },
   extrudeOptionChanged,extrudePickingChanged(){refresh();extrudePickingChanged();},extrudeProfiles,extrudeHint,
-  // A flat face clicked inside this profile Extrude (main.js): the Extrude continues as a face Extrude holding the profiles beside
+  // A flat face clicked inside this profile Extrude (extrude-ui.js): the Extrude continues as a face Extrude holding the profiles beside
   // the face (a mixed Extrude), in the same draft position. Ends this session (its draft too) and returns what it was: the candidate,
   // its timeline index (null: a new step), whether the operation was chosen and Objects is still the default, the arrow's anchor and
   // sketch plane (the handle stays on the item picked first) and the model before the step. Null when there is nothing to hand
@@ -1929,16 +1929,16 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
   },
   // A note in the panel's line; `untilInput`: it is about the model before the step not having come yet, and goes when it comes.
   extrusionNotice(message,{untilInput=false}={}){if(phase!=='extrude')return;inputNote=untilInput&&!extrudeInput?message:'';say(message);},
-  // The profiles of a face Extrude whose last face was taken away (main.js): it continues as this profile Extrude, in the same draft
+  // The profiles of a face Extrude whose last face was taken away (extrude-ui.js): it continues as this profile Extrude, in the same draft
   // position, with the operation and Objects as they were.
   continueExtrusion(feature,index,carried){if(phase)return false;beginExtrusion(clone(feature),index,carried);return phase==='extrude';},get extrudeInputMesh(){return phase==='extrude'?extrudeInput:null;},
-  // The model before the step as a pick target for faces, built only once the canvas is clicked (main.js asks with wantFacePick,
+  // The model before the step as a pick target for faces, built only once the canvas is clicked (extrude-ui.js asks with wantFacePick,
   // which says whether that is new), so pointer moves and an Extrude of profiles alone cost no pick mesh.
   // The sketch plane of a profile target a face Extrude takes (`data-mix`), or null.
   profilePlane(node){return node instanceof Element?profilePlanes.get(node)??null:null;},
   get extrudeFacePickMesh(){return phase==='extrude'&&facePick?extrudeInput:null;},
   wantFacePick(){if(phase!=='extrude'||facePick)return false;facePick=true;return true;},
-  // The profile Extrude as its instant preview needs it (main.js): the candidate, the sketch plane and profiles, whether the
+  // The profile Extrude as its instant preview needs it (instant-previews.js): the candidate, the sketch plane and profiles, whether the
   // operation was chosen (else the kernel infers it), whether Objects is still the default (inferred too), the model before the step. Null outside a solid profile Extrude.
   instantExtrusion(){
    if(phase!=='extrude'||!extrusion||!extrudeSource||extrudeOptions.picking)return null;

@@ -7,7 +7,7 @@
 // Move gizmo's drag view (move-drag-view.js) is the first command that worked this way; this module is the general form.
 //
 // Providers so far: Fillet / Chamfer (round-proxy.js), Press Pull (face-proxy.js), face and sketch profile Extrude and a new Box or
-// Cylinder (extrude-proxy.js), Shell (shell-proxy.js); main.js instantCommand wires each one's drags, typed values and OK.
+// Cylinder (extrude-proxy.js), Shell (shell-proxy.js); instant-command.js instantCommand wires each one's drags, typed values and OK.
 // Adding a proxy for another command: write a provider (round-proxy.js roundInstantProvider is the Fillet / Chamfer one)
 //   kind                     a short name; the viewport publishes it as canvas[data-instant-preview] while the proxy shows.
 //   candidate                the feature the command stands for now: what OK would commit. Null while its values are not valid.
@@ -22,7 +22,7 @@
 //                            when the command moves geometry rather than adding or removing it: face-proxy.js); null when this
 //                            candidate cannot be drawn. It must be pure: the result is memoised by base and candidate.
 // featureProvider() below makes the provider of a command whose candidate is one feature.
-// and in main.js render(): `const instant = instantPreview({ provider, state, memo })` (one createProxyMemo per command); show
+// and in render.js render(): `const instant = instantPreview({ provider, state, memo })` (one createProxyMemo per command); show
 // `instant.shown` (the base, or the proxy's own mesh) and hand `instant.proxy` to viewport.setInstantPreview (null clears it); report `working` with a quiet
 // "refining…" while it shows. When a drag drives the candidate, ask for the exact build through createExactPacer (begin() on
 // pointer down, change({ live: true }) per event, end() on release) instead of per event; typed values ask at once. Regions

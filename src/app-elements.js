@@ -38,9 +38,9 @@ export const createMenuButton = $('#create-menu-button');
 export const createMenu = $('#create-menu');
 export const undoButton = $('#undo');
 export const redoButton = $('#redo');
-// The selection and visibility commands the palette lists (enabled by render, which first runs before the rest of this module has).
+// The selection and visibility commands the palette lists (enabled by render.js render()).
 export const quickCommands = { all: $('#select-all-bodies'), invert: $('#select-invert'), none: $('#select-none'), hide: $('#hide-selected'), isolate: $('#isolate-selected'), showAll: $('#show-all-bodies') };
-// The selection-mode strip (read by render, which first runs before the rest of this module has).
+// The selection-mode strip (read by render.js render()).
 export const selectModeButtons = [...document.querySelectorAll('#select-modes [data-select-mode]')];
 export const panelTitle = $('#panel-title');
 export const panelRows = Object.fromEntries(SLOTS.map((slot) => [slot, panel.querySelector(`.panel-row[data-slot="${slot}"]`)]));

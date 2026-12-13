@@ -3,7 +3,7 @@ import { curveOf, coordinates } from './sketch-model.js';
 import { curveSamples } from './sketch-geometry.js';
 
 // Screen-space picking of the reference geometry the viewport draws without model triangles: construction axes and points
-// (and, for the Construct command, finished sketch points, lines and curves). main.js publishes what is on screen after every
+// (and, for the Construct command, finished sketch points, lines and curves). render.js publishes what is on screen after every
 // render (`publishMarks`) together with the viewport's projection; every command's field picker asks `pickMark` first, so a
 // construction axis or point is accepted wherever the command takes an axis or a point (Revolve, Pattern, Split, Hole, Measure,
 // sketch Project, the Construct command itself).

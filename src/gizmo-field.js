@@ -1,12 +1,12 @@
 // Typed handles: the small dark pill beside a gizmo handle. While the handle is dragged it shows the live value, read-only; when
-// the drag ends (or the handle is clicked, or a command with one value to type first starts: main.js openGizmoField) it stays
+// the drag ends (or the handle is clicked, or a command with one value to type first starts: typed-handles.js openGizmoField) it stays
 // there as an editable field holding the value, focused with its text selected, so typing a number replaces it. A handle with two
 // values (a Move plane handle) gets two small fields side by side.
 // It is a second view of a command panel's fields, never a second source of truth: the caller says what each slot shows (the
 // panel field's text) and is told what was typed (`onInput`), which it hands to the panel field as if it had been typed there.
 // Enter and Esc are left to the app's own key handling, so they do what they do from the panel field (OK and Cancel of the
 // command). Tab moves between the pill's fields; past the last (or before the first) one it asks `onTab(backwards)` whether the
-// caller moved the field to another handle (main.js goes round the handles shown, back to the first after the last), and
+// caller moved the field to another handle (typed-handles.js goes round the handles shown, back to the first after the last), and
 // otherwise leaves focus to the page's own order.
 //   const field = createGizmoField(container, { onInput(index, text), onTab(backwards) -> boolean, onFocus(), before, avoid })
 //   field.update(null)                hidden; focus inside it is let go, so the app's shortcuts work again

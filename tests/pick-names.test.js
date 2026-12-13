@@ -25,7 +25,7 @@ before(async () => initializeKernel({ wasmBinary: await readFile(fileURLToPath(i
 const XY = { origin: 'XY' };
 const run = (features) => evaluateDocument(resolveFeatures(features));
 const sameName = (x, y) => JSON.stringify(x ?? null) === JSON.stringify(y ?? null);
-// What a pick on an edge record stores (main.js edgeReferenceOf).
+// What a pick on an edge record stores (round-ui.js edgeReferenceOf).
 const edgeReferenceOf = ({ a, m, b, d, name }) => ({ a, m, b, d, ...(name ? { name: structuredClone(name) } : {}) });
 // Press Pull of one flat face, as the interface picks it (tests/face-edit-naming.test.js pressPull).
 function pressPull(id, face, mesh, distance) {

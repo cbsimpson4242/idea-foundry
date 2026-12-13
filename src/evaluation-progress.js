@@ -1,5 +1,5 @@
 // How far a long modeling operation is (Open, Undo, Redo, a marker move, Suppress, a parameter change, a recovery restore), in the
-// status line's words. Pure rules; kernel.js reports, kernel.worker.js posts, main.js shows.
+// status line's words. Pure rules; kernel.js reports, kernel.worker.js posts, engine-status.js shows.
 //
 // The evaluator (kernel.js createDocumentEvaluator evaluate) calls its `onProgress` with:
 //   { phase: 'step', done, total, from, featureId }   a step starts: `done` of the `total` steps being replayed have finished;

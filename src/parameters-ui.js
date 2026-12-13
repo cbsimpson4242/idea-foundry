@@ -333,7 +333,7 @@ export function createParametersUI({ editor, changed, canStart = () => true, sel
   }
   return {
     get active() { return open; },
-    // The note line, and the editor's error of a change this panel is still committing (its note says it next): main.js routes
+    // The note line, and the editor's error of a change this panel is still committing (its note says it next): render.js routes
     // messages by it (docs/MESSAGES.md), so the refusal never reaches the canvas notice while the panel is open.
     panelMessage(st = state()) { return open ? (committing ? st.error : noteKind === 'error' ? note : '') : ''; },
     open: openDialog, close, render, attachListeners,

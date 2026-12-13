@@ -1,4 +1,4 @@
-// The Move/Copy command's session (main.js owns the DOM, the gizmo and the editor draft): which objects move, the move type and its
+// The Move/Copy command's session (move-ui.js owns the DOM, the gizmo and the editor draft): which objects move, the move type and its
 // references or typed values, Create Copy and the Set Pivot axes, and the Move feature they stand for. Pure; no DOM.
 //   session: { phase: 'select' | 'edit', type: 'free' | 'translate' | 'rotate' | 'point' | 'position', objectType: 'bodies' |
 //              'components' | 'sketches', components, sketches, texts: { tx, ty, tz, rx, ry, rz }, angleText, axis, from, to,

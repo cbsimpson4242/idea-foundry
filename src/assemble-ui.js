@@ -3,7 +3,7 @@
 // along its free motion, the joint glyphs and the Browser's Joints folder. Recipes and maths: joint-math.js; panel rules:
 // assemble-session.js; which joint moves what: joint-graph.js; the exact solve: joint-kernel.js (in the CAD worker). Every command
 // previews through the kernel; OK / Enter is one timeline step (or one re-edit) and one Undo; Esc / Cancel leaves the model as it was.
-// main.js routes canvas clicks, pointer moves, Browser rows, Enter / Esc and timeline Edit here while a command is active.
+// main.js (canvas clicks and pointer moves), body-rows.js (Browser rows) and keyboard-shortcuts.js (Enter / Esc) route and timeline Edit here while a command is active.
 import { showPanelMessage } from './messages.js';
 import { MOTIONS, MOTION_LABELS, clampToLimits, dofsOf, driveValue, isAssemblyFeature, isJoint, isJointOrigin, motionOptions, restDrive } from './joint-math.js';
 import { drivingJoint, groundPlan, jointSide2, lockedBy } from './joint-graph.js';

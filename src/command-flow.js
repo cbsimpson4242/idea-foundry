@@ -1,6 +1,6 @@
 // Command flow: what happens when a Solid command is started while another is open (Fusion's behaviour: the open one is
-// accepted first), why a command cannot start right now, and the Repeat command. Pure rules only: main.js owns the DOM,
-// the sessions and the editor, and asks these functions what to do.
+// accepted first), why a command cannot start right now, and the Repeat command. Pure rules only: command-flow-ui.js owns the DOM
+// side, reads the sessions and the editor, and asks these functions what to do.
 
 // A ribbon button or menu item stands for one command; the ribbon button, its menu twin and its key all share an id
 // ("tool-round", "modify-menu-round" and F are all "fillet"), so starting the command that is already open is recognised.
@@ -20,7 +20,7 @@ export function commandIdOf(id = '', { analysis = '' } = {}) {
   return text || null;
 }
 
-// The id of the command a running session belongs to, from what main.js knows about it.
+// The id of the command a running session belongs to, from what command-flow-ui.js knows about it.
 export const PATTERN_IDS = { rectangular: 'pattern-rect', circular: 'pattern-circ', path: 'pattern-path' };
 export function sessionCommandId(kind, detail = '') {
   if (kind === 'pattern') return PATTERN_IDS[detail] ?? 'pattern-rect';

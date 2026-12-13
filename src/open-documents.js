@@ -1,5 +1,6 @@
 // The open documents (document tabs): each with its own editor and geometry engine, the `kernel` facade that forwards to the shown
-// one, and the hidden documents linked parts build in. main.js creates the first document and switches between them.
+// one, and the hidden documents linked parts build in. main.js creates the first document;
+// document-switching.js switches between them.
 import { createDocumentList } from './documents.js';
 import { dragFrameFits, scheduleDragRender } from './drag-frames.js';
 import { createEditor } from './editor.js';

@@ -136,8 +136,6 @@ provideHooks({
 });
 const $ = (selector) => document.querySelector(selector);
 
-// Assemble (assemble-ui.js): New Component, Joint, As-built Joint, Joint Origin, Rigid Group, Drive Joints, Joint Limits, Motion Link.
-// Modify > Change Parameters (parameters-ui.js): a docked, non-modal dialog; it changes the document only through editor.changeParameters.
 installBrowserFolders({ inspectMenuButton });
 inspectMenu.replaceChildren(...analysisMenuCommands('inspect').map((command) => {
   const item = document.createElement('button');
@@ -158,17 +156,7 @@ setInspectMenuMeasure($('#inspect-menu-measure'));
 installCommandFlow();
 
 const sketchName = (state, id) => (state.features.some((feature) => feature.id === id && feature.type === 'sketch') ? displayName(state.features, id) : 'Sketch');
-// The kernel client's last report (kernel-client.js onState): download progress, single-threaded mode, whether Restart helps.
 let pressed = null;
-// Split Body (Modify > Split Body): see split-ui.js. Its session lives there; main.js hands it the viewport, the editor and a few callbacks.
-// Offset Face, Draft, Scale, Split Face, Delete and Remove (modify-ui.js); Press Pull routes to it, to Fillet or to Extrude.
-// Inspect > Measure: a read-only command with its own selection; see inspect-ui.js.
-// Insert ▸ Canvas, SVG, DXF and Decal (insert-ui.js).
-// Linked parts (parts-ui.js).
-
-
-
-
 
 try {
   // After every viewport frame. The sketch layer is rebuilt only when the view moved: render() already redraws it for any sketch change
@@ -562,9 +550,6 @@ installMessageListeners();
 installEngineStatus();
 
 installSafetyNet();
-
-
-
 
 // Move/Copy panel and gizmo placement.
 const candidateFaceSafe = () => (faceSession && editor.state.draft?.type === 'face' ? candidateFace() : null);

@@ -172,7 +172,7 @@ export async function exerciseExtrudeDrag(page, label = '') {
   await page.getByRole('button', { name: 'Fit view' }).click();
   await page.mouse.move(8, 8);
 
-  // `expected`: the Distance it opens with: 10 mm the first time, then the distance last committed (remembered values, main.js);
+  // `expected`: the Distance it opens with: 10 mm the first time, then the distance last committed (remembered values, remembered-values.js);
   // the steps below start from 10 mm, so a remembered one is typed back to 10.
   async function openExtrude(expected = '10') {
     await page.getByRole('button', { name: 'Fit view' }).click(); // a clickable cap: at the far zoom its rim is within the edge pick radius

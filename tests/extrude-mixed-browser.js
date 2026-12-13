@@ -1074,7 +1074,7 @@ export async function exerciseExtrudeMixedCost(page, mode) {
   await frames(page, 2);
   assert.equal(await builds(), 0, 'a face hovered builds no body pick mesh');
   // The click builds it once: the profile Extrude needs it to pick the face, and hands the Extrude over to the face Extrude, which
-  // picks on the same model and keeps it (main.js extrudeHandoverPick), so nothing in between drops and rebuilds it.
+  // picks on the same model and keeps it (extrude-ui.js extrudeHandoverPick), so nothing in between drops and rebuilds it.
   await page.mouse.click(top.x, top.y);
   await pickIs(page, 'mixed');
   await waitChip(page, '1 sketch profile, 1 face');

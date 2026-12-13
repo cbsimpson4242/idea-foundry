@@ -5,7 +5,7 @@
 // pickers and downloads in file-io.js; the tab order and its rules in documents.js; this module only wires them to the open
 // documents and the page.
 //
-// Several projects can be open at once, one per tab, as in Fusion. Every open document (main.js) has its own editor and geometry
+// Several projects can be open at once, one per tab, as in Fusion. Every open document (open-documents.js) has its own editor and geometry
 // engine; what this module keeps per document is its project record (`doc.project`: name, whether it is named, the file it was
 // opened from or saved to, and the document state last saved). New opens a new Untitled tab; Open opens the file in a new tab, or in
 // the active one while that is an untouched empty Untitled document, and a file that is already open switches to its tab. Save, Save
@@ -57,7 +57,7 @@ const QUALITY_NOTE = 'The exact model is meshed again for the file. The chord is
 // `store` is the store project this document is bound to ({ id, save, savedAt, name }, store-ui.js) and `session` its draft session.
 const projectRecord = (editor) => ({ name: DEFAULT_PROJECT_NAME, named: false, handle: null, savedId: editor.state.documentId, savedName: DEFAULT_PROJECT_NAME, incoming: null, store: null, session: null, saving: false });
 
-// `documents` (main.js): the open documents and what can be done with them —
+// `documents` (document-switching.js): the open documents and what can be done with them —
 //   list, active, activate(doc) -> { ok, reason }, open({ reuse }) -> { doc, created, reason } (leaves the open command first, then
 //   reuses the untouched active tab or adds a new one), close(doc), step(delta), move(doc, index), whenReady(doc) -> boolean.
 // Each document is { id, editor, kernelState, restoring, closed, project }.
@@ -383,7 +383,7 @@ export function createProjectUI({ documents, kernelReady, canRun, nameBodies, re
   }
 
   // ---- Commands ---------------------------------------------------------------------------------------------------------
-  // A failure about `doc` (null: about no document, as an open that failed): it stays with that document (main.js fileNotify), also
+  // A failure about `doc` (null: about no document, as an open that failed): it stays with that document (document-switching.js fileNotify), also
   // when another tab is shown by the time it is said. `flags.save`: a failed save, kept until a save of `doc` works.
   const fail = (text, doc, flags) => notify(text, true, doc, flags);
   // Every command reads the document it acts on once, at its start, and finishes on that document even if another tab is shown by
@@ -584,7 +584,7 @@ export function createProjectUI({ documents, kernelReady, canRun, nameBodies, re
   }
 
   // Close a tab: with unsaved changes (or an open command's input, or a recovery copy still on its way in) it asks Save / Don't
-  // Save / Cancel first. Closing the last tab leaves a fresh Untitled one (main.js).
+  // Save / Cancel first. Closing the last tab leaves a fresh Untitled one (document-switching.js).
   async function closeDocument(doc = active()) {
     if (!doc || doc.closed || closing.has(doc) || dialogsOpen()) return false;
     closing.add(doc);
@@ -812,7 +812,7 @@ export function createProjectUI({ documents, kernelReady, canRun, nameBodies, re
   for (const [key, item] of Object.entries(items)) item?.addEventListener('click', () => { closeMenu(); void commands[key](); });
 
   // ---- Keyboard and page lifetime ---------------------------------------------------------------------------------------
-  // Registered before main.js's own shortcut handler, which returns early on Ctrl combinations it does not own.
+  // Registered before the app's own shortcut handler (keyboard-shortcuts.js), which returns early on Ctrl combinations it does not own.
   window.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && openExportDialog()) { event.preventDefault(); event.stopImmediatePropagation(); openExportDialog().close('cancel'); return; }
     if (event.key === 'Escape' && !menu.hidden && !dialog.open && !openExportDialog()) {

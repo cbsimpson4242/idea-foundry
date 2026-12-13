@@ -5,7 +5,7 @@
 //
 // The names are stored and resolved exactly as every other picker's (docs/TOPOLOGY_NAMING.md, "Which names a reference was stored
 // against"): the model table's records carry the names the mesh's records carry (`name`, marked `full: 23` or `full` where an earlier
-// version of the file names the item otherwise, with `mainName` and `priorName` for those versions' names), a pick stores the record's name as the other pickers do (main.js edgeReferenceOf,
+// version of the file names the item otherwise, with `mainName` and `priorName` for those versions' names), a pick stores the record's name as the other pickers do (round-ui.js edgeReferenceOf,
 // face-names.js storedFaceName), and the stored name's mark chooses the names it is matched against. An edge by topology-names.js
 // resolveEdgeIn (the stored name among the edges' names, its order among edges of the same names; then today's exact match of its
 // ends and midpoint, round.js edgeMatches), a face by face-names.js faceCandidates and pickCandidate (the stored name, then its stored
@@ -151,7 +151,7 @@ const faceGeometry = (face) => ({
   c: face.c, ...(face.k ? { k: face.k } : {}), ...(face.s ? { s: face.s } : {}),
   ...(face.y ? { y: { x: face.y.x, p: face.y.p, r: face.y.r } } : {}), ...(face.pl ? { pl: { x: face.pl.x, p: face.pl.p } } : {}),
 });
-// The name a pick on a record stores: the record's name as the other pickers store it (main.js edgeReferenceOf copies an edge's;
+// The name a pick on a record stores: the record's name as the other pickers store it (round-ui.js edgeReferenceOf copies an edge's;
 // face-names.js storedFaceName a face's), its mark included.
 const storedName = (record, face) => (record?.name ? (face ? storedFaceName(record.name) : structuredClone(record.name)) : undefined);
 

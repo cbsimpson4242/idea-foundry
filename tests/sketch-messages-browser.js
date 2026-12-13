@@ -9,7 +9,7 @@ import { exactlyOne, nowhere } from './message-places.js';
 import { armFileChooser } from './file-chooser.js';
 
 // Where a refused sketch command says why (docs/MESSAGES.md): in its own panel line only, with one live region, whatever order the
-// panels are drawn in. The placement is decided from the state (src/messages.js routeMessages, main.js panelLineText), so a
+// panels are drawn in. The placement is decided from the state (src/messages.js routeMessages, message-routing.js panelLineText), so a
 // refusal that the sketch panel draws after the messages are placed must not reach the canvas notice as well.
 const ready = (page) => page.waitForFunction(() => document.querySelector('#status').dataset.state === 'ready', null, { timeout: 60000 });
 async function click(page, p) {

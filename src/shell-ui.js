@@ -63,7 +63,7 @@ export function shellInstant(state) {
 // Body mode) to hollow it with no opening. Faces and the body are picked on `inputMesh`, the frozen model before the shell, so they stay
 // editable while the live OCCT preview, which no longer contains the faces being removed, is shown. Inside, Outside or Both each have a
 // precise thickness field and a canvas handle; OK/Enter is one history step, Esc restores. Function declarations on purpose:
-// render() reads them before the rest of this file has run.
+// render() (render.js) reads them.
 export function isShellValid() {
   if (!shellSession) return false;
   try { validateShell(shellOfSession(shellSession, 'x')); return true; } catch { return false; }

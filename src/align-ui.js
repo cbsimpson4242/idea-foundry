@@ -6,7 +6,7 @@
 // cylindrical, conical or toroidal face as its axis (a hole wall onto a rod's side seats the hole on the rod). Flip and Angle (90°
 // steps, or typed) choose among the solutions; the preview is live. OK adds one Move step carrying `align` (one Undo step), which
 // re-resolves its references on every rebuild; Esc / Cancel discards.
-// main.js routes canvas clicks, pointer moves, Enter / Esc and timeline Edit here while it is active.
+// main.js (canvas clicks and pointer moves) and keyboard-shortcuts.js (Enter / Esc) route and timeline Edit here while it is active.
 import { showPanelMessage } from './messages.js';
 import { expressionRecorder, fieldNumber } from './expression-field.js';
 import { alignMove, alignOptions, nextAlignAngle } from './align.js';

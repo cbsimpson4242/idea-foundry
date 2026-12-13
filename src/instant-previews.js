@@ -8,7 +8,7 @@ import { committedStep, instantCommand, lastStep } from './instant-command.js';
 import { featureProvider, instantPreview } from './instant-preview.js';
 import { isValid } from './primitive-ui.js';
 import { createUI, editor, sketchUI } from './app-state.js';
-// Whether the last render drew the sketch profile Extrude's instant preview (the sketch panel then leaves the status to main.js).
+// Whether the last render drew the sketch profile Extrude's instant preview (the sketch panel then leaves the status to render.js).
 export let profileShown = false;
 export function setProfileShown(value) { profileShown = value; }
 // Sketch profile Extrude (sketch-ui.js instantExtrusion, extrude-proxy.js): the profiles' prism over the model. While the operation

@@ -31,7 +31,7 @@ export function setTurnedFieldEdit(value) { turnedFieldEdit = value; }
 // turned Set Pivot axes, which have no panel fields, the values along the turned axes, worked out from and written back to those
 // same fields. A new primitive being positioned: Position X/Y/Z, the world coordinates the panel shows. Fillet / Chamfer: the A
 // and B sizes. Shell: the Inside and Outside thicknesses. Handles are named by key: `axis-0`, `plane-2`, `rotate-1`, `a`, `inside`.
-// Function declarations, not consts: render() can reach these before module evaluation gets here.
+// Function declarations, not consts: render() (render.js) reaches these.
 function moveHandleOf(key) { const [type, axis] = String(key ?? '').split('-'); return { type, axis: Number(axis) }; }
 function turnedFieldAxes() { return moveSession?.pivotAxes && !isWorldAxes(moveSession.pivotAxes) ? moveSession.pivotAxes : null; }
 function typedPose(texts) { return { t: ['tx', 'ty', 'tz'].map((key) => fieldNumber(texts[key])), r: ['rx', 'ry', 'rz'].map((key) => fieldNumber(texts[key], 'deg')) }; }

@@ -7,7 +7,6 @@ export let render;
 export let messageField;
 export let refuse;
 export let noteInPanel;
-export let renderGizmoField;
 export let confirmAndRefocus;
 export let cancelAll;
 export let confirm;
@@ -36,5 +35,5 @@ export let moveLineText;
 export let candidateFaceSafe;
 
 export function provideHooks(hooks) {
-  ({ canStartCommand, render, messageField, refuse, noteInPanel, renderGizmoField, confirmAndRefocus, cancelAll, confirm, current, toNumber, setInput, selectionAllowed, roundLineText, relativePoint, editable, clearExtraSelection, shellLineText, closeMenu, choosePlane, planeLineText, combineLineText, isValid, bodyName, extrudeLineText, fieldsOf, startModify, clickBody, setBodySelection, candidate, moveLineText, candidateFaceSafe } = hooks);
+  ({ canStartCommand, render, messageField, refuse, noteInPanel, confirmAndRefocus, cancelAll, confirm, current, toNumber, setInput, selectionAllowed, roundLineText, relativePoint, editable, clearExtraSelection, shellLineText, closeMenu, choosePlane, planeLineText, combineLineText, isValid, bodyName, extrudeLineText, fieldsOf, startModify, clickBody, setBodySelection, candidate, moveLineText, candidateFaceSafe } = hooks);
 }

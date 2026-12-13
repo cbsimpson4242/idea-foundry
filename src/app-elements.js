@@ -10,3 +10,6 @@ export const labelInputs = Object.fromEntries(SLOTS.map((slot) => [slot, labels[
 export const heightHandle = $('.handle-height');
 export const cornerHandles = [...overlay.querySelectorAll('.handle-corner')];
 export const leaders = [...overlay.querySelectorAll('.leader')];
+// The primitive panel's Position fields.
+export const POSITION = ['x', 'y', 'z']; // world coordinates of the feature's anchor (box first corner, cylinder centre)
+export const positionInputs = { x: $('#panel-x'), y: $('#panel-y'), z: $('#panel-z') };

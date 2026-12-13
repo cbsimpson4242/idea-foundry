@@ -84,3 +84,7 @@ export let supportPlane = null;
 export function setSupportPlane(value) { supportPlane = value; }
 export let positionable = false;
 export function setPositionable(value) { positionable = value; }
+export let positionTexts = { x: '', y: '', z: '' };
+export function setPositionTexts(value) { positionTexts = value; }
+export let historicalEdit = false;
+export function setHistoricalEdit(value) { historicalEdit = value; }

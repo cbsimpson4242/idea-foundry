@@ -1,8 +1,9 @@
 // The Dimension and Note tools of the sheet editor (docs/DRAWINGS.md, "Dimensions and notes"), the pure part: what is under the
 // pointer (a drawn curve, or an end or centre point of the model edge it came from), and the dimension one or two picks and the label
 // position make, chosen as the sketch's Dimension tool chooses (sketch-dimension.js): a straight edge gives its length, or a
-// Horizontal or Vertical distance between its ends when the label is dragged beside it; a circle its diameter, an arc its radius, a
-// cylinder's silhouette its diameter (of a part of a cylinder, a fillet's face, its radius); two points (ends, or the centres of
+// Horizontal or Vertical distance between its ends when the label is dragged beside it; a circle or an arc of more than half a turn its
+// diameter, an arc of half a turn or less its radius, a cylinder's silhouette the same by the turn of the cylinder (a fillet's face,
+// a slot's half-round end: its radius); two points (ends, or the centres of
 // circles and arcs) a distance, Horizontal, Vertical or Aligned by where the label is; two parallel edges their distance; two other
 // straight edges the angle between them, in the sector of the label. No DOM.
 import { orientFor } from './sketch-dimension.js';
@@ -16,6 +17,9 @@ const cross = (a, b) => a[0] * b[1] - a[1] * b[0];
 const length = (a) => Math.hypot(a[0], a[1]);
 const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const TAU = Math.PI * 2;
+// Diameter or radius by the turn a circle or cylinder covers (radians): a diameter for more than half a turn, a radius for half a turn or
+// less (docs/DRAWINGS.md, "Dimensions and notes"). A half turn within 1e-9 of it is half a turn.
+export const diameterTurn = (turn) => turn > Math.PI * (1 + 1e-9);
 
 function segmentDistance(p, a, b) {
   const d = sub(b, a), l2 = dot(d, d);
@@ -112,10 +116,11 @@ export function dimensionFor(sheet, view, result, frame, picks, label) {
     const g = geometry(pick);
     if (!g) return { error: 'That line has no model edge to measure.' };
     if (pick.source.f !== undefined) {
-      // A full cylinder has a diameter; a part of one (a fillet's face, any face under a full turn about its axis) a radius, never
-      // the diameter of a cylinder that is not there. Full counts all of the body's faces of the cylinder together (`t`: a hole made
-      // of two half faces is full).
-      if (g.y) return finish({ kind: !((g.y.t ?? g.y.w) < TAU - 1e-9) ? 'diameter' : 'radius', refs: [asRef(result, pick)] });
+      // A diameter for more than half a turn about the axis, a radius for half a turn or less (ISO 129-1, ASME Y14.5: a shaft with
+      // a keyway is a diameter; a fillet's face, a slot's half-round end a radius). The turn counts the body's pieces of the cylinder
+      // together in the widest band along the axis the face is in (`t`, drawing-kernel.js modelTable: a hole made of two half faces
+      // is whole; two half holes at different heights are half a turn each).
+      if (g.y) return finish({ kind: diameterTurn(g.y.t ?? g.y.w) ? 'diameter' : 'radius', refs: [asRef(result, pick)] });
       return { error: 'Only a cylinder\'s silhouettes have a diameter or a radius.' };
     }
     if (g.k === 'line') {
@@ -126,8 +131,9 @@ export function dimensionFor(sheet, view, result, frame, picks, label) {
     }
     if (g.k === 'circle') {
       if (!seenAlongAxis(g, frame)) return { error: 'This circle is seen at a slant here: dimension it in a view along its axis.' };
-      // A full circle (all of the body's arcs of it together: two semicircles of a hole of two half faces) a diameter, an arc a radius.
-      return finish({ kind: (g.t ?? g.w) >= TAU - 1e-9 ? 'diameter' : 'radius', refs: [asRef(result, pick)] });
+      // A circle or an arc of more than half a turn a diameter (all of the body's arcs of the circle together: two semicircles of a
+      // hole of two half faces), an arc of half a turn or less a radius.
+      return finish({ kind: diameterTurn(g.t ?? g.w) ? 'diameter' : 'radius', refs: [asRef(result, pick)] });
     }
     return { error: 'This curve has no dimension of its own: pick its end points.' };
   }

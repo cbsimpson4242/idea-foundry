@@ -154,6 +154,15 @@ test('two half holes facing each other on one axis at different heights are not 
   }
 });
 
+test('a filleted plate seen from the top: no centre mark on the round (its top and bottom quarter arcs are one quarter turn)', () => {
+  const plate = { id: 'f1', type: 'box', operation: 'new', placement: XY, u: 0, v: 0, length: 40, width: 30, height: 5 };
+  const corner = evaluateDocument(resolveFeatures([plate])).edges.find((edge) => edge.m[0] === 40 && edge.m[1] === 30 && edge.a[2] !== edge.b[2]);
+  const hole = { id: 'f3', type: 'cylinder', operation: 'cut', placement: XY, u: 15, v: 15, diameter: 8, height: 20, lift: -5 };
+  const top = view([plate, { id: 'f2', type: 'round', body: 'f1', kind: 'fillet', size: 6, edges: [{ a: corner.a, m: corner.m, b: corner.b, d: corner.d }] }, hole], 'top');
+  const marks = top.centres.filter((item) => item.kind === 'mark');
+  assert.deepEqual(marks.map((mark) => [mark.c.map((value) => Math.round(value * 1e6) / 1e6), mark.r]), [[[15, 15], 4]], 'the hole\'s mark only');
+});
+
 test('the union of angular spans: pieces meeting end to end close a turn; two pieces over the same half do not; seams', () => {
   near(turnUnion([[0, Math.PI], [Math.PI, Math.PI]]), TAU, 0, 'two halves end to end');
   near(turnUnion([[0, Math.PI], [0, Math.PI]]), Math.PI, 1e-15, 'two pieces over the same half');

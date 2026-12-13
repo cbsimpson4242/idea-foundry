@@ -445,17 +445,22 @@ function centresOf(body, source, frame, drawnEdges, drawnFaces, tolerance) {
   const marks = [], lines = [];
   const parallel = (axis) => Math.abs(Math.abs(dot3(axis, frame.normal)) - 1) < 1e-9;
   const across = (axis) => Math.abs(dot3(axis, frame.normal)) < 1e-9;
-  // Circles seen along their axis: one mark per centre and radius, when the arcs there that are drawn cover at least half a turn.
+  // Circles seen along their axis: one mark per centre and radius, when the arcs there that are drawn cover at least half a turn
+  // together on the paper (the union of their spans about the centre: a round's top and bottom quarter arcs, one over the other, are
+  // a quarter turn, not half of one). An arc runs from its start right-handed about its axis, so on the paper (x right, y up: turning
+  // right-handed about the view's normal) from its start where the axis points at the viewer, else from its end.
   const groups = [];
   for (const record of source.edges) {
     const circle = record.circle;
     if (!circle || !drawnEdges.has(record.index) || !parallel(circle.axis)) continue;
     const c = [dot3(circle.c, frame.right), dot3(circle.c, frame.up)];
+    const from = dot3(circle.axis, frame.normal) > 0 ? record.a3 : record.b3;
+    const span = [Math.atan2(dot3(from, frame.up) - c[1], dot3(from, frame.right) - c[0]), circle.sweep];
     const group = groups.find((item) => near2(item.c, c, tolerance) && Math.abs(item.r - circle.r) <= tolerance);
-    if (group) group.sweep += circle.sweep;
-    else groups.push({ c, r: circle.r, sweep: circle.sweep, s: { b: body.id, e: record.index, ...(record.name ? { n: record.name } : {}) } });
+    if (group) group.spans.push(span);
+    else groups.push({ c, r: circle.r, spans: [span], s: { b: body.id, e: record.index, ...(record.name ? { n: record.name } : {}) } });
   }
-  for (const group of groups) if (group.sweep >= Math.PI - 1e-9) marks.push({ kind: 'mark', c: group.c, r: group.r, s: group.s });
+  for (const group of groups) if (turnUnion(group.spans) >= Math.PI - 1e-9) marks.push({ kind: 'mark', c: group.c, r: group.r, s: group.s });
   // Cylinders seen from the side: the axis between the extremes of the face's boundary along it.
   for (const face of source.faces) {
     if (!face.cylinder || !across(face.cylinder.axis) || !(drawnFaces.has(face.index) || face.edges.some((index) => drawnEdges.has(index)))) continue;

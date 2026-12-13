@@ -81,7 +81,7 @@ import { createPatternUI } from './pattern-ui.js';
 import { createPatternSpeedupUI } from './pattern-speedup-ui.js';
 import { createSolidAnalysisUI } from './solid-analysis-ui.js';
 import { createInspectUI } from './inspect-ui.js';
-import { analysisFolderModel, analysisMenuCommands, commandForShiftShortcut, commandForShortcut, createAnalysisStore, isViewCommand } from './analysis.js';
+import { analysisMenuCommands, commandForShiftShortcut, commandForShortcut, isViewCommand } from './analysis.js';
 import { applyComponentAction, assemblyOf, bodyColorMap, componentRows, featureOwners, hiddenBodySet, meshGroupColors, ownerOf as componentOfBody } from './component-model.js';
 import { isBodyHidden } from './components.js';
 import { filterMeshBodies } from './display-mesh.js';
@@ -159,7 +159,11 @@ import { createFileFailures } from './file-failures.js';
 import { VIEW_PREFERENCES_KEY, committedTexts, createRemembered } from './remembered.js';
 import { createBrowserPanel } from './browser-panel-ui.js';
 import './panels.css';
+import { analysisStore, installBrowserFolders, renderAnalysis } from './browser-folders.js';
+import { setSolidAnalysisUI, solidAnalysisUI } from './app-state.js';
+import { provideHooks } from './app-hooks.js';
 
+provideHooks({ canStartCommand });
 const $ = (selector) => document.querySelector(selector);
 const status = $('#status');
 const roundError = $('#round-error');
@@ -362,57 +366,7 @@ const idleForInsert = (state) => kernelState === 'ready' && !viewportError && !s
   && !runningCommands(['sketch']).length;
 const partItems = { part: $('#insert-menu-part'), linked: $('#insert-menu-linked'), save: $('#insert-menu-save-part'), rule: $('#insert-menu-parts-rule') };
 const insertItems = { library: $('#insert-menu-library'), stl: $('#insert-menu-stl'), step: $('#insert-menu-step'), faces: $('#insert-menu-faces'), convert: $('#insert-menu-convert'), bolt: $('#insert-menu-bolt'), nut: $('#insert-menu-nut'), washer: $('#insert-menu-washer') };
-// Analysis: the Inspect menu lists exactly the commands in the analysis registry (src/analysis.js), and the Browser's
-// Analysis folder shows the retained items of the analysis store (none yet: Measure results are transient).
-const analysisStore = createAnalysisStore();
-const analysisFolder = $('#browser-analysis');
-let analysisSignature = '';
-// Browser folders that open and close with their caret (Analysis, Joints, Canvases, Decals, Construction): a folded folder hides
-// the depth-2 rows that follow it, up to the next folder-level row. Folded rows carry the `folded` class (display: none), apart
-// from `hidden`, which the code that draws each folder's rows uses. Rows are redrawn by several modules, so a change to the tree's
-// rows applies the folds again.
-const foldedFolders = new Set();
-function applyFolds() {
-  for (const twist of document.querySelectorAll('#browser .tree-twist[data-fold]')) {
-    const folded = foldedFolders.has(twist.dataset.fold);
-    if (twist.getAttribute('aria-expanded') !== String(!folded)) twist.setAttribute('aria-expanded', String(!folded));
-    let row = twist.closest('li').nextElementSibling;
-    while (row && row.classList.contains('depth-2')) {
-      if (row.classList.contains('folded') !== folded) row.classList.toggle('folded', folded);
-      row = row.nextElementSibling;
-    }
-  }
-}
-for (const twist of document.querySelectorAll('#browser .tree-twist[data-fold]')) {
-  twist.addEventListener('click', () => {
-    if (foldedFolders.has(twist.dataset.fold)) foldedFolders.delete(twist.dataset.fold); else foldedFolders.add(twist.dataset.fold);
-    applyFolds();
-  });
-}
-new MutationObserver(applyFolds).observe(document.querySelector('#browser .tree'), { childList: true });
-const analysisContext=document.createElement('div');
-analysisContext.id='analysis-context';analysisContext.hidden=true;analysisContext.setAttribute('role','menu');document.body.append(analysisContext);
-document.addEventListener('pointerdown',event=>{if(!analysisContext.contains(event.target))analysisContext.hidden=true;});
-analysisContext.addEventListener('keydown',event=>{
-  const items=[...analysisContext.querySelectorAll('button')],at=items.indexOf(document.activeElement);
-  if(event.key==='Escape'){analysisContext.hidden=true;inspectMenuButton.focus();}
-  else if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){
-    const index=event.key==='Home'?0:event.key==='End'?items.length-1:(at+(event.key==='ArrowDown'?1:-1)+items.length)%items.length;
-    items[index]?.focus();
-  }else return;
-  event.preventDefault();event.stopPropagation();
-});
-function showAnalysisContext(event,item){
-  event.preventDefault();analysisContext.replaceChildren();
-  for(const [label,action] of [['Edit',()=>{if(canStartCommand())solidAnalysisUI.edit(item.id);}], [item.visible?'Hide':'Show',()=>analysisStore.toggle(item.id)],['Delete',()=>analysisStore.remove(item.id)]]){
-    const button=document.createElement('button');button.type='button';button.setAttribute('role','menuitem');button.textContent=label;
-    button.disabled=label==='Edit'&&!canStartCommand();
-    button.onclick=()=>{analysisContext.hidden=true;action();};analysisContext.append(button);
-  }
-  analysisContext.style.left=Math.min(event.clientX,window.innerWidth-150)+'px';
-  analysisContext.style.top=Math.min(event.clientY,window.innerHeight-120)+'px';
-  analysisContext.hidden=false;analysisContext.querySelector('button:not(:disabled)')?.focus();
-}
+installBrowserFolders({ inspectMenuButton });
 inspectMenu.replaceChildren(...analysisMenuCommands('inspect').map((command) => {
   const item = document.createElement('button');
   item.id = `inspect-menu-${command.id}`;
@@ -1296,7 +1250,6 @@ function holeInstant(state) {
 }
 // Inspect > Measure: a read-only command with its own selection; see inspect-ui.js.
 let inspectUI;
-let solidAnalysisUI;
 let componentUI;
 let assetUI;
 // Insert ▸ Canvas, SVG, DXF and Decal (insert-ui.js).
@@ -5995,14 +5948,14 @@ if (viewport) {
   });
 
 }
-if (viewport) solidAnalysisUI=createSolidAnalysisUI({
+if (viewport) setSolidAnalysisUI(createSolidAnalysisUI({
   getAssembly:()=>assemblyOf(editor.state.metadata),
   onCreateComponents:(payload)=>Boolean(assetUI?.startOverlaps(payload)),
   viewport,container,kernel,store:analysisStore,getState:()=>editor.state,
   resolveDocument:activeDocument,bodyName,changed:()=>render(editor.state),canStart:()=>canStartCommand(),
   // One density per body (materials.js): its physical material; a body with none has no density.
   physicalDensity:(body)=>{const found=bodyMaterial(materialsOf(editor.state.metadata),body,ownerChainOf(assemblyOf(editor.state.metadata)));return found?{density:found.material.density,material:found.material}:null;},
-});
+}));
 if (viewport) drawingUI = createDrawingUI({
   editor, kernel, viewport: container, ribbon: $('#ribbon'), browserList: $('#browser .tree'), workspaceButton: $('#ribbon .workspace-button'),
   resolveFeatures: activeDocument, context: (state) => drawingContext(state, { bodyName }),
@@ -6395,46 +6348,6 @@ function wireMenuKeys(button, menu) {
   });
 }
 
-// Browser > Analysis: retained analyses from the store, each with an eye and a delete. With none the folder has no caret.
-function renderAnalysis() {
-  const folder = analysisFolderModel(analysisStore.list());
-  const signature = JSON.stringify([analysisStore.revision, folder]);
-  if (signature === analysisSignature) return;
-  analysisSignature = signature;
-  analysisFolder.querySelector('.tree-twist').disabled = folder.empty;
-  document.querySelectorAll('.analysis-row').forEach((row) => row.remove());
-  let after = analysisFolder;
-  for (const item of folder.rows) {
-    const row = document.createElement('li');
-    row.className = 'tree-row depth-2 analysis-row';
-    row.dataset.analysis = item.id;
-    row.dataset.status = item.status;
-    row.addEventListener('contextmenu',event=>showAnalysisContext(event,item));
-    const eye = document.createElement('button');
-    eye.className = 'eye-button';
-    eye.type = 'button';
-    eye.setAttribute('aria-pressed', String(item.visible));
-    eye.setAttribute('aria-label', `${item.name} visibility`);
-    eye.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-eye" /></svg>';
-    eye.addEventListener('click', () => analysisStore.toggle(item.id));
-    const name = document.createElement('button');
-    name.type='button';
-    name.className = 'analysis-name';
-    name.textContent = item.name;
-    name.title = `${item.name}: ${item.statusText} · Edit`;
-    name.setAttribute('aria-label','Edit '+item.name);
-    name.addEventListener('click',()=>{if(canStartCommand())solidAnalysisUI?.edit(item.id);});
-    const remove = document.createElement('button');
-    remove.type = 'button';
-    remove.className = 'eye-button';
-    remove.setAttribute('aria-label', `Delete ${item.name}`);
-    remove.textContent = '×';
-    remove.addEventListener('click', () => analysisStore.remove(item.id));
-    row.append(eye, name, remove);
-    after.after(row);
-    after = row;
-  }
-}
 analysisStore.subscribe(() => { if (editor) render(editor.state); });
 const closeMenu = () => {
   selectMenu.hidden = true;

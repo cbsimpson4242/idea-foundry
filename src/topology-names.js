@@ -244,6 +244,9 @@ const isNewName = (name) => isCopyName(name) || isRoleName(name);
 const earlierName = (name) => { const plain = withoutCopyPrefix(name); return isRoleName(plain) || isCopyName(plain) ? null : plain; };
 // A face's names as those versions gave them (null: the face had none).
 const earlier = (set) => nameSet(set.map(earlierName).filter(Boolean));
+// A face name as it is and as earlierName gives it (where it gives one): the names a stored face name is compared by (facesNamed,
+// lookupOf).
+const comparedNames = (value) => { const plain = earlierName(value); return plain ? [value, plain] : [value]; };
 const earlierPair = (pair) => { const [a, b] = pair.map(earlier); return a && b ? edgePair(a, b) : null; };
 // A face's names as its edges are named by (edgeNames): its side names left out when it has a name of its own.
 // (A side's name under any number of copy and instance prefixes is a side's name: a copy's face is named as its source's is.)
@@ -251,6 +254,17 @@ const edgeFaceNames = (set) => { if (!set) return null; const own = set.filter((
 // An edge name pair with no such name in it: what every edge name stored by those versions is, and what a pick on faces that are
 // neither a copy's nor a side's stores. Such a stored name is resolved as those versions resolved it (resolveEdge).
 const plainPair = (pair) => !pair.some((set) => set.some(isNewName));
+// The pair of face sets a stored edge name `name` is compared by.
+const storedPair = (name) => edgePair(name.faces[0], name.faces[1]);
+// How an edge's name with face sets `faces` compares with stored pair `wanted` (`plain`: plainPair(wanted)). A plain stored name (no
+// copy or side name in it: every name stored by versions before them) is compared with the names as those versions gave them (copy
+// prefixes off, face Extrude side names left out: earlierPair), any other with the names as they are. -> 'exact' (resolveEdge's
+// first rule by name: byName, exactlyNamed), 'meeting' (the pairs meet), or null.
+function pairMatch(faces, wanted, plain) {
+  const seen = plain ? earlierPair(faces) : faces;
+  if (!seen) return null;
+  return samePair(seen, wanted) ? 'exact' : meetingPair(seen, wanted) ? 'meeting' : null;
+}
 
 // The names of one face as stored: sorted, without repeats, or null when it has none.
 export function nameSet(names) {
@@ -275,15 +289,11 @@ export function facesNamed(sets, names) {
 // The face names of `lists` (name sets) and those names as earlier versions gave them (earlierName): what facesNamed compares with.
 const wantedNames = (lists) => {
   const wanted = new Set();
-  for (const set of lists) for (const value of set) {
-    wanted.add(value);
-    const plain = earlierName(value);
-    if (plain) wanted.add(plain);
-  }
+  for (const set of lists) for (const value of set) for (const key of comparedNames(value)) wanted.add(key);
   return wanted;
 };
 // Does a face's name set (with the kernel's marks) hold a name of `wanted`, as it is or as earlierName gives it (marks off)?
-const namesMeet = (set, wanted) => Boolean(set?.some((raw) => { const value = unmarked(raw); if (wanted.has(value)) return true; const plain = earlierName(value); return Boolean(plain) && wanted.has(plain); }));
+const namesMeet = (set, wanted) => Boolean(set?.some((raw) => comparedNames(unmarked(raw)).some((key) => wanted.has(key))));
 // The two sets of faces an edge carrying exactly the stored name `name` lies between (its first face set's faces, its second's, as
 // facesNamed reads them): every edge resolveEdge by name finds by its exact name, and every edge its stored order is counted among,
 // has one face in each (an edge of exactly the name, or of its group, has faces whose names are the stored ones, as they are or as
@@ -300,9 +310,8 @@ export function facePairsNamed(sets, name) {
 // by name: its two face sets, compared as earlier versions gave them for a plain stored name)?
 export function exactlyNamed(name, candidate) {
   if (!candidate) return false;
-  const wanted = edgePair(name.faces[0], name.faces[1]);
-  const faces = plainPair(wanted) ? earlierPair(candidate.faces) : candidate.faces;
-  return Boolean(faces) && samePair(faces, wanted);
+  const wanted = storedPair(name);
+  return pairMatch(candidate.faces, wanted, plainPair(wanted)) === 'exact';
 }
 
 // Which edge a stored edge name `name` means, by its name alone (resolveEdge without coordinates: its exact name, its stored order
@@ -533,8 +542,7 @@ function lookupOf(resolver, list) {
   lookup = new Map();
   list.forEach((name, index) => {
     if (!name) return;
-    for (const set of name.faces) for (const value of set) for (const key of [value, earlierName(value)]) {
-      if (key === null) continue;
+    for (const set of name.faces) for (const value of set) for (const key of comparedNames(value)) {
       const indices = lookup.get(key) ?? lookup.set(key, []).get(key);
       if (indices.at(-1) !== index) indices.push(index);
     }
@@ -573,19 +581,17 @@ export function storedEdgeNames(names, prior, main = null) {
 }
 // The rules by name over one list of edge names: -> { index, by }, or null when the name decides nothing and the coordinates do.
 function byName(ref, candidates, names, matches, lookup = null) {
-  const wanted = edgePair(ref.name.faces[0], ref.name.faces[1]);
-  // A plain stored name (no copy or side name in it: every name stored by versions before them) is compared with the candidates'
-  // names as those versions gave them (copy prefixes off, face Extrude side names left out), so a round saved then is found among
-  // the same edges, by the same stored order, as it was then; any other name with the names as they are.
+  const wanted = storedPair(ref.name);
+  // A plain stored name is compared with the candidates' names as earlier versions gave them (pairMatch), so a round saved then is
+  // found among the same edges, by the same stored order, as it was then; any other name with the names as they are.
   const plain = plainPair(wanted);
   const exact = [], meeting = [];
   const visit = (index) => {
     const name = names[index];
     if (!name) return;
-    const faces = plain ? earlierPair(name.faces) : name.faces;
-    if (!faces) return;
-    if (samePair(faces, wanted)) exact.push(index);
-    else if (meetingPair(faces, wanted)) meeting.push(index);
+    const match = pairMatch(name.faces, wanted, plain);
+    if (match === 'exact') exact.push(index);
+    else if (match === 'meeting') meeting.push(index);
   };
   if (lookup) {
     // Only the edges that share a face name with the stored one (in index order, as the full walk visits them).

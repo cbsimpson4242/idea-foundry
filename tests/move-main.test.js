@@ -13,7 +13,9 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { initializeKernel } from '../src/kernel.js';
 import { EDITS, modelSteps, valuesOf } from './move-main-record.js';
+import { failOnLookupErrors } from './lookup-error-helpers.js';
 
+failOnLookupErrors();
 before(async () => initializeKernel({ wasmBinary: await readFile(fileURLToPath(import.meta.resolve('replicad-opencascadejs/wasm'))) }));
 const recorded = JSON.parse(await readFile(new URL('./fixtures/move-main-values.json', import.meta.url), 'utf8'));
 

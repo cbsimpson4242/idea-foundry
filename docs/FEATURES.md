@@ -2337,9 +2337,13 @@ Design choices, line work rules and file formats are in [DRAWINGS.md](DRAWINGS.m
   are its content: the status line only counts views with a note, and the message after an export how many notes it carries.
 - **Dimensions and notes** (ANNOTATE group; docs/DRAWINGS.md, *Dimensions and notes*): **Dimension** picks one or two things of a
   view (hover highlights what a click picks) and a click places it: a straight edge gives its length (or, with the label dragged
-  beside it, the horizontal or vertical distance between its ends), a circle its diameter (Ø), an arc its radius (R), a cylinder's
-  silhouette its diameter (a part of a cylinder's, such as a fillet's face, its radius R; a hole made of two half faces, as some STEP
-  files give, is a full cylinder: Ø from either half or either semicircle), two points (edge ends, the centres of circles and arcs) a horizontal, vertical or aligned distance by
+  beside it, the horizontal or vertical distance between its ends), a circle or a cylinder's silhouette its diameter (Ø), and an arc
+  or a part of a cylinder its diameter when the directions it covers about its axis include some direction together with its opposite
+  (it can be measured across) and its radius (R) otherwise, as drafting practice has it (a shaft with a keyway, a 200° pocket wall, a
+  double-D shaft or a shaft milled square Ø; a fillet's face, a slot's half-round end, a bar end rounded by two quarter rounds R; a half
+  round whose ends are off by up to 1e-6 rad, as imports can give, stays R; the directions are the union of the body's pieces of the
+  circle or cylinder, so a hole made of two half faces, as some STEP files give, is Ø from either half, and two half holes at different
+  heights on one axis are R; a dimension keeps the Ø or R it was placed with), two points (edge ends, the centres of circles and arcs) a horizontal, vertical or aligned distance by
   where the label is, two parallel edges their distance, two other edges the angle between them in the sector of the two lines the label is in
   (stored with it, so a label dragged onto the vertex keeps it; edges so nearly parallel that they meet over 100 paper widths away are
   refused). Values are
@@ -2349,7 +2353,8 @@ Design choices, line work rules and file formats are in [DRAWINGS.md](DRAWINGS.m
   text being typed when another tab is shown is kept in its own document); double-click or Enter edits its text. Dimensions and notes are selected by a
   click, dragged to move (the dimension line and text), deleted with Delete; every step is one Undo step, and the tool stays open
   (Esc drops its picks, then closes it). Sheet Settings sets the sheet's text height, arrow size, precision and units (millimetres by
-  default, as the model; trailing zeros are not written; a tie is rounded as the value is written: 0.35 mm is 0.04 cm). Moving or rescaling a view carries its dimensions; after a model edit each
+  default, as the model; trailing zeros are not written; a tie is rounded as the value is written: 0.35 mm is 0.04 cm; a large value
+  keeps every place asked for, and no value is written with an exponent). Moving or rescaling a view carries its dimensions; after a model edit each
   dimension finds its edges again by their persistent names, stored and resolved as every other pick's (then by an exact match of
   its stored geometry, on the same curve or surface), and shows the new value where the edge is now. An edge found only as the nearer
   piece of an edge split since is not taken, nor another face at the same centre (a tube's bore for its outer wall made flat); on a

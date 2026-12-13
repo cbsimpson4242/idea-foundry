@@ -1,7 +1,7 @@
 // A drawing reference's fallback (drawing-measure.js resolveRef) against the real kernel: a face whose name is gone, or a face of a body
 // without names, is found again only on the same surface, never on another face whose box has the same centre (a tube's bore after its
 // outer wall became flat, the disc of a face inside a ring in one plane). And the Ø / R choice of a cylinder or circle split into
-// pieces (drawing-kernel.js modelTable `t`): the turn of all of its pieces together.
+// pieces (drawing-kernel.js modelTable `q`): the directions all of its pieces cover together (tests/drawing-turns.test.js has the rest).
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { readFile } from 'node:fs/promises';
@@ -117,7 +117,7 @@ test('a note\'s leader to a flat face is lost when that face goes, never moved t
   assert.equal(resolveRef(top, unnamed).index, disc, 'and while the disc is there it is found by its surface');
 });
 
-test('a hole made of two half faces gives Ø from either half and either semicircle; quarters that do not close a turn give R', async () => {
+test('a hole made of two half faces gives Ø from either half and either semicircle; two opposite quarters give Ø too (measured across)', async () => {
   const { dimensionFor } = await import('../src/drawing-dimension-tool.js');
   const part = (solid) => { const geometry = solid.serialize(); solid.delete(); return [{ id: 'f1', type: 'import', name: 'Part', geometry: [geometry], source: { format: 'STEP' } }]; };
   // A 30 x 20 x 10 block with a hole of diameter 10 through it, made of its two halves joined without merging faces (as some STEP
@@ -126,7 +126,8 @@ test('a hole made of two half faces gives Ø from either half and either semicir
   const right = makeBox([15, 0, 0], [30, 20, 10]).cut(makeCylinder(5, 40, [15, 10, -10]));
   const halves = part(left.fuse(right, { simplify: false }));
   // A cylinder of diameter 10 with two opposite quarters cut away (a core 2 across keeps it one body): two quarter faces of one axis
-  // and radius, half a turn together.
+  // and radius, half a turn together, facing each other across the axis, so it can be measured across: Ø (the Ø / R rule, docs/
+  // DRAWINGS.md; under the rule of more than half a turn these were R5).
   const quarters = part(makeCylinder(5, 10).cut(makeBox([0, 0, -1], [6, 6, 11])).cut(makeBox([-6, -6, -1], [0, 0, 11])).fuse(makeBox([-1, -1, 0], [1, 1, 10])));
   const kindOf = (orientation, result, source) => {
     const sheet = sheetWith(orientation, []);
@@ -135,7 +136,7 @@ test('a hole made of two half faces gives Ø from either half and either semicir
     const [item] = measured({ ...sheet, annotations: [{ ...made, id: 'a1' }] }, result);
     return [made.kind, item.state, item.text];
   };
-  for (const [what, features, expected] of [['the halves', halves, ['diameter', 'ok', 'Ø10']], ['the quarters', quarters, ['radius', 'ok', 'R5']]]) {
+  for (const [what, features, expected] of [['the halves', halves, ['diameter', 'ok', 'Ø10']], ['the quarters', quarters, ['diameter', 'ok', 'Ø10']]]) {
     const front = view(features, 'front');
     const body = onlyBody(front);
     const walls = front.model[body].faces.map((face, index) => ({ face, index })).filter(({ face }) => face.y && Math.abs(face.y.r - 5) < 1e-9);
@@ -158,22 +159,20 @@ test('a hole made of two half faces gives Ø from either half and either semicir
   assert.deepEqual(kindOf('front', front, { b: 'f1', f: fillet }), ['radius', 'ok', 'R6']);
 });
 
-test('the total turn of a body\'s pieces of one circle or cylinder, bucketed by radius and place, is what comparing them all gives', async () => {
-  const { totalTurns } = await import('../src/drawing-kernel.js');
-  // The walk over every pair of one radius (how the turns were summed before the place buckets).
+test('the pieces of a body\'s circles and cylinders, bucketed by radius and place, are grouped as comparing them all groups them', async () => {
+  const { sameGroups } = await import('../src/drawing-kernel.js');
+  // The walk over every pair (each piece not yet grouped, in order, takes every piece not yet grouped that is one with it).
   const walked = (items, same) => {
-    const buckets = new Map();
-    for (const item of items) { const key = item.r.toPrecision(8); (buckets.get(key) ?? buckets.set(key, []).get(key)).push(item); }
-    for (const bucket of buckets.values()) {
-      const left = new Set(bucket);
-      for (const item of bucket) {
-        if (!left.has(item)) continue;
-        const group = [...left].filter((other) => other === item || same(item, other));
-        const total = group.reduce((sum, other) => sum + other.w, 0);
-        for (const other of group) { other.t = total; left.delete(other); }
-      }
+    const left = new Set(items), groups = [];
+    for (const item of items) {
+      if (!left.has(item)) continue;
+      const group = items.filter((other) => left.has(other) && (other === item || same(item, other)));
+      for (const other of group) left.delete(other);
+      groups.push(group);
     }
+    return groups;
   };
+  const indices = (items, groups) => groups.map((group) => group.map((item) => items.indexOf(item)));
   let seed = 7;
   const random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   const close = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) <= 1e-9 * Math.max(1, ...p.map(Math.abs), ...q.map(Math.abs));
@@ -194,11 +193,9 @@ test('the total turn of a body\'s pieces of one circle or cylinder, bucketed by 
   const sameCircle = (u, v) => sameRadius(u.r, v.r) && parallel(u.x, v.x) && close(u.c, v.c);
   const sameCylinder = (u, v) => sameRadius(u.r, v.r) && parallel(u.x, v.x) && onLine(v.p, u.p, u.x);
   const foot = (y) => { const along = y.p[0] * y.x[0] + y.p[1] * y.x[1] + y.p[2] * y.x[2]; return y.p.map((value, axis) => value - along * y.x[axis]); };
-  for (const [what, items, same, pointOf] of [['circles', circles, sameCircle, (edge) => edge.c], ['cylinders', cylinders, sameCylinder, foot]]) {
-    const expected = structuredClone(items), actual = structuredClone(items);
-    walked(expected, same);
-    totalTurns(actual, same, pointOf);
-    assert.deepEqual(actual.map((item) => item.t), expected.map((item) => item.t), what);
-    assert.ok(new Set(expected.map((item) => item.t)).size > 20 && expected.some((item) => item.t > 2 * Math.PI), `${what}: groups of several pieces`);
+  for (const [what, items, same, pointOf, reachOf] of [['circles', circles, sameCircle, (edge) => edge.c, (edge) => [edge.c]], ['cylinders', cylinders, sameCylinder, foot, (y) => [y.p, foot(y)]]]) {
+    const expected = indices(items, walked(items, same)), actual = indices(items, sameGroups(items, same, pointOf, reachOf));
+    assert.deepEqual(actual, expected, what);
+    assert.ok(expected.length > 20 && expected.some((group) => group.length > 2), `${what}: groups of several pieces`);
   }
 });

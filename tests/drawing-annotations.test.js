@@ -282,3 +282,106 @@ test('a note is written into the DXF as typed: % ^ \\ and characters beyond ASCI
   assert.equal(decoded, text);
   assert.doesNotMatch(written.replace(/%%%/g, ''), /%%/, 'no control code is left');
 });
+
+test('large values keep every decimal the precision asks for: no digits lost to twelve figures, no exponent, no -0', () => {
+  // Written as a person types them; each expected text is the value rounded half away from zero at that many places.
+  const cases = [
+    [1e3, ['1000', '1000', '1000', '1000', '1000']],
+    [1e6, ['1000000', '1000000', '1000000', '1000000', '1000000']],
+    [1e7, ['10000000', '10000000', '10000000', '10000000', '10000000']],
+    [123456789.123, ['123456789', '123456789.1', '123456789.12', '123456789.123', '123456789.123']],
+    [123456789.12345, ['123456789', '123456789.1', '123456789.12', '123456789.123', '123456789.1235']],
+    [12345678.98765, ['12345679', '12345679', '12345678.99', '12345678.988', '12345678.9877']],
+    [1234567.00005, ['1234567', '1234567', '1234567', '1234567', '1234567.0001']],
+    [1000000.0000001, ['1000000', '1000000', '1000000', '1000000', '1000000']],
+    [999999.99995, ['1000000', '1000000', '1000000', '1000000', '1000000']],
+    [9.9996, ['10', '10', '10', '10', '9.9996']],
+    [179.99996, ['180', '180', '180', '180', '180']],
+    [359.99995, ['360', '360', '360', '360', '360']],
+  ];
+  for (const [value, texts] of cases) {
+    texts.forEach((text, decimals) => {
+      assert.equal(formatNumber(value, decimals), text, `${value} at ${decimals} decimals`);
+      assert.equal(formatNumber(-value, decimals), `-${text}`, `${-value} at ${decimals} decimals`);
+    });
+  }
+  // Six places on a value of nine figures: the fifteen figures a double holds.
+  assert.equal(formatNumber(123456789.123456, 6), '123456789.123456');
+  assert.equal(formatNumber(9.9996, 3), '10', 'rounded up across a power of ten (10.000, its zeros after the point dropped)');
+  // Never an exponent, at any size; never -0.
+  assert.equal(formatNumber(1e21, 2), '1000000000000000000000');
+  assert.equal(formatNumber(1.5e22, 0), '15000000000000000000000');
+  assert.equal(formatNumber(-4e-7, 6), '0');
+  assert.equal(formatNumber(-0.00049, 3), '0');
+  // Through the sheet's units: a 1e6 mm length in metres and centimetres, an angle near a half turn.
+  assert.equal(valueText('length', 123456789.12345, { ...DIM_STYLE, decimals: 4, units: 'mm' }), '123456789.1235');
+  assert.equal(valueText('length', 1234567.5, { ...DIM_STYLE, decimals: 4, units: 'm' }), '1234.5675');
+  assert.equal(valueText('length', 1e6, { ...DIM_STYLE, decimals: 4, units: 'cm' }), '100000');
+  assert.equal(valueText('angle', 179.999999999, { ...DIM_STYLE, decimals: 4 }), '180°');
+});
+
+test('rounding twice keeps three guard figures: a dropped part just under a half is not rounded up', () => {
+  // With one guard figure the first rounding took a dropped part in [0.45, 0.5) of the last place to 0.5 and the second rounded it up.
+  assert.equal(formatNumber(341535.74803149607, 6), '341535.748031');
+  // 100000.0000004999 at six places: its dropped part, 0.4999 of the last place, takes sixteen significant figures to write, one past
+  // the fifteen a double holds; at fifteen figures (three past the last place) it is 0.500, within 1e-3 of a half, where the first
+  // rounding treats it as a tie (as it does 1.0049999999999997 at two places). Values of fifteen figures just under the half round down.
+  assert.equal(formatNumber(100000.0000004999, 6), '100000.000001');
+  assert.equal(formatNumber(100000.000000499, 6), '100000');
+  assert.equal(formatNumber(100000.00000049, 6), '100000');
+  assert.equal(formatNumber(100000.0000004, 6), '100000');
+  // A shown value that changes on sheets made before (a value of 10 000 or more at five or six places, its dropped part just under a
+  // half): it was 19157.48032.
+  assert.equal(formatNumber(19157.48031496063, 5), '19157.48031');
+  for (const [value, decimals, text] of [[341535.74803149607, 6, '341535.748031'], [19157.48031496063, 5, '19157.48031']]) {
+    assert.equal(formatNumber(-value, decimals), `-${text}`);
+  }
+  // The first rounding still absorbs noise just below a tie.
+  assert.equal(formatNumber(1.005, 2), '1.01');
+  assert.equal(formatNumber(1.0049999999999997, 2), '1.01');
+});
+
+test('values up to 1e9 at 0 to 6 places round as their digits do, wherever the dropped part is not at a half', () => {
+  // The value is the double's first 17 significant figures (toPrecision(17)); the reference rounds those digits half away from zero
+  // with BigInt arithmetic. The formatter keeps three figures past the last place shown, so it agrees wherever the dropped part is
+  // further than 1e-3 of a last-place unit from a half. Past 15 significant figures a double has no more digits, so where the whole
+  // figures and the places come to 13 or 14 (two or one guard figures) it agrees further than 5e-3 or 5e-2 of a unit from a half; at
+  // 15 it rounds once, from the binary value, and agrees again outside 1e-3.
+  const reference = (value, decimals) => {
+    const [mantissa, exponent = '0'] = Math.abs(value).toPrecision(17).split('e');
+    const [head, tail = ''] = mantissa.split('.');
+    const digits = head + tail, point = head.length + Number(exponent), keep = point + decimals;
+    let scaled = keep <= 0 ? 0n : BigInt(digits.slice(0, keep).padEnd(keep, '0'));
+    const dropped = keep >= digits.length ? '' : digits.slice(Math.max(0, keep));
+    const lead = keep < 0 ? '0'.repeat(-keep) : '';
+    if (dropped && `${lead}${dropped}`[0] >= '5') scaled += 1n;
+    const fraction = dropped ? Number(`0.${lead}${dropped}`) : 0;
+    let text = scaled === 0n ? '0' : scaled.toString().padStart(decimals + 1, '0');
+    if (decimals > 0 && text !== '0') text = `${text.slice(0, -decimals)}.${text.slice(-decimals)}`.replace(/0+$/, '').replace(/\.$/, '');
+    return { text: text === '0' || value >= 0 ? text : `-${text}`, fraction };
+  };
+  let seed = 4242;
+  const random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  let checked = 0, nearHalf = 0;
+  for (let n = 0; n < 40000; n++) {
+    const decimals = n % 7;
+    const whole = Math.floor(random() * 10); // 0 to 9 figures before the point
+    const unit = 10 ** -decimals;
+    // A whole number of last-place units and a dropped part, half of them within 0.1 of a half.
+    const units = Math.floor(random() * 10 ** whole / unit);
+    const part = random() < 0.5 ? 0.4 + random() * 0.2 : random();
+    let value = (units + part) * unit;
+    if (!(value < 1e9)) continue;
+    if (random() < 0.5) value = -value;
+    const { text, fraction } = reference(value, decimals);
+    const magnitude = Math.abs(value);
+    const figures = (magnitude < 1 ? 1 : Math.floor(magnitude).toFixed(0).length) + decimals;
+    const guard = Math.min(15, Math.max(12, figures + 3)) - figures;
+    const margin = guard >= 3 || guard <= 0 ? 1e-3 : 0.5 * 10 ** -guard + 1e-3;
+    if (Math.abs(fraction - 0.5) <= margin) continue;
+    if (Math.abs(fraction - 0.5) < 0.1) nearHalf++;
+    checked++;
+    assert.equal(formatNumber(value, decimals), text, `${value} at ${decimals} places`);
+  }
+  assert.ok(checked > 30000 && nearHalf > 10000, `${checked} values checked, ${nearHalf} within 0.1 of a half`);
+});

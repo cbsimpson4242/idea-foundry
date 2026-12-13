@@ -6,7 +6,7 @@ import { exerciseDrawings } from './drawing-browser.js';
 import { exerciseDrawingDocuments, exerciseDrawingTiming } from './drawing-documents-browser.js';
 import { exerciseDrawingExportBound, exerciseDrawingNotes } from './drawing-notes-browser.js';
 import { exerciseDrawingMessages } from './drawing-messages-browser.js';
-import { exerciseDrawingDimensions, exerciseDrawingEmptyViews } from './drawing-dimensions-browser.js';
+import { exerciseDrawingDimensions, exerciseDrawingEmptyViews, exerciseDrawingKeyway } from './drawing-dimensions-browser.js';
 import { browserModes } from './browser-modes.js';
 
 // The Drawing workspace (docs/DRAWINGS.md): a sheet, a base view and two projected views placed with the pointer, the views following
@@ -52,6 +52,9 @@ try {
       await exerciseDrawingDimensions(page, directory, { report: (timing) => console.log(`TIMING ${mode} dimensions: ${JSON.stringify(timing)}`) });
       if (errors.length) throw new Error(errors.join('\n'));
       console.log(`PASS ${mode}: dimensions and notes: each kind placed with the pointer, a note typed and edited, a dimension dragged, deleted and undone, the model made longer and the values following it, the exports; 200 dimensions redrawn while one is dragged, with no view computed`);
+      await exerciseDrawingKeyway(page, directory);
+      if (errors.length) throw new Error(errors.join('\n'));
+      console.log(`PASS ${mode}: a shaft with a keyway along all of it is dimensioned Ø from its silhouette`);
       await exerciseDrawingEmptyViews(page, directory);
       if (errors.length) throw new Error(errors.join('\n'));
       console.log(`PASS ${mode}: views that draw no bodies (a body gone, only a mesh, the timeline at its start): their dimensions and leaders lost, drawn and exported, found again with the bodies; a click away from a note being typed keeps it and starts no other; a note typed when another tab is shown is kept in its own document`);

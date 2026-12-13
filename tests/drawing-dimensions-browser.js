@@ -390,3 +390,31 @@ export async function exerciseDrawingEmptyViews(page, directory) {
   await page.waitForFunction((count) => document.querySelectorAll('#doc-tabs .doc-tab').length === count, tabs.length);
   await finishDrawing(page);
 }
+
+// A shaft of 20 with a keyway along all of its length (its one cylinder face covers 337° about the axis): the Dimension tool on its
+// silhouette in the front view gives its diameter, Ø20, as a drawing dimensions a shaft with a keyway (docs/DRAWINGS.md, the Ø / R
+// rule: a diameter where the directions covered include some direction and its opposite, as more than half a turn does).
+export async function exerciseDrawingKeyway(page, directory) {
+  const shaft = [
+    { id: 'f1', type: 'cylinder', operation: 'new', placement: XY, u: 0, v: 0, diameter: 20, height: 60 },
+    { id: 'f2', type: 'box', operation: 'cut', placement: XY, u: -2, v: 7, length: 4, width: 5, height: 62, lift: -1 },
+  ];
+  const sheet = { id: 's1', name: 'Shaft', size: 'A3', orientation: 'landscape', projection: 'first', title, views: [viewOf('v1', 'front', [200, 150])] };
+  const file = join(directory, 'keyway.foundry.json');
+  await writeFile(file, JSON.stringify({ format: 'idea-foundry-project', version: 20, name: 'Keyway', document: { features: shaft, metadata: { drawings: { sheets: [sheet] } } } }));
+  await openFile(page, file, 2);
+  await page.locator('#browser-drawings .drawing-sheet-name', { hasText: 'Shaft' }).first().click();
+  await page.waitForFunction(() => document.body.classList.contains('drawing-mode'));
+  await current(page, 1);
+  // The front view's bodies' centre: x 0, z 30.
+  const ANCHOR = [0, 30];
+  await page.locator('#drawing-tool-dimension').click();
+  await page.waitForSelector('#drawing-panel[aria-label="Dimension"]');
+  await pick(page, 'v1', [10, 40], ANCHOR, /^curve:f1\/f\d+$/);
+  await placeAt(page, 'v1', [25, 45], ANCHOR, 'Ø20', 1);
+  assert.deepEqual((await annotations(page)).map((item) => [item.kind, item.state, item.text]), [['diameter', 'ok', 'Ø20']]);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.querySelector('#drawing-panel').hidden);
+  await palette(page, 'Finish Drawing');
+  await page.waitForFunction(() => !document.body.classList.contains('drawing-mode'));
+}

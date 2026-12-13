@@ -1,5 +1,5 @@
 import { chromium } from 'playwright';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
@@ -30,14 +30,16 @@ async function menu(page, name, item) {
 
 async function openScene(page) {
   const directory = await mkdtemp(join(tmpdir(), 'foundry-instances-'));
-  const path = join(directory, 'instances.foundry.json');
-  await writeFile(path, JSON.stringify({ format: 'idea-foundry-project', version: 9, app: 'test', name: 'instances', savedAt: new Date(0).toISOString(), summary: { steps: SCENE.length }, document: { features: SCENE, metadata: { assembly: ASSEMBLY }, timelinePosition: SCENE.length } }));
-  await armFileChooser(page);
-  const chooser = page.waitForEvent('filechooser');
-  await page.locator('#file-menu-button').click();
-  await page.locator('#file-open').click();
-  await (await chooser).setFiles(path);
-  await page.waitForFunction((n) => JSON.parse(document.querySelector('#status').dataset.features || '[]').length === n && document.querySelector('#status').dataset.state === 'ready', SCENE.length, { timeout: 60000 });
+  try {
+    const path = join(directory, 'instances.foundry.json');
+    await writeFile(path, JSON.stringify({ format: 'idea-foundry-project', version: 9, app: 'test', name: 'instances', savedAt: new Date(0).toISOString(), summary: { steps: SCENE.length }, document: { features: SCENE, metadata: { assembly: ASSEMBLY }, timelinePosition: SCENE.length } }));
+    await armFileChooser(page);
+    const chooser = page.waitForEvent('filechooser');
+    await page.locator('#file-menu-button').click();
+    await page.locator('#file-open').click();
+    await (await chooser).setFiles(path);
+    await page.waitForFunction((n) => JSON.parse(document.querySelector('#status').dataset.features || '[]').length === n && document.querySelector('#status').dataset.state === 'ready', SCENE.length, { timeout: 60000 });
+  } finally { await rm(directory, { recursive: true, force: true }); }
 }
 
 async function exercise(page) {
@@ -75,6 +77,22 @@ async function exercise(page) {
   await page.keyboard.press('Escape');
   await settled(page, 'Esc after Paste New');
   assert.equal((await features(page)).length, 3);
+
+  // Commit Paste New from an instance, not just from its definition. Only the original placement stays linked.
+  await row(page, 'Bracket:2').locator('.component-name').click();
+  await page.keyboard.press('Control+c');
+  await page.keyboard.press('Control+Shift+v');
+  await page.locator('#move-tx').fill('100');
+  await page.locator('#move-ok').click();
+  await page.locator('#move-panel').waitFor({ state: 'hidden' });
+  await settled(page, 'Paste New from an instance');
+  assert.equal((await features(page)).at(-1).copy, true);
+  assert.deepEqual((await instances(page)).map((item) => item.body), [instance]);
+  assert.equal((await volumes(page)).size, before.size + 1);
+  await page.locator('#viewport').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press('Control+z');
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#status').dataset.features).length === 3);
+  await settled(page, 'Undo Paste New');
 
   // Make Independent from the component menu, then Undo.
   await menu(page, 'Bracket:2', 'Make Independent');

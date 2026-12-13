@@ -148,14 +148,6 @@ export function createInstanceKernel(kit) {
       for (const body of next) {
         if (!body.instance) { out.push(body); continue; }
         const definition = byId.get(body.instance.of), was = prior.get(body.instance.of);
-        if (!prior.has(body.id) && feature.type === 'move') {
-          // A Move's copy of an instance is another instance of the same definition, named under the Move as if placed by it.
-          const names = kit.namedCopy(body.shape, definition, body.instance.prefix);
-          const record = { ...body };
-          if (names) record.names = names; else delete record.names;
-          out.push(record);
-          continue;
-        }
         if (definition === was) { out.push(body); continue; }
         if (rigid && was) {
           // Moved: the definition's motion M = pose_after · inverse(pose_before); the placement absorbs it (place · inverse(M)).

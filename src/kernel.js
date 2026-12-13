@@ -587,8 +587,8 @@ function moveBodies(feature, bodies, history = []) {
       const id = copyBodyId(feature, body.id);
       if (bodies.some((other) => other.id === id)) throw failure(feature, `Body ${id} already exists.`);
       const copy = { ...movedBody(body, move, false, id), id, lineage: [...new Set([body.id, ...(body.lineage ?? [])])] };
-      // A copy of an instance is another instance of the same definition, named under this Move (instance-kernel.js).
-      if (copy.instance) { copy.instance = { ...copy.instance, prefix: feature.id }; delete copy.lineage; }
+      // Move with Create Copy (including Paste New) takes a snapshot at this step, even from a linked placement.
+      delete copy.instance;
       // Drawn with its source's display record carried through the Move in every evaluation, preview or not, as a Bodies pattern's
       // copies are (sourceDisplay / instanceDisplay), so a preview's copy is the one Apply and a cold replay draw.
       const source = sourceDisplay(body);

@@ -337,8 +337,8 @@ STEP instancing come later (A2, A3).
 - **Edit one, edit all.** The original component is the *definition*. Every step that changes one of its bodies after the Instance
   step (a cut, a fillet, a Join into it, an edited earlier step) changes every instance, at its own place. Moving the definition
   moves only the definition; moving an instance (Move, Align, joints, rigid groups, dragging) moves only that instance, which keeps
-  following its definition. Move with Create Copy of an instance makes another instance of the same definition; of a definition, an
-  ordinary copy (as before).
+  following its definition. Move with Create Copy and Paste New always make independent copies, including when the source is
+  itself an instance.
 - **What may not change an instance** (A1). A step that names an instance body to change it (Fillet, Chamfer, Shell, Thread, a face
   edit, Combine, a Pattern or Mirror of bodies, an Extrude or Hole into it) is refused: *Body f7:f1 is an instance: this step cannot
   change it. Edit the definition (every instance follows), or make the instance independent first.* A Join, Cut or Intersect never

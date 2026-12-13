@@ -83,13 +83,15 @@ test('moving the definition leaves its instances where they are; moving an insta
   near(volume(both, 'f2:f1'), volume(both, 'f1'), 1e-6, 'both moved, still following');
 });
 
-test('Move with Create Copy of an instance makes another instance of the same definition', () => {
+test('Move with Create Copy and Paste New leave a copy of an instance independent', () => {
   const features = [box(), place('f2', ['f1'], [50, 0, 0]), move('f3', ['f2:f1'], [0, 40, 0], { copy: true }), hole('f4', 15)];
   const mesh = run(features);
-  assert.deepEqual(mesh.instances.map((item) => [item.body, item.of, item.step]), [['f2:f1', 'f1', 'f2'], ['f3:copy:f2:f1', 'f1', 'f3']]);
-  near(volume(mesh, 'f3:copy:f2:f1'), volume(mesh, 'f1'), 1e-6, 'the copy follows');
+  assert.deepEqual(mesh.instances.map((item) => [item.body, item.of, item.step]), [['f2:f1', 'f1', 'f2']]);
+  near(volume(mesh, 'f2:f1'), volume(mesh, 'f1'), 1e-6, 'the source instance still follows');
+  near(volume(mesh, 'f3:copy:f2:f1'), 6000, 1e-6, 'the independent copy keeps its geometry');
+  assert.ok(volume(mesh, 'f1') < 6000);
   const names = mesh.faces.filter((face) => face.body === 'f3:copy:f2:f1').map((face) => face.name.faces.flat()).flat();
-  assert.ok(names.every((name) => name.startsWith('f3:copy#')) && names.includes('f3:copy#f4:side'), names.join(' '));
+  assert.ok(names.length && names.every((name) => name.startsWith('f3:copy#')) && !names.includes('f3:copy#f4:side'), names.join(' '));
   // A Move copy of the definition stays an ordinary copy (decision 2): it does not follow.
   const copied = run([box(), move('f2', ['f1'], [0, 40, 0], { copy: true }), place('f3', ['f1'], [50, 0, 0]), hole('f4', 15)]);
   assert.deepEqual(copied.instances.map((item) => item.body), ['f3:f1']);

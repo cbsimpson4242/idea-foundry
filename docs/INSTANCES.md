@@ -69,8 +69,7 @@ Every step runs through `guard` (kernel.js `applyFeature` and the Extrude infere
 - Afterwards each instance follows its definition:
   - a rigid step (Move, joint, rigid group) that moved the definition: the motion `M` (from the definition's `pose` before and
     after) is absorbed by the placement, `place · M⁻¹`, so the instance stays where it is;
-  - a rigid step that moved the instance: `movedBody` gives it `M · place` (and a Move's copy of an instance is another instance,
-    named under the Move);
+  - a rigid step that moved the instance: `movedBody` gives it `M · place`. Create Copy drops the link, as does Paste New;
   - any other step that changed the definition (a different shape): the instance is made again from the definition and `place`;
   - a step that removed a definition body, or made new bodies from one (a split), fails with the step named.
 

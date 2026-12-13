@@ -5,6 +5,7 @@ import {generateMeshFaceGroups,meshDisplay,validateTriangleMesh} from './mesh-im
 import {meshToSolid} from './mesh-solid.js';
 import {validateImported} from './imported-brep.js';
 import {customFastener} from './fastener-kernel.js';
+import {moveMotion,movedShape} from './located-shape.js';
 const release=items=>items.forEach(item=>{try{item?.delete();}catch{}});
 export const isSolidBody=body=>body.kind!=='mesh'&&body.kind!=='surface';
 export function transformFastener(metadata,transformPoint){
@@ -27,16 +28,9 @@ export function moveMeshBody(body,move){
  for(let i=0;i<body.meshData.vertices.length;i+=3)vertices.push(...applyMove(move,body.meshData.vertices.slice(i,i+3)));
  return {...body,meshData:{...body.meshData,vertices},moved:true,display:undefined};
 }
+// An import's placement: a location on the deserialized shape when it only translates, a copy when it turns (located-shape.js).
 function transformShape(shape,move){
- let current=shape;
- try{
-  for(let axis=0;axis<3;axis++)if(move.r[axis]){
-   const direction=[0,0,0];direction[axis]=1;
-   const next=current.rotate(move.r[axis],move.pivot,direction);current.delete();current=next;
-  }
-  if(move.t.some(Boolean)){const next=current.translate(...move.t);current.delete();current=next;}
-  return current;
- }catch(error){current.delete();throw error;}
+ try{return movedShape(shape,moveMotion(move));}finally{shape.delete();}
 }
 function importedParts(serialized){
  const source=deserializeShape(serialized),solids=source.solids??[],parts=[];

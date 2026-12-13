@@ -2035,7 +2035,14 @@ The other move types and objects (file version 9; a plain Free Move or Translate
 - **Create Copy**: the selected bodies stay and moved copies are added, with stable ids `<move>:copy:<source>` (like Mirror
   and Pattern instances). The copies are rebuilt from their sources on every rebuild, so they follow upstream edits; later steps
   reference them by id. Copying components also creates one new component per copied component, "<name> (Copy)", in the same
-  Undo step. A copy that is not moved is still made (Fusion allows a coincident copy).
+  Undo step. A copy that is not moved is still made (Fusion allows a coincident copy). A copy is drawn with its source's
+  tessellation, face and edge records carried through the Move (as a Bodies pattern's copies are), in the preview, on OK and on
+  reopening alike, instead of tessellating it again.
+- **Shared geometry**: a Move, joint, Bodies pattern or import placement that only translates puts the motion on the body as an
+  OpenCascade location, so a moved body or copy shares its source's surfaces, curves and triangulation instead of holding its own
+  copy (`src/located-shape.js`). The exact body is the same (faces, face order, names, volume, later Booleans) and it comes back
+  from the geometry cache bit for bit. A motion that turns still copies the geometry: OpenCascade reads a stored rotation back
+  with its last bits changed, so a cached rotated body would differ from a rebuild.
 - **Components**: a click on a body (or a component row in the Browser) adds or removes its whole component, nested components
   included. The bodies are stored with the component ids (`components`), so re-editing shows Components.
 - **Sketch Objects**: whole sketches (a click on any of their curves, or their Browser rows). The sketch is carried rigidly:

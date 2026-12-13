@@ -9,8 +9,9 @@ export let closeMenu;
 export let startModify;
 export let candidateFaceSafe;
 export let activeDocument;
-export let showBodyContext;
+export let removeBodies;
+export let creatingStep;
 
 export function provideHooks(hooks) {
-  ({ render, messageField, relativePoint, closeMenu, startModify, candidateFaceSafe, activeDocument, showBodyContext } = hooks);
+  ({ render, messageField, relativePoint, closeMenu, startModify, candidateFaceSafe, activeDocument, removeBodies, creatingStep } = hooks);
 }

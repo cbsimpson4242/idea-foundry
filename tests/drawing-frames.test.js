@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { circleTurns, cylinderTurns } from '../src/drawing-kernel.js';
+import { isDiameter } from '../src/drawing-dimension-tool.js';
 
 const TAU = 2 * Math.PI;
 const DEG = Math.PI / 180;
@@ -61,7 +62,7 @@ test('two opposite halves of a cylinder, each described any way: a whole turn', 
   eachDescription(2, ([first, second], rotate, what) => {
     const pieces = [face({ th0: 0.3, th1: 0.3 + Math.PI, z0: 0, z1: 10 }, first, rotate), face({ th0: 0.3 + Math.PI, th1: 0.3 + TAU, z0: 0, z1: 10 }, second, rotate)];
     cylinderTurns(pieces);
-    for (const piece of pieces) near(piece.t, TAU, what);
+    for (const piece of pieces) { near(piece.t, TAU, what); near(piece.q, TAU, what); }
   });
 });
 
@@ -69,7 +70,20 @@ test('the same half of a cylinder described twice, any two ways: half a turn, no
   eachDescription(2, ([first, second], rotate, what) => {
     const pieces = [face({ th0: 1, th1: 1 + Math.PI, z0: 0, z1: 10 }, first, rotate), face({ th0: 1, th1: 1 + Math.PI, z0: 0, z1: 10 }, second, rotate)];
     cylinderTurns(pieces);
-    for (const piece of pieces) near(piece.t, Math.PI, what);
+    for (const piece of pieces) { near(piece.t, Math.PI, what); near(piece.q, 0, what); assert.equal(isDiameter(piece), false, what); }
+  });
+});
+
+test('the two lands of a double-D, each described any way: facing each other, so measured across', () => {
+  const half = Math.asin(0.7);
+  eachDescription(2, ([first, second], rotate, what) => {
+    const pieces = [face({ th0: -half, th1: half, z0: 0, z1: 10 }, first, rotate), face({ th0: Math.PI - half, th1: Math.PI + half, z0: 0, z1: 10 }, second, rotate)];
+    cylinderTurns(pieces);
+    for (const piece of pieces) { near(piece.t, 4 * half, what); near(piece.q, 4 * half, what); assert.equal(isDiameter(piece), true, what); }
+    // Two lands not facing each other (the second turned by a quarter): nothing measured across.
+    const apart = [face({ th0: -half, th1: half, z0: 0, z1: 10 }, first, rotate), face({ th0: Math.PI / 2 - half, th1: Math.PI / 2 + half, z0: 0, z1: 10 }, second, rotate)];
+    cylinderTurns(apart);
+    for (const piece of apart) { near(piece.q, 0, `apart: ${what}`); assert.equal(isDiameter(piece), false, what); }
   });
 });
 
@@ -78,7 +92,8 @@ test('three pieces of a cylinder, left-handed frames and X references at any ang
   eachDescription(3, (ways, rotate, what) => {
     const pieces = [[0, 100], [80, 170], [200, 260]].map(([a, b], i) => face({ th0: a * DEG, th1: b * DEG, z0: -5, z1: 5 }, ways[i], rotate));
     cylinderTurns(pieces);
-    for (const piece of pieces) near(piece.t, 230 * DEG, what);
+    // Held across: 20° to 80° (opposite 200° to 260°) and 200° to 260°.
+    for (const piece of pieces) { near(piece.t, 230 * DEG, what); near(piece.q, 120 * DEG, what); }
   });
 });
 
@@ -87,15 +102,15 @@ test('pieces of a cylinder at different places along the axis, described any way
     // Opposite halves one above the other, not overlapping: half a turn each.
     let pieces = [face({ th0: 0, th1: Math.PI, z0: 0, z1: 10 }, first, rotate), face({ th0: Math.PI, th1: TAU, z0: 12, z1: 20 }, second, rotate)];
     cylinderTurns(pieces);
-    for (const piece of pieces) near(piece.t, Math.PI, `apart: ${what}`);
+    for (const piece of pieces) { near(piece.t, Math.PI, `apart: ${what}`); near(piece.q, 0, `apart: ${what}`); }
     // Overlapping from 6 to 10: a whole turn there, so for both.
     pieces = [face({ th0: 0, th1: Math.PI, z0: 0, z1: 10 }, first, rotate), face({ th0: Math.PI, th1: TAU, z0: 6, z1: 20 }, second, rotate)];
     cylinderTurns(pieces);
-    for (const piece of pieces) near(piece.t, TAU, `overlapping: ${what}`);
+    for (const piece of pieces) { near(piece.t, TAU, `overlapping: ${what}`); near(piece.q, TAU, `overlapping: ${what}`); }
     // Meeting end to end at 10: no band of both.
     pieces = [face({ th0: 0, th1: Math.PI, z0: 0, z1: 10 }, first, rotate), face({ th0: Math.PI, th1: TAU, z0: 10, z1: 20 }, second, rotate)];
     cylinderTurns(pieces);
-    for (const piece of pieces) near(piece.t, Math.PI, `end to end: ${what}`);
+    for (const piece of pieces) { near(piece.t, Math.PI, `end to end: ${what}`); near(piece.q, 0, `end to end: ${what}`); }
   });
 });
 
@@ -106,13 +121,19 @@ test('arcs of one circle with their axes either way: the union of their spans, s
       const what = `${up1} ${up2} (turn ${trial})`;
       let edges = [arc({ th0: 0.4, th1: 0.4 + Math.PI }, up1, rotate), arc({ th0: 0.4 + Math.PI, th1: 0.4 + TAU }, up2, rotate)];
       circleTurns(edges);
-      for (const edge of edges) near(edge.t, TAU, `opposite halves ${what}`);
+      for (const edge of edges) { near(edge.t, TAU, `opposite halves ${what}`); near(edge.q, TAU, `opposite halves ${what}`); }
       edges = [arc({ th0: 0.4, th1: 0.4 + Math.PI }, up1, rotate), arc({ th0: 0.4, th1: 0.4 + Math.PI }, up2, rotate)];
       circleTurns(edges);
-      for (const edge of edges) near(edge.t, Math.PI, `the same half ${what}`);
+      for (const edge of edges) { near(edge.t, Math.PI, `the same half ${what}`); near(edge.q, 0, `the same half ${what}`); }
       edges = [arc({ th0: 0, th1: 100 * DEG }, up1, rotate), arc({ th0: 150 * DEG, th1: 200 * DEG }, up2, rotate), arc({ th0: 190 * DEG, th1: 250 * DEG }, -up2, rotate)];
       circleTurns(edges);
-      for (const edge of edges) near(edge.t, 200 * DEG, `three arcs ${what}`);
+      // Held across: 0° to 70° and 180° to 250°.
+      for (const edge of edges) { near(edge.t, 200 * DEG, `three arcs ${what}`); near(edge.q, 140 * DEG, `three arcs ${what}`); }
+      // A double-D's two arcs, their axes either way: measured across.
+      const half = Math.asin(0.7);
+      edges = [arc({ th0: -half, th1: half }, up1, rotate), arc({ th0: Math.PI - half, th1: Math.PI + half }, up2, rotate)];
+      circleTurns(edges);
+      for (const edge of edges) { near(edge.q, 4 * half, `double-D ${what}`); assert.equal(isDiameter(edge), true, what); }
     }
   }
 });

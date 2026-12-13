@@ -508,7 +508,8 @@ function mergeCentres(centres, tolerance) {
 // model and find their edges and faces again after the model changes, by name first (topology-names.js resolveEdge, face-names.js
 // faceCandidates on the names here), without another kernel request (docs/DRAWINGS.md, Dimensions and notes).
 //   edges[i] (the body's edge index i): { a, m, b: start, middle and end, k: 'line' | 'circle' | 'curve', c?, x?, r?, w?: a circle's
-//              centre, axis, radius and sweep, t?: the sweep of all of the body's arcs of that circle together, name?, priorName?,
+//              centre, axis, radius and sweep, t?: the length of the union of all of the body's arcs of that circle, q?: how much of
+//              that union has its opposite direction in it too (below), name?, priorName?,
 //              mainName?: its names as the mesh's edge records have them (topology-names.js edgeRecordNames: what a pick stores, marked
 //              `full` where the release names it otherwise and `full: 23` where version 22 does, and the release's and version 22's
 //              names where they differ; its order among edges of the same names
@@ -520,7 +521,8 @@ function mergeCentres(centres, tolerance) {
 //              y?: { x: axis, p: a point on it, r, w: the turn it covers about its axis, a: the direction from the axis where that turn
 //              starts, n: 1 where it turns right-handed about x, -1 the other way, v: [from, to] along x from p, o: 1 where the material is
 //              inside the cylinder (convex: a shaft, a boss, a round on an outside edge), -1 outside (concave: a hole, a pocket's wall),
-//              t: the turn the cylinder covers about its axis in the widest band along it this face is part of (below) } for a cylinder,
+//              t: the turn the cylinder covers about its axis in the widest band along it this face is part of, q: the most of a band's
+//              turn that has its opposite direction in it too among those bands (below) } for a cylinder,
 //              pl?: { x: normal, p: a point of it } for a plane }
 function modelTable(source) {
   const edges = source.edges.map((record) => {
@@ -541,14 +543,16 @@ function modelTable(source) {
     if (record.plane) item.pl = { x: record.plane.normal, p: record.plane.at };
     return item;
   });
-  // `t`, which decides a diameter or a radius (drawing-dimension-tool.js): the turn the body's pieces of one circle (the same centre,
+  // `q`, which decides a diameter or a radius (drawing-dimension-tool.js), and `t`: the body's pieces of one circle (the same centre,
   // axis and radius) or of one cylinder (the same axis line and radius, and the same side of it: a hole's wall and a boss of one radius
-  // on one axis are different surfaces) cover together about their axis, connected or not, as the UNION of their angular spans (never
-  // their sum: two pieces over the same half are half a turn, and a whole cylinder is never counted twice). A circle's pieces lie in
-  // one plane. A cylinder's lie at places along its axis: a face's `t` is the widest turn covered at any place along the axis within
-  // the face's own extent (the union there of the spans of the pieces that reach that place), so a shaft's band beside a keyway that
-  // runs only part of its length is a whole turn where it closes, a hole of two half faces is whole, and two half holes at different
-  // heights on one axis are half a turn each. A fillet's face alone is a quarter.
+  // on one axis are different surfaces) are taken together about their axis, connected or not, as the UNION of their angular spans
+  // (never their sum: two pieces over the same half are half a turn, and a whole cylinder is never counted twice). `t` is the union's
+  // length; `q` how much of it has its opposite direction in it too (turnAcross): more than a hair of that and the circle or cylinder
+  // can be measured across, a diameter. A circle's pieces lie in one plane. A cylinder's lie at places along its axis: a face's `t` and
+  // `q` are the most at any place along the axis within the face's own extent (the union there of the spans of the pieces that reach
+  // that place), so a shaft's band beside a keyway that runs only part of its length is a whole turn where it closes, a hole of two
+  // half faces is whole, a shaft's two lands between two flats face each other, and two half holes at different heights on one axis
+  // are half a turn each with nothing opposite. A fillet's face alone is a quarter.
   for (const group of sameGroups(faces.filter((face) => face.y).map((face) => face.y), sameCylinder, (y) => axisFoot(y.p, y.x), (y) => [y.p, axisFoot(y.p, y.x)])) cylinderTurns(group);
   for (const group of sameGroups(edges.filter((edge) => edge.k === 'circle'), sameCircle, (edge) => edge.c)) circleTurns(group);
   return { edges, faces };
@@ -619,27 +623,56 @@ export function sameGroups(items, same, pointOf, reachOf = (item) => [pointOf(it
 const radiusKey = (r) => (r <= 1 ? Math.floor(r * 1e6) : 1e6 + Math.floor(Math.log(r) * 1e6));
 
 // ---- The turn a group covers -------------------------------------------------------------------------------------------------------
-// The length of the union of angular spans [start, start + length] (radians, any start): pieces that meet end to end within 1e-9 of a
-// turn are joined, and a union within that of a whole turn is a whole turn (a closed face's span, 0 to 2π, meets itself at the seam).
+// The union of angular spans [start, start + length] (radians, any start), as disjoint pieces within [0, 2π) in order, or null for a
+// whole turn: pieces that meet end to end within 1e-9 of a turn are joined, and a union within that of a whole turn is a whole turn (a
+// closed face's span, 0 to 2π, meets itself at the seam).
 const TURN_TOLERANCE = SAME * TAU;
-export function turnUnion(spans) {
+function unionOf(spans) {
   const pieces = [];
   for (const [start, length] of spans) {
     if (!(length > 0)) continue;
-    if (length >= TAU - TURN_TOLERANCE) return TAU;
+    if (length >= TAU - TURN_TOLERANCE) return null;
     const from = ((start % TAU) + TAU) % TAU, to = from + length;
     if (to > TAU) pieces.push([from, TAU], [0, to - TAU]); else pieces.push([from, to]);
   }
   pieces.sort((x, y) => x[0] - y[0]);
-  let total = 0, from = null, to = null;
+  const joined = [];
   for (const [a, b] of pieces) {
-    if (from !== null && a <= to + TURN_TOLERANCE) { to = Math.max(to, b); continue; }
-    if (from !== null) total += to - from;
-    from = a; to = b;
+    const last = joined.at(-1);
+    if (last && a <= last[1] + TURN_TOLERANCE) last[1] = Math.max(last[1], b); else joined.push([a, b]);
   }
-  if (from !== null) total += to - from;
   // The gap at the seam (between the last piece's end and the first's start, a turn on) is a gap like any other.
-  if (pieces.length && TAU - total <= TURN_TOLERANCE) return TAU;
+  const total = joined.reduce((sum, [a, b]) => sum + b - a, 0);
+  if (joined.length && TAU - total <= TURN_TOLERANCE) return null;
+  return joined;
+}
+// The length of the union of angular spans (above).
+export function turnUnion(spans) {
+  const union = unionOf(spans);
+  return union ? Math.min(union.reduce((sum, [a, b]) => sum + b - a, 0), TAU) : TAU;
+}
+// How much of the union of angular spans has its opposite direction in the union too: the length of the union's intersection with
+// itself turned by half a turn (radians; a whole turn for a whole turn). It is what decides a diameter (docs/DRAWINGS.md, the Ø / R
+// rule): the union holds directions opposite each other, so the circle or cylinder can be measured across. A union of more than half
+// a turn always holds such pairs (an arc of π + e holds 2e); a single arc of exactly half a turn meets its opposite only at its two
+// ends (0); two lands opposite each other hold twice the length over which they face each other.
+export function turnAcross(spans) {
+  const union = unionOf(spans);
+  if (!union) return TAU;
+  const turned = [];
+  for (const [a, b] of union) {
+    const from = a + Math.PI, to = b + Math.PI;
+    if (from >= TAU) turned.push([from - TAU, to - TAU]);
+    else if (to > TAU) turned.push([from, TAU], [0, to - TAU]);
+    else turned.push([from, to]);
+  }
+  turned.sort((x, y) => x[0] - y[0]);
+  let total = 0;
+  for (let i = 0, j = 0; i < union.length && j < turned.length;) {
+    const from = Math.max(union[i][0], turned[j][0]), to = Math.min(union[i][1], turned[j][1]);
+    if (to > from) total += to - from;
+    if (union[i][1] < turned[j][1]) i++; else j++;
+  }
   return Math.min(total, TAU);
 }
 // A frame about an axis: two unit directions across it, so every piece of a group measures its angles from the same direction.
@@ -650,34 +683,38 @@ function frameAbout(axis) {
   return { x, first, second: cross3(x, first) };
 }
 const angleIn = (frame, direction) => Math.atan2(dot3(direction, frame.second), dot3(direction, frame.first));
-// A circle's pieces: the union of their arcs about the common centre. An arc runs from its start `a` right-handed about its axis `x`
-// for `w`; against the frame's axis, it runs the other way from its end.
+// A circle's pieces: the union of their arcs about the common centre (`t`, its length; `q`, how much of it is opposite itself,
+// turnAcross). An arc runs from its start `a` right-handed about its axis `x` for `w`; against the frame's axis, it runs the other way
+// from its end.
 export function circleTurns(group) {
+  if (group.length === 1) { const [edge] = group; edge.t = Math.min(edge.w, TAU); edge.q = turnAcross([[0, edge.w]]); return; }
   const frame = frameAbout(group[0].x);
   const spans = group.map((edge) => {
     const forward = dot3(edge.x, frame.x) > 0;
     return [angleIn(frame, sub3(forward ? edge.a : edge.b, edge.c)), edge.w];
   });
-  const total = group.length === 1 ? Math.min(group[0].w, TAU) : turnUnion(spans);
-  for (const edge of group) edge.t = total;
+  const total = turnUnion(spans), across = turnAcross(spans);
+  for (const edge of group) { edge.t = total; edge.q = across; }
 }
 // A cylinder's pieces: each piece's span about the axis and its extent along it; the places along the axis where a piece starts or
-// ends cut it into bands (ends closer than BAND are one place: a band thinner than that is no band), and each band's turn is the
-// union of the spans of the pieces across it. A piece's `t` is the widest of the bands it is across.
-const BAND = 1e-6; // mm, at least; 1e-12 of the coordinates' size where that is more
+// ends cut it into bands (ends closer than the band tolerance are one place: a band thinner than that is no band), and each band's
+// turn is the union of the spans of the pieces across it. A piece's `t` is the widest of the bands it is across, its `q` the most of
+// a band's union opposite itself (turnAcross) among them.
+const BAND = 1e-6; // mm, at least; 1e-12 of the largest coordinate of the pieces' axis points where that is more
 export function cylinderTurns(group) {
-  if (group.length === 1) { group[0].t = Math.min(group[0].w, TAU); return; }
+  const alone = (y) => { y.t = Math.min(y.w, TAU); y.q = turnAcross([[0, y.w]]); };
+  if (group.length === 1) { alone(group[0]); return; }
   const frame = frameAbout(group[0].x), origin = group[0].p;
   const tolerance = Math.max(BAND, 1e-12 * scaleOf(...group.map((y) => y.p)));
   const pieces = group.map((y) => {
     const forward = y.n * dot3(y.x, frame.x) > 0;
     const start = angleIn(frame, y.a);
-    const base = dot3(sub3(y.p, origin), frame.x), step = dot3(y.x, frame.x);
+    const base = dot3(sub3(y.p, origin), frame.x), step = dot3(y.x, frame.x) / size3(y.x);
     const ends = [base + step * y.v[0], base + step * y.v[1]].sort((p, q) => p - q);
     return { y, span: [forward ? start : start - y.w, y.w], ends };
   });
-  // The places, ends within the tolerance of one another made one.
-  const values = pieces.flatMap((piece) => piece.ends).sort((p, q) => p - q);
+  // The places, ends within the tolerance of one another made one. (A piece whose extent is not a finite number is across no band.)
+  const values = pieces.flatMap((piece) => piece.ends).filter(Number.isFinite).sort((p, q) => p - q);
   const places = [];
   for (const value of values) if (!places.length || value - places.at(-1).last > tolerance) places.push({ first: value, last: value }); else places.at(-1).last = value;
   const placeOf = (value) => {
@@ -685,17 +722,20 @@ export function cylinderTurns(group) {
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (places[mid].first <= value) lo = mid; else hi = mid - 1; }
     return lo;
   };
-  for (const piece of pieces) { piece.from = placeOf(piece.ends[0]); piece.to = placeOf(piece.ends[1]); }
+  for (const piece of pieces) {
+    if (piece.ends.every(Number.isFinite)) { piece.from = placeOf(piece.ends[0]); piece.to = placeOf(piece.ends[1]); } else piece.from = piece.to = 0;
+  }
   const bands = [];
   for (let band = 0; band + 1 < places.length; band++) {
-    const across = pieces.filter((piece) => piece.from <= band && piece.to > band);
-    bands.push(across.length ? turnUnion(across.map((piece) => piece.span)) : 0);
+    const spans = pieces.filter((piece) => piece.from <= band && piece.to > band).map((piece) => piece.span);
+    bands.push(spans.length ? { turn: turnUnion(spans), across: turnAcross(spans) } : { turn: 0, across: 0 });
   }
   for (const piece of pieces) {
-    let widest = 0;
-    for (let band = piece.from; band < piece.to; band++) widest = Math.max(widest, bands[band]);
     // (A piece of no extent along the axis is across no band: its own turn.)
-    piece.y.t = piece.to > piece.from ? widest : Math.min(piece.y.w, TAU);
+    if (!(piece.to > piece.from)) { alone(piece.y); continue; }
+    let widest = 0, across = 0;
+    for (let band = piece.from; band < piece.to; band++) { widest = Math.max(widest, bands[band].turn); across = Math.max(across, bands[band].across); }
+    piece.y.t = widest; piece.y.q = across;
   }
 }
 

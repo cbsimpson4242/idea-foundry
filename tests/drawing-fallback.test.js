@@ -1,7 +1,7 @@
 // A drawing reference's fallback (drawing-measure.js resolveRef) against the real kernel: a face whose name is gone, or a face of a body
 // without names, is found again only on the same surface, never on another face whose box has the same centre (a tube's bore after its
 // outer wall became flat, the disc of a face inside a ring in one plane). And the Ø / R choice of a cylinder or circle split into
-// pieces (drawing-kernel.js modelTable `t`): the turn of all of its pieces together (tests/drawing-turns.test.js has the rest).
+// pieces (drawing-kernel.js modelTable `q`): the directions all of its pieces cover together (tests/drawing-turns.test.js has the rest).
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { readFile } from 'node:fs/promises';
@@ -117,7 +117,7 @@ test('a note\'s leader to a flat face is lost when that face goes, never moved t
   assert.equal(resolveRef(top, unnamed).index, disc, 'and while the disc is there it is found by its surface');
 });
 
-test('a hole made of two half faces gives Ø from either half and either semicircle; quarters that do not close a turn give R', async () => {
+test('a hole made of two half faces gives Ø from either half and either semicircle; two opposite quarters give Ø too (measured across)', async () => {
   const { dimensionFor } = await import('../src/drawing-dimension-tool.js');
   const part = (solid) => { const geometry = solid.serialize(); solid.delete(); return [{ id: 'f1', type: 'import', name: 'Part', geometry: [geometry], source: { format: 'STEP' } }]; };
   // A 30 x 20 x 10 block with a hole of diameter 10 through it, made of its two halves joined without merging faces (as some STEP
@@ -126,7 +126,8 @@ test('a hole made of two half faces gives Ø from either half and either semicir
   const right = makeBox([15, 0, 0], [30, 20, 10]).cut(makeCylinder(5, 40, [15, 10, -10]));
   const halves = part(left.fuse(right, { simplify: false }));
   // A cylinder of diameter 10 with two opposite quarters cut away (a core 2 across keeps it one body): two quarter faces of one axis
-  // and radius, half a turn together.
+  // and radius, half a turn together, facing each other across the axis, so it can be measured across: Ø (the Ø / R rule, docs/
+  // DRAWINGS.md; under the rule of more than half a turn these were R5).
   const quarters = part(makeCylinder(5, 10).cut(makeBox([0, 0, -1], [6, 6, 11])).cut(makeBox([-6, -6, -1], [0, 0, 11])).fuse(makeBox([-1, -1, 0], [1, 1, 10])));
   const kindOf = (orientation, result, source) => {
     const sheet = sheetWith(orientation, []);
@@ -135,7 +136,7 @@ test('a hole made of two half faces gives Ø from either half and either semicir
     const [item] = measured({ ...sheet, annotations: [{ ...made, id: 'a1' }] }, result);
     return [made.kind, item.state, item.text];
   };
-  for (const [what, features, expected] of [['the halves', halves, ['diameter', 'ok', 'Ø10']], ['the quarters', quarters, ['radius', 'ok', 'R5']]]) {
+  for (const [what, features, expected] of [['the halves', halves, ['diameter', 'ok', 'Ø10']], ['the quarters', quarters, ['diameter', 'ok', 'Ø10']]]) {
     const front = view(features, 'front');
     const body = onlyBody(front);
     const walls = front.model[body].faces.map((face, index) => ({ face, index })).filter(({ face }) => face.y && Math.abs(face.y.r - 5) < 1e-9);

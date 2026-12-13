@@ -393,7 +393,7 @@ export async function exerciseDrawingEmptyViews(page, directory) {
 
 // A shaft of 20 with a keyway along all of its length (its one cylinder face covers 337° about the axis): the Dimension tool on its
 // silhouette in the front view gives its diameter, Ø20, as a drawing dimensions a shaft with a keyway (docs/DRAWINGS.md, the Ø / R
-// rule: a diameter for more than half a turn).
+// rule: a diameter where the directions covered include some direction and its opposite, as more than half a turn does).
 export async function exerciseDrawingKeyway(page, directory) {
   const shaft = [
     { id: 'f1', type: 'cylinder', operation: 'new', placement: XY, u: 0, v: 0, diameter: 20, height: 60 },

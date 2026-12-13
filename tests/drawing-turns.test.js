@@ -1,7 +1,8 @@
 // Diameter or radius on turned parts with interruptions (docs/DRAWINGS.md, "Dimensions and notes": the Ø / R rule), against the real
 // kernel: the turn a cylinder or circle covers is the union of the angular spans of its pieces about their common axis (never their
-// sum), within one band along the axis for a cylinder, of one orientation (a hole wall and a boss are not one surface); a diameter for
-// more than half a turn, a radius for half a turn or less (ISO 129-1, ASME Y14.5). And the grouping of the pieces of one cylinder or
+// sum), within one band along the axis for a cylinder, of one orientation (a hole wall and a boss are not one surface); a diameter
+// where those directions include some direction together with its opposite (more than half a turn, or two lands facing each other),
+// a radius otherwise (ISO 129-1, ASME Y14.5). And the grouping of the pieces of one cylinder or
 // circle (drawing-kernel.js sameGroups), bucketed by radius and place, against the plain walk over every pair at any size of model.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
@@ -13,7 +14,8 @@ import { orientationFrame, sheetFrames, viewRequest } from '../src/drawing-views
 import { EMPTY_DRAWINGS, addView, addSheet } from '../src/drawing-sheet.js';
 import { measureSheet, refFromSource } from '../src/drawing-measure.js';
 import { dimensionFor } from '../src/drawing-dimension-tool.js';
-import { axisFoot, sameCircle, sameCylinder, sameGroups, turnUnion } from '../src/drawing-kernel.js';
+import { axisFoot, cylinderTurns, sameCircle, sameCylinder, sameGroups, turnAcross, turnUnion } from '../src/drawing-kernel.js';
+import { ACROSS, isDiameter } from '../src/drawing-dimension-tool.js';
 
 before(async () => initializeKernel({ wasmBinary: await readFile(new URL(import.meta.resolve('replicad-opencascadejs/wasm'))) }));
 let evaluator;
@@ -163,6 +165,48 @@ test('a filleted plate seen from the top: no centre mark on the round (its top a
   assert.deepEqual(marks.map((mark) => [mark.c.map((value) => Math.round(value * 1e6) / 1e6), mark.r]), [[[15, 15], 4]], 'the hole\'s mark only');
 });
 
+test('Ø where the pieces cover a direction and its opposite: a double-D shaft and a shaft milled square are Ø, though under half a turn', () => {
+  // A shaft of diameter 10 with two flats 7 apart: two lands of 2 asin(0.7), about 89° each, 178° together, facing each other across
+  // the axis. The same shaft milled to a square 8 across: four corner lands of asin(0.8) - acos(0.8), about 16° each, on one axis, two
+  // pairs facing each other.
+  const doubleD = () => makeCylinder(5, 20).cut(makeBox([-6, 3.5, -1], [6, 6, 21])).cut(makeBox([-6, -6, -1], [6, -3.5, 21]));
+  const square = () => makeCylinder(5, 20).cut(makeBox([4, -6, -1], [6, 6, 21])).cut(makeBox([-6, -6, -1], [-4, 6, 21])).cut(makeBox([-6, 4, -1], [6, 6, 21])).cut(makeBox([-6, -6, -1], [6, -4, 21]));
+  for (const [what, solid, count, land] of [['a double-D shaft', doubleD, 2, 2 * Math.asin(0.7)], ['a shaft milled square', square, 4, Math.asin(0.8) - Math.acos(0.8)]]) {
+    const front = view(part(solid()), 'front');
+    const found = walls(front, 5);
+    assert.equal(found.length, count, `${what}: its lands`);
+    for (const { face, index, body } of found) {
+      near(face.y.w, land, 1e-9, `${what}: a land's turn`);
+      near(face.y.t, count * land, 1e-9, `${what}: together under half a turn`);
+      near(face.y.q, face.y.t, 1e-9, `${what}: every direction covered has its opposite covered`);
+      assert.equal(picked('front', front, { b: body, f: index }), 'ok Ø10', `${what}: face ${index}`);
+    }
+    const top = view(part(solid()), 'top');
+    const rims = arcs(top, 5, 20);
+    assert.equal(rims.length, count, `${what}: its arcs at the top`);
+    for (const { index, body } of rims) assert.equal(picked('top', top, { b: body, e: index }), 'ok Ø10', `${what}: edge ${index}`);
+  }
+});
+
+test('R where nothing covered has its opposite covered: two adjacent quarter rounds of a bar end, half a turn together', () => {
+  // A bar 10 wide whose end is rounded by two quarter rounds of radius 5 on one axis, kept as two faces: 90° each, exactly half a turn
+  // together, meeting the opposite of their union only at its two ends.
+  const quarter = (y0, y1) => makeCylinder(5, 4).intersect(makeBox([0, y0, 0], [6, y1, 4]));
+  const bar = () => makeBox([-20, -5, 0], [0, 5, 4]).fuse(quarter(0, 6), { simplify: false }).fuse(quarter(-6, 0), { simplify: false });
+  const front = view(part(bar()), 'front');
+  const found = walls(front, 5);
+  assert.equal(found.length, 2, 'two quarter faces');
+  for (const { face, index, body } of found) {
+    near(face.y.t, Math.PI, 1e-9, 'half a turn together');
+    near(face.y.q, 0, 1e-9, 'nothing opposite');
+    assert.equal(picked('front', front, { b: body, f: index }), 'ok R5');
+  }
+  const top = view(part(bar()), 'top');
+  const rims = arcs(top, 5, 4);
+  assert.equal(rims.length, 2, 'two quarter arcs at the top');
+  for (const { index, body } of rims) assert.equal(picked('top', top, { b: body, e: index }), 'ok R5');
+});
+
 test('a dimension already on a sheet keeps the Ø or R it was placed with: the kind is stored, only a new pick takes the rule', () => {
   // As the earlier rule placed them: R on a 200° pocket wall and on a shaft with a keyway along all of it, Ø on two half holes at
   // different heights. A file saved with them opens, measures and draws them the same.
@@ -193,6 +237,66 @@ test('the union of angular spans: pieces meeting end to end close a turn; two pi
   near(turnUnion([[3 * Math.PI / 2, Math.PI / 2], [0, Math.PI / 2], [Math.PI / 2, Math.PI]]), TAU, 0, 'quarters and a half around the seam');
   near(turnUnion([[100 * TAU + 1, 1], [-50 * TAU + 2, 1]]), 2, 1e-9, 'starts any number of turns away');
   assert.equal(turnUnion([]), 0);
+});
+
+test('the directions covered together with their opposite: a half round is not measured across, two lands facing each other are', () => {
+  const across = (spans) => turnAcross(spans);
+  near(across([[0, Math.PI]]), 0, 1e-15, 'a half round meets its opposite only at its two ends');
+  near(across([[0.7, Math.PI], [0.7, Math.PI]]), 0, 1e-15, 'the same half twice');
+  near(across([[0, Math.PI / 2], [Math.PI / 2, Math.PI / 2]]), 0, 1e-15, 'two adjacent quarters, half a turn together');
+  near(across([[0, TAU]]), TAU, 0, 'a whole turn');
+  near(across([[0, Math.PI], [Math.PI, Math.PI]]), TAU, 0, 'two halves end to end');
+  near(across([[0.3, TAU - 0.6]]), 2 * (TAU - 0.6 - Math.PI), 1e-12, 'a keyway shaft\'s band: an arc of π + e holds 2e');
+  near(across([[0, 200 * Math.PI / 180]]), 40 * Math.PI / 180, 1e-12, 'a 200° pocket wall');
+  const land = 2 * Math.asin(0.7);
+  near(across([[-land / 2, land], [Math.PI - land / 2, land]]), 2 * land, 1e-12, 'a double-D: both lands, each facing the other');
+  near(across([[0, 1], [Math.PI + 2, 1]]), 0, 1e-15, 'two lands not facing each other');
+  near(across([[5.9, 1], [5.9 - Math.PI, 0.2]]), 0.4, 1e-12, 'over the seam');
+  // Checked against directions sampled around the turn, on random sets of spans; and a union of more than half a turn always holds
+  // directions with their opposite: at least 2 (t - π), so the rule of more than half a turn is contained in this one.
+  let seed = 5;
+  const random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const N = 20000;
+  for (let trial = 0; trial < 200; trial++) {
+    const spans = Array.from({ length: 1 + Math.floor(random() * 4) }, () => [(random() - 0.5) * 20, random() * 2.5]);
+    const inside = (angle) => spans.some(([start, length]) => ((angle - start) % TAU + TAU) % TAU <= length);
+    let both = 0;
+    for (let i = 0; i < N; i++) { const angle = (i + 0.5) * TAU / N; if (inside(angle) && inside(angle + Math.PI)) both++; }
+    near(across(spans), both * TAU / N, 4 * spans.length * TAU / N + 1e-12, `sampled: ${JSON.stringify(spans)}`);
+    assert.ok(across(spans) >= 2 * (turnUnion(spans) - Math.PI) - 1e-12, `at least 2 (t - π): ${JSON.stringify(spans)}`);
+  }
+});
+
+test('the tolerance between R and Ø: a half round off by up to 1e-6 rad at each end is R, lands facing each other over 1e-4 rad Ø', () => {
+  assert.equal(ACROSS, 1e-5);
+  const kind = (spans) => (isDiameter({ q: turnAcross(spans) }) ? 'Ø' : 'R');
+  // A half round as an import may give it: its ends off by up to 1e-6 rad each (4e-6 held across at most), or π + 1e-7 in all.
+  for (const [start, length] of [[0, Math.PI + 1e-7], [-1e-6, Math.PI + 2e-6], [3, Math.PI + 2e-6], [0, Math.PI - 1e-6], [-1e-6, Math.PI + 1e-6]]) {
+    assert.equal(kind([[start, length]]), 'R', `an arc from ${start} of π + ${length - Math.PI}`);
+  }
+  // Two halves over the same half, one off by 1e-6 at each end.
+  assert.equal(kind([[0, Math.PI], [-1e-6, Math.PI + 2e-6]]), 'R');
+  // Either side of the tolerance: an arc of π + 4.9e-6 holds 9.8e-6, of π + 5.1e-6 holds 1.02e-5.
+  assert.equal(kind([[1, Math.PI + 4.9e-6]]), 'R');
+  assert.equal(kind([[1, Math.PI + 5.1e-6]]), 'Ø');
+  // Two lands facing each other over 1e-4 rad (2e-4 held across), and over more: Ø; over 1e-6 rad: R.
+  for (const facing of [1e-4, 1e-3, 0.5]) assert.equal(kind([[0, 0.5], [Math.PI + 0.5 - facing, 0.5]]), 'Ø', `lands facing over ${facing}`);
+  assert.equal(kind([[0, 0.5], [Math.PI + 0.5 - 1e-6, 0.5]]), 'R', 'lands facing over 1e-6');
+  // Spans meeting end to end within 1e-9 of a turn still close it.
+  assert.equal(kind([[1, Math.PI], [1 + Math.PI * (1 + 1e-12), Math.PI]]), 'Ø');
+  // On a cylinder's pieces (the model table's records): a half round of π + 1e-7 alone, and as two quarters a hair over.
+  const piece = (a, w, v = [0, 10]) => ({ x: [0, 0, 1], p: [0, 0, 0], r: 5, w, a: [Math.cos(a), Math.sin(a), 0], n: 1, v, o: 1 });
+  let pieces = [piece(0, Math.PI + 1e-7)];
+  cylinderTurns(pieces);
+  assert.equal(isDiameter(pieces[0]), false, 'an imported half round');
+  pieces = [piece(-1e-6, Math.PI / 2 + 1e-6), piece(Math.PI / 2, Math.PI / 2 + 1e-6)];
+  cylinderTurns(pieces);
+  for (const y of pieces) assert.equal(isDiameter(y), false, 'two quarters a hair over half a turn together');
+  // A table made by hand, without `q`: its turn counted as one arc.
+  assert.equal(isDiameter({ t: Math.PI + 1e-7 }), false);
+  assert.equal(isDiameter({ w: Math.PI }), false);
+  assert.equal(isDiameter({ w: 200 * Math.PI / 180 }), true);
+  assert.equal(isDiameter({ t: TAU, w: Math.PI }), true);
 });
 
 // ---- Grouping the pieces of one cylinder or circle ---------------------------------------------------------------------------------

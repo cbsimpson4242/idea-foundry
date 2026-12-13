@@ -2338,10 +2338,12 @@ Design choices, line work rules and file formats are in [DRAWINGS.md](DRAWINGS.m
 - **Dimensions and notes** (ANNOTATE group; docs/DRAWINGS.md, *Dimensions and notes*): **Dimension** picks one or two things of a
   view (hover highlights what a click picks) and a click places it: a straight edge gives its length (or, with the label dragged
   beside it, the horizontal or vertical distance between its ends), a circle or a cylinder's silhouette its diameter (Ø), and an arc
-  or a part of a cylinder its diameter when it covers more than half a turn about its axis and its radius (R) for half a turn or less,
-  as drafting practice has it (a shaft with a keyway or a 200° pocket wall Ø; a fillet's face or a slot's half-round end R; the turn
-  is the union of the body's pieces of the circle or cylinder, so a hole made of two half faces, as some STEP files give, is Ø from
-  either half, and two half holes at different heights on one axis are R; a dimension keeps the Ø or R it was placed with), two points (edge ends, the centres of circles and arcs) a horizontal, vertical or aligned distance by
+  or a part of a cylinder its diameter when the directions it covers about its axis include some direction together with its opposite
+  (it can be measured across) and its radius (R) otherwise, as drafting practice has it (a shaft with a keyway, a 200° pocket wall, a
+  double-D shaft or a shaft milled square Ø; a fillet's face, a slot's half-round end, a bar end rounded by two quarter rounds R; a half
+  round whose ends are off by up to 1e-6 rad, as imports can give, stays R; the directions are the union of the body's pieces of the
+  circle or cylinder, so a hole made of two half faces, as some STEP files give, is Ø from either half, and two half holes at different
+  heights on one axis are R; a dimension keeps the Ø or R it was placed with), two points (edge ends, the centres of circles and arcs) a horizontal, vertical or aligned distance by
   where the label is, two parallel edges their distance, two other edges the angle between them in the sector of the two lines the label is in
   (stored with it, so a label dragged onto the vertex keeps it; edges so nearly parallel that they meet over 100 paper widths away are
   refused). Values are

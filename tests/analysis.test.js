@@ -16,8 +16,8 @@ function world(ids) {
   };
 }
 
-test('the registry lists the seventeen implemented Inspect commands with correct retention and one Measure shortcut', () => {
-  assert.deepEqual(ANALYSIS_COMMANDS.map((command) => command.id), ['measure','section','interference','centerOfMass','curvatureComb','curvatureMap','environmentMap','isocurve','zebra','draft','accessibility','minimumRadius','designAdvice','componentColors','meshFaceGroups','fastenerStack','findSimilar']);
+test('the registry lists the eighteen implemented Inspect commands with correct retention and one Measure shortcut', () => {
+  assert.deepEqual(ANALYSIS_COMMANDS.map((command) => command.id), ['measure','section','interference','centerOfMass','curvatureComb','curvatureMap','environmentMap','isocurve','zebra','draft','accessibility','minimumRadius','designAdvice','componentColors','meshFaceGroups','fastenerStack','findSimilar','billOfMaterials']);
   assert.deepEqual(ANALYSIS_COMMANDS.filter((command) => command.retention === RETENTION.view).map((command) => command.id), ['componentColors', 'meshFaceGroups'], 'the two display toggles are views, never saved results');
   assert.equal(analysisCommand('fastenerStack').retention, RETENTION.retained);
   assert.equal(analysisCommand('findSimilar').retention, RETENTION.transient);
@@ -32,7 +32,7 @@ test('the registry lists the seventeen implemented Inspect commands with correct
   assert.equal(isRetained('probe', PROBE), true);
   assert.equal(isRetained('section'), true);
   assert.equal(analysisCommand('section').retention, RETENTION.retained);
-  assert.deepEqual(analysisMenuCommands('inspect').map((command) => command.label), ['Measure','Section Analysis','Interference','Center of Mass','Curvature Comb Analysis','Curvature Map Analysis','Environment Map Analysis','Isocurve Analysis','Zebra Analysis','Draft Analysis','Accessibility Analysis','Minimum Radius Analysis','Design Advice','Display Component Colors','Display Mesh Face Groups','Fastener Stack Analysis','Find Similar Components']);
+  assert.deepEqual(analysisMenuCommands('inspect').map((command) => command.label), ['Measure','Section Analysis','Interference','Center of Mass','Curvature Comb Analysis','Curvature Map Analysis','Environment Map Analysis','Isocurve Analysis','Zebra Analysis','Draft Analysis','Accessibility Analysis','Minimum Radius Analysis','Design Advice','Display Component Colors','Display Mesh Face Groups','Fastener Stack Analysis','Find Similar Components','Bill of Materials']);
   assert.deepEqual(analysisMenuCommands('modify'), []);
   assert.equal(commandForShortcut('I')?.id, 'measure', 'the shortcut ignores case');
   assert.equal(commandForShortcut('z'), null);

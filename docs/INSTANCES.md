@@ -2,10 +2,10 @@
 
 One component placed several times, each placement following the definition's edits (Fusion's occurrences). This document
 describes what is built: stage C1 (shared geometry for rigid motions), stage A1 (instance steps, Copy / Paste, Make Independent,
-Make Definition) and, of stage A2, Pattern > Components. How it behaves for the user: docs/FEATURES.md, *Instances* and *Pattern
-tools*. Later stages, not built yet:
+Make Definition) and two features from stage A2, Pattern > Components and [Inspect > Bill of Materials](BOM.md).
+See [FEATURES.md](FEATURES.md) for how to use them. Remaining work includes the following.
 
-- **A2** (the rest): edits picked on an instance go to the definition ("edits all N instances"), Inspect > Bill of Materials.
+- **A2** will let users edit a definition by picking one of its instances.
 - **A3**: inserting a linked part that is already in the document as an instance of the first insertion; STEP export writing one part
   placed several times; 3MF build items.
 - Not planned now: nested instances (an instance of a component holding instances), Edit In Place, mirrored instances, converting

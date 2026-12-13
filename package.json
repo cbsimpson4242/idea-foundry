@@ -57,6 +57,7 @@
     "test:browser:linked-parts": "node tests/linked-parts-browser-runner.js",
     "test:browser:instances": "node tests/instances-browser-runner.js",
     "test:browser:component-pattern": "node tests/component-pattern-browser-runner.js",
+    "test:browser:bom": "node tests/bom-browser-runner.js",
     "test:browser:drawing": "node tests/drawing-browser-runner.js",
     "test:browser:drawing-store": "node tests/drawing-store-browser-runner.js",
     "test:browser:split": "node tests/split-browser-runner.js",

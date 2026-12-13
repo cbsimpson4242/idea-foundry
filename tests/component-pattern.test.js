@@ -11,6 +11,7 @@ import { validateAssembly } from '../src/components.js';
 import { PROJECT_VERSION, parseProject, projectVersionFor, serializeProject } from '../src/project.js';
 import { evaluateDocument, initializeKernel } from '../src/kernel.js';
 import { resolveFeatures } from '../src/document.js';
+import { billOfMaterials } from '../src/bom.js';
 import { createEditor } from '../src/editor.js';
 import { featureReferences, timelinePlan } from '../src/timeline.js';
 
@@ -182,4 +183,24 @@ test('parameter edits update ownership and deletion keeps added bodies and child
   assert.equal(await editor.deleteFeature(2), true);
   assert.deepEqual(editor.state.metadata.assembly.components.map(({ id }) => id), ['root', 'component-1', 'f3:1,0:component-1', 'f3:2,0:component-1', 'child']);
   assert.deepEqual(editor.state.metadata.assembly.owners, [...assembly().owners, { body: 'f9', component: 'f3:2,0:component-1' }]);
+});
+
+test('the bill of materials counts multi-body pattern placements through suppression, deletion and Undo', async () => {
+  const editor = await patternEditor();
+  function check(quantity) {
+    const { mesh, metadata, features } = editor.state;
+    const { rows } = billOfMaterials({ mesh, metadata, features });
+    assert.deepEqual(rows.map((row) => [row.name, row.quantity, row.bodiesPerUnit]), [['Bracket', quantity, 2]]);
+    assert.deepEqual(rows[0].placements.flatMap((p) => p.bodies).sort(), mesh.bodies.map((body) => body.id).sort());
+  }
+  check(3);
+  assert.ok(editor.begin(null, 2));
+  assert.equal(await editor.apply(pattern({ suppressed: ['1,0'] })), true, editor.state.error);
+  check(2);
+  assert.ok(await editor.deleteFeature(2));
+  check(1);
+  assert.ok(await editor.undo());
+  check(2);
+  assert.ok(await editor.undo());
+  check(3);
 });

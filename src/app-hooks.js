@@ -3,7 +3,8 @@
 // main.js's own hoisted function declarations could be.
 
 export let canStartCommand;
+export let render;
 
 export function provideHooks(hooks) {
-  ({ canStartCommand } = hooks);
+  ({ canStartCommand, render } = hooks);
 }

@@ -160,10 +160,11 @@ import { VIEW_PREFERENCES_KEY, committedTexts, createRemembered } from './rememb
 import { createBrowserPanel } from './browser-panel-ui.js';
 import './panels.css';
 import { analysisStore, installBrowserFolders, renderAnalysis } from './browser-folders.js';
-import { setSolidAnalysisUI, solidAnalysisUI } from './app-state.js';
+import { setSolidAnalysisUI, solidAnalysisUI, drag, editor, extrudeSession, faceSession, kernelState, moveSession, planeSession, positionDrag, roundSession, setDrag, setEditor, setExtrudeSession, setFaceSession, setKernelState, setMoveSession, setPlaneSession, setPositionDrag, setRoundSession, setShellSession, shellSession } from './app-state.js';
 import { provideHooks } from './app-hooks.js';
+import { DRAG_SETTLE_MS, dragFrameFits, handleDragging, renderInDrag, renderedShape, scheduleDragRender, setDragPreviewTimer, setFullRendered, setProfileDragging, stopDragPreviewTimer } from './drag-frames.js';
 
-provideHooks({ canStartCommand });
+provideHooks({ canStartCommand, render });
 const $ = (selector) => document.querySelector(selector);
 const status = $('#status');
 const roundError = $('#round-error');
@@ -829,13 +830,11 @@ const sketchName = (state, id) => (state.features.some((feature) => feature.id =
 let viewCube;
 let viewport;
 let viewportError = '';
-let kernelState = 'loading';
 let kernelError = '';
 // The kernel client's last report (kernel-client.js onState): download progress, single-threaded mode, whether Restart helps.
 let kernelDetail = {};
 // An error nothing else handled (the window's error and unhandledrejection listeners below).
 let unexpectedError = '';
-let editor;
 let displayedMesh = null;
 let overlayMode = null;
 let shown = null; // resolved feature drawn by the edit overlay (carries its concrete `plane`)
@@ -846,10 +845,8 @@ let base = null; // { id, type, operation, placement, u, v, lift? } of the featu
 let supportPlane = null;
 let positionWorld = [NaN, NaN, NaN];
 let positionTexts = { x: '', y: '', z: '' };
-let positionDrag = null;
 let positionable = false;
 let pendingOperation = 'new';
-let drag = null;
 let pointer = null;
 let pressed = null;
 let highlighted;
@@ -890,14 +887,10 @@ let selectView = { mesh: null, assembly: null };
 // While editing, the draft in the editor is the Move feature; `moveBase` holds its bodies
 // and pivot, and `moveSession.texts` the typed X/Y/Z distance and angle text.
 let selection = [];
-let moveSession = null;
 let moveBase = null;
 // The Move drag view: while the gizmo drags, the bodies are drawn where the drag has them by carrying the mesh already on screen
 // (move-drag-view.js), with no kernel build per pointer event. The exact preview is built when the drag pauses for
 // DRAG_SETTLE_MS and when it ends; until the preview of where it ended arrives, `moveSession.settle` keeps the view there.
-const DRAG_SETTLE_MS = 200;
-let dragPreviewTimer = 0;
-let dragFrame = 0;
 const sameList = (a = [], b = []) => a.length === b.length && a.every((value, index) => value === b[index]);
 const sameMove = (a, b) => Boolean(a && b) && moveEqual(a, b) && Boolean(a.copy) === Boolean(b.copy) && sameList(a.bodies, b.bodies);
 // { base, ids, from, to }: the mesh on screen, the bodies it carries, where it shows them and where the drag has them; or null
@@ -920,35 +913,6 @@ function moveDragTarget(state) {
   if (state.draftIndex !== null || live.copy || !state.mesh) return null;
   return { base: state.mesh, ids: [...live.bodies], from: identityMove(), to: live };
 }
-// Drag frames. While a handle drag is live (handleDragging), what it changes is drawn once per animation frame through
-// render(state, { drag: true }): the model with the instant or exact preview, the handles and their value field, the dragged
-// command's panel, the status line and the data-* hooks. The rest of the interface (other panels, the Browser, the timeline, the
-// ribbon) cannot change during a handle drag and is left to the full render, which runs when the drag ends (each gizmo's end
-// handler renders; the sketch profile Extrude's end asks for a frame, which is full once the drag is over) and at once for an
-// editor change that is not just a new preview of the same command (another draft, a pending operation, an error, another
-// document). render() stays the one description of the interface: a drag frame is a part of it, and the full render after it
-// leaves the page as if no drag frame had been drawn. (A refresh when the pointer rests would not do: on a loaded machine the
-// gaps between pointer events are long enough to look like rests, and every full render then costs a frame.)
-// The shape (renderedShape) of the state the last full render drew.
-let fullRendered = null;
-// The sketch profile Extrude's arrows (sketch-ui.js) are being dragged: from their gizmo's start to its end.
-let profileDragging = false;
-const handleDragging = () => Boolean(drag || positionDrag || moveSession?.drag || faceSession?.drag || extrudeSession?.drag || roundSession?.drag || shellSession?.drag || planeSession?.drag
-  || (profileDragging && editor.state.draft?.type === 'profile-extrude'));
-const renderedShape = (state) => ({ draft: state.draft?.id ?? null, type: state.draft?.type ?? null, pending: state.pending, error: state.error, document: state.documentId, kernel: kernelState });
-const sameShape = (a, b) => Boolean(a && b) && Object.keys(a).every((key) => a[key] === b[key]);
-const dragFrameFits = (state) => handleDragging() && sameShape(renderedShape(state), fullRendered);
-function drawDragFrame() {
-  const state = editor.state;
-  render(state, { drag: dragFrameFits(state) });
-}
-// What the dragged command changed about itself (the Fillet / Chamfer size search) is drawn as a drag frame while the drag lasts.
-const renderInDrag = (state = editor.state) => render(state, { drag: dragFrameFits(state) });
-const scheduleDragRender = () => {
-  if (dragFrame) return;
-  dragFrame = requestAnimationFrame(() => { dragFrame = 0; drawDragFrame(); });
-};
-const stopDragPreviewTimer = () => { clearTimeout(dragPreviewTimer); dragPreviewTimer = 0; };
 let gizmo;
 // Typed handles (gizmo-field.js): the pill, then field, at the Move gizmo handle last used, a view of that handle's panel fields.
 // A Move keeps its handle in `moveSession.fieldHandle`; `positionFieldHandle` is the one of a new primitive being positioned.
@@ -970,13 +934,11 @@ let gizmoCentre = null;
 let historicalEdit = false;
 // Face edit (Move/Copy with one flat face selected): { body, plane, pivot, texts, drag }. The draft
 // in the editor is the face feature; `texts` hold the typed distance and the two tilt angles.
-let faceSession = null;
 let faceGizmo;
 let faceGizmoCentre = null;
 // Extrude (one flat face pushed out or in as a prism): { body, plane, pivot, operation, texts, drag }.
 // The draft in the editor is the extrude feature; it reuses the face gizmo's push arrow. Its drag snaps the distance to the
 // zoom-adaptive step (drag-snap.js), which spans a few screen pixels at the face, so a 10 mm face cannot jump straight to 60 mm.
-let extrudeSession = null;
 // The Extrude's Objects field (participating bodies, extrude-targets.js) takes canvas and Browser body clicks while it is active.
 let extrudeObjectsPicking = false;
 // The model a sketch-profile Extrude picked a face on while it hands over to the face Extrude (extrudeFaceIntoProfiles): it stays
@@ -1016,7 +978,6 @@ let combineToolSignature = '';
 // Shell (Modify > Shell): see shell-session.js. { field: 'faces' | 'body', body, faces (exact references into inputMesh), direction, kind,
 // tangentChain, texts: { inside, outside }, notice, inputMesh, inputRevision, hover, drag: null | 'inside' | 'outside' }. `inputMesh` is the model
 // BEFORE the shell: faces are picked, tinted and re-resolved on it because the live preview no longer has the faces being removed.
-let shellSession = null;
 let shellGizmo;
 let shellGizmoState = { handles: [], disabled: false };
 let notice = '';
@@ -1048,7 +1009,6 @@ let storeUI;
 // (`auto`: the size is still the start size, round-start.js; further edge sets in `extra` have the same fields).
 let selectedEdgeKeys = [];
 let preselectEdgeKey = null;
-let roundSession = null;
 // Auto-invoke Fillet (round-auto.js), as in Plasticity: an edge selection arms Fillet (its panel and handle) while clicks keep
 // selecting. `armedEdges`: the edge records it is armed with at the last render, or null. `autoFilletDismissed`: the selection Esc
 // (or a Fillet that ended without OK) put it away for. `lastEdgeClick`: { key, point, tangent }, where the last edge was clicked
@@ -1267,7 +1227,6 @@ let roundGizmoState = { handles: [], kind: 'fillet', disabled: false };
 // there is no editor draft (nothing to preview); afterwards the draft in the editor is the `plane` feature.
 // `hiddenPlanes` is a view setting (Browser eye), never part of history.
 const planeToolState = createConstructionTool();
-let planeSession = null;
 let planeGizmo;
 let planeGizmoState = { center: null, frame: null };
 let planeLabelState = { labels: [], dots: [] };
@@ -1946,7 +1905,7 @@ try {
         if (!isValid(start)) return false;
         letGoGizmoField();
         positionFieldHandle = `${handle.type}-${handle.axis}`;
-        positionDrag = { start };
+        setPositionDrag({ start });
         primitiveCommand.pacer.begin();
         viewport.setNavigationEnabled(false);
         render(editor.state);
@@ -2004,14 +1963,14 @@ try {
       // Drawn at once from the mesh on screen; the exact preview follows when the pointer rests.
       scheduleDragRender();
       stopDragPreviewTimer();
-      dragPreviewTimer = setTimeout(() => {
-        dragPreviewTimer = 0;
+      setDragPreviewTimer(setTimeout(() => {
+        setDragPreviewTimer(0);
         if (moveSession?.drag && editor.state.draft && !editor.state.pending) void editor.preview(candidateMove());
-      }, DRAG_SETTLE_MS);
+      }, DRAG_SETTLE_MS));
     },
     onEnd(_handle, { cancelled } = {}) {
       if (positionDrag) {
-        positionDrag = null;
+        setPositionDrag(null);
         viewport.setNavigationEnabled(true);
         primitiveCommand.pacer.end();
         render(editor.state);
@@ -2382,7 +2341,7 @@ function documentKernelState(doc, state, error = '', detail = {}) {
     projectUI?.documentChanged(doc);
     return;
   }
-  kernelState = state;
+  setKernelState(state);
   kernelError = error;
   kernelDetail = detail;
   if (state === 'ready' && detail.restarted) {
@@ -2845,7 +2804,7 @@ const featureForHook = (feature) => (isDisplayFeature(feature) ? { ...feature, i
 function render(state, { drag: dragging = false } = {}) {
   tally(dragging ? 'dragFrames' : 'renders');
   gizmoFieldLater = true;
-  if (!dragging) fullRendered = renderedShape(state);
+  if (!dragging) setFullRendered(renderedShape(state));
   // A blocked start's notice ends with the command it was about, or when the engine changes state.
   if (flowNotice && ((flowNotice.open && openCommand(state)?.id !== flowNotice.open) || flowNotice.engine !== kernelState)) flowNotice = null;
   // Fields evaluate expressions against the committed document's parameters; their fx indications follow what render wrote.
@@ -2900,18 +2859,18 @@ function render(state, { drag: dragging = false } = {}) {
   const threading = Boolean(threadUI?.active) && threadDraft;
   const patternDraft = state.draft?.type === 'pattern';
   const pattering = Boolean(patternUI?.active) && patternDraft;
-  if (planeSession?.hasDraft && !planeDraft) { planeGizmo?.cancelDrag(); planeSession = null; planeToolState.cancel(); lastLivePlane = null; }
+  if (planeSession?.hasDraft && !planeDraft) { planeGizmo?.cancelDrag(); setPlaneSession(null); planeToolState.cancel(); lastLivePlane = null; }
   const planing = Boolean(planeSession);
   const combiningDraft = state.draft?.type === 'combine';
   if (combineSession && !combiningDraft) combineSession = null;
   if (patternUI?.active && !patternDraft) patternUI?.cancel();
-  if (moveSession?.phase === 'edit' && !movingDraft) moveSession = null;
-  if (faceSession && !facingDraft) { faceSession = null; faceCommand.end(); }
+  if (moveSession?.phase === 'edit' && !movingDraft) setMoveSession(null);
+  if (faceSession && !facingDraft) { setFaceSession(null); faceCommand.end(); }
   // A session handed over from a sketch-profile Extrude (beginExtrude `carried`) owns the draft before its first preview replaces it,
   // while the draft is still the stored step it reopened (a sketch-profile Extrude).
-  if (extrudeSession && !extrudingDraft && !(extrudeSession.handover && state.draft)) { extrudeSession = null; extrudeCommand.end(); }
-  if (roundSession && !roundingDraft) { roundGizmo?.cancelDrag(); roundSession = null; roundPacer.cancel(); roundProxyMemo.clear(); autoFilletDismissed = selectionKey(selectedEdgeKeys); }
-  if (shellSession && !shellingDraft) { shellGizmo?.cancelDrag(); shellSession = null; shellCommand.end(); }
+  if (extrudeSession && !extrudingDraft && !(extrudeSession.handover && state.draft)) { setExtrudeSession(null); extrudeCommand.end(); }
+  if (roundSession && !roundingDraft) { roundGizmo?.cancelDrag(); setRoundSession(null); roundPacer.cancel(); roundProxyMemo.clear(); autoFilletDismissed = selectionKey(selectedEdgeKeys); }
+  if (shellSession && !shellingDraft) { shellGizmo?.cancelDrag(); setShellSession(null); shellCommand.end(); }
   splitUI?.sync(state);
   formUI?.sync(state);
   createUI?.sync(state);
@@ -3928,7 +3887,7 @@ function extrudeProfilesOnly() {
   extrudeGizmo2?.release();
   extrudeOptions.stopPicking();
   extrudeObjectsPicking = false;
-  extrudeSession = null;
+  setExtrudeSession(null);
   extrudeCommand.end();
   editor.cancel();
   // Objects still the default: the profile Extrude works them out again (the shown bodies its profiles reach).
@@ -4688,7 +4647,7 @@ function beginRound(index, initial, points, frames = null, inputMesh = null, { s
   const made = Boolean(initial.size);
   const fresh = index === null && !made;
   const lines = (edges) => edges.filter((edge) => edge.a.some((value, axis) => value !== edge.b[axis])).map((edge) => [...edge.a, ...edge.b]);
-  roundSession = {
+  setRoundSession({
     body: initial.body, edges: initial.edges.map((edge) => ({ ...edge })), kind: initial.kind, frames,
     texts: roundTexts(initial, made, setExpressions(initial, '')),
     // A new round keeps B (and a variable fillet's end radius) equal to A until set on its own; an existing round has them set,
@@ -4703,7 +4662,7 @@ function beginRound(index, initial, points, frames = null, inputMesh = null, { s
     chain: initial.chain === false ? false : true,
     extra: (initial.sets ?? []).map((set, i) => ({ edges: set.edges.map((edge) => ({ ...edge })), frames: set.edges.map(() => null), points: lines(set.edges), texts: roundTexts(set, true, setExpressions(initial, `sets.${i}.`)), touched: roundTouched(set, true), auto: false })),
     active: 0, inputMesh: inputMesh ?? (index === null ? editor.state.mesh : null), armed, place,
-  };
+  });
   // A new round opens at the start size for its edges (round-start.js), never at the size of an earlier round.
   if (fresh && start) applyRoundStart(roundSession, roundSession);
   preselectKey = null;
@@ -4712,7 +4671,7 @@ function beginRound(index, initial, points, frames = null, inputMesh = null, { s
   notice = '';
   pressPullArmed = false;
   const started = roundSession;
-  if (!editor.begin(index === null ? initial : null, index)) roundSession = null;
+  if (!editor.begin(index === null ? initial : null, index)) setRoundSession(null);
   else if (fresh && start && isRoundValid(started)) previewRoundStart(started);
   else if (!started.inputMesh) void editor.inputMesh().then((mesh) => {
     if (roundSession !== started || !mesh) return;
@@ -5148,7 +5107,7 @@ function setShellThickness(side, text) {
   afterShellChange();
 }
 function beginShell(index, session, inputMesh) {
-  shellSession = session;
+  setShellSession(session);
   shellSession.inputMesh = inputMesh;
   shellSession.hover = null;
   selectedKeys = [];
@@ -5161,7 +5120,7 @@ function beginShell(index, session, inputMesh) {
   cycleMemory = null;
   notice = '';
   const started = shellSession;
-  if (!editor.begin(index === null ? shellOfSession(started) : null, index)) shellSession = null;
+  if (!editor.begin(index === null ? shellOfSession(started) : null, index)) setShellSession(null);
   highlighted = undefined;
   selectionSignature = undefined;
   render(editor.state);
@@ -5569,7 +5528,7 @@ function startPlane(method) {
   if (!canStartPlane()) return;
   planeToolState.start(method);
   rememberedPlaneValue();
-  planeSession = { hasDraft: false, drag: null, hover: null };
+  setPlaneSession({ hasDraft: false, drag: null, hover: null });
   const state = editor.state;
   prefillPlane(state);
   selectedKeys = [];
@@ -5587,12 +5546,12 @@ function editPlane(index) {
   const feature = state.features[index];
   if (!isConstruction(feature) || !canStartPlane()) return;
   planeToolState.load(feature, index);
-  planeSession = { hasDraft: false, drag: null, hover: null };
+  setPlaneSession({ hasDraft: false, drag: null, hover: null });
   selectedKeys = [];
   selectedEdgeKeys = [];
   selection = [];
   selectedPlaneId = null;
-  if (!editor.begin(null, index)) { planeSession = null; planeToolState.cancel(); return; }
+  if (!editor.begin(null, index)) { setPlaneSession(null); planeToolState.cancel(); return; }
   planeSession.hasDraft = true;
   highlighted = undefined;
   render(editor.state);
@@ -5830,10 +5789,10 @@ function placePlaneLabels() {
 
 documentList.add(firstDocument);
 activeDoc = firstDocument;
-kernelState = firstDocument.kernelState;
+setKernelState(firstDocument.kernelState);
 kernelError = firstDocument.kernelError;
 kernelDetail = firstDocument.kernelDetail;
-editor = editorFacade;
+setEditor(editorFacade);
 homePose = viewport?.viewPose() ?? null;
 // Every dimension field of the panels (and the on-canvas fields) takes numbers or expressions.
 installExpressionFields(document);
@@ -6008,8 +5967,8 @@ if (viewport && solidAnalysisUI) componentUI = createComponentUI({
   notify: moduleNotify,
 });
 if (viewport) sketchUI = createSketchUI({
-  instant: { begin: () => { profileDragging = true; profileCommand.pacer.begin(); }, live: () => profileCommand.live(),
-    end: () => { profileDragging = false; profileCommand.pacer.end(); scheduleDragRender(); }, cancel: () => profileCommand.pacer.cancel(), shown: () => Boolean(profileShown) },
+  instant: { begin: () => { setProfileDragging(true); profileCommand.pacer.begin(); }, live: () => profileCommand.live(),
+    end: () => { setProfileDragging(false); profileCommand.pacer.end(); scheduleDragRender(); }, cancel: () => profileCommand.pacer.cancel(), shown: () => Boolean(profileShown) },
   commitMetadata: (feature) => newComponentMetadata(feature),
   // A project note (a Save that leaves the open sketch out, recovery copies off) outranks the sketch's own prompt.
   statusNote: () => projectNote,
@@ -6141,7 +6100,7 @@ function showDocument(doc) {
   propertiesBody = null;
   documentList.setActive(doc);
   activeDoc = doc;
-  kernelState = doc.kernelState;
+  setKernelState(doc.kernelState);
   kernelError = doc.kernelError;
   kernelDetail = doc.kernelDetail;
   flowNotice = null;
@@ -6559,15 +6518,15 @@ function cancelAll() {
   assembleUI?.dragCancel();
   const hadDraft = Boolean(editor.state.draft);
   current().cancel();
-  moveSession = null;
-  faceSession = null;
-  extrudeSession = null;
+  setMoveSession(null);
+  setFaceSession(null);
+  setExtrudeSession(null);
   if (extrudeEmpty) { extrudeEmpty = null; notice = ''; preselectKey = null; }
   // A Fillet that ends without OK leaves its edges selected with the Fillet put away (Auto Fillet does not start it again).
   if (roundSession) autoFilletDismissed = selectionKey(selectedEdgeKeys);
-  roundSession = null;
-  shellSession = null;
-  planeSession = null;
+  setRoundSession(null);
+  setShellSession(null);
+  setPlaneSession(null);
   planeToolState.cancel();
   lastLivePlane = null;
   selectedPlaneId = null;
@@ -6621,7 +6580,7 @@ async function confirm() {
     // An incomplete selection says what is missing; a refused result keeps the session open, so the values can be fixed and OK pressed again.
     if (!isShellValid()) { shellSession.notice = shellInvalidReason(); render(editor.state); return; }
     committing.confirming = true;
-    if (await editor.apply(candidateShell())) { shellSession = null; render(editor.state); }
+    if (await editor.apply(candidateShell())) { setShellSession(null); render(editor.state); }
     if (shellSession === committing) { committing.confirming = false; render(editor.state); }
     return;
   }
@@ -6632,14 +6591,14 @@ async function confirm() {
     const missing = missingReference(moveSession);
     if (missing) { moveSession.notice = `${missing}.`; render(editor.state); return; }
     const feature = candidateMove();
-    if (await editor.apply(feature, moveCopyMetadata(feature))) { moveSession = null; render(editor.state); }
+    if (await editor.apply(feature, moveCopyMetadata(feature))) { setMoveSession(null); render(editor.state); }
     else if (moveSession) { moveSession.notice = editor.state.error; render(editor.state); }
     return;
   }
   if (isConstruction(state.draft) && !state.pending && kernelState === 'ready') {
     planeGizmo?.cancelDrag();
     const feature = candidatePlane();
-    if (planeSession && feature && await editor.apply(feature)) { planeSession = null; planeToolState.cancel(); lastLivePlane = null; render(editor.state); }
+    if (planeSession && feature && await editor.apply(feature)) { setPlaneSession(null); planeToolState.cancel(); lastLivePlane = null; render(editor.state); }
     return;
   }
   if (state.draft?.type === 'round' && !state.pending && kernelState === 'ready') {
@@ -6648,7 +6607,7 @@ async function confirm() {
     roundGizmo?.cancelDrag();
     roundPacer.cancel();
     const committing = roundSession;
-    if (roundSession && await editor.apply(candidateRound())) { roundSession = null; selectedEdgeKeys = []; render(editor.state); }
+    if (roundSession && await editor.apply(candidateRound())) { setRoundSession(null); selectedEdgeKeys = []; render(editor.state); }
     else if (committing) { committing.confirming = false; render(editor.state); }
     return;
   }
@@ -6658,7 +6617,7 @@ async function confirm() {
     faceGizmo?.cancelDrag();
     faceCommand.pacer.cancel();
     const committing = faceSession;
-    if (faceSession && await editor.apply(candidateFace())) { faceSession = null; render(editor.state); }
+    if (faceSession && await editor.apply(candidateFace())) { setFaceSession(null); render(editor.state); }
     else if (committing) { committing.confirming = false; render(editor.state); }
     return;
   }
@@ -6672,7 +6631,7 @@ async function confirm() {
       extrudeGizmo2?.release();
       extrudeCommand.pacer.cancel();
       extrudeOptions.stopPicking();
-      if (extrudeSession && await settleInferredObjects(extrudeSession)) { const feature = candidateExtrude(); if (await editor.apply(feature, newComponentMetadata(feature))) { extrudeSession = null; render(editor.state); } }
+      if (extrudeSession && await settleInferredObjects(extrudeSession)) { const feature = candidateExtrude(); if (await editor.apply(feature, newComponentMetadata(feature))) { setExtrudeSession(null); render(editor.state); } }
     }, { open: () => Boolean(committing) && extrudeSession === committing, settled: () => render(editor.state) });
     return;
   }
@@ -6877,12 +6836,12 @@ function beginMoveEdit(index = null) {
       ...(moveSession.objectType === 'components' ? { components: [...moveSession.components] } : moveSession.objectType === 'sketches' ? { sketches: [...moveSession.sketches] } : {}) }
     : state.features[index];
   moveBase = { bodies: [...initial.bodies], pivot: [...initial.pivot] };
-  if (index !== null) moveSession = moveSessionFromFeature(initial, moveSession);
+  if (index !== null) setMoveSession(moveSessionFromFeature(initial, moveSession));
   moveSession.phase = 'edit';
   moveSession.pivotCustom = index !== null;
   moveSession.locked = index !== null && state.featureStates?.[index]?.status !== 'error';
   moveSession.texts = moveTexts(initial);
-  if (!editor.begin(index === null ? initial : null, index)) moveSession = null;
+  if (!editor.begin(index === null ? initial : null, index)) setMoveSession(null);
   else if (index === null && moveSession.type !== 'free') void editor.preview(candidateMove());
 }
 // The centre of what the session moves: the bodies' bounds, or the sketches' points.
@@ -6960,7 +6919,7 @@ function facePickFace(event) {
   if (state.draftIndex !== null) { session.notice = 'Only flat faces that face the same way push and pull together. To move these faces rigidly, use a new Move.'; render(state); return; }
   faceGizmo?.cancelDrag();
   editor.cancel();
-  if (faceSession === session) { faceSession = null; faceCommand.end(); }
+  if (faceSession === session) { setFaceSession(null); faceCommand.end(); }
   selectedKeys = [...new Set(next.map(faceKey))];
   if (!startModify('move-face')) render(editor.state);
 }
@@ -7001,12 +6960,12 @@ function bodyBoundsOf(faces) {
   return { min, max };
 }
 function beginFaceEdit(index, initial) {
-  faceSession = { faceRef: initial.faceRef ? structuredClone(initial.faceRef) : undefined, body: initial.body, plane: initial.plane, pivot: [...initial.pivot], extraFaces: structuredClone(initial.extraFaces ?? []), texts: faceTexts(initial), drag: null, inputMesh: null, notice: '' };
+  setFaceSession({ faceRef: initial.faceRef ? structuredClone(initial.faceRef) : undefined, body: initial.body, plane: initial.plane, pivot: [...initial.pivot], extraFaces: structuredClone(initial.extraFaces ?? []), texts: faceTexts(initial), drag: null, inputMesh: null, notice: '' });
   selectedKeys = [];
   preselectKey = null;
   selection = [];
   notice = '';
-  if (!editor.begin(index === null ? initial : null, index)) faceSession = null;
+  if (!editor.begin(index === null ? initial : null, index)) setFaceSession(null);
   highlighted = undefined;
   render(editor.state);
   // The model before the edit, which the instant preview pushes the face on (face-proxy.js).
@@ -7044,7 +7003,7 @@ function beginExtrude(index, initial, carried = null) {
   extrudeObjectsPicking = false;
   // `sketch` / `profiles`: the sketch profiles picked beside the faces (a mixed Extrude); `handle`: where the arrow stands when not
   // on the first face (extrudeAnchor).
-  extrudeSession = { faceRef: initial.faceRef ? structuredClone(initial.faceRef) : undefined, body: initial.body, plane: initial.plane, pivot: [...initial.pivot], extraFaces: structuredClone(initial.extraFaces ?? []), sketch: initial.sketch ?? null, profiles: [...(initial.profiles ?? [])], handle: carried?.handle ?? null, hover: null, notice: '', operation: initial.operation, targets, autoTargets: carried ? carried.autoTargets : index === null, texts: { distance: fieldText(initial, 'distance', formatMm) }, drag: null, inputMesh: carried?.inputMesh ?? null, shown: null, arrow: null, arrow2: null };
+  setExtrudeSession({ faceRef: initial.faceRef ? structuredClone(initial.faceRef) : undefined, body: initial.body, plane: initial.plane, pivot: [...initial.pivot], extraFaces: structuredClone(initial.extraFaces ?? []), sketch: initial.sketch ?? null, profiles: [...(initial.profiles ?? [])], handle: carried?.handle ?? null, hover: null, notice: '', operation: initial.operation, targets, autoTargets: carried ? carried.autoTargets : index === null, texts: { distance: fieldText(initial, 'distance', formatMm) }, drag: null, inputMesh: carried?.inputMesh ?? null, shown: null, arrow: null, arrow2: null });
   extrudeOptions.load(initial);
   selectedKeys = [];
   preselectKey = null;
@@ -7054,12 +7013,12 @@ function beginExtrude(index, initial, carried = null) {
   // A hand-over keeps the session through the publish of editor.begin (render), whose draft is the stored step as it was (a
   // sketch-profile Extrude when one gained a face), and replaces that draft with the mixed candidate at once.
   if (carried) extrudeSession.handover = true;
-  if (!editor.begin(index === null ? initial : null, index)) extrudeSession = null;
+  if (!editor.begin(index === null ? initial : null, index)) setExtrudeSession(null);
   else if (carried && extrudeSession) {
     previewFaceExtrude();
     extrudeSession.handover = false;
     // (editor.preview takes the candidate as the draft before anything can refuse it; should it not, no draft is left orphaned.)
-    if (editor.state.draft?.type !== 'extrude') { extrudeSession = null; extrudeCommand.end(); editor.cancel(); }
+    if (editor.state.draft?.type !== 'extrude') { setExtrudeSession(null); extrudeCommand.end(); editor.cancel(); }
   }
   highlighted = undefined;
   render(editor.state);
@@ -7145,7 +7104,7 @@ function clearExtrudePick() {
     faceGizmo?.cancelDrag();
     extrudeGizmo2?.release();
     extrudeOptions.stopPicking();
-    extrudeSession = null;
+    setExtrudeSession(null);
     extrudeCommand.end();
     if (state.draft) editor.cancel();
   } else return;
@@ -7174,11 +7133,11 @@ function startMove() {
   selectedEdgeKeys = [];
   preselectKey = null;
   if (components.length) {
-    moveSession = { ...newMoveSession('free', 'components'), components };
+    setMoveSession({ ...newMoveSession('free', 'components'), components });
   } else if (sketches.length && !selection.length) {
-    moveSession = { ...newMoveSession('free', 'sketches'), sketches };
+    setMoveSession({ ...newMoveSession('free', 'sketches'), sketches });
     selection = [];
-  } else moveSession = newMoveSession();
+  } else setMoveSession(newMoveSession());
   clearExtraSelection();
   if (hasObjects(moveSession, selection)) beginMoveEdit();
   render(editor.state);
@@ -7224,7 +7183,7 @@ function moveCanvasClick(event) {
     if (!face) return;
     // Flat faces facing one way push and pull (a Ctrl/Shift click adds to the faces already selected); a curved face, or faces
     // facing different ways, go to Move Face, which moves faces rigidly.
-    moveSession = null;
+    setMoveSession(null);
     selectedKeys = [...new Set([...(event.ctrlKey || event.metaKey || event.shiftKey ? selectedKeys : []), faceKey(face)])];
     const picked = selectedFaceForEdit(state);
     if (picked.face) beginFaceEdit(null, picked.face);
@@ -7278,7 +7237,7 @@ function editMove(index) {
   selection = [...state.features[index].bodies];
   selectedKeys = [];
   preselectKey = null;
-  moveSession = newMoveSession();
+  setMoveSession(newMoveSession());
   beginMoveEdit(index);
   render(editor.state);
 }
@@ -7292,7 +7251,7 @@ function syncMoveSelection() {
     gizmo?.cancelDrag();
     const { type, objectType, copy } = moveSession;
     editor.cancel();
-    moveSession = { ...newMoveSession(type, objectType), copy };
+    setMoveSession({ ...newMoveSession(type, objectType), copy });
     return;
   }
   moveBase.bodies = moveSession.objectType === 'sketches' ? [] : [...selection];
@@ -7451,9 +7410,9 @@ moveObject.addEventListener('change', () => {
     faceGizmo?.cancelDrag();
     if (editor.state.draft && editor.state.draftIndex !== null) { render(editor.state); return; }
     editor.cancel();
-    faceSession = null;
+    setFaceSession(null);
     selection = [];
-    moveSession = newMoveSession('free', value);
+    setMoveSession(newMoveSession('free', value));
     render(editor.state);
     return;
   }
@@ -7461,9 +7420,9 @@ moveObject.addEventListener('change', () => {
   gizmo?.cancelDrag();
   const { type, copy } = moveSession;
   // Cancelling the draft re-renders, which ends an edit-phase session: start the new one afterwards.
-  moveSession = null;
+  setMoveSession(null);
   if (editor.state.draft) editor.cancel();
-  moveSession = { ...newMoveSession(value === 'faces' ? 'free' : type, value), copy: value === 'sketches' ? false : copy };
+  setMoveSession({ ...newMoveSession(value === 'faces' ? 'free' : type, value), copy: value === 'sketches' ? false : copy });
   selection = [];
   render(editor.state);
 });
@@ -8075,7 +8034,7 @@ const handleSnapSteps = {};
 function endDrag() {
   if (!drag) return;
   const { handle, pointerId } = drag;
-  drag = null;
+  setDrag(null);
   if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
   delete handle.dataset.dragging;
   viewport?.setNavigationEnabled(true);
@@ -8091,7 +8050,7 @@ function beginDrag(event, handle, kind, index = 0) {
   if (!isValid(start)) return;
   const rim = kind === 'height' ? null : PRIMITIVES[start.type].handles?.[index];
   const resize = kind === 'height' ? 'height' : rim ? 'rim' : start.type === 'cylinder' ? 'diameter' : 'corner';
-  drag = { handle, kind: resize, index, pointerId: event.pointerId, x: event.clientX, y: event.clientY, start, rim };
+  setDrag({ handle, kind: resize, index, pointerId: event.pointerId, x: event.clientX, y: event.clientY, start, rim });
   const frame = frameOf(start.plane);
   if (resize === 'height') {
     const [u, v] = LAYOUTS[start.type].topCentre(start);
@@ -8102,7 +8061,7 @@ function beginDrag(event, handle, kind, index = 0) {
   } else {
     const lift = resize === 'rim' ? 0 : start.height;
     const grabbed = viewport.pointOnPlane(event.clientX, event.clientY, start.plane, lift);
-    if (!grabbed) { drag = null; return; }
+    if (!grabbed) { setDrag(null); return; }
     const at = planePoint(start.plane, grabbed[0], grabbed[1], lift);
     const inPlane = ([a, b]) => frame.right.map((component, axis) => component * a + frame.up[axis] * b);
     if (resize === 'rim' || resize === 'diameter') {

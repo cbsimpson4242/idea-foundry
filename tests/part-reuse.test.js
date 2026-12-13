@@ -169,3 +169,20 @@ test('moveOf of the placement keeps a turned definition exact to rounding', () =
   near(applyTransform(compose(transformOfMove(move), pose), [30, 20, 5]), [30, 20, 5], 'turned');
   near(moveOf(IDENTITY).t, [0, 0, 0], 'identity');
 });
+
+test('a pattern of a reused placement and a mixed-source step both block a body count change', () => {
+  const model = mesh([['f1', 'f1', 0], ['f1.2', 'f1', 1]]);
+  const meta = metadata();
+  const place = { type: 'instance', id: 'f2', of: 'c1', bodies: ['f1', 'f1.2'] };
+  const pattern = { type: 'pattern', objectType: 'components', id: 'f3', bodies: ['f2:f1', 'f2:f1.2'] };
+  const mixed = { ...place, id: 'f4', bodies: ['f1', 'f1.2', 'other'] };
+  for (const step of [pattern, mixed]) {
+    const features = [importOf('f1'), place, step];
+    const [linked] = linkedParts(features, { bodies: model.bodies, metadata: meta });
+    const options = { features, metadata: meta, allIds: model.bodies.map((item) => item.id) };
+    const changed = planUpdate(linked, geometry(4, [geometry().bodies[0]]), options);
+    assert.equal(changed.entries.length, 0);
+    assert.ok(changed.refused[0].reason.includes(step.id));
+    assert.equal(planUpdate(linked, geometry(4), options).entries.length, 1);
+  }
+});

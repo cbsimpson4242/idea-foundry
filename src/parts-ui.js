@@ -147,9 +147,18 @@ export function createPartsUI(host) {
   // The shown document's state (menus, the Browser, the list); commands keep their own document's editor once started.
   const state = () => host.activeDoc().editor.state;
   const namer = (st) => (id) => host.featureName(id, st.features);
+  // Browser rows ask for the same links many times per render. The editor replaces
+  // these immutable values when the active model or the component tree changes.
+  const partsByMesh = new WeakMap();
   function parts(st = state()) {
-    if (!hasProjectLinks(st.features)) return [];
-    return linkedParts(st.features, { bodies: st.mesh?.bodies ?? [], metadata: st.metadata, position: st.timelinePosition, featureNames: namer(st), instances: st.mesh?.instances ?? null });
+    const { features, mesh, metadata, timelinePosition } = st;
+    const cached = partsByMesh.get(mesh);
+    if (cached && cached.features === features && cached.metadata === metadata && cached.timelinePosition === timelinePosition) return cached.list;
+    const list = hasProjectLinks(features)
+      ? linkedParts(features, { bodies: mesh?.bodies ?? [], metadata, position: timelinePosition, featureNames: namer(st), instances: mesh?.instances ?? null })
+      : [];
+    if (mesh) partsByMesh.set(mesh, { features, metadata, timelinePosition, list });
+    return list;
   }
   const statusOf = (part, version) => partStatus({ kind: 'project', id: part.id, version, name: part.name }, storeView());
   // The worst status among a part's versions in this document.

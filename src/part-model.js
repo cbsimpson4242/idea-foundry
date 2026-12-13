@@ -307,13 +307,20 @@ export function insertionsOf(features) {
   const made = new Map(); // body id -> insertion
   const insertions = [];
   const placed = new Map(); // instance step id -> placement
+  const placedBodies = new Map(); // a Components pattern may pick an existing placement
   features.forEach((feature, index) => {
     if (feature?.type === 'instance' || isComponentPattern(feature)) {
-      const owners = (feature.bodies ?? []).map((body) => made.get(body));
+      const owners = (feature.bodies ?? []).map((body) => made.get(body) ?? (isComponentPattern(feature) ? placedBodies.get(body) : null));
       if (owners.length && owners[0] && owners.every((owner) => owner === owners[0])) {
         const placement = { step: feature.id, kind: feature.type === 'instance' ? 'instance' : 'pattern', bodies: [...feature.bodies], feature, redefined: false };
         owners[0].placements.push(placement);
         placed.set(feature.id, placement);
+        if (placement.kind === 'instance') {
+          for (const body of placement.bodies) placedBodies.set(`${feature.id}:${body}`, owners[0]);
+        }
+      } else {
+        // A step placing several sources cannot be rewritten as a placement of one part.
+        for (const owner of new Set(owners)) if (owner) owner.mixedPlacement ??= feature.id;
       }
       return;
     }
@@ -455,6 +462,10 @@ export function planUpdate(part, doc, { metadata, allIds, features = [], feature
       continue;
     }
     if (reshaped) {
+      if (insertion.mixedPlacement) {
+        refused.push({ insertion, reason: `${featureNames(insertion.mixedPlacement)} also places other bodies. It cannot follow a change in body count. Remove that placement first or keep the current save.` });
+        continue;
+      }
       const whole = new Set(targets);
       const stuck = placements.find((placement) => placement.kind !== 'instance' || placement.bodies.length !== whole.size || !placement.bodies.every((body) => whole.has(body)));
       if (stuck) {

@@ -333,8 +333,8 @@ need no change. When the save adds or removes bodies:
   (`ownershipAfterReplace`), with the part's looks on new ones.
 - A Move of the whole component updates its body list in the same transaction, so newly added bodies travel with
   their component. A Move of specific bodies keeps its original targets. Create Copy retains its original selection.
-- an insertion with a Components pattern placement, or an instance step that places only some of its bodies, is **refused** with the
-  step named, and nothing of it changes.
+- A Components pattern of the insertion or a reused placement, an instance of a subset of its bodies, or a placement
+  that also includes other sources blocks a change in body count. The message identifies the step to resolve.
 
 An insertion with a placement made independent (Make Independent after its instance step) is refused whatever the save: the update
 step sits before that copy in the timeline and would change it. After the transaction, an update step that did not build, made the

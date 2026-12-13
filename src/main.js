@@ -7,7 +7,7 @@ import { createViewport } from './viewport.js';
 import { installExpressionFields, refreshExpressionFields, updateParameterContext } from './expression-field.js';
 import { formatMm, snapPoint } from './box-params.js';
 import { snapFrom } from './drag-snap.js';
-import { describeFeature, featureEqual, isPlane, resolveFeatures } from './document.js';
+import { describeFeature, isPlane, resolveFeatures } from './document.js';
 import { liftOf, shiftFeature, withPosition } from './position.js';
 import { createTimelineUI } from './timeline-ui.js';
 import { displayName, featuresBefore, geometryFeatures, movedLater as movedLaterIn, timelinePositionOf, touchedLater } from './timeline-view.js';
@@ -17,7 +17,6 @@ import { createCentreMarkers } from './centre-markers.js';
 import { anchorSnap, snapDraggedToTargets } from './centre-snap.js';
 import { createFaceGizmo } from './face-gizmo.js';
 import { MAX_TILT } from './face-edit.js';
-import { withTargets } from './extrude-targets.js';
 import { createProfileExtrudeGizmo, taperFromDrag } from './profile-extrude-gizmo.js';
 import { profileSketchesBefore } from './extrude-pick.js';
 import { dragPivot, isMoveValid, rotateAbout, translateBy } from './move-math.js';
@@ -28,9 +27,6 @@ import { faceKey, resolveSelection } from './face-selection.js';
 import { chooseCandidate, describeSelection, emptySelection, kindsInSelection, selectionSize, vertexRecords, selectableEdges } from './selection.js';
 import { createSelectUI } from './select-ui.js';
 import { roundLabel } from './round.js';
-import { featureProvider, instantPreview } from './instant-preview.js';
-import { buildProfileExtrudeProxy } from './extrude-proxy.js';
-import { buildHoleProxy } from './hole-preview.js';
 import { createEdgeLayer } from './edge-layer.js';
 import { createRoundGizmo } from './round-gizmo.js';
 import { AUTO_FILLET_PREFERENCE, selectionKey } from './round-auto.js';
@@ -128,7 +124,6 @@ import { viewPreferences } from './remembered-values.js';
 import { container, status, SLOTS, cornerHandles, heightHandle, labelInputs, labels, overlay, POSITION, positionInputs, assembleTools, canvasButton, measureButton, modifyAppearanceItem, pressPullButton, validateItem, panel, panelInputs, viewControls } from './app-elements.js';
 import { assignPickableSelection, preselectEdgeKey, preselectKey, selectedComponentIds, selectedEdgeKeys, selectedKeys, selectedPlaneId, selectedSketchKeys, selectedVertexKeys, selection, setPreselectEdgeKey, setPreselectKey, setSelectedComponentIds, setSelectedEdgeKeys, setSelectedKeys, setSelectedPlaneId, setSelectedSketchKeys, setSelectedVertexKeys, setSelectionList, selectionSignature, setCycleMemory, setSelectionSignature } from './selection-state.js';
 import { armedEdges, armedFillet, autoFillet, beginRound, candidateRound, clickedPlace, frameOfRecord, installRoundUI, isRoundValid, renderRound, roundAngle, roundButton, roundDragStart, roundEnd, roundFromEdges, roundGizmo, roundHeldNote, roundInstant, roundLimitKey, roundPacer, roundPairShown, roundPickAt, roundProxyMemo, roundRightClick, roundSetsOf, roundSize, roundSize2, selectedEdgeRecords, setArmedEdges, setAutoFillet, setAutoFilletDismissed, setRoundGizmo, setRoundSize, startAutoRound, startRound, switchRoundKind } from './round-ui.js';
-import { committedStep, instantCommand, lastStep } from './instant-command.js';
 import { afterShellChange, candidateShell, installShellPanel, installShellUI, isShellValid, modifyShellItem, renderShell, setShellGizmo, shellBusy, shellButton, shellCommand, shellFaceRecords, shellGizmo, shellGizmoHost, shellHoverRecord, shellInside, shellInstant, shellOutside, shellPickAt } from './shell-ui.js';
 import { applyPlanePick, candidatePlane, constructionScene, hiddenPlanes, hoverPlaneId, installConstructionUI, planeButton, planeCandidate, planeEffects, planeGizmo, planeGizmoHost, planeToolState, planeValue, renameBrowserRow, renderConstruction, renderPlane, resolvedDocument, resolvedPreview, setHiddenPlanes, setHoverPlaneId, setLastLivePlane, setPlaneGizmo } from './construction-ui.js';
 import { combineButton, combineFeature, combineMenuItem, combinePick, installCombineUI, isCombineValid, renderCombine } from './combine-ui.js';
@@ -147,6 +142,7 @@ import { cancelAll, choosePlane, clearPlacement, commandOpen, confirmAndRefocus,
 import { bodyVisibilityAvailable, hideSelectedBodies, placeBodyRows, renderBodies, renderSelectedRows, selectComponentBodies, setBodiesHidden, setBodySelection, showAllBodies } from './body-rows.js';
 import { anchorSignature, cornerSnap, dragTargets, renderAnchorCentres, renderCenterMarker, setCornerSnap, showAnchorCentresAt, shownAnchorCentres } from './centre-snap-ui.js';
 import { densityOfBody, designAppearances, exactVolumeOf, inspectMass, installBodyProperties, ownerChainOf, propertiesPanel, renderProperties, startAlign, startAppearance, startMaterial } from './body-properties.js';
+import { holeCommand, holeInstant, profileCommand, profileInstant, profileShown, setProfileShown } from './instant-previews.js';
 
 provideHooks({
   render, messageField, startModify, removeBodies, creatingStep,
@@ -303,48 +299,8 @@ let projectNoteOwner = '';
 // The source of the status line's file information while it is `notice`: { owner, text, doc }.
 let noticeFrom = null;
 let lastDocumentId = null;
-// Whether the last render drew the sketch profile Extrude's instant preview (the sketch panel then leaves the status to main.js).
-let profileShown = false;
-// Sketch profile Extrude (sketch-ui.js instantExtrusion, extrude-proxy.js): the profiles' prism over the model. While the operation
-// is the kernel's inferred default, the exact preview of the same distance is the exact picture whichever operation it inferred.
-// While the kernel still infers the operation or the participating bodies (Objects), the exact preview carries what it chose.
-const profileEqual = (a, b) => {
-  const extrusion = sketchUI?.instantExtrusion();
-  const operated = extrusion?.explicit === false ? { ...b, operation: a.operation } : b;
-  return featureEqual(a, extrusion?.autoTargets ? withTargets(operated, a.targets ?? null) : operated);
-};
-const profileCommand = instantCommand({
-  instant: (state) => profileInstant(state),
-  candidate: () => { const extrusion = sketchUI?.instantExtrusion(); return extrusion && isValid(extrusion.feature) ? extrusion.feature : null; },
-  ready: () => Boolean(sketchUI?.instantExtrusion()) && editor.state.draft?.type === 'profile-extrude' && !editor.state.pending,
-  preview: () => sketchUI.requestExtrusionPreview(),
-  equal: profileEqual,
-});
-function profileInstant(state) {
-  const extrusion = sketchUI?.instantExtrusion();
-  if (!extrusion || state.draft?.type !== 'profile-extrude') return null;
-  const { feature, plane, profiles, explicit } = extrusion;
-  return instantPreview({ provider: featureProvider({ kind: 'profile-extrude', candidate: isValid(feature) ? feature : null, base: lastStep(state) ? extrusion.base ?? null : null,
-    committed: committedStep(state), equal: profileEqual, build: (mesh, f) => buildProfileExtrudeProxy(mesh, f, { plane, profiles, infer: !explicit }) }), state, memo: profileCommand.memo });
-}
 // Split Body (Modify > Split Body): see split-ui.js. Its session lives there; main.js hands it the viewport, the editor and a few callbacks.
 // Offset Face, Draft, Scale, Split Face, Delete and Remove (modify-ui.js); Press Pull routes to it, to Fillet or to Extrude.
-// Create > Hole (create-ui.js, hole-preview.js): while the exact preview of the hole's current values is not on screen (a drag of the
-// centre or the depth arrow, a typed value), the model before the hole is drawn with each hole cut out exactly per fragment and its
-// walls drawn in, at once. A drag asks for the exact build when the pointer rests or lets go. The ghost (create-ui.js ghost) shows
-// the hole's whole shape through the material whichever picture is on screen.
-const holeCommand = instantCommand({
-  instant: (state) => holeInstant(state),
-  candidate: () => createUI?.holeCandidate() ?? null,
-  ready: () => Boolean(createUI?.active) && createUI.kind === 'hole' && editor.state.draft?.type === 'hole' && !editor.state.pending,
-  preview: () => createUI.refresh(),
-});
-function holeInstant(state) {
-  if (!createUI?.active || createUI.kind !== 'hole' || state.draft?.type !== 'hole') return null;
-  const drawn = createUI.holeGeometry();
-  return instantPreview({ provider: featureProvider({ kind: 'hole', candidate: drawn?.candidate ?? null, base: lastStep(state) ? createUI.pickMesh() ?? null : null,
-    committed: committedStep(state), equal: featureEqual, build: (mesh) => buildHoleProxy(mesh, drawn.candidate, drawn.axes, drawn.depths) }), state, memo: holeCommand.memo });
-}
 // Inspect > Measure: a read-only command with its own selection; see inspect-ui.js.
 // Insert ▸ Canvas, SVG, DXF and Decal (insert-ui.js).
 // Linked parts (parts-ui.js).
@@ -896,7 +852,7 @@ function render(state, { drag: dragging = false } = {}) {
   const extrudePick = extrudePickSession();
   // An instant preview draws over the command's input (instant-preview.js); null leaves the picture as it always was.
   const instant = rounding ? roundInstant(state) : facingEdit ? faceInstant(state) : extrudingEdit ? extrudeInstant(state) : editing ? primitiveInstant(state) : sketchDraft ? profileInstant(state) : shelling ? shellInstant(state) : creating ? holeInstant(state) : null;
-  profileShown = instant?.kind === 'profile-extrude';
+  setProfileShown(instant?.kind === 'profile-extrude');
   if (!sketchDraft) profileCommand.end();
   const mesh = instant ? instant.shown : extrudePick?.mesh ? extrudePick.mesh : modifying ? modifyView.mesh : splitting ? splitView.mesh : panelUI ? formView.mesh : shelling ? shellMesh : threading ? threadUI.visibleMesh() : combining ? (previewShown ? state.previewMesh : inputMesh) : pattering ? patternUI.visibleMesh() : (state.previewFeature ? state.previewMesh : state.mesh);
   const fx = planing ? planeEffects(state, mesh) : null;

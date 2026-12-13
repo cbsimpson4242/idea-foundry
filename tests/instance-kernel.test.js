@@ -200,3 +200,26 @@ test('a joint moves an instance and leaves its definition; the instance keeps fo
   assert.deepEqual(deletionImpact(features, 2).dependents.map((item) => item.feature.id), ['f4', 'f5']);
   assert.deepEqual(deletionImpact([...base, hole('f5', 15)], 2).dependents, [], 'a step on the definition alone does not depend on it');
 });
+
+test('a Bodies pattern of a definition makes ordinary copies; of an instance it is refused', () => {
+  const base = [box(), place('f2', ['f1'], [50, 0, 0])];
+  const row = (objects) => ({ id: 'f3', type: 'pattern', kind: 'rectangular', objectType: 'bodies', objects, directions: [{ reference: { origin: 'Y' }, count: 2, spacing: 40 }] });
+  const copies = run([...base, row(['f1']), hole('f4', 15)]);
+  assert.deepEqual(copies.instances.map((item) => item.body), ['f2:f1'], 'the pattern copy is no instance');
+  const copy = copies.bodies.find((body) => body.id.startsWith('f3:'));
+  near(copy.volume, 6000, 1e-6, 'and does not follow the later hole');
+  near(volume(copies, 'f2:f1'), volume(copies, 'f1'), 1e-6, 'the instance does');
+  assert.match(failureOf([...base, row(['f2:f1'])]).message, /Body f2:f1 is an instance/);
+});
+
+test('a reference picked on an instance means that instance and survives an edit of the definition', () => {
+  // A rigid joint stands the instance on another body by the centre of its bottom face; the definition then gets taller.
+  const tall = (height) => [box('f1', 0, { height }), box('f2', 100, { length: 20 }), place('f3', ['f1'], [50, 0, 0])];
+  const mesh = run(tall(10));
+  const snap = (body, center) => { const face = mesh.faces.find((item) => item.body === body && item.center && item.center.every((v, i) => Math.abs(v - center[i]) < 1e-6)); assert.ok(face, `${body} face at ${center}`); return { kind: 'snap', point: faceCenterRef(mesh, face), axis: faceRefOf(mesh, face) }; };
+  const joint = { id: 'f4', type: 'joint', motion: 'rigid', components: ['component-2', 'component-3'], bodies: ['f3:f1', 'f2'], bodies1: ['f3:f1'], origin1: snap('f3:f1', [65, 10, 0]), origin2: snap('f2', [110, 10, 10]) };
+  const edited = run([...tall(16), joint]);
+  const b = bounds(edited, 'f3:f1');
+  near([b.min[2], b.max[2]], [10, 26], 1e-6, 'the taller instance still stands on the other body by its bottom face');
+  near([bounds(edited, 'f1').min, bounds(edited, 'f1').max].flat(), [0, 0, 0, 30, 20, 16], 1e-6, 'the definition stayed where it was');
+});

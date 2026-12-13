@@ -8,11 +8,14 @@
 //   (`targets`). An update is placed right after the last feature of its chain, so every later step of the host (its placement Move,
 //   joints, cuts, sketches on its faces) is rebuilt on the new solids, as Fusion recomputes after Get Latest; the update itself repeats
 //   the rigid placement its chain was inserted with (library-model.js commonChain / updateFeature / ownershipAfterReplace).
-// - Each insertion is its own feature and its own component with its own copy of the bodies (no instances).
+// - Each insertion is its own feature and its own component with its own copy of the bodies. Inserting a save that an insertion in the
+//   document already holds places that insertion again instead (part-reuse.js, docs/INSTANCES.md A3): an instance step, a placement
+//   that shares its solids and follows its updates (`placements` below).
 import { assemblyOf, componentRows, createWithBodies, featureBodyIds, ROOT, withAssembly } from './component-model.js';
 import { componentForBody } from './components.js';
 import { commonChain, isCaptureBody, ownershipAfterReplace, updateFeature } from './library-model.js';
 import { dependencyGraph } from './timeline.js';
+import { isComponentPattern } from './pattern.js';
 import { isAssemblyFeature } from './joint-math.js';
 import { APPEARANCES, addCustomAppearance, appearanceOf, assignAppearance, bodyAppearanceId, clearAppearance, findAppearance, withAppearance } from './appearance.js';
 import { MATERIALS, addCustomMaterial, assignMaterial, bodyMaterial, findMaterial, materialsOf, withMaterials } from './materials.js';
@@ -295,14 +298,39 @@ export function createdIds(feature, count = feature.geometry?.length ?? 0) {
 }
 const placementOf = (feature) => [...(feature.transforms ?? []), ...(feature.transform ? [feature.transform] : [])];
 // Every insertion of every linked part in `features`: [{ id (part), name, version, first, last, chain: [feature ids], index (of last),
-// bodies: ids the last feature makes }]. A project import whose targets are bodies another one of the same part made is an update of it.
+// bodies: ids the last feature makes, placements }]. A project import whose targets are bodies another one of the same part made is an
+// update of it. `placements` (A3, docs/INSTANCES.md): the steps that place the insertion's bodies again and follow it, [{ step, kind:
+// 'instance' | 'pattern', bodies (the definition bodies it names), feature, redefined }]: an instance step (Insert Part of the same
+// save, Paste) or a Components pattern naming only bodies of this insertion. `redefined`: a later Make Definition made one of its
+// instance bodies the definition, so the insertion's bodies no longer lead it.
 export function insertionsOf(features) {
   const made = new Map(); // body id -> insertion
   const insertions = [];
+  const placed = new Map(); // instance step id -> placement
+  const placedBodies = new Map(); // a Components pattern may pick an existing placement
   features.forEach((feature, index) => {
+    if (feature?.type === 'instance' || isComponentPattern(feature)) {
+      const owners = (feature.bodies ?? []).map((body) => made.get(body) ?? (isComponentPattern(feature) ? placedBodies.get(body) : null));
+      if (owners.length && owners[0] && owners.every((owner) => owner === owners[0])) {
+        const placement = { step: feature.id, kind: feature.type === 'instance' ? 'instance' : 'pattern', bodies: [...feature.bodies], feature, redefined: false };
+        owners[0].placements.push(placement);
+        placed.set(feature.id, placement);
+        if (placement.kind === 'instance') {
+          for (const body of placement.bodies) placedBodies.set(`${feature.id}:${body}`, owners[0]);
+        }
+      } else {
+        // A step placing several sources cannot be rewritten as a placement of one part.
+        for (const owner of new Set(owners)) if (owner) owner.mixedPlacement ??= feature.id;
+      }
+      return;
+    }
+    if (feature?.type === 'instance-definition') {
+      for (const body of feature.bodies ?? []) for (const [step, placement] of placed) if (String(body).startsWith(`${step}:`)) placement.redefined = true;
+      return;
+    }
     if (!isProjectImport(feature)) return;
     const owner = (feature.targets ?? []).map((body) => made.get(body)).find((item) => item && item.id === feature.link.id) ?? null;
-    const insertion = owner ?? { id: feature.link.id, first: feature.id, chain: [] };
+    const insertion = owner ?? { id: feature.link.id, first: feature.id, chain: [], placements: [] };
     if (!owner) insertions.push(insertion);
     for (const body of insertion.bodies ?? []) made.delete(body);
     insertion.chain.push(feature.id);
@@ -332,13 +360,32 @@ export function insertionState(insertion, { bodies, metadata, position = Infinit
   if (linked.some((body) => body.link.id !== insertion.id || body.source?.feature !== insertion.last)) return { ...base, ok: false, reason: 'its bodies were changed after it was inserted, so there is no single placement to keep.' };
   return { ...base, ok: true };
 }
-// The linked parts of a document for the Linked Parts list and the Browser: [{ id, name, versions: [n...], insertions: [...] }].
-export function linkedParts(features, { bodies = [], metadata = {}, position = Infinity, featureNames } = {}) {
+// Where one placement of an insertion is in a built model: the components holding its bodies (one for an instance step, one per
+// instance of a Components pattern), and which of its bodies still follow the insertion (`following`; a placement made independent
+// keeps its bodies but no longer follows). `instances`: mesh.instances.
+export function placementState(placement, { bodies = [], metadata = {}, instances = null } = {}) {
+  const assembly = assemblyOf(metadata);
+  const present = new Set(bodies.map((body) => body.id));
+  const ids = placement.kind === 'instance'
+    ? placement.bodies.map((body) => `${placement.step}:${body}`).filter((id) => present.has(id))
+    : bodies.map((body) => body.id).filter((id) => id.startsWith(`${placement.step}:`) && placement.bodies.some((body) => id.endsWith(`:${body}`)));
+  const following = new Set((instances ?? []).filter((item) => item.step === placement.step).map((item) => item.body));
+  const components = [...new Set(ids.map((id) => componentForBody(assembly, id)?.id).filter(Boolean))];
+  const names = components.map((id) => assembly.components.find((item) => item.id === id)?.name ?? id);
+  return { bodies: ids, components, names, following: ids.filter((id) => following.has(id)) };
+}
+// The linked parts of a document for the Linked Parts list and the Browser: [{ id, name, versions: [n...], insertions: [...] }]. Each
+// insertion carries `placements` (insertionsOf) with their `state` (placementState).
+export function linkedParts(features, { bodies = [], metadata = {}, position = Infinity, featureNames = (id) => id, instances = null } = {}) {
   const parts = new Map();
   for (const insertion of insertionsOf(features)) {
     const part = parts.get(insertion.id) ?? { id: insertion.id, name: insertion.name, insertions: [] };
     part.name = insertion.name;
-    part.insertions.push({ ...insertion, state: insertionState(insertion, { bodies, metadata, position, featureNames }) });
+    let state = insertionState(insertion, { bodies, metadata, position, featureNames });
+    const redefined = insertion.placements.find((placement) => placement.redefined);
+    if (state.ok && redefined) state = { ...state, ok: false, reason: `a placement of it (${featureNames(redefined.step)}) was made the definition (Make Definition), so its placements no longer follow its bodies; undo Make Definition to update it, or Break Link to keep it as it is.` };
+    const placements = insertion.placements.map((placement) => ({ ...placement, state: placementState(placement, { bodies, metadata, instances }) }));
+    part.insertions.push({ ...insertion, placements, state });
     parts.set(insertion.id, part);
   }
   return [...parts.values()].map((part) => ({ ...part, versions: [...new Set(part.insertions.map((item) => item.version))].sort((a, b) => a - b) }));
@@ -386,9 +433,18 @@ export function matchBodies(before, after) {
 // that take an existing body's place first, with `targets` = those bodies (so every later step on them finds them), then the new
 // ones; a body that is gone is a target beyond them (removed). It keeps the same placement and is placed right after the
 // insertion's last feature. -> { entries: [{ after (feature id), feature, insertion, match }], refused: [{ insertion, reason }],
-// metadataFor(ids), counts }. `metadataFor(ids)` (ids: the new features' ids, in `entries` order) gives the metadata: ownership after
-// the replacement and the part's looks on its bodies (keeping looks the host user gave them since: withPartLooks `previous`).
-export function planUpdate(part, doc, { metadata, allIds }) {
+// metadataFor(ids), replaceFor(ids), counts }. `metadataFor(ids)` (ids: the new features' ids, in `entries` order) gives the metadata:
+// ownership after the replacement and the part's looks on its bodies (keeping looks the host user gave them since: withPartLooks
+// `previous`).
+//
+// Placements (A3): an insertion placed again by instance steps is updated once; its placements follow it. Bodies that keep their place
+// keep their ids, so nothing else changes. When the new save adds or removes bodies, each instance step that places the whole
+// insertion is rewritten in the same transaction to place the new set (`replaceFor(ids)`: [{ id, feature }] of the steps to replace),
+// and its component gains or loses those instance bodies. An insertion with a placement that cannot follow that way (a Components
+// pattern, an instance step placing only some of its bodies), or with a placement made independent, is refused as a whole, with the
+// reason: never one placement left behind or a copy changed that should not be.
+const listOf = (names) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0] ?? '');
+export function planUpdate(part, doc, { metadata, allIds, features = [], featureNames = (id) => id }) {
   const entries = [];
   const refused = [];
   const names = doc.bodies.map((body) => body.name);
@@ -396,6 +452,28 @@ export function planUpdate(part, doc, { metadata, allIds }) {
     if (!insertion.state.ok) { refused.push({ insertion, reason: insertion.state.reason }); continue; }
     const targets = insertion.state.targets;
     const match = matchBodies({ names: insertion.feature.bodyNames ?? null, count: targets.length }, names);
+    const placements = insertion.placements ?? [];
+    const reshaped = match.added.length > 0 || match.gone.length > 0;
+    // A placement made independent (Make Independent after its instance step) is a copy that no longer follows: the update, placed
+    // before it in the timeline, would still change it, so the insertion is not updated.
+    const independent = placements.find((placement) => placement.state && placement.state.following.length < placement.state.bodies.length);
+    if (independent) {
+      refused.push({ insertion, reason: `${listOf(independent.state.names) || featureNames(independent.step)}, placed from it, was made independent: updating it would change that copy too, so nothing of it was changed. Delete that copy first, or Break Link to keep the part as it is.` });
+      continue;
+    }
+    if (reshaped) {
+      if (insertion.mixedPlacement) {
+        refused.push({ insertion, reason: `${featureNames(insertion.mixedPlacement)} also places other bodies. It cannot follow a change in body count. Remove that placement first or keep the current save.` });
+        continue;
+      }
+      const whole = new Set(targets);
+      const stuck = placements.find((placement) => placement.kind !== 'instance' || placement.bodies.length !== whole.size || !placement.bodies.every((body) => whole.has(body)));
+      if (stuck) {
+        const what = stuck.kind === 'pattern' ? `${featureNames(stuck.step)} (a Components pattern)` : `${featureNames(stuck.step)}, which places only some of its bodies,`;
+        refused.push({ insertion, reason: `save ${doc.project.save} ${match.added.length ? 'adds' : 'removes'} bodies and ${what} cannot follow that, so none of its placements was changed. Delete that placement first, or Break Link to keep the part as it is.` });
+        continue;
+      }
+    }
     const order = [...match.pairs.map(([, index]) => index), ...match.added];
     const bodies = order.map((index) => doc.bodies[index]);
     const replaced = [...match.pairs.map(([index]) => targets[index]), ...match.gone.map((index) => targets[index])];
@@ -405,8 +483,9 @@ export function planUpdate(part, doc, { metadata, allIds }) {
     };
     const old = insertion.feature.partLooks;
     const previous = Array.isArray(old) ? new Map(targets.map((id, index) => [id, old[index] ?? {}])) : null;
-    entries.push({ after: insertion.last, feature, insertion, match, bodies, previous, oldNames: insertion.feature.bodyNames ?? [] });
+    entries.push({ after: insertion.last, feature, insertion, match, bodies, previous, oldNames: insertion.feature.bodyNames ?? [], placements: placements.filter((placement) => placement.kind === 'instance'), reshaped });
   }
+  const assembly = assemblyOf(metadata);
   const metadataFor = (ids) => {
     let next = metadata;
     entries.forEach((entry, index) => {
@@ -414,11 +493,51 @@ export function planUpdate(part, doc, { metadata, allIds }) {
       const component = entry.insertion.state.component;
       if (component) next = ownershipAfterReplace(next, component, { targets: entry.insertion.state.targets, created, acceptedIds: allIds });
       next = withPartLooks(next, entry.bodies, created, { previous: entry.previous });
+      for (const placement of entry.placements) {
+        const own = (body) => `${placement.step}:${body}`;
+        const before = placement.bodies.map(own);
+        const holder = before.map((id) => componentForBody(assembly, id)).find((item) => item && item.id !== ROOT)?.id ?? null;
+        if (entry.reshaped && holder) next = ownershipAfterReplace(next, holder, { targets: before, created: created.map(own), acceptedIds: allIds });
+        const placed = new Set(entry.reshaped ? created : placement.bodies);
+        const previous = entry.previous ? new Map(entry.insertion.state.targets.map((id) => [own(id), entry.previous.get(id) ?? {}])) : null;
+        next = withPartLooks(next, entry.bodies, created.map((id) => (placed.has(id) ? own(id) : null)), { previous });
+      }
     });
     return next;
   };
+  // A Move of a component stores the body list from the day it was made. Keep that
+  // list in sync with the definition and its whole placements. A move of specific
+  // bodies still targets those bodies, even if the new save has removed one.
+  const replaceFor = (ids) => {
+    const replacements = new Map();
+    const moves = features.filter((step) => step.type === 'move' && step.components?.length && !step.copy);
+    function updateMoves(component, before, after) {
+      if (!component || component === ROOT) return;
+      const removed = new Set(before.filter((id) => !after.includes(id)));
+      const added = after.filter((id) => !before.includes(id));
+      for (const move of moves) {
+        if (!move.components.includes(component) || !before.every((id) => move.bodies.includes(id))) continue;
+        const current = replacements.get(move.id) ?? move;
+        const bodies = current.bodies.filter((id) => !removed.has(id));
+        replacements.set(move.id, { ...current, bodies: [...bodies, ...added] });
+      }
+    }
+    entries.forEach((entry, index) => {
+      if (!entry.reshaped) return;
+      const created = createdIds({ ...entry.feature, id: ids[index] });
+      updateMoves(entry.insertion.state.component, entry.insertion.state.targets, created);
+      for (const placement of entry.placements) {
+        replacements.set(placement.step, { ...placement.feature, bodies: created });
+        const own = (id) => `${placement.step}:${id}`;
+        const before = placement.bodies.map(own);
+        const component = componentForBody(assembly, before[0])?.id;
+        updateMoves(component, before, created.map(own));
+      }
+    });
+    return [...replacements].map(([id, feature]) => ({ id, feature }));
+  };
   const before = part.insertions[0]?.bodies.length ?? 0;
-  return { entries, refused, metadataFor, counts: { before, after: doc.bodies.length } };
+  return { entries, refused, metadataFor, replaceFor, counts: { before, after: doc.bodies.length } };
 }
 // What an update's matching means for the user, once per distinct outcome (insertions of the same save match alike): bodies matched
 // by position, new bodies, bodies gone. -> a sentence, or '' when every body was matched by its name (or names never existed and the

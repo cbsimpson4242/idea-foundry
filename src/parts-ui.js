@@ -12,7 +12,7 @@
 // Every command works on the document it started in: its own editor and engine (`doc.editor`, `doc.kernel`), never the shown tab's,
 // so switching tabs while a part is on its way changes nothing; after every wait the document is checked again.
 import { geometryFeatures } from './timeline-view.js';
-import { resolveFeatures } from './document.js';
+import { nextFeatureId, resolveFeatures } from './document.js';
 import { assemblyOf, componentRows, ROOT } from './component-model.js';
 import { prepareProject } from './project.js';
 import {
@@ -20,6 +20,8 @@ import {
   keepable, linkedParts, matchReport, ownershipAfterReplace, parseGeometry, partDocument, partStatus, planUpdate, replaceWithLink, selfContained, solidPartDocument,
   statusMark, storedGeometryProblem, usesOf, validateGeometry,
 } from './part-model.js';
+import { ownCopyText, reuseMetadata, reusePlan, reuseStep } from './part-reuse.js';
+import { instanceBodyId } from './instance.js';
 import { storeFailure } from './store-model.js';
 import { askInTurn } from './dialog-queue.js';
 import { createProjectOffload, sha256Hex } from './project-offload.js';
@@ -145,9 +147,18 @@ export function createPartsUI(host) {
   // The shown document's state (menus, the Browser, the list); commands keep their own document's editor once started.
   const state = () => host.activeDoc().editor.state;
   const namer = (st) => (id) => host.featureName(id, st.features);
+  // Browser rows ask for the same links many times per render. The editor replaces
+  // these immutable values when the active model or the component tree changes.
+  const partsByMesh = new WeakMap();
   function parts(st = state()) {
-    if (!hasProjectLinks(st.features)) return [];
-    return linkedParts(st.features, { bodies: st.mesh?.bodies ?? [], metadata: st.metadata, position: st.timelinePosition, featureNames: namer(st) });
+    const { features, mesh, metadata, timelinePosition } = st;
+    const cached = partsByMesh.get(mesh);
+    if (cached && cached.features === features && cached.metadata === metadata && cached.timelinePosition === timelinePosition) return cached.list;
+    const list = hasProjectLinks(features)
+      ? linkedParts(features, { bodies: mesh?.bodies ?? [], metadata, position: timelinePosition, featureNames: namer(st), instances: mesh?.instances ?? null })
+      : [];
+    if (mesh) partsByMesh.set(mesh, { features, metadata, timelinePosition, list });
+    return list;
   }
   const statusOf = (part, version) => partStatus({ kind: 'project', id: part.id, version, name: part.name }, storeView());
   // The worst status among a part's versions in this document.
@@ -159,11 +170,33 @@ export function createPartsUI(host) {
   function partOf(row) {
     if (!row || row.id === ROOT) return null;
     for (const part of parts()) {
-      const insertion = part.insertions.find((item) => item.state.component === row.id);
+      const own = part.insertions.find((item) => item.state.component === row.id);
+      const insertion = own ?? part.insertions.find((item) => item.placements.some((placement) => placement.state.components.includes(row.id)));
       if (!insertion) continue;
       const status = statusOf(part, insertion.version);
       const name = partName(part.id) ?? part.name;
-      return { state: status.state, mark: statusMark(status.state), text: `Linked part "${name}" · ${status.text}${insertion.state.ok ? '' : ` · cannot be updated: ${insertion.state.reason}`}` };
+      const placement = own ? null : insertion.placements.find((item) => item.state.components.includes(row.id));
+      if (placement && !placement.state.following.length) continue; // made independent: no longer a placement of the part
+      const shared = own ? placementsText(insertion) : ` · placement of ${insertion.state.componentName} (shares its solids and follows its updates)`;
+      return { state: status.state, mark: statusMark(status.state), text: `Linked part "${name}" · ${status.text}${shared}${insertion.state.ok ? '' : ` · cannot be updated: ${insertion.state.reason}`}` };
+    }
+    return null;
+  }
+  // " · placed 2 more times (Bracket (2), Bracket (3))": the placements that follow an insertion, or ''.
+  const followers = (insertion) => insertion.placements.filter((placement) => placement.state.following.length).flatMap((placement) => placement.state.names);
+  function placementsText(insertion) {
+    const names = followers(insertion);
+    return names.length ? ` · placed ${plural(names.length, 'more time', 'more times')} (${listNames(names)})` : '';
+  }
+  // The insertion a component row is or places again (a placement that still follows it). -> { part, insertion, placement } or null.
+  function insertionAt(all, id) {
+    for (const part of all) {
+      const insertion = part.insertions.find((item) => item.state.component === id);
+      if (insertion) return { part, insertion, placement: null };
+    }
+    for (const part of all) for (const insertion of part.insertions) {
+      const placement = insertion.placements.find((item) => item.state.components.includes(id) && item.state.following.length);
+      if (placement) return { part, insertion, placement };
     }
     return null;
   }
@@ -177,9 +210,10 @@ export function createPartsUI(host) {
       if (all.length || store.available) items.push(['linked', 'Linked Parts…', true, () => openDialog()]);
       return items;
     }
-    const part = all.find((item) => item.insertions.some((insertion) => insertion.state.component === id));
+    const found = insertionAt(all, id);
+    const part = found?.part;
     if (part) {
-      const insertion = part.insertions.find((item) => item.state.component === id);
+      const { insertion } = found;
       const status = statusOf(part, insertion.version);
       if (store.available) {
         items.push(['latest', status.state === 'behind' ? `Get Latest (save ${status.latest})` : 'Get Latest', idle && status.state === 'behind' && insertion.state.ok, () => getLatest(part.id)]);
@@ -422,11 +456,24 @@ export function createPartsUI(host) {
       }
       if (!host.canStart()) throw new Error('another command was started meanwhile');
       work.update(`Inserting "${item.name}" save ${item.save}…`);
-      const component = await addInsertion(doc, geometry);
+      // The same save already in this document (A3): placed again as an instance of that insertion, checked exactly first; otherwise
+      // (or when the check says no) its own copy, as before.
+      const found = geometry.failed ? { plan: null, reason: null } : reusePlan(doc.editor.state, geometry, { featureNames: namer(doc.editor.state) });
+      let placed = null;
+      let own = ownCopyText(found);
+      if (found.plan) {
+        work.update(`Placing "${item.name}" save ${item.save} again…`);
+        placed = await addPlacement(doc, geometry, found.plan, work.signal);
+        if (placed.reason) { own = ownCopyText({ reason: `${found.plan.componentName}: ${placed.reason}` }); placed = null; }
+        if (host.activeDoc() !== doc || doc.closed) throw new Error('the tab changed while the part was being placed');
+      }
+      const component = placed ?? await addInsertion(doc, geometry);
       work.done();
       busy = false;
       const incomplete = geometry.failed ? ` · incomplete: ${plural(geometry.failed, 'step', 'steps')} of the part could not be rebuilt and ${geometry.failed === 1 ? 'is' : 'are'} left out (not kept in the store)` : '';
-      host.notify(`Inserted "${item.name}" (save ${item.save}) as ${component.name} · ${geometrySummary(geometry)}${from === 'built' && !geometry.failed ? ' · its solids were built now and kept in the store' : ''}${incomplete} · place it with Move, or press Esc to leave it at the origin`, false, doc);
+      const how = placed ? ` · another placement of ${placed.of}: it shares its solids and follows its updates (no second copy is kept)` : own ? ` · ${own}` : '';
+      host.notify(`Inserted "${item.name}" (save ${item.save}) as ${component.name} · ${geometrySummary(geometry)}${how}${from === 'built' && !geometry.failed ? ' · its solids were built now and kept in the store' : ''}${incomplete} · place it with Move, or press Esc to leave it at the origin`, false, doc);
+      if (placed) count('partPlacements');
       // Fusion's Initial Position step: Move on the new component. Accepting or cancelling it leaves the part inserted.
       host.componentUI()?.select(component.id);
       host.startMove();
@@ -455,6 +502,54 @@ export function createPartsUI(host) {
       if (!await ed.apply({ ...feature, id }, { metadata })) throw new Error(ed.state.error || 'the part could not be added');
       return { id: component, name };
     } catch (error) { if (ed.state.draft) ed.cancel(); throw error; }
+  }
+
+  // Another placement of an insertion already in `doc` (part-reuse.js): one instance step at the marker and one new component, as one
+  // Undo step. Before anything changes, the analysis engine builds the document with the step and compares every placed body exactly
+  // with the part's solid where a new insertion would put it (part-geometry.js partCompare); after the commit the step must have made
+  // exactly those instance bodies, else it is undone. -> { id, name, of } or { reason } (nothing changed).
+  async function addPlacement(doc, geometry, plan, signal) {
+    const ed = doc.editor;
+    const st = ed.state;
+    const mark = st.documentId;
+    const step = reuseStep(plan);
+    const probe = nextFeatureId(st.features);
+    const features = resolveFeatures([...geometryFeatures(st), { ...step, id: probe }]);
+    const checkCurrent = () => {
+      check(signal);
+      if (host.activeDoc() !== doc || doc.closed) throw new Error('the tab changed while the part was being checked');
+      if (ed.state.documentId !== mark || ed.state.timelinePosition !== st.timelinePosition) throw new Error('the document changed while the part was being checked');
+      if (!host.canStart()) throw new Error('another command was started meanwhile');
+    };
+    let answer;
+    for (let attempt = 0; ; attempt++) {
+      checkCurrent();
+      try { answer = await doc.kernel.analyze(features, { op: 'partCompare', bodies: plan.bodies.map((body) => instanceBodyId(probe, body)), geometry: geometry.bodies.map((body) => body.brep) }); break; }
+      catch (error) {
+        checkCurrent();
+        if (askAgain(error, attempt, signal, doc)) { await sleep(120 * (attempt + 1)); continue; }
+        return { reason: `it could not be checked (${String(error.message).replace(/\.$/, '')})` };
+      }
+    }
+    checkCurrent();
+    if (!answer?.match) return { reason: `placed again it would not be exactly this save of the part (${answer?.reason ?? 'no answer'})` };
+    if (answer.order.some((at, index) => at !== index)) return { reason: "placed again its bodies would not keep the part's order" };
+    const name = insertionName(st.metadata, geometry.project.name);
+    const allIds = st.mesh?.bodies.map((body) => body.id) ?? [];
+    let component = null;
+    const result = await ed.insertFeatures([{ feature: step }], ([id]) => { const made = reuseMetadata(ed.state.metadata, geometry, { id, plan, name, allIds }); component = made.component; return made.metadata; });
+    if (!result.ok) return { reason: result.error || 'the placement could not be built' };
+    const [id] = result.ids;
+    const after = ed.state;
+    const index = after.features.findIndex((feature) => feature.id === id);
+    const expected = plan.bodies.map((body) => instanceBodyId(id, body));
+    const reported = new Set((after.mesh?.instances ?? []).filter((item) => item.step === id).map((item) => item.body));
+    if (after.featureStates[index]?.status !== 'active' || expected.some((body) => !reported.has(body)) || reported.size !== expected.length) {
+      const why = after.featureStates[index]?.error;
+      await ed.undo();
+      return { reason: why || 'the placement did not make exactly the part\'s bodies' };
+    }
+    return { id: component, name, of: plan.componentName };
   }
 
   // The bodies an import step `fid` made in a built model: its targets and `<fid>`, `<fid>.2` … (asset-kernel.js), still from that
@@ -530,24 +625,28 @@ export function createPartsUI(host) {
     if (before.timelinePosition !== before.features.length) return fail(`Could not update "${geometry.project.name}": the timeline marker was moved; move it to the end and try again. Nothing was changed.`);
     const featureName = namer(before);
     const statusBefore = new Map(before.features.map((feature, index) => [feature.id, before.featureStates[index]?.status]));
-    const plan = planUpdate(part, geometry, { metadata: before.metadata, allIds: before.mesh?.bodies.map((body) => body.id) ?? [] });
+    const plan = planUpdate(part, geometry, { features: before.features, metadata: before.metadata, allIds: before.mesh?.bodies.map((body) => body.id) ?? [], featureNames: featureName });
     const refusedText = plan.refused.map(({ insertion, reason }) => `${insertion.state.componentName} was not updated: ${reason}`);
     if (!plan.entries.length) return fail(`"${geometry.project.name}" was not updated. ${refusedText.join(' ')}`);
-    const result = await ed.insertFeatures(plan.entries.map(({ after, feature }) => ({ after, feature })), plan.metadataFor);
+    const result = await ed.insertFeatures(plan.entries.map(({ after, feature }) => ({ after, feature })), plan.metadataFor, plan.replaceFor);
     if (!result.ok) return fail(`Could not update "${geometry.project.name}": ${result.error || 'the model could not be rebuilt'}. Nothing was changed.`);
     const after = ed.state;
     const statusAfter = new Map(after.features.map((feature, index) => [feature.id, after.featureStates[index]]));
     // An update step that did not build itself, or did not make exactly one body per solid of the part, is not kept.
     const madeBy = (fid) => madeByImport(after, plan.entries[result.ids.indexOf(fid)].feature, fid);
     const wrongCount = result.ids.findIndex((fid, index) => statusAfter.get(fid)?.status === 'active' && madeBy(fid) !== plan.entries[index].bodies.length);
-    if (result.ids.some((fid) => statusAfter.get(fid)?.status !== 'active') || wrongCount >= 0) {
+    // Its placements (A3) must follow: each instance step that placed it and was built before is built again, and places every body
+    // of the new save.
+    const brokenPlacement = plan.entries.flatMap((entry) => entry.placements).find((placement) => statusBefore.get(placement.step) === 'active' && statusAfter.get(placement.step)?.status !== 'active');
+    if (result.ids.some((fid) => statusAfter.get(fid)?.status !== 'active') || wrongCount >= 0 || brokenPlacement) {
       const why = wrongCount >= 0 ? `the part's ${plural(plan.entries[wrongCount].bodies.length, 'solid', 'solids')} made ${plural(madeBy(result.ids[wrongCount]), 'body', 'bodies')} here`
+        : brokenPlacement && result.ids.every((fid) => statusAfter.get(fid)?.status === 'active') ? `its placement ${featureName(brokenPlacement.step)} could not follow it (${statusAfter.get(brokenPlacement.step)?.error ?? 'it no longer builds'})`
         : result.ids.map((fid) => statusAfter.get(fid)?.error).find(Boolean) ?? 'the new solids could not be placed';
       await ed.undo();
       return fail(`Could not update "${geometry.project.name}": ${why}. Nothing was changed.`);
     }
     const failed = after.features.filter((feature) => statusBefore.get(feature.id) === 'active' && statusAfter.get(feature.id)?.status === 'error').map((feature) => featureName(feature.id));
-    const updated = plan.entries.map((entry) => entry.insertion.state.componentName);
+    const updated = plan.entries.map((entry) => { const names = followers(entry.insertion); return `${entry.insertion.state.componentName}${names.length ? ` (with ${plural(names.length, 'placement', 'placements')} that ${names.length === 1 ? 'follows' : 'follow'} it: ${listNames(names)})` : ''}`; });
     const matched = matchReport(plan.entries);
     // The steps that now fail are named once, by the canvas notice and the timeline (docs/MESSAGES.md); this message keeps the way back.
     const failText = failed.length ? ` ${plural(failed.length, 'step', 'steps')} of this project now ${failed.length === 1 ? 'fails' : 'fail'}: Undo restores the previous version.` : '';
@@ -570,8 +669,10 @@ export function createPartsUI(host) {
     const insertion = part?.insertions.find((item) => item.first === first);
     if (!insertion) return false;
     const name = partName(id) ?? part.name;
+    const names = followers(insertion);
+    const also = names.length ? ` Its ${names.length === 1 ? 'placement' : `${names.length} placements`} (${listNames(names)}) ${names.length === 1 ? 'shares' : 'share'} its solid and ${names.length === 1 ? 'follows' : 'follow'} it: ${names.length === 1 ? 'it is' : 'they are'} unlinked with it and stay${names.length === 1 ? 's' : ''} where ${names.length === 1 ? 'it is' : 'they are'}.` : '';
     const ok = await store.confirm(`Break the link of ${insertion.state.componentName}?`,
-      `${insertion.state.componentName} becomes an ordinary component with an imported solid: it keeps the solid of save ${insertion.version} of "${name}" exactly where it is, but not the part's history, and it is no longer updated from "${name}". Undo puts the link back.`, 'Break Link');
+      `${insertion.state.componentName} becomes an ordinary component with an imported solid: it keeps the solid of save ${insertion.version} of "${name}" exactly where it is, but not the part's history, and it is no longer updated from "${name}".${also} Undo puts the link back.`, 'Break Link');
     if (!ok) return false;
     const st = doc.editor.state;
     // Resolved again: the insertion may have changed while the dialog was open.
@@ -607,13 +708,13 @@ export function createPartsUI(host) {
     const anyBehind = all.some((part) => part.versions.some((version) => statusOf(part, version).state === 'behind'));
     const editable = host.isEditable() && host.canStart() && !busy;
     dialog.innerHTML = `<header><h2>Linked Parts</h2><button type="button" class="parts-close" aria-label="Close" title="Close (Esc)">×</button></header>`
-      + `<div class="parts-scroll"><p class="muted">${store.available ? 'Parts are store projects inserted here: each insertion keeps its own copy of the part\'s solids and the save it came from.' : 'The project store is not available: the sources of these parts cannot be checked. Their solids are kept in this project.'}</p>`
+      + `<div class="parts-scroll"><p class="muted">${store.available ? 'Parts are store projects inserted here: each insertion keeps a copy of the part\'s solids and the save it came from; inserting the same save again places that insertion again (it shares its solids and follows its updates).' : 'The project store is not available: the sources of these parts cannot be checked. Their solids are kept in this project.'}</p>`
       + (all.length ? `<ul class="parts-list">${all.map((part) => {
         const name = partName(part.id) ?? part.name;
         const worst = partState(part);
         const saves = savesOf.get(part.id);
         return `<li data-part="${esc(part.id)}" data-state="${esc(worst.state)}"><div class="parts-head"><span class="parts-mark" data-state="${esc(worst.state)}"><svg class="icon" aria-hidden="true"><use href="#i-part-link" /></svg>${esc(statusMark(worst.state))}</span> <strong>${esc(name)}</strong> <span class="muted">${esc(plural(part.insertions.length, 'insertion', 'insertions'))}</span></div>`
-          + `<ul class="parts-insertions">${part.insertions.map((insertion) => { const status = statusOf(part, insertion.version); return `<li data-first="${esc(insertion.first)}" data-state="${esc(status.state)}"><span>${esc(insertion.state.componentName)} · <span class="parts-status">${esc(status.text)}</span>${insertion.state.ok ? '' : ` · <span class="parts-problem">cannot be updated: ${esc(insertion.state.reason)}</span>`}</span><button type="button" data-act="break" ${editable ? '' : 'disabled'} title="Keep the solid, drop the link">Break Link…</button></li>`; }).join('')}</ul>`
+          + `<ul class="parts-insertions">${part.insertions.map((insertion) => { const status = statusOf(part, insertion.version); return `<li data-first="${esc(insertion.first)}" data-state="${esc(status.state)}"><span>${esc(insertion.state.componentName)} · <span class="parts-status">${esc(status.text)}</span>${followers(insertion).length ? ` · <span class="parts-placements" data-count="${followers(insertion).length}">placed again as ${esc(listNames(followers(insertion)))}</span>` : ''}${insertion.state.ok ? '' : ` · <span class="parts-problem">cannot be updated: ${esc(insertion.state.reason)}</span>`}</span><button type="button" data-act="break" ${editable ? '' : 'disabled'} title="Keep the solid, drop the link">Break Link…</button></li>`; }).join('')}</ul>`
           + (store.available ? `<div class="parts-actions"><button type="button" data-act="latest" class="${worst.state === 'behind' ? 'primary' : ''}" ${editable && worst.state === 'behind' ? '' : 'disabled'}>${worst.state === 'behind' ? `Get Latest (save ${esc(worst.latest)})` : 'Get Latest'}</button>`
             + `<button type="button" data-act="saves" ${['current', 'behind', 'deleted'].includes(worst.state) ? '' : 'disabled'}>Use Save…</button><button type="button" data-act="open" ${['current', 'behind'].includes(worst.state) ? '' : 'disabled'}>Open Part</button></div>` : '')
           + (saves ? `<div class="parts-saves">${saves.error ? `<p class="muted">Could not list its saves: ${esc(saves.error)}</p>` : `<label>Use save <select data-act="pick-save" aria-label="Save of ${esc(name)} to use">${saves.list.slice().reverse().map((entry) => `<option value="${esc(entry.save)}">Save ${esc(entry.save)}${entry.recovered ? ' · recovered' : ''}${entry.machine ? ` · ${esc(entry.machine)}` : ''}${part.versions.includes(entry.save) ? ' (in use)' : ''}</option>`).join('')}</select></label><button type="button" data-act="use" ${editable ? '' : 'disabled'}>Use This Save</button>`}</div>` : '')
@@ -872,7 +973,7 @@ export function createPartsUI(host) {
       renderDialog();
       if (store.available && projects === null && !listing && hasProjectLinks(state().features)) void refreshList();
       const all = parts();
-      const hook = all.map((part) => ({ id: part.id, name: partName(part.id) ?? part.name, versions: part.versions, status: partState(part).state, insertions: part.insertions.map((item) => ({ first: item.first, last: item.last, component: item.state.componentName, ok: item.state.ok, version: item.version })) }));
+      const hook = all.map((part) => ({ id: part.id, name: partName(part.id) ?? part.name, versions: part.versions, status: partState(part).state, insertions: part.insertions.map((item) => ({ first: item.first, last: item.last, component: item.state.componentName, ok: item.state.ok, version: item.version, ...(item.state.ok ? {} : { reason: item.state.reason }), placements: item.placements.map((placement) => ({ step: placement.step, kind: placement.kind, components: placement.state.names, following: placement.state.following.length })) })) }));
       const text = hook.length ? JSON.stringify(hook) : null;
       const root = document.documentElement;
       if (text) root.dataset.linkedParts = text; else delete root.dataset.linkedParts;

@@ -471,8 +471,10 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
     // transaction (one Undo step): Get Latest and Use Save update every insertion of a linked part at once (part-model.js).
     // `metadataFor(ids)` gives the metadata from the new steps' ids (in `entries` order). Later steps are rebuilt on what the new ones
     // make; any that now fail stay in the document as failed steps (shown on the timeline), as after any other change. Resolves
-    // { ok, ids, error }: nothing changes unless the whole document builds, the new steps included.
-    async insertFeatures(entries, metadataFor = () => metadataHistory[cursor]) {
+    // { ok, ids, error }: nothing changes unless the whole document builds, the new steps included. `replaceFor(ids)`: existing steps to
+    // replace in the same transaction, [{ id, feature }] (same id, same place; Get Latest rewrites the instance steps that place a
+    // linked part whose save adds or removes bodies, part-model.js planUpdate).
+    async insertFeatures(entries, metadataFor = () => metadataHistory[cursor], replaceFor = () => []) {
       if (!idle()) return { ok: false, ids: [], error: 'Finish the current command first.' };
       if (!Array.isArray(entries) || !entries.length) return { ok: false, ids: [], error: 'Nothing to add.' };
       let number = Math.max(highWaterId + 1, Number(nextFeatureId(features()).slice(1)));
@@ -487,6 +489,11 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
           document.splice(at, 0, deepFreeze({ ...structuredClone(entry.feature), id: ids[index] }));
           if (at <= position) position++;
         });
+        for (const { id, feature } of replaceFor(ids) ?? []) {
+          const at = document.findIndex((item) => item.id === id);
+          if (at < 0 || ids.includes(id)) throw new Error('A step the change rewrites no longer exists.');
+          document[at] = deepFreeze({ ...structuredClone(feature), id });
+        }
         nextMetadata = metadataCopy(metadataFor(ids));
       } catch (cause) { error = message(cause); publish(); return { ok: false, ids, error }; }
       const ok = await evaluate(deepFreeze(document), null, position, null, nextMetadata, { operation: 'apply' });

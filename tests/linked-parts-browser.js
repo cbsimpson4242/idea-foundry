@@ -162,15 +162,25 @@ export async function exerciseLinkedParts({ a, b, storeOrigin, shot }) {
   await a.keyboard.press('Control+y');
   await idle(a, 3);
 
-  // A second insertion: served by the store, no build; its own feature and component.
+  // The same save again (A3): served by the store, no build; placed again from the first insertion by one instance step (checked
+  // exactly first), at the part's origin before its own Move, however the first one was moved; its own component; one embedded copy.
   await insertPart(a, 'Bracket', { move: { Y: -60 } });
   assert.equal(await counter(a, 'partBuilds'), 1, 'not built again');
   assert.equal(await counter(a, 'partServed'), 1, 'served by the store');
+  assert.equal(await counter(a, 'partPlacements'), 1, 'placed again, not embedded again');
   list = await features(a);
-  assert.deepEqual(list.filter((f) => f.type === 'import').map((f) => f.name), ['Bracket', 'Bracket (2)']);
-  assert.deepEqual(list.map((f) => f.type), ['box', 'import', 'move', 'import', 'move']);
-  assert.deepEqual((await linked(a))[0].insertions.map((i) => i.component), ['Bracket', 'Bracket (2)']);
-  near(Number(await data(a, 'volume')), plateVolume + 2 * bracketVolume(30), 1e-6, 'two insertions');
+  assert.deepEqual(list.map((f) => f.type), ['box', 'import', 'move', 'instance', 'move']);
+  assert.deepEqual(list.filter((f) => f.geometry).map((f) => f.name), ['Bracket'], 'one embedded copy of the solids');
+  assert.deepEqual(list[3].bodies, [list[1].id]);
+  assert.deepEqual(list[4].bodies, [`${list[3].id}:${list[1].id}`], 'its Move places the new placement');
+  const parts = await linked(a);
+  assert.deepEqual(parts[0].insertions.map((i) => i.component), ['Bracket']);
+  assert.deepEqual(parts[0].insertions[0].placements, [{ step: list[3].id, kind: 'instance', components: ['Bracket (2)'], following: 1 }]);
+  box = (await bounds(a))[`${list[3].id}:${list[1].id}`];
+  nearList(box, [0, -60, 0, 40, -40, 30], 1e-5, 'at the part\'s origin, then moved 60 along -Y by its own Move');
+  near(Number(await data(a, 'volume')), plateVolume + 2 * bracketVolume(30), 1e-6, 'two placements');
+  assert.match(await mark(a, 'Bracket (2)').getAttribute('title'), /Linked part "Bracket" · Uses save 1 · up to date · placement of Bracket \(shares its solids and follows its updates\)/);
+  assert.match(await mark(a, 'Bracket').getAttribute('title'), /placed 1 more time \(Bracket \(2\)\)/);
   await save(a);
   // The host's save records what it uses.
   const used = (await client.list()).find((item) => item.id === frame.id);
@@ -211,7 +221,8 @@ const insertionBounds = async (page) => {
   const all = await bounds(page);
   const list = await features(page);
   const firsts = (await linked(page)).flatMap((part) => part.insertions.map((item) => item.first));
-  return firsts.map((first) => all[first] ?? all[list.find((f) => f.targets?.includes(first))?.id]);
+  const placed = (await linked(page)).flatMap((part) => part.insertions.flatMap((item) => item.placements.filter((p) => p.kind === 'instance').map((p) => all[`${p.step}:${list.find((f) => f.id === p.step).bodies[0]}`])));
+  return [...firsts.map((first) => all[first] ?? all[list.find((f) => f.targets?.includes(first))?.id]), ...placed];
 };
 const linkedDialog = async (page) => {
   await rootMenu(page, 'part:linked');
@@ -257,13 +268,15 @@ export async function exerciseLinkedPartsLater({ a, b, storeOrigin, shot, seeded
   assert.equal(await counter(a, 'partServed'), served + 1, 'served by the store\'s kept copy');
   assert.equal(await counter(a, 'partBuilds'), builds, 'nothing was built');
   assert.equal(await counter(a, 'partFromTab'), fromTab, 'nothing was read from a tab (none is open)');
-  near(Number(await data(a, 'volume')), plateVolume + 2 * bracketVolume(45), 1e-6, 'both insertions updated');
+  near(Number(await data(a, 'volume')), plateVolume + 2 * bracketVolume(45), 1e-6, 'the insertion and its placement updated');
+  assert.equal((await features(a)).filter((f) => f.type === 'import').length, 2, 'one update step: the shared definition is updated once');
   const after = await insertionBounds(a);
+  assert.equal(after.length, 2, 'the insertion and its placement');
   for (const [i, box] of after.entries()) {
     nearList(box.slice(0, 3), before[i].slice(0, 3), 1e-6, `insertion ${i + 1} keeps its placement (minimum corner)`);
     near(box[5] - box[2], 45, 1e-6, `insertion ${i + 1} is the new save`);
   }
-  assert.match(await statusText(a), /Updated "Bracket" to save 2 in Bracket, Bracket \(2\)/);
+  assert.match(await statusText(a), /Updated "Bracket" to save 2 in Bracket \(with 1 placement that follows it: Bracket \(2\)\)/);
   assert.equal(await mark(a, 'Bracket').getAttribute('data-state'), 'current');
   assert.equal(await partNotice(a).isHidden(), true, 'the notice went with the update');
   // One Undo step: back to save 1 everywhere.
@@ -344,6 +357,17 @@ export async function exerciseLinkedPartsLater({ a, b, storeOrigin, shot, seeded
   await closeLinked(a);
   await save(a);
   log('Use Save… switches every insertion to a chosen save, and back to the latest');
+
+  // ---- 5b. Break Link from a placement acts on the shared definition and says so; Undo restores both ------------------------------
+  await componentMenu(a, 'Bracket (2)', 'part:break');
+  await confirm(a, /Break the link of Bracket\?[\s\S]*Its placement \(Bracket \(2\)\) shares its solid and follows it: it is unlinked with it and stays where it is\./);
+  await a.waitForFunction(() => !document.documentElement.dataset.linkedParts, null, { timeout: 60000 });
+  near(Number(await data(a, 'volume')), plateVolume + 2 * bracketVolume(45), 1e-6, 'both kept');
+  await a.locator('#viewport').focus();
+  await a.keyboard.press('Control+z');
+  await a.waitForFunction(() => JSON.parse(document.documentElement.dataset.linkedParts || '[]')[0]?.insertions[0]?.placements.length === 1, null, { timeout: 60000 });
+  await idle(a);
+  log('Break Link from a placement unlinks the shared definition and its placement together, keeping both; Undo restores the link');
 
   // ---- 6. Cycles: Frame cannot go into Bracket (Frame uses Bracket); a project is never offered for itself --------------------------
   await openFromPanel(a, 'Bracket');
@@ -466,9 +490,9 @@ export async function exerciseLinkedPartsLater({ a, b, storeOrigin, shot, seeded
   await a.waitForFunction(() => JSON.parse(document.querySelector('#status').dataset.features || '[]').at(-1)?.name === 'Gasket plate', null, { timeout: 30000 });
   await save(a);
   assert.equal(JSON.parse((await client.open(gasket.id)).text).version, 1, 'still a version-1 file');
-  assert.equal(JSON.parse((await client.open(frame.id)).text).version, 14, 'a document with links is version 14');
+  assert.equal(JSON.parse((await client.open(frame.id)).text).version, 25, 'a document with links and a placement is version 25 (instance steps); no new version');
   assert.equal((await client.list()).find((item) => item.id === gasket.id).uses.length, 0);
-  log('a document without links is saved exactly as its old version; one with links as version 14');
+  log('a document without links is saved exactly as its old version; one with links and a placement as version 25');
   lastHostText = (await client.open(frame.id)).text;
   void storeOrigin;
 }
@@ -499,9 +523,10 @@ export async function exerciseNoStoreLinks(page, { log }) {
   near(Number(await data(page, 'volume')), 200 * 100 * 5 + 2 * bracketVolume(50), 1e-6, 'the geometry is intact');
   await componentMenu(page, 'Bracket', 'part:break');
   await confirm(page, /not the part's history/);
-  await page.waitForFunction(() => JSON.parse(document.documentElement.dataset.linkedParts || '[]').length === 1 && JSON.parse(document.documentElement.dataset.linkedParts)[0].insertions.length === 1, null, { timeout: 60000 });
+  // The one insertion and its placement are unlinked together.
+  await page.waitForFunction(() => !document.documentElement.dataset.linkedParts, null, { timeout: 60000 });
   near(Number(await data(page, 'volume')), 200 * 100 * 5 + 2 * bracketVolume(50), 1e-6, 'Break Link keeps the solid');
-  log('without a store: no linked-part commands; a version-14 file with links opens with its geometry, its source unknown, and Break Link works');
+  log('without a store: no linked-part commands; a file with links and a placement opens with its geometry, its source unknown, and Break Link works');
 }
 
 // ---- Further checks with a store ----------------------------------------------------------------------------------------------
@@ -620,6 +645,21 @@ export async function exerciseLinkedPartsChecks({ a, storeOrigin, shot, log }) {
   }
   if (shot) await shot(a, 'get-latest-placement');
   log('Get Latest matches bodies by name when the part lists them in another order; insertions moved and rotated, placed by a joint and patterned keep their placement (centre, extents, bottom) and take the new solids');
+
+  // Rig holds two embedded insertions of the same save (as documents did before A3): they stay as they are. Inserting Duo's latest
+  // save again places the first of them again (moved and turned 30°) where a new insertion lands, at the part's origin.
+  await insertPart(a, 'Duo');
+  const rig = await features(a);
+  assert.equal(rig.at(-1).type, 'instance');
+  assert.deepEqual(rig.at(-1).bodies, ['f2.2', 'f2'], 'Pin and Base of the first insertion, in the order save 2 lists them');
+  const again = await bounds(a);
+  nearList(again[`${rig.at(-1).id}:f2`], [0, 0, 0, 20, 10, 9], 1e-5, 'Base at the part\'s origin, not turned');
+  nearList(again[`${rig.at(-1).id}:f2.2`], [30, 0, 0, 34, 4, 16], 1e-5, 'Pin at the part\'s origin, not turned');
+  assert.deepEqual((await linked(a))[0].insertions.map((item) => [item.component, item.placements.length]), [['Duo', 1], ['Duo (2)', 0]]);
+  await a.locator('#viewport').focus();
+  await a.keyboard.press('Control+z');
+  await idle(a, rig.length - 1);
+  log('a save already in a document twice (embedded, as before) is placed again from the first insertion, moved and turned, at the part\'s origin; Undo removes it');
 
   // ---- 13. A part with a step that fails: never kept, never trusted, inserted only after the warning --------------------------------
   const broken = await seed(client, 'Broken', [

@@ -255,7 +255,7 @@ export function plotSheet(sheet, results = new Map(), context = {}) {
   }
   const plot = { size: paperSize(sheet), strokes, texts, views };
   if (annotationsOf(sheet).length) {
-    const extra = annotationPlot(sheet, results, context);
+    const extra = annotationPlot(sheet, results, { ...context, boxes: views.map((item) => item.box), texts });
     strokes.push(...extra.strokes);
     texts.push(...extra.texts);
     plot.fills = extra.fills;
@@ -279,16 +279,72 @@ export function annotationPlot(sheet, results, context = {}) {
     if (!made) continue;
     strokes.push(...made.strokes); fills.push(...made.fills); texts.push(...made.texts);
   }
-  const units = unitsText(sheet);
+  const units = unitsText(sheet, unitsOccupied({ views: context.boxes ?? [], strokes, fills, texts: [...(context.texts ?? []), ...texts] }));
   if (units) texts.push(units);
   return { strokes, fills, texts, annotations };
 }
-// The unit of every value, once, just above the title block (ISO 129-1: the drawing says which unit its dimensions are in); null on a
-// sheet without dimensions.
-export function unitsText(sheet) {
+// The unit of every value, once (ISO 129-1: the drawing says which unit its dimensions are in), in small text near the title block;
+// null on a sheet without dimensions. It goes in the first of a few places that is clear of everything else on the sheet (`occupied`:
+// boxes [x0, y0, x1, y1] in sheet mm, unitsOccupied): just above the title block at its left, then at its right, then left of it along
+// the bottom border, the lower left corner and the upper right corner; where none is clear, just above the title block.
+export function unitsText(sheet, occupied = []) {
   if (!annotationsOf(sheet).some((item) => item.kind !== 'note')) return null;
-  const [x0, , , y1] = titleBlockCells(paperSize(sheet)).box;
-  return { layer: 'dimension', at: [x0 + 1.5, y1 + 2], size: UNITS_SIZE, text: `Dimensions in ${DIM_UNITS[styleOf(sheet).units].words}` };
+  const text = `Dimensions in ${DIM_UNITS[styleOf(sheet).units].words}`;
+  const at = unitsPlace(sheet, textWidth(text, UNITS_SIZE), occupied);
+  return { layer: 'dimension', at, size: UNITS_SIZE, text };
+}
+const UNITS_CLEARANCE = 1; // mm kept clear around the units line
+export function unitsPlaces(sheet, width) {
+  const [w, h] = paperSize(sheet);
+  const [x0, , x1, y1] = titleBlockCells([w, h]).box;
+  return [
+    [x0 + 1.5, y1 + 2],
+    [x1 - 1.5 - width, y1 + 2],
+    [x0 - 3 - width, MARGIN + 2],
+    [MARGIN + 3, MARGIN + 2],
+    [w - MARGIN - 3 - width, h - MARGIN - 3 - UNITS_SIZE],
+  ];
+}
+// The box of a line of text at `at`, `size` high (from its descenders to the top of its capitals), as [x0, y0, x1, y1].
+const textBox = (at, size, width) => [at[0], at[1] - size * 0.3, at[0] + width, at[1] + size * 0.95];
+function unitsPlace(sheet, width, occupied) {
+  const places = unitsPlaces(sheet, width);
+  const [w, h] = paperSize(sheet);
+  const inside = ([a, b, c, d]) => a >= MARGIN && b >= MARGIN && c <= w - MARGIN && d <= h - MARGIN;
+  const clear = (box) => {
+    const [a, b, c, d] = [box[0] - UNITS_CLEARANCE, box[1] - UNITS_CLEARANCE, box[2] + UNITS_CLEARANCE, box[3] + UNITS_CLEARANCE];
+    return occupied.every(([p, q, r, s]) => r < a || p > c || s < b || q > d);
+  };
+  const title = titleBlockCells([w, h]).box;
+  for (const at of places) {
+    const box = textBox(at, UNITS_SIZE, width);
+    if (inside(box) && clear(box) && (box[2] <= title[0] || box[0] >= title[2] || box[1] >= title[3] || box[3] <= title[1])) return at;
+  }
+  return places[0];
+}
+// What the units line keeps clear of, as boxes [x0, y0, x1, y1] in sheet mm: the views' line work (`views`: { min, max } boxes), every
+// text but the title block's (`texts`: plot texts, turned ones by their turned box), and the dimensions' strokes and arrowheads.
+export function unitsOccupied({ views = [], strokes = [], fills = [], texts = [] } = {}) {
+  const boxes = [];
+  for (const box of views) if (box && box.min && box.max) boxes.push([box.min[0], box.min[1], box.max[0], box.max[1]]);
+  for (const text of texts) {
+    if (!text || text.layer === 'title') continue;
+    const width = textWidth(text.text, text.size);
+    const corners = [[0, -text.size * 0.3], [width, -text.size * 0.3], [width, text.size * 0.95], [0, text.size * 0.95]];
+    const r = (text.angle ?? 0) * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+    const points = corners.map(([x, y]) => [text.at[0] + x * c - y * s, text.at[1] + x * s + y * c]);
+    boxes.push(pointsBox(points));
+  }
+  for (const stroke of strokes) if (stroke?.layer === 'dimension') boxes.push(curveBox(stroke.curve));
+  for (const fill of fills) if (fill?.points?.length) boxes.push(pointsBox(fill.points));
+  return boxes.filter((box) => box.every(Number.isFinite));
+}
+const pointsBox = (points) => [Math.min(...points.map((p) => p[0])), Math.min(...points.map((p) => p[1])), Math.max(...points.map((p) => p[0])), Math.max(...points.map((p) => p[1]))];
+function curveBox(curve) {
+  if (curve.kind === 'line') return pointsBox([curve.a, curve.b]);
+  if (curve.kind === 'bezier') return pointsBox(curve.p);
+  if (curve.kind === 'conic') { const r = Math.hypot(...curve.u) + Math.hypot(...curve.v); return [curve.c[0] - r, curve.c[1] - r, curve.c[0] + r, curve.c[1] + r]; }
+  return [NaN, NaN, NaN, NaN];
 }
 
 // Layers in drawing order (thin under thick), with their DXF colours (AutoCAD colour index) and line types.

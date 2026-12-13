@@ -97,7 +97,9 @@ test('the hole from the front: its silhouettes give its diameter; an edge seen a
   // The projected length of the same edge is what the paper shows: 30 cos(angle to the view plane).
   const frame = orientationFrame('iso-top-right');
   near(projected.value, 30 * Math.sqrt(1 - frame.normal[0] ** 2), 1e-9);
-  assert.equal(projected.text, '24.49');
+  // In a pictorial view it is a projected size, and says so (PROJ); the length beside it is the true one (TL).
+  assert.equal(projected.projected, true);
+  assert.equal(projected.text, '24.49 PROJ');
 });
 
 test('a filleted plate: the radius of the round seen along its axis', () => {

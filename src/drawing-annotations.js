@@ -221,6 +221,16 @@ export function withStyle(sheet, patch) {
   return Object.keys(changed).length ? { ...rest, dimStyle: changed } : rest;
 }
 
+// ---- Diameter or radius, chosen by the user ---------------------------------------------------------------------------------------------
+// A diameter or radius dimension shown as the other (the Ø / R rule chooses when it is placed; the user may override it). The kind is
+// what the dimension stores, so the choice is saved with it and kept when the file is opened again; both kinds take the same
+// references, so the switch changes nothing else. -> 'diameter' | 'radius', or null for any other annotation.
+export function switchedRadialKind(annotation) {
+  if (annotation?.kind === 'diameter') return 'radius';
+  if (annotation?.kind === 'radius') return 'diameter';
+  return null;
+}
+
 // ---- Text ---------------------------------------------------------------------------------------------------------------------------------
 // A number at `decimals` places at most, trailing zeros after the decimal point dropped (ISO 129-1; a whole number keeps its own
 // zeros: 10, 250), never '-0'. Rounded half away from zero on the number as it is written (1.005 at two places is 1.01, as typed),
@@ -253,10 +263,14 @@ export function formatNumber(value, decimals) {
   if (decimals > 0) text = `${text.slice(0, -decimals)}.${text.slice(-decimals)}`.replace(/0+$/, '').replace(/\.$/, '');
   return number < 0 ? `-${text}` : text;
 }
-// The text of a measured dimension: `measured` from drawing-measure.js ({ kind, value, trueLength? }).
-export function valueText(kind, value, style, { trueLength = false } = {}) {
+// The text of a measured dimension: `measured` from drawing-measure.js ({ kind, value, trueLength?, projected? }). A length drawn
+// foreshortened is its true length, marked TL; a distance or an angle measured in the plane of a pictorial or inclined view on
+// geometry not parallel to it is a projected size, marked PROJ (PROJECTED_MARK); a true size has no mark.
+export const TRUE_LENGTH_MARK = 'TL';
+export const PROJECTED_MARK = 'PROJ';
+export function valueText(kind, value, style, { trueLength = false, projected = false } = {}) {
   if (!Number.isFinite(value)) return '?';
-  if (kind === 'angle') return `${formatNumber(value, style.decimals)}°`;
+  if (kind === 'angle') return `${formatNumber(value, style.decimals)}°${projected ? ` ${PROJECTED_MARK}` : ''}`;
   const number = formatNumber(value * DIM_UNITS[style.units].factor, style.decimals);
-  return `${kind === 'diameter' ? 'Ø' : kind === 'radius' ? 'R' : ''}${number}${trueLength ? ' TL' : ''}`;
+  return `${kind === 'diameter' ? 'Ø' : kind === 'radius' ? 'R' : ''}${number}${trueLength ? ` ${TRUE_LENGTH_MARK}` : projected ? ` ${PROJECTED_MARK}` : ''}`;
 }

@@ -278,13 +278,37 @@ export function moveView(drawings, sheetId, viewId, at) {
 }
 // Delete views; the views projected from them go with them (as in Fusion), and so do the dimensions and notes on them.
 // -> { drawings, removed: [ids], annotations: [ids of the dimensions and notes removed with them] }
+// What deleting views takes with it, before it is done: the views chosen, the views projected from them (deleted with them), and the
+// dimensions and notes on any of those. -> { views, projected, dimensions, notes } (counts).
+export function deleteViewsPlan(sheet, viewIds) {
+  const chosen = new Set(viewIds.filter((id) => sheet.views.some((view) => view.id === id)));
+  const removed = new Set(chosen);
+  for (const id of chosen) dependentsOf(sheet, id).forEach((dependent) => removed.add(dependent));
+  const gone = annotationsOf(sheet).filter((item) => removed.has(item.view));
+  const notes = gone.filter((item) => item.kind === 'note').length;
+  return { views: chosen.size, projected: removed.size - chosen.size, dimensions: gone.length - notes, notes };
+}
+const counted = (n, one, many) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
+const listed = (parts) => (parts.length <= 1 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`);
+// The words for a delete: before it (what Delete View will remove, without a verb) and after it ('done': the message), naming every view,
+// dimension and note that goes, and that one Undo brings them all back.
+export function deleteViewsText(plan, { done = false } = {}) {
+  const views = [counted(plan.views, 'view', 'views')];
+  if (plan.projected) views.push(counted(plan.projected, 'view projected from it', 'views projected from them'));
+  const annotations = [];
+  if (plan.dimensions) annotations.push(counted(plan.dimensions, 'dimension', 'dimensions'));
+  if (plan.notes) annotations.push(counted(plan.notes, 'note', 'notes'));
+  const on = annotations.length ? ` with ${listed(annotations)} on ${plan.views + plan.projected === 1 ? 'it' : 'them'}` : '';
+  return done ? `${listed(views)} deleted${on} · Undo brings ${plan.views + plan.projected + plan.dimensions + plan.notes === 1 ? 'it' : 'them all'} back`
+    : `${listed(views)}${on} (one Undo brings ${plan.views + plan.projected + plan.dimensions + plan.notes === 1 ? 'it' : 'them all'} back)`;
+}
 export function deleteViews(drawings, sheetId, viewIds) {
   const sheet = findSheet(drawings, sheetId);
   const removed = new Set();
   for (const id of viewIds) { removed.add(id); dependentsOf(sheet, id).forEach((dependent) => removed.add(dependent)); }
   const gone = annotationsOf(sheet).filter((item) => removed.has(item.view)).map((item) => item.id);
   const kept = withAnnotations(sheet, annotationsOf(sheet).filter((item) => !removed.has(item.view)));
-  return { drawings: replaceSheet(drawings, { ...kept, views: sheet.views.filter((view) => !removed.has(view.id)) }), removed: [...removed], annotations: gone };
+  return { drawings: replaceSheet(drawings, { ...kept, views: sheet.views.filter((view) => !removed.has(view.id)) }), removed: [...removed], annotations: gone, plan: deleteViewsPlan(sheet, viewIds) };
 }
 
 // ---- Dimension and note edits (drawing-annotations.js) ------------------------------------------------------------------------------

@@ -19,6 +19,10 @@
 //   - The length of a straight edge is its true length. Where the edge is not parallel to the view's plane (foreshortened on the
 //     paper) the value is still its true length and is marked TL; the projected length is the Aligned distance between its ends.
 //   - Angles are measured in the view's plane, between the drawn lines, in the sector (of the four the two lines make) the label is in.
+//   - In a pictorial or inclined view (one not looking along a model axis), a distance or an angle whose geometry does not lie in a
+//     plane parallel to the view's is a projected size, not a true one: it is marked PROJ (`projected`). Where the geometry does lie
+//     parallel to the view, the value is the true size and gets no mark; a length keeps TL. In a view along a model axis nothing is
+//     marked PROJ (a principal view's distances are read as such, ISO 129-1).
 //   - A diameter or radius is the exact circle's: of a circle seen along its axis (drawn as a circle), or of a cylinder seen from the
 //     side (its two silhouettes); a circle seen at a slant (an ellipse on the paper) is not dimensioned. A circle, an arc or a cylinder
 //     covering some direction about its axis together with its opposite (more than half a turn, or a shaft's two lands between two
@@ -209,12 +213,112 @@ export function edgePoint(ref, g) {
   return (ref.p === 'a') !== flipped ? g.a : g.b;
 }
 
-// One annotation measured on `geometries` (per reference: the record it resolved to, or its stored geometry when it is lost).
-// -> { value, trueLength?, shape, anchor, problem? } in view-plane model mm; `problem`: why it cannot be measured in this view.
-// shape: { type: 'linear', p, q, dir } | { type: 'radial', c, r, diameter } | { type: 'angle', v, d: [d1, d2], segments }
-//      | { type: 'note', target: { kind: 'point', p } | { kind: 'circle', c, r } | { kind: 'band', a: point on axis, axis, r } | null }
-export function measureAnnotation(annotation, geometries, frame, at) {
+// Whether a view looks along a model axis (front, top, right, ...): a view that does not is pictorial or inclined (an isometric view,
+// a view of the current model orientation, a view projected diagonally), where sizes in the view's plane are projected sizes.
+export const PRINCIPAL = 1e-9;
+export function isPrincipalView(frame) {
+  const n = frame?.normal;
+  if (!Array.isArray(n) || norm3(n) <= 0) return true;
+  return Math.max(...n.map(Math.abs)) / norm3(n) >= 1 - PRINCIPAL;
+}
+// Whether model points lie in one plane parallel to the view's (the same depth along its normal), to 1e-9 of their size.
+function sameDepth(frame, points) {
+  const n = frame.normal, length = norm3(n);
+  const depths = points.map((point) => dot3(point, n) / length);
+  const size = Math.max(1, ...points.flat().map(Math.abs));
+  return Math.max(...depths) - Math.min(...depths) <= 1e-9 * size;
+}
+// Whether a model direction is parallel to the view's plane, to 1e-9.
+const inPlane = (frame, d) => { const l = norm3(d) * norm3(frame.normal); return l > 0 && Math.abs(dot3(d, frame.normal)) / l <= 1e-9; };
+
+// The paper-angle spans ([start, length] radians, counter-clockwise on the paper) of the pieces of a circle seen along its axis, or
+// null where they cover the whole turn. Each piece (a table record or a stored edge geometry) runs from its start `a` right-handed about
+// its axis `x` for its sweep (`w`, or twice the turn from its start to its middle where it stores none), so on the paper from `a` where
+// the axis points at the viewer and from `b` where it points away (as drawing-kernel.js centresOf reads it).
+export function circleSpans(pieces, frame) {
   const P = projector(frame);
+  const spans = [];
+  for (const g of pieces) {
+    if (g?.k !== 'circle' || !Array.isArray(g.a) || !Array.isArray(g.c)) continue;
+    let sweep = Number.isFinite(g.w) ? g.w : NaN;
+    if (!Number.isFinite(sweep) && Array.isArray(g.m) && Array.isArray(g.x)) {
+      const va = sub3(g.a, g.c), vm = sub3(g.m, g.c), x = g.x;
+      let turn = Math.atan2(dot3(cross3(va, vm), x) / (norm3(x) || 1), dot3(va, vm));
+      if (turn <= 0) turn += 2 * Math.PI;
+      sweep = Math.min(2 * Math.PI, 2 * turn);
+    }
+    if (!(sweep > 0)) continue;
+    if (sweep >= 2 * Math.PI - 1e-9) return null;
+    const from = dot3(g.x, frame.normal) > 0 ? g.a : g.b;
+    const c = P(g.c), f = P(from);
+    spans.push([Math.atan2(f[1] - c[1], f[0] - c[0]), sweep]);
+  }
+  if (!spans.length) return null;
+  return wholeTurn(spans) ? null : spans;
+}
+// The paper-angle spans of a cylinder's pieces about its axis, as seen from the side: which of its two silhouettes (the directions
+// ±n across the axis on the paper) it reaches. -> { p: bool, q: bool } for the silhouette at -n (p) and +n (q), or null where it is whole
+// (or the pieces do not say: stored geometry keeps no turn).
+export function cylinderSides(pieces, frame, n) {
+  const N = [0, 1, 2].map((i) => frame.right[i] * n[0] + frame.up[i] * n[1]);
+  const spans = [];
+  let axis = null;
+  for (const y of pieces) {
+    if (!y || !Array.isArray(y.a) || !Number.isFinite(y.w) || !Array.isArray(y.x)) return null;
+    if (y.w >= 2 * Math.PI - 1e-9 || (Number.isFinite(y.t) && y.t >= 2 * Math.PI - 1e-9)) return null;
+    axis ??= y.x.map((value) => value / norm3(y.x));
+    const x = y.x.map((value) => value / norm3(y.x));
+    // The turn about `axis` from the piece's start direction: right-handed about its own axis when `n` is 1, the other way when -1.
+    const start = Math.atan2(dot3(cross3(axisFirst(axis), y.a), axis), dot3(axisFirst(axis), y.a));
+    const forward = (y.n ?? 1) * dot3(x, axis) > 0;
+    spans.push([forward ? start : start - y.w, y.w]);
+  }
+  if (!spans.length || !axis) return null;
+  if (wholeTurn(spans)) return null;
+  const angleOf = (d) => Math.atan2(dot3(cross3(axisFirst(axis), d), axis), dot3(axisFirst(axis), d));
+  return { p: covers(spans, angleOf(N.map((value) => -value))), q: covers(spans, angleOf(N)) };
+}
+// A fixed direction across an axis, to measure turns from.
+function axisFirst(axis) {
+  const helper = Math.abs(axis[0]) < 0.6 ? [1, 0, 0] : Math.abs(axis[1]) < 0.6 ? [0, 1, 0] : [0, 0, 1];
+  const u = cross3(axis, helper);
+  return u.map((value) => value / norm3(u));
+}
+const TURN = 2 * Math.PI;
+const SPAN_SLACK = 1e-6; // rad: a direction this close to a span's end is on it
+// Whether the angle `t` is in one of the spans.
+export function covers(spans, t) {
+  return spans.some(([start, length]) => {
+    const along = (((t - start) % TURN) + TURN) % TURN;
+    return along <= length + SPAN_SLACK || along >= TURN - SPAN_SLACK;
+  });
+}
+// Whether spans cover the whole turn (pieces that meet end to end within 1e-9 of a turn).
+function wholeTurn(spans) {
+  const pieces = [];
+  for (const [start, length] of spans) {
+    if (length >= TURN - 1e-9) return true;
+    const from = ((start % TURN) + TURN) % TURN, to = from + length;
+    if (to > TURN) pieces.push([from, TURN], [0, to - TURN]); else pieces.push([from, to]);
+  }
+  pieces.sort((x, y) => x[0] - y[0]);
+  let reach = 0;
+  for (const [a, b] of pieces) { if (a > reach + 1e-9 * TURN) return false; reach = Math.max(reach, b); }
+  return reach >= TURN - 1e-9 * TURN;
+}
+
+// One annotation measured on `geometries` (per reference: the record it resolved to, or its stored geometry when it is lost).
+// -> { value, trueLength?, projected?, shape, anchor, problem? } in view-plane model mm; `problem`: why it cannot be measured in this
+// view. `projected`: a distance or angle measured in a pictorial or inclined view on geometry not parallel to its plane (isPrincipalView).
+// shape: { type: 'linear', p, q, dir, half? } | { type: 'radial', c, r, diameter, arcs? } | { type: 'angle', v, d: [d1, d2], segments }
+//      | { type: 'note', target: { kind: 'point', p } | { kind: 'circle', c, r } | { kind: 'band', a: point on axis, axis, r } | null }
+// A diameter of a circle that is not drawn whole has `arcs` (circleSpans: what of it is drawn, as paper angles about its centre), and
+// one of a cylinder seen from the side whose pieces reach only one silhouette `half`: 'p' or 'q', the side that is drawn; the layout
+// then draws a single arrow to the side that is there and a dimension line shortened past the centre (ISO 129-1). `pieces`: the
+// table records of every piece of the circle or cylinder (the body's), where they are known; else the one measured.
+export function measureAnnotation(annotation, geometries, frame, at, { pieces = null } = {}) {
+  const P = projector(frame);
+  const pictorial = !isPrincipalView(frame);
   const [r1, r2] = annotation.refs;
   const [g1, g2] = geometries;
   const fail = (problem, extra = {}) => ({ value: NaN, problem, shape: null, anchor: null, ...extra });
@@ -236,7 +340,8 @@ export function measureAnnotation(annotation, geometries, frame, at) {
       const orient = annotation.orient;
       const dir = orient === 'horizontal' ? [1, 0] : orient === 'vertical' ? [0, 1] : unit(sub(q, p));
       if (!dir) return fail('its two points lie on one another in this view');
-      return { value: Math.abs(dot(sub(q, p), dir)), shape: { type: 'linear', p, q, dir }, anchor: mid(p, q) };
+      const projected = pictorial && !sameDepth(frame, [A, B]);
+      return { value: Math.abs(dot(sub(q, p), dir)), ...(projected ? { projected } : {}), shape: { type: 'linear', p, q, dir }, anchor: mid(p, q) };
     }
     case 'parallel': {
       const L1 = lineOf(g1), L2 = lineOf(g2);
@@ -248,7 +353,8 @@ export function measureAnnotation(annotation, geometries, frame, at) {
       const foot = add(L1[0], scale(d1, dot(sub(m2, L1[0]), d1)));
       const dir = unit(sub(m2, foot));
       if (!dir) return fail('its edges lie on one line in this view');
-      return { value: length(sub(m2, foot)), shape: { type: 'linear', p: foot, q: m2, dir }, anchor: mid(foot, m2) };
+      const projected = pictorial && !sameDepth(frame, [g1.a, g1.b, g2.a, g2.b]);
+      return { value: length(sub(m2, foot)), ...(projected ? { projected } : {}), shape: { type: 'linear', p: foot, q: m2, dir }, anchor: mid(foot, m2) };
     }
     case 'diameter':
     case 'radius': {
@@ -261,7 +367,12 @@ export function measureAnnotation(annotation, geometries, frame, at) {
         const p0 = P(cylinder.p), c = P(g1.c);
         const a = add(p0, scale(axis, dot(sub(c, p0), axis)));
         const n = [-axis[1], axis[0]];
-        if (annotation.kind === 'diameter') return { value: 2 * cylinder.r, shape: { type: 'linear', p: sub(a, scale(n, cylinder.r)), q: add(a, scale(n, cylinder.r)), dir: n }, anchor: a };
+        if (annotation.kind === 'diameter') {
+          // A part of a cylinder that reaches only one of its silhouettes (a fillet's face given Ø): one arrow, to the side drawn.
+          const sides = cylinderSides((pieces ?? [g1]).map((face) => face?.y), frame, n);
+          const half = sides && sides.p !== sides.q ? (sides.p ? 'p' : 'q') : null;
+          return { value: 2 * cylinder.r, shape: { type: 'linear', p: sub(a, scale(n, cylinder.r)), q: add(a, scale(n, cylinder.r)), dir: n, ...(half ? { half } : {}) }, anchor: a };
+        }
         // A radius of a part of a cylinder (a fillet's face): from its axis to its silhouette on the side the face is (its centre's).
         const side = dot(sub(c, a), n) < 0 ? -1 : 1;
         const q = add(a, scale(n, side * cylinder.r));
@@ -270,7 +381,9 @@ export function measureAnnotation(annotation, geometries, frame, at) {
       if (g1?.k !== 'circle') return fail('its edge is no longer circular');
       if (Math.abs(Math.abs(dot3(g1.x, frame.normal)) - 1) > ALONG_AXIS) return fail('its circle is not seen along its axis in this view');
       const c = P(g1.c);
-      return { value: annotation.kind === 'diameter' ? 2 * g1.r : g1.r, shape: { type: 'radial', c, r: g1.r, diameter: annotation.kind === 'diameter' }, anchor: c };
+      const diameter = annotation.kind === 'diameter';
+      const arcs = diameter ? circleSpans(pieces ?? [g1], frame) : null;
+      return { value: diameter ? 2 * g1.r : g1.r, shape: { type: 'radial', c, r: g1.r, diameter, ...(arcs ? { arcs } : {}) }, anchor: c };
     }
     case 'angle': {
       const L1 = lineOf(g1), L2 = lineOf(g2);
@@ -293,7 +406,8 @@ export function measureAnnotation(annotation, geometries, frame, at) {
       else [s1, s2] = sectorSigns(add(d1, d2), d1, d2, den);
       const v1 = scale(d1, s1), v2 = scale(d2, s2);
       const value = Math.acos(Math.max(-1, Math.min(1, dot(v1, v2)))) * 180 / Math.PI;
-      return { value, sector: [s1 * f1, s2 * f2], shape: { type: 'angle', v, d: [v1, v2], segments: [L1, L2] }, anchor: v };
+      const projected = pictorial && !(inPlane(frame, sub3(g1.b, g1.a)) && inPlane(frame, sub3(g2.b, g2.a)));
+      return { value, ...(projected ? { projected } : {}), sector: [s1 * f1, s2 * f2], shape: { type: 'angle', v, d: [v1, v2], segments: [L1, L2] }, anchor: v };
     }
     case 'note': {
       if (!r1) return { value: NaN, shape: { type: 'note', target: null }, anchor: null };
@@ -420,17 +534,22 @@ export function measureSheet(sheet, results, { last = null, memo = null } = {}) 
         }
         const lostRef = found.find((item) => item.lost);
         const geometries = found.map((item, index) => item.geometry ?? annotation.refs[index].g);
-        const measured = measureAnnotation(annotation, geometries, frame, annotation.at);
+        const pieces = annotation.kind === 'diameter' && !lostRef && found[0]?.geometry ? piecesOf(result, annotation.refs[0], found[0].geometry) : null;
+        const measured = measureAnnotation(annotation, geometries, frame, annotation.at, { pieces });
         let state = 'ok', reason = '';
         if (lostRef) { state = 'lost'; reason = lostRef.lost; } else if (measured.problem) { state = 'lost'; reason = measured.problem; }
         // An angle whose lines now meet too far off the sheet to be drawn (nearly parallel).
         const tooFar = (item) => item?.shape?.type === 'angle' && finitePoint(item.shape.v) && vertexTooFar(sheet, view, place(item.shape.v));
         if (state === 'ok' && tooFar(measured)) { state = 'lost'; reason = VERTEX_FAR; }
-        let shape = measured.shape, anchorPoint = measured.anchor, value = measured.value, trueLength = measured.trueLength;
+        let shape = measured.shape, anchorPoint = measured.anchor, value = measured.value, trueLength = measured.trueLength, projected = measured.projected;
+        // Where a lost dimension's value comes from: 'session' (the last value it measured while it was found, kept in memory for this
+        // session only) or 'stored' (the geometry saved with it: what it measured when placed, last dragged or re-attached).
+        let valueFrom;
         if (state === 'lost') {
           // Drawn where it was, from the geometry it stored, with its last value (not drawn where that too meets too far away).
           const stored = measureAnnotation(annotation, annotation.refs.map((ref) => ref.g), frame, annotation.at);
-          shape = stored.shape; anchorPoint = stored.anchor; value = stored.value; trueLength = stored.trueLength;
+          shape = stored.shape; anchorPoint = stored.anchor; value = stored.value; trueLength = stored.trueLength; projected = stored.projected;
+          valueFrom = 'stored';
           if (tooFar(stored)) { shape = null; anchorPoint = null; }
         }
         if (!drawable(shape) || (anchorPoint !== null && !finitePoint(anchorPoint))) {
@@ -439,9 +558,10 @@ export function measureSheet(sheet, results, { last = null, memo = null } = {}) 
           shape = null; anchorPoint = null;
         }
         const remembered = state === 'lost' && annotation.kind !== 'note' ? last?.get(id) : null;
-        if (remembered && Number.isFinite(remembered.value)) { value = remembered.value; trueLength = remembered.trueLength; }
-        const text = annotation.kind === 'note' ? annotation.text : valueText(annotation.kind, value, style, { trueLength });
-        out.set(id, { annotation, view: viewId, state, ...(reason ? { reason } : {}), value, text, trueLength: Boolean(trueLength), shape, anchor: anchorPoint, place, k, found });
+        if (remembered && Number.isFinite(remembered.value)) { value = remembered.value; trueLength = remembered.trueLength; projected = remembered.projected; valueFrom = 'session'; }
+        if (annotation.kind === 'note') valueFrom = undefined;
+        const text = annotation.kind === 'note' ? annotation.text : valueText(annotation.kind, value, style, { trueLength, projected });
+        out.set(id, { annotation, view: viewId, state, ...(reason ? { reason } : {}), ...(valueFrom ? { valueFrom } : {}), value, text, trueLength: Boolean(trueLength), projected: Boolean(projected), shape, anchor: anchorPoint, place, k, found });
       } catch {
         out.set(id, { ...lostEntry(annotation, viewId, 'its stored data cannot be measured'), place, k });
       }
@@ -450,7 +570,23 @@ export function measureSheet(sheet, results, { last = null, memo = null } = {}) 
   // In the sheet's order (the order they are drawn and listed in).
   return new Map(annotations.map((annotation) => [annotation.id, out.get(annotation.id)]));
 }
-const lostEntry = (annotation, view, reason) => ({ annotation, view, state: 'lost', reason, value: NaN, text: annotation?.kind === 'note' && typeof annotation.text === 'string' ? annotation.text : '?', trueLength: false, shape: null, anchor: null, place: null, k: 1, found: [] });
+// The pieces of the circle or cylinder a diameter's reference resolved to: every record of its body's table on the same circle (centre,
+// axis line, radius) or the same cylinder (axis line, radius, material side), so a circle drawn as two half arcs is whole. Kept per
+// record (a result's table does not change).
+const piecesMemo = new WeakMap();
+function piecesOf(result, ref, record) {
+  if (piecesMemo.has(record)) return piecesMemo.get(record);
+  const table = bodyTable(result, ref.b)?.table;
+  let pieces = [record];
+  if (table && ref.e !== undefined && record.k === 'circle' && !(record.t >= 2 * Math.PI - 1e-9)) {
+    pieces = table.edges.filter((edge) => edge === record || (edge.k === 'circle' && sameNumber(edge.r, record.r) && parallel3(edge.x, record.x) && norm3(sub3(edge.c, record.c)) <= SAME * Math.max(1, ...record.c.map(Math.abs))));
+  } else if (table && ref.f !== undefined && record.y && !(record.y.t >= 2 * Math.PI - 1e-9)) {
+    pieces = table.faces.filter((face) => face === record || (face.y && (face.y.o ?? 0) === (record.y.o ?? 0) && sameCylinder(face.y, record.y)));
+  }
+  piecesMemo.set(record, pieces);
+  return pieces;
+}
+const lostEntry = (annotation, view, reason) => ({ annotation, view, state: 'lost', reason, value: NaN, text: annotation?.kind === 'note' && typeof annotation.text === 'string' ? annotation.text : '?', trueLength: false, projected: false, shape: null, anchor: null, place: null, k: 1, found: [] });
 const finitePoint = (p) => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]);
 // Whether a measured shape can be laid out: every number in it finite (a note without a leader has no shape to check).
 function drawable(shape) {

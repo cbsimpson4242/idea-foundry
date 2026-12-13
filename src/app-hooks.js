@@ -33,7 +33,8 @@ export let setBodySelection;
 export let candidate;
 export let moveLineText;
 export let candidateFaceSafe;
+export let noteProgress;
 
 export function provideHooks(hooks) {
-  ({ canStartCommand, render, messageField, refuse, noteInPanel, confirmAndRefocus, cancelAll, confirm, current, toNumber, setInput, selectionAllowed, roundLineText, relativePoint, editable, clearExtraSelection, shellLineText, closeMenu, choosePlane, planeLineText, combineLineText, isValid, bodyName, extrudeLineText, fieldsOf, startModify, clickBody, setBodySelection, candidate, moveLineText, candidateFaceSafe } = hooks);
+  ({ canStartCommand, render, messageField, refuse, noteInPanel, confirmAndRefocus, cancelAll, confirm, current, toNumber, setInput, selectionAllowed, roundLineText, relativePoint, editable, clearExtraSelection, shellLineText, closeMenu, choosePlane, planeLineText, combineLineText, isValid, bodyName, extrudeLineText, fieldsOf, startModify, clickBody, setBodySelection, candidate, moveLineText, candidateFaceSafe, noteProgress } = hooks);
 }

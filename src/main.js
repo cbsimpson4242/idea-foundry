@@ -5,9 +5,7 @@ import { createSketchUI } from './sketch-ui.js';
 import './sketch-text-font-loader.js';
 import { createViewCube } from './view-cube.js';
 import { createViewport } from './viewport.js';
-import { createEditor } from './editor.js';
 import { expressionRecorder, fieldExpression, fieldNumber, installExpressionFields, refreshExpressionFields, updateParameterContext } from './expression-field.js';
-import { CRASHED, createKernelClient } from './kernel-client.js';
 import { restartEngines, stepReuseEnabled } from './step-reuse-setting.js';
 import { createPrimitiveTool } from './primitive-tool.js';
 import { DEFAULT_HEIGHT, formatMm, rectBetween, rectCorners, snapPoint } from './box-params.js';
@@ -96,7 +94,7 @@ import { exactFacesOf, faceId, isShellBody, samePicture, shellOfSession } from '
 import { createProjectUI } from './project-ui.js';
 import { createRecoveryUI } from './recovery-ui.js';
 import { updatedText } from './reload.js';
-import { closeTarget, createDocumentList } from './documents.js';
+import { closeTarget } from './documents.js';
 import { createStoreClient } from './store-client.js';
 import { createStoreUI } from './store-ui.js';
 import { createStorePanel } from './store-panel.js';
@@ -139,10 +137,10 @@ import { createFileFailures } from './file-failures.js';
 import { createBrowserPanel } from './browser-panel-ui.js';
 import './panels.css';
 import { analysisStore, installBrowserFolders, renderAnalysis } from './browser-folders.js';
-import { setSolidAnalysisUI, solidAnalysisUI, drag, editor, extrudeSession, faceSession, kernelState, moveSession, planeSession, positionDrag, roundSession, setDrag, setEditor, setExtrudeSession, setFaceSession, setKernelState, setMoveSession, setPlaneSession, setPositionDrag, setRoundSession, setShellSession, shellSession, assetUI, combineSession, gizmoField, highlighted, inspectUI, lastPointer, libraryUI, modifyUI, notice, pressPullArmed, setAssetUI, setCombineSession, setGizmoField, setHighlighted, setInspectUI, setLibraryUI, setModifyUI, setNotice, setPressPullArmed, setSketchUI, setSplitUI, setViewport, setViewportError, sketchUI, splitUI, viewportError, viewport, createUI, displayedMesh, formUI, insertUI, patternUI, setCreateUI, setDisplayedMesh, setFormUI, setInsertUI, setPatternUI, faceGizmo, faceGizmoCentre, setFaceGizmo, gizmo, setGizmo, alignUI, assembleUI, positionable, setAlignUI, setAssembleUI, setPositionable, setSupportPlane, supportPlane, historicalEdit, positionTexts, setHistoricalEdit, setPositionTexts } from './app-state.js';
+import { setSolidAnalysisUI, solidAnalysisUI, drag, editor, extrudeSession, faceSession, kernelState, moveSession, planeSession, positionDrag, roundSession, setDrag, setEditor, setExtrudeSession, setFaceSession, setKernelState, setMoveSession, setPlaneSession, setPositionDrag, setRoundSession, setShellSession, shellSession, assetUI, combineSession, gizmoField, highlighted, inspectUI, lastPointer, libraryUI, modifyUI, notice, pressPullArmed, setAssetUI, setCombineSession, setGizmoField, setHighlighted, setInspectUI, setLibraryUI, setModifyUI, setNotice, setPressPullArmed, setSketchUI, setSplitUI, setViewport, setViewportError, sketchUI, splitUI, viewportError, viewport, createUI, displayedMesh, formUI, insertUI, patternUI, setCreateUI, setDisplayedMesh, setFormUI, setInsertUI, setPatternUI, faceGizmo, faceGizmoCentre, setFaceGizmo, gizmo, setGizmo, alignUI, assembleUI, positionable, setAlignUI, setAssembleUI, setPositionable, setSupportPlane, supportPlane, historicalEdit, positionTexts, setHistoricalEdit, setPositionTexts, kernelDetail, kernelError, patternSpeedupUI, projectUI, recoveryUI, setKernelDetail, setKernelError, setPatternSpeedupUI, setProjectUI, setRecoveryUI, setStoreUI, storeUI } from './app-state.js';
 import { provideHooks } from './app-hooks.js';
-import { DRAG_SETTLE_MS, dragFrameFits, renderedShape, scheduleDragRender, setDragPreviewTimer, setFullRendered, setProfileDragging, stopDragPreviewTimer } from './drag-frames.js';
-import { positive, rememberCommitted, rememberedText, viewPreferences } from './remembered-values.js';
+import { DRAG_SETTLE_MS, renderedShape, scheduleDragRender, setDragPreviewTimer, setFullRendered, setProfileDragging, stopDragPreviewTimer } from './drag-frames.js';
+import { positive, rememberedText, viewPreferences } from './remembered-values.js';
 import { container, status, SLOTS, cornerHandles, heightHandle, labelInputs, labels, overlay, POSITION, positionInputs } from './app-elements.js';
 import { assignPickableSelection, assignSelection, preselectEdgeKey, preselectKey, selectedComponentIds, selectedEdgeKeys, selectedKeys, selectedPlaneId, selectedSketchKeys, selectedVertexKeys, selection, setPreselectEdgeKey, setPreselectKey, setSelectedComponentIds, setSelectedEdgeKeys, setSelectedKeys, setSelectedPlaneId, setSelectedSketchKeys, setSelectedVertexKeys, setSelectionList, cycleMemory, selectionSignature, setCycleMemory, setSelectionSignature } from './selection-state.js';
 import { armedEdges, armedFillet, autoFillet, beginRound, candidateRound, clickedPlace, dismissArmedFillet, edgeClickAt, editRound, frameOfRecord, installRoundUI, isRoundValid, renderRound, roundAngle, roundButton, roundDragStart, roundEnd, roundFromEdges, roundGizmo, roundGizmoState, roundHeldNote, roundInstant, roundKey, roundLimitKey, roundPacer, roundPairShown, roundPickAt, roundPickBody, roundProxyMemo, roundRightClick, roundSetsOf, roundSize, roundSize2, selectedEdgeRecords, setArmedEdges, setAutoFillet, setAutoFilletDismissed, setLastEdgeClick, setRoundGizmo, setRoundSize, startAutoRound, startRound, switchRoundKind } from './round-ui.js';
@@ -154,9 +152,10 @@ import { EXTRUDE_EMPTY_PROMPT, UNIT, candidateExtrude, editExtrude, extrudeAncho
 import { LAYOUTS } from './dimension-layouts.js';
 import { candidateFace, candidateMove, editFaceEdit, editMove, faceCommand, faceGizmoHost, faceInstant, facePickFace, gizmoCentre, gizmoHost, installMoveUI, isFaceValid, moveBase, moveButton, moveCanvasClick, moveCopyMetadata, moveDragTarget, moveMarkers, newComponentMetadata, pickableSketches, renderMove, selectionCentre, setMoveMarkers, startMove, syncMoveSelection, toggleMoveComponent, toggleMoveSketch } from './move-ui.js';
 import { letGoGizmoField, renderGizmoField, setGizmoFieldLater, setPositionFieldHandle, setTurnedFieldEdit, tabGizmoField, typedGizmoField } from './typed-handles.js';
+import { activeDoc, createDocument, createHiddenDocument, documentList, hiddenDocuments, homePose, kernel, setActiveDoc, setHomePose, setSwitching, switching, whenReady } from './open-documents.js';
 
 provideHooks({
-  canStartCommand, render, messageField, refuse, noteInPanel, confirmAndRefocus, cancelAll, confirm, choosePlane, startModify, clickBody, setBodySelection,
+  canStartCommand, render, messageField, refuse, noteInPanel, confirmAndRefocus, cancelAll, confirm, choosePlane, startModify, clickBody, setBodySelection, noteProgress,
   // Arrow functions declared further down: called through, so a call reaches them once they exist, as it did before.
   current: (...args) => current(...args), toNumber: (...args) => toNumber(...args), setInput: (...args) => setInput(...args),
   selectionAllowed: (...args) => selectionAllowed(...args), roundLineText: (...args) => roundLineText(...args),
@@ -648,9 +647,7 @@ function creatingStep(state, bodyId) {
 const visibleSketchContent = (state) => geometryFeatures(state).some((feature) => feature.type === 'sketch' && !sketchUI?.isHidden(feature.id) && ((feature.entities?.length ?? 0) + (feature.points?.length ?? 0)) > 0);
 const sketchName = (state, id) => (state.features.some((feature) => feature.id === id && feature.type === 'sketch') ? displayName(state.features, id) : 'Sketch');
 let viewCube;
-let kernelError = '';
 // The kernel client's last report (kernel-client.js onState): download progress, single-threaded mode, whether Restart helps.
-let kernelDetail = {};
 // An error nothing else handled (the window's error and unhandledrejection listeners below).
 let unexpectedError = '';
 let overlayMode = null;
@@ -665,7 +662,6 @@ let pointer = null;
 let pressed = null;
 let bodiesSignature = '';
 let timelineUI;
-let patternSpeedupUI = null;
 // Idle face selection: keys of selected faces, the face under the pointer, and the left
 // press that may become a selection click (a drag past a few pixels is not a click).
 // The other selectable kinds (selectedKeys are faces, selectedEdgeKeys edges, `selection` bodies): vertices by key, components by
@@ -715,9 +711,6 @@ let projectNoteOwner = '';
 // The source of the status line's file information while it is `notice`: { owner, text, doc }.
 let noticeFrom = null;
 let lastDocumentId = null;
-let projectUI;
-let recoveryUI;
-let storeUI;
 // A new Box or Cylinder (extrude-proxy.js buildPrimitiveProxy): its prism drawn over the model, a Cut cut out of it.
 let primitiveConfirming = false;
 // Whether the last render drew the sketch profile Extrude's instant preview (the sketch panel then leaves the status to main.js).
@@ -1589,125 +1582,6 @@ createBrowserPanel({
   layoutChanged: () => viewport?.layoutChanged(),
 });
 
-// What the geometry engine's lifecycle tells the user (kernel-client.js): a restart after a crash, single-threaded mode (once).
-const SINGLE_THREAD_TEXT = {
-  isolation: 'The geometry engine is running single-threaded, so it is slower: this page is not cross-origin isolated, which the multi-threaded engine needs.',
-  fallback: 'The geometry engine is running single-threaded, so it is slower: the multi-threaded engine could not start in this browser.',
-};
-let singleThreadNoted = false;
-
-// ---- Documents (document tabs) --------------------------------------------------------------------------------------
-// Several projects can be open at once, one per tab (Fusion's document tabs; documents.js has the order and its rules,
-// project-ui.js the tab strip and the File commands). Every open document has its own editor (Undo/Redo, the timeline marker)
-// and its own geometry engine, kept warm while its tab is not shown, so a switch never rebuilds anything: the shown document's
-// mesh simply goes to the viewport. A document that is not shown never paints: its editor changes and engine reports reach only
-// its tab and its recovery copy (`documentChanged`, `documentKernelState`).
-//
-// The rest of the app keeps the one `editor` and `kernel` it always had: both forward to the shown document. That keeps every
-// module (each holds the references it was built with) untouched, and nothing has to be re-pointed on a switch. What could
-// leak across is guarded where it starts: a switch first accepts (or cancels, or refuses) the open command through the command
-// flow below, never happens while the shown document is running anything but an Open, and clears the session state (selection,
-// hover, notices, Measure and the analyses). Per document it keeps its camera, hidden construction geometry and sketches, and the
-// Browser's expanded component nodes (`view`).
-const documentList = createDocumentList();
-let activeDoc = null;
-let documentSerial = 0;
-let switching = false;
-// The camera of a new document: the start-up view.
-let homePose = null;
-const KERNEL_METHODS = ['evaluate', 'inspect', 'faceFeature', 'analyze', 'prepareAnalysis', 'endSession', 'cancelAnalysis', 'dropAnalysis', 'cancel', 'stop', 'restart', 'drawView', 'cancelDrawing', 'releaseDrawing'];
-const kernel = Object.fromEntries(KERNEL_METHODS.map((name) => [name, (...args) => activeDoc.kernel[name](...args)]));
-kernel.dispose = () => { for (const doc of documentList.docs) doc.kernel.dispose(); };
-function createDocument() {
-  const doc = {
-    id: `d${++documentSerial}`, kernel: null, editor: null, kernelState: 'loading', kernelError: '', kernelDetail: {}, readyWaiters: [],
-    view: null, fitOnShow: false, restoring: null, restoringSaved: false, restoringStore: null, restoringId: null, engineNotice: '', closed: false, project: null,
-    progress: null, progressSince: 0,
-  };
-  doc.kernel = createKernelClient((state, error, detail) => documentKernelState(doc, state, error, detail), { share: () => storeUI?.geometryShare(doc) ?? null });
-  // Only the shown document's progress reaches the status line (noteProgress); another one's Open says nothing until it is shown,
-  // and then says how far it is at once (its latest update is kept here until its operation ends: documentChanged).
-  const own = createEditor(doc.kernel, (state) => documentChanged(doc, state), {
-    onProgress: (update) => {
-      if (doc.closed) return;
-      const now = performance.now();
-      if (!doc.progress) doc.progressSince = now;
-      doc.progress = { ...update, at: now };
-      patternSpeedupUI?.progress(doc, update);
-      if (doc === activeDoc) noteProgress(update);
-    },
-  });
-  // Every committed feature, from any command or module, leaves its values for next time (remembered.js).
-  const applyFeature = own.apply;
-  own.apply = async (feature, options) => {
-    const applied = await applyFeature(feature, options);
-    if (applied) { try { rememberCommitted(feature); } catch (error) { console.warn('Idea Foundry: a value could not be remembered', error); } }
-    return applied;
-  };
-  doc.editor = own;
-  return doc;
-}
-// The shown document draws; any other one only updates its tab and its recovery copy.
-function documentChanged(doc, state) {
-  if (doc.closed) return;
-  if (!state.pending) { doc.progress = null; doc.progressSince = 0; patternSpeedupUI?.settled(doc, state); }
-  // During a handle drag a new preview of the same command is drawn at the next frame, with the drag (drawDragFrame).
-  if (doc === activeDoc) { if (dragFrameFits(state)) scheduleDragRender(); else render(state); return; }
-  projectUI?.documentChanged(doc);
-  recoveryUI?.observe(doc, state);
-  storeUI?.observe(doc, state);
-}
-// What the geometry engine's lifecycle tells the user (kernel-client.js): a restart after a crash, single-threaded mode (once). A
-// document that is not shown keeps its engine's report for when it is; its crash restart is handled the same way.
-function documentKernelState(doc, state, error = '', detail = {}) {
-  if (doc.closed) return;
-  doc.kernelState = state;
-  doc.kernelError = error;
-  doc.kernelDetail = detail;
-  if (state === 'ready' || state === 'error') for (const resolve of doc.readyWaiters.splice(0)) resolve(state === 'ready');
-  const restartedText = detail.restarted === 'crash' ? 'The geometry engine stopped unexpectedly and was restarted. The model on screen is unchanged.' : 'The geometry engine was restarted, and the shapes kept on this computer were cleared. The model on screen is unchanged.';
-  // The request the crash interrupted said it was restarting; it has.
-  if (state === 'ready' && detail.restarted && doc.editor?.state.error === CRASHED) doc.editor.dismissError?.();
-  if (doc !== activeDoc) {
-    if (state === 'ready' && detail.restarted) doc.engineNotice = detail.restarted === 'crash' ? 'The geometry engine of this document stopped unexpectedly while its tab was in the background and was restarted. The model on screen is unchanged.' : restartedText;
-    projectUI?.documentChanged(doc);
-    return;
-  }
-  setKernelState(state);
-  kernelError = error;
-  kernelDetail = detail;
-  if (state === 'ready' && detail.restarted) {
-    setNotice(restartedText);
-  }
-  if (state === 'ready' && detail.single && !singleThreadNoted) { singleThreadNoted = true; if (!notice) setNotice(SINGLE_THREAD_TEXT[detail.single]); }
-  if (editor) render(editor.state);
-}
-// Resolves true once `doc`'s engine is ready, false if it stops (or the tab closes) first.
-function whenReady(doc) {
-  if (doc.closed) return Promise.resolve(false);
-  if (doc.kernelState === 'ready') return Promise.resolve(true);
-  if (doc.kernelState === 'error') return Promise.resolve(false);
-  return new Promise((resolve) => { doc.readyWaiters.push(resolve); });
-}
-// A document no tab shows (linked parts build a store project's save in one, parts-ui.js): its own engine and editor, never drawn,
-// never in the document list or the recovery copies, and disposed by its user.
-const hiddenDocuments = new Set(); // live, for the step reuse switch
-function createHiddenDocument() {
-  let engine = 'loading';
-  const waiters = [];
-  // Its engine reads the shapes kept on this computer (a part built before comes back without a rebuild) but never writes any: a
-  // part built in the background must not push out the kept shapes of the documents the user has open (geometry-cache.js).
-  const own = createKernelClient((next) => { engine = next; if (next === 'ready' || next === 'error') for (const resolve of waiters.splice(0)) resolve(next === 'ready'); }, { cacheWrites: false });
-  const hidden = createEditor(own, () => {});
-  const handle = {
-    editor: hidden, kernel: own,
-    ready: () => (engine === 'ready' ? Promise.resolve(true) : engine === 'error' ? Promise.resolve(false) : new Promise((resolve) => waiters.push(resolve))),
-    stop() { hidden.abort(); },
-    dispose() { hiddenDocuments.delete(handle); own.dispose(); for (const resolve of waiters.splice(0)) resolve(false); },
-  };
-  hiddenDocuments.add(handle);
-  return handle;
-}
 // The page's first document: its engine starts now, as the one engine always did; it is shown once the rest of the app exists.
 const firstDocument = createDocument();
 const EDITOR_METHODS = Object.keys(firstDocument.editor).filter((key) => key !== 'state');
@@ -3209,12 +3083,12 @@ installShellPanel();
 
 
 documentList.add(firstDocument);
-activeDoc = firstDocument;
+setActiveDoc(firstDocument);
 setKernelState(firstDocument.kernelState);
-kernelError = firstDocument.kernelError;
-kernelDetail = firstDocument.kernelDetail;
+setKernelError(firstDocument.kernelError);
+setKernelDetail(firstDocument.kernelDetail);
 setEditor(editorFacade);
-homePose = viewport?.viewPose() ?? null;
+setHomePose(viewport?.viewPose() ?? null);
 // Every dimension field of the panels (and the on-canvas fields) takes numbers or expressions.
 installExpressionFields(document);
 // Every kernel query (Measure, analyses, library capture and search, STEP import, validation) is about the model on screen: the
@@ -3520,10 +3394,10 @@ function showDocument(doc) {
   libraryUI?.closeSimilar({ restoreFocus: false });
   propertiesBody = null;
   documentList.setActive(doc);
-  activeDoc = doc;
+  setActiveDoc(doc);
   setKernelState(doc.kernelState);
-  kernelError = doc.kernelError;
-  kernelDetail = doc.kernelDetail;
+  setKernelError(doc.kernelError);
+  setKernelDetail(doc.kernelDetail);
   flowNotice = null;
   unexpectedError = '';
   // The progress shown was the other document's: this one's operation (an Open still running) shows its own, as far as it is.
@@ -3548,20 +3422,20 @@ async function activateDocument(doc) {
   if (!doc || doc.closed || !documentList.has(doc)) return { ok: false, reason: '' };
   if (doc === activeDoc) return { ok: true };
   if (switching) return { ok: false, reason: '' };
-  switching = true;
+  setSwitching(true);
   try {
     const left = await leaveForSwitch();
     if (!left.ok) { sayBlocked(left.reason); return left; }
     if (doc.closed) return { ok: false, reason: '' };
     showDocument(doc);
     return { ok: true };
-  } finally { switching = false; }
+  } finally { setSwitching(false); }
 }
 // A tab for a project on its way in (File > New, Open, Recover): the shown one when `reuse(it)` says so, else a new one after the
 // last tab. { doc, created } or { doc: null, reason } when the open command could not be left.
 async function openDocumentTab({ reuse = () => false } = {}) {
   if (switching) return { doc: null, reason: '' };
-  switching = true;
+  setSwitching(true);
   try {
     const left = await leaveForSwitch();
     if (!left.ok) { sayBlocked(left.reason); return { doc: null, reason: left.reason }; }
@@ -3571,7 +3445,7 @@ async function openDocumentTab({ reuse = () => false } = {}) {
     projectUI?.attach(doc);
     showDocument(doc);
     return { doc, created: true };
-  } finally { switching = false; }
+  } finally { setSwitching(false); }
 }
 // Close a tab (its questions were asked by project-ui.js). The shown tab takes its open command with it; its neighbour is shown,
 // and closing the last tab leaves a fresh Untitled one. The engine goes, and the recovery copy is deleted.
@@ -3631,7 +3505,7 @@ const documents = {
 const documentIdle = (doc) => (doc === activeDoc ? canStartCommand() : !doc.editor.state.pending && !doc.editor.state.draft);
 // Local projects (File menu, Ctrl/Cmd+S / O, the document tabs) and 3MF export. Opening into the shown tab replaces its whole
 // document, so every piece of view state that refers to the old one (selection, retained analyses, hidden sketches) is dropped with it.
-projectUI = createProjectUI({
+setProjectUI(createProjectUI({
   documents,
   fit: (doc) => {
     if (doc !== activeDoc) { doc.fitOnShow = true; return; }
@@ -3662,20 +3536,20 @@ projectUI = createProjectUI({
     for (const [key, look] of looks.faces) faceColors.set(key, exportColor(look));
     return { names, colors, faceColors };
   },
-});
+}));
 // Recovery copies of unsaved work in this browser (one per open document), and the offer bar (in the old document banner's place)
 // for copies a crash, a reload or a closed tab left behind. Recovering goes through the same validated load as Open Project.
-recoveryUI = createRecoveryUI({
+setRecoveryUI(createRecoveryUI({
   documents, projectUI, banner: $('#doc-banner'), status, storeSide: () => storeUI ?? null,
   openSketch: () => sketchUI?.openSketch ?? null,
   notify: fileNotify('recovery'),
-});
+}));
 // The project store (store-ui.js), when this page is served with one. Nothing waits for its detection: the recovery copies are
 // looked at at once, and a tab that comes back linked to a store project waits for the answer by itself; a Save or Open pressed
 // before the answer waits for it. Without a store nothing changes: files only, as before.
 // A tab's share configuration may have changed (a save, a command): its engine is told (kernel-client.js shareChanged).
 projectUI.host.shareChanged = (doc) => doc.kernel?.shareChanged?.();
-storeUI = createStoreUI({ host: projectUI.host, client: createStoreClient(), container: $('#doc-banner').parentElement, statusBar: status });
+setStoreUI(createStoreUI({ host: projectUI.host, client: createStoreClient(), container: $('#doc-banner').parentElement, statusBar: status }));
 const storePanel = createStorePanel({ store: storeUI });
 storeUI.attachPanel(storePanel);
 // Linked parts (parts-ui.js): store projects inserted into others, kept up to date, and components saved out as parts.
@@ -3697,7 +3571,7 @@ projectUI.useStore(storeUI);
 void storeUI.detect().catch(() => {});
 void recoveryUI.start();
 // Speed Up Pattern (pattern-speedup-ui.js): the timeline step menu, Modify ▸ Speed Up Patterns and the slow-pattern hint.
-patternSpeedupUI = createPatternSpeedupUI({ target: () => ({ key: activeDoc, editor: activeDoc.editor, kernel: activeDoc.kernel }), container, menuItem: $('#modify-menu-pattern-speedup'), changed: () => render(editor.state), closeMenus: () => closeMenu() });
+setPatternSpeedupUI(createPatternSpeedupUI({ target: () => ({ key: activeDoc, editor: activeDoc.editor, kernel: activeDoc.kernel }), container, menuItem: $('#modify-menu-pattern-speedup'), changed: () => render(editor.state), closeMenus: () => closeMenu() }));
 // Edit Feature on a timeline tile opens the same editor the matching tool uses.
 timelineUI = createTimelineUI({ editor, onEdit: (index) => editExisting(index), stepActions: { speedup: patternSpeedupUI.menuAction } });
 render(editor.state);

@@ -88,3 +88,15 @@ export let positionTexts = { x: '', y: '', z: '' };
 export function setPositionTexts(value) { positionTexts = value; }
 export let historicalEdit = false;
 export function setHistoricalEdit(value) { historicalEdit = value; }
+export let kernelError = '';
+export function setKernelError(value) { kernelError = value; }
+export let kernelDetail = {};
+export function setKernelDetail(value) { kernelDetail = value; }
+export let patternSpeedupUI = null;
+export function setPatternSpeedupUI(value) { patternSpeedupUI = value; }
+export let projectUI;
+export function setProjectUI(value) { projectUI = value; }
+export let recoveryUI;
+export function setRecoveryUI(value) { recoveryUI = value; }
+export let storeUI;
+export function setStoreUI(value) { storeUI = value; }

@@ -22,18 +22,19 @@ export let clearExtraSelection;
 export let shellLineText;
 export let closeMenu;
 export let choosePlane;
-export let candidateMove;
 export let planeLineText;
 export let combineLineText;
 export let isValid;
-export let canOpenEdit;
-export let flatFaceEntry;
-export let selectedFacesForExtrude;
-export let isFaceValid;
 export let bodyName;
 export let extrudeLineText;
 export let fieldsOf;
+export let startModify;
+export let clickBody;
+export let setBodySelection;
+export let candidate;
+export let moveLineText;
+export let candidateFaceSafe;
 
 export function provideHooks(hooks) {
-  ({ canStartCommand, render, messageField, refuse, noteInPanel, renderGizmoField, confirmAndRefocus, cancelAll, confirm, current, toNumber, setInput, selectionAllowed, roundLineText, relativePoint, editable, clearExtraSelection, shellLineText, closeMenu, choosePlane, candidateMove, planeLineText, combineLineText, isValid, canOpenEdit, flatFaceEntry, selectedFacesForExtrude, isFaceValid, bodyName, extrudeLineText, fieldsOf } = hooks);
+  ({ canStartCommand, render, messageField, refuse, noteInPanel, renderGizmoField, confirmAndRefocus, cancelAll, confirm, current, toNumber, setInput, selectionAllowed, roundLineText, relativePoint, editable, clearExtraSelection, shellLineText, closeMenu, choosePlane, planeLineText, combineLineText, isValid, bodyName, extrudeLineText, fieldsOf, startModify, clickBody, setBodySelection, candidate, moveLineText, candidateFaceSafe } = hooks);
 }

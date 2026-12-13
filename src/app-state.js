@@ -76,3 +76,11 @@ export let faceGizmoCentre = null;
 export function setFaceGizmoCentre(value) { faceGizmoCentre = value; }
 export let gizmo;
 export function setGizmo(value) { gizmo = value; }
+export let alignUI;
+export function setAlignUI(value) { alignUI = value; }
+export let assembleUI;
+export function setAssembleUI(value) { assembleUI = value; }
+export let supportPlane = null;
+export function setSupportPlane(value) { supportPlane = value; }
+export let positionable = false;
+export function setPositionable(value) { positionable = value; }

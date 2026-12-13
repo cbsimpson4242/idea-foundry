@@ -306,10 +306,16 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
 - **Formatting.** The value is rounded to the sheet's precision (two decimals by default), trailing zeros dropped (ISO 129-1: 9.9996
   at three places is 10), with Ø, R or ° as its kind needs; *Dimensions in millimetres* (or the sheet's units) is written once just
   above the title block. Units are a display conversion of the millimetre values, as the Measure tool's are. A tie is rounded half away
-  from zero as the value is written, after the converted value is taken to 12 significant figures: 0.35 mm in centimetres is 0.04 (its
-  binary product is 0.034999999999999996), a kernel's 1.0049999999999997 mm is 1.01, 0.2667 mm at three places of an inch 0.011.
-  Where the precision asks for more figures than twelve (a large value), the value is taken to one figure past the last place shown
-  instead, at most 15 (all a double holds), so no place is lost: 123456789.12345 mm at four places is 123456789.1235. The rounding
+  from zero as the value is written, after the converted value is first taken to a number of significant figures (on purpose: it absorbs
+  the last bits of a conversion or of the kernel's arithmetic just below a tie): 0.35 mm in centimetres is 0.04 (its binary product is
+  0.034999999999999996), a kernel's 1.0049999999999997 mm is 1.01, 0.2667 mm at three places of an inch 0.011. That first rounding
+  keeps at least three figures past the last place shown (twelve figures at least, fifteen at most), so rounding twice never moves a
+  value whose dropped part is further than 1e-3 of a last-place unit from a half (341535.74803149607 mm at six places is
+  341535.748031, 19157.48031496063 at five 19157.48031), and no place the precision asks for is lost (123456789.12345 mm at four
+  places is 123456789.1235). Past 15 significant figures a double has no more digits: where the whole figures and the places come to
+  13 or more (a value of a million or more at six places, ten million at five, and so on) the guard shrinks to two figures at 13, one
+  at 14 and none at 15, so such a value whose dropped part is within about 5e-3 (two figures) or 5e-2 (one) of a last-place unit of a half may round the other way
+  from its written digits (at 15 it is rounded once, from its binary value). The rounding
   is done on the decimal digits: no value is written with an exponent, and none as -0.
 
 ### Following the model

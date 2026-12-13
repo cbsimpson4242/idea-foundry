@@ -23,7 +23,7 @@ import { dragPivot, isMoveValid, rotateAbout, translateBy } from './move-math.js
 import { PRIMITIVE_TYPES } from './primitives.js';
 import { coilStores } from './coil.js';
 import { faceKey, resolveSelection } from './face-selection.js';
-import { chooseCandidate, emptySelection, vertexRecords, selectableEdges } from './selection.js';
+import { chooseCandidate, emptySelection, vertexRecords } from './selection.js';
 import { createSelectUI } from './select-ui.js';
 import { roundLabel } from './round.js';
 import { createEdgeLayer } from './edge-layer.js';
@@ -60,7 +60,6 @@ import './modify.css';
 import { createModifyUI } from './modify-ui.js';
 import { MIN_SHELL_THICKNESS } from './shell.js';
 import { createShellGizmo } from './shell-gizmo.js';
-import { exactFacesOf } from './shell-session.js';
 import { createProjectUI } from './project-ui.js';
 import { createRecoveryUI } from './recovery-ui.js';
 import { createStoreClient } from './store-client.js';
@@ -98,12 +97,12 @@ import { createCanvasNotice, fieldOf } from './messages.js';
 import { createBrowserPanel } from './browser-panel-ui.js';
 import './panels.css';
 import { analysisStore, installBrowserFolders } from './browser-folders.js';
-import { setSolidAnalysisUI, solidAnalysisUI, editor, extrudeSession, faceSession, kernelState, moveSession, planeSession, positionDrag, roundSession, setEditor, setKernelState, setPositionDrag, shellSession, assetUI, combineSession, gizmoField, inspectUI, lastPointer, libraryUI, modifyUI, pressPullArmed, setAssetUI, setGizmoField, setHighlighted, setInspectUI, setLibraryUI, setModifyUI, setNotice, setPressPullArmed, setSketchUI, setSplitUI, setViewport, setViewportError, sketchUI, splitUI, viewportError, viewport, createUI, displayedMesh, formUI, insertUI, patternUI, setCreateUI, setFormUI, setInsertUI, setPatternUI, faceGizmo, setFaceGizmo, gizmo, setGizmo, alignUI, assembleUI, setAlignUI, setAssembleUI, supportPlane, historicalEdit, patternSpeedupUI, projectUI, recoveryUI, setKernelDetail, setKernelError, setPatternSpeedupUI, setProjectUI, setRecoveryUI, setStoreUI, storeUI, appearanceUI, drawingUI, materialUI, setAppearanceUI, setDrawingUI, setMaterialUI, setThreadUI, threadUI, setEdgeLayer, componentUI, parametersUI, setAssembleBrowser, setComponentUI, setDisplayStyleBeforeXray, setParametersUI, setTimelineUI, timelineUI, setCenterMarker, setCentreMarkers, setViewCube, viewCube, canvasNotice, meshGroupsOn, partsUI, pointer, setCanvasNotice, setInspectMenuMeasure, setMeshGroupsOn, setPartsUI, setPointer } from './app-state.js';
+import { setSolidAnalysisUI, solidAnalysisUI, editor, extrudeSession, faceSession, kernelState, moveSession, planeSession, positionDrag, roundSession, setEditor, setKernelState, setPositionDrag, shellSession, assetUI, combineSession, gizmoField, inspectUI, lastPointer, libraryUI, modifyUI, setAssetUI, setGizmoField, setHighlighted, setInspectUI, setLibraryUI, setModifyUI, setNotice, setPressPullArmed, setSketchUI, setSplitUI, setViewport, setViewportError, sketchUI, splitUI, viewportError, viewport, createUI, displayedMesh, formUI, insertUI, patternUI, setCreateUI, setFormUI, setInsertUI, setPatternUI, faceGizmo, setFaceGizmo, gizmo, setGizmo, alignUI, assembleUI, setAlignUI, setAssembleUI, supportPlane, historicalEdit, patternSpeedupUI, projectUI, recoveryUI, setKernelDetail, setKernelError, setPatternSpeedupUI, setProjectUI, setRecoveryUI, setStoreUI, storeUI, appearanceUI, drawingUI, materialUI, setAppearanceUI, setDrawingUI, setMaterialUI, setThreadUI, threadUI, setEdgeLayer, componentUI, parametersUI, setAssembleBrowser, setComponentUI, setDisplayStyleBeforeXray, setParametersUI, setTimelineUI, timelineUI, setCenterMarker, setCentreMarkers, setViewCube, viewCube, canvasNotice, partsUI, pointer, setCanvasNotice, setInspectMenuMeasure, setPartsUI, setPointer } from './app-state.js';
 import { provideHooks } from './app-hooks.js';
 import { DRAG_SETTLE_MS, scheduleDragRender, setDragPreviewTimer, setProfileDragging, stopDragPreviewTimer } from './drag-frames.js';
 import { viewPreferences } from './remembered-values.js';
 import { container, status, assembleTools, canvasButton, measureButton, modifyAppearanceItem, pressPullButton, validateItem, viewControls, assembleItems, assembleMenu, assembleMenuButton, cancelButton, chamferButton, constructItems, constructMenu, constructMenuButton, createButtons, createMenu, createMenuButton, createMenuItems, edgeLayerHost, fitButton, formButtons, formMenuItems, insertItems, insertMenu, insertMenuButton, insertMenuItems, inspectMenu, inspectMenuButton, modifyAlignItem, modifyCancelButton, modifyChamferItem, modifyCommandItems, modifyGizmoHost, modifyManageMaterialsItem, modifyMaterialItem, modifyMenu, modifyMenuButton, modifyMoveItem, modifyParametersItem, modifyPressPullItem, modifyRoundItem, modifySplitItem, okButton, operationSelect, partItems, patternButton, patternMenuItems, placementClear, prompt, quickCommands, redoButton, roundGizmoHost, selectButton, selectMenu, selectMenuButton, selectModeButtons, splitButton, splitCancelButton, undoButton } from './app-elements.js';
-import { preselectEdgeKey, preselectKey, selectedComponentIds, selectedEdgeKeys, selectedKeys, selectedPlaneId, selectedSketchKeys, selectedVertexKeys, selection, setPreselectEdgeKey, setPreselectKey, setSelectedEdgeKeys, setSelectedKeys, setSelectedPlaneId, setSelectionList, setCycleMemory, setSelectionSignature } from './selection-state.js';
+import { preselectEdgeKey, preselectKey, selectedComponentIds, selectedEdgeKeys, selectedKeys, selectedVertexKeys, selection, setPreselectEdgeKey, setPreselectKey, setSelectedEdgeKeys, setSelectedKeys, setSelectedPlaneId, setSelectionList, setCycleMemory, setSelectionSignature } from './selection-state.js';
 import { armedEdges, autoFillet, beginRound, clickedPlace, frameOfRecord, installRoundUI, roundAngle, roundDragStart, roundEnd, roundFromEdges, roundGizmo, roundLimitKey, roundPacer, roundPairShown, roundPickAt, roundRightClick, roundSize, roundSize2, selectedEdgeRecords, setAutoFillet, setRoundGizmo, setRoundSize, startAutoRound, startRound, switchRoundKind } from './round-ui.js';
 import { afterShellChange, installShellPanel, installShellUI, setShellGizmo, shellBusy, shellCommand, shellGizmo, shellGizmoHost, shellInside, shellOutside, shellPickAt } from './shell-ui.js';
 import { applyPlanePick, candidatePlane, hoverPlaneId, installConstructionUI, planeCandidate, planeGizmo, planeGizmoHost, planeToolState, planeValue, renameBrowserRow, resolvedDocument, setHoverPlaneId, setPlaneGizmo } from './construction-ui.js';
@@ -114,7 +113,7 @@ import { letGoGizmoField, renderGizmoField, setPositionFieldHandle, setTurnedFie
 import { activeDoc, createDocument, createHiddenDocument, documentList, kernel, setActiveDoc, setHomePose } from './open-documents.js';
 import { installMessageListeners, installSafetyNet, moduleNotify, refuse, projectNote } from './message-routing.js';
 import { drawingStatusChanged, installEngineStatus, stopOperation } from './engine-status.js';
-import { FLOW_NEEDS, canStartCommand, flowBlock, installCommandFlow, openCommand, openWork, radialFixedItems, runningCommands, sayBlocked } from './command-flow-ui.js';
+import { canStartCommand, installCommandFlow, openWork, radialFixedItems, runningCommands, sayBlocked } from './command-flow-ui.js';
 import { RIGHT_CLICK_PX, applyPicks, atEvent, bodyName, chooseAt, clearAllSelection, clearExtraSelection, commitSelection, onSelectBox, onSelectClick, pickingAllowed, preselectOther, referenceAt, selectOptions, selectUI, selectionAllowed, selectionCandidates, setPreselectOther, setSelectUI, shownBodyIds, updateHover } from './canvas-selection.js';
 import { installKeyboard } from './keyboard-shortcuts.js';
 import { base, canPositionFeature, candidate, current, endDrag, installPrimitiveFields, installPrimitiveHandles, isValid, loadPosition, positionOverlay, primitiveCommand, setBase, setPendingOperation, supportFromPick } from './primitive-ui.js';
@@ -123,11 +122,12 @@ import { hideSelectedBodies, selectComponentBodies, setBodiesHidden, setBodySele
 import { anchorSignature, cornerSnap, dragTargets, renderAnchorCentres, setCornerSnap, showAnchorCentresAt, shownAnchorCentres } from './centre-snap-ui.js';
 import { densityOfBody, designAppearances, exactVolumeOf, inspectMass, installBodyProperties, ownerChainOf, propertiesPanel, startAlign, startAppearance, startMaterial } from './body-properties.js';
 import { holeCommand, profileCommand, profileShown } from './instant-previews.js';
-import { currentPrompt, idleForInsert, render, visibleSketchContent } from './render.js';
+import { currentPrompt, idleForInsert, render } from './render.js';
 import { clearSessionState, documentIdle, documents, fileNotify } from './document-switching.js';
+import { deleteSelection, deleteTargetsViewport, partTargetComponent, startAnalysis, startAssemble, startCreate, startForm, startMeasure, startModify, startPattern, startPressPull, startSplit, startThread } from './command-starters.js';
 
 provideHooks({
-  render, messageField, startModify, removeBodies, creatingStep, startPressPull, partTargetComponent,
+  render, messageField,
   // Arrow functions declared further down: called through, so a call reaches them once they exist, as it did before.
   relativePoint: (...args) => relativePoint(...args),
   closeMenu: (...args) => closeMenu(...args),
@@ -157,54 +157,6 @@ setInspectMenuMeasure($('#inspect-menu-measure'));
 
 installCommandFlow();
 
-// ---- Delete on the canvas selection ---------------------------------------------
-// Delete (not Backspace) with nothing open: selected bodies are removed (Modify > Remove), selected faces deleted (Modify > Delete
-// Face), a selected construction plane, axis or point is deleted from the timeline with the timeline's own dialog. Each is the existing
-// command, so it is one timeline step and one Undo. Edges, vertices and the rest have no Delete of their own: the status line says so.
-// A focused timeline tile, Browser row or field keeps its own Delete.
-function deleteTargetsViewport(event) {
-  const target = event.target;
-  if (!(target instanceof HTMLElement) || target === document.body || target === document.documentElement) return true;
-  if (target.closest('.body-row') && !target.closest('button')) return true;
-  return container.contains(target) && !target.closest('input, textarea, select, button, [contenteditable="true"], section, [role="menu"], [role="dialog"], [role="option"], [role="treeitem"], .component-row, .tree-row');
-}
-async function deleteSelection() {
-  if (openCommand() || current().state.phase !== 'idle') return;
-  const state = editor.state;
-  const ids = new Set(state.mesh?.bodies.map(({ id }) => id) ?? []);
-  const bodies = selection.filter((id) => ids.has(id));
-  const components = selectedComponentIds.filter((id) => id !== 'root');
-  const block = flowBlock(state);
-  if (components.length) { sayBlocked('Delete a component from its Browser row: select the row and press Delete'); return; }
-  if ((bodies.length || selectedKeys.length || selectedPlaneId) && block) { sayBlocked(block); return; }
-  if (bodies.length) { await removeBodies(bodies); return; }
-  if (selectedKeys.length) {
-    if (!startModify('delete-face')) { sayBlocked(modifyUI ? FLOW_NEEDS['delete-face'] : 'Delete Face is not available'); return; }
-    if (await modifyUI.confirm()) focusAfterEnd();
-    render(editor.state);
-    return;
-  }
-  if (selectedPlaneId) { void timelineUI?.requestDelete(selectedPlaneId); return; }
-  if (selectedEdgeKeys.length) { sayBlocked('An edge cannot be deleted on its own: select a face (Delete Face) or a body (Remove)'); return; }
-  if (selectedVertexKeys.length) { sayBlocked('A vertex cannot be deleted on its own: select a face (Delete Face) or a body (Remove)'); return; }
-  if (selectedSketchKeys.length) sayBlocked('Sketch curves are deleted inside their sketch: edit the sketch, select them and press Delete');
-}
-// Remove, as Modify > Remove with these bodies picked and OK pressed at once.
-async function removeBodies(bodies) {
-  const before = selection;
-  setSelectionList([...bodies]);
-  if (!startModify('remove')) { setSelectionList(before); sayBlocked(flowBlock() || 'Remove is not available now'); return false; }
-  const ok = await modifyUI.confirm();
-  render(editor.state);
-  if (ok) focusAfterEnd();
-  return ok;
-}
-// The timeline step that made a body: the feature whose id the body has (new bodies take their feature's id), or for a body made from
-// another (a pattern or mirror copy, "f7:…") the step named before its first colon.
-function creatingStep(state, bodyId) {
-  const owner = String(bodyId).split(':')[0];
-  return state.features.findIndex((feature) => feature.id === owner);
-}
 const sketchName = (state, id) => (state.features.some((feature) => feature.id === id && feature.type === 'sketch') ? displayName(state.features, id) : 'Sketch');
 // The kernel client's last report (kernel-client.js onState): download progress, single-threaded mode, whether Restart helps.
 let pressed = null;
@@ -621,45 +573,6 @@ installBodyProperties();
 installRoundUI();
 
 installShellUI();
-// ---- Split Body (Modify > Split Body) -----------------------------------------------------
-// Select the body (or a body is preselected), then pick the splitting tool. The session lives in split-ui.js.
-function startSplit() {
-  closeMenu();
-  if (!canStartCommand({ bodies: 1 })) return;
-  const state = editor.state;
-  // Select-then-command: selected bodies fill the body (and tool) fields, one selected face becomes the splitting tool.
-  const faces = resolveSelection(selectedKeys, state.mesh?.faces ?? []).filter((face) => face.kind !== 'mesh');
-  splitUI?.start({ selection: [...selection], face: faces.length === 1 ? faces[0] : null });
-}
-// Create > Revolve / Sweep / Loft. Select-then-command: a selected sketch profile (or planar face) fills Profile; selected sketch
-// curves or edges fill the Axis (a line) or the Path; for Loft, the selected profiles and faces become its first profiles.
-function startForm(kind) {
-  closeMenu();
-  if (!canStartCommand() || !formUI) return;
-  const state = editor.state;
-  const faces = resolveSelection(selectedKeys, state.mesh?.faces ?? []);
-  const edges = selectableEdges(state.mesh).filter((edge) => selectedEdgeKeys.includes(edge.key));
-  const curves = selectedSketchKeys.map((key) => { const [sketch, entity] = key.split('|'); return { sketch, entity }; });
-  const profile = sketchUI?.selectedProfile ? structuredClone(sketchUI.selectedProfile) : null;
-  sketchUI?.clearProfileSelection();
-  formUI.start(kind, { profile, faces, curves, edges });
-  render(editor.state);
-}
-// Create > Pipe / Hole / Mirror. Select-then-command: selected sketch curves or edges become the pipe path; a selected flat face is
-// the hole's face (or the mirror plane); selected sketch points (point entities, circle and arc centres) the holes; selected bodies
-// the bodies to mirror.
-function startCreate(kind) {
-  closeMenu();
-  if (!canStartCommand() || !createUI) return;
-  const state = editor.state;
-  const faces = resolveSelection(selectedKeys, state.mesh?.faces ?? []);
-  const edges = selectableEdges(state.mesh).filter((edge) => selectedEdgeKeys.includes(edge.key));
-  const curves = selectedSketchKeys.map((key) => { const [sketch, entity] = key.split('|'); return { sketch, entity }; });
-  const bodies = [...selection];
-  sketchUI?.clearProfileSelection();
-  createUI.start(kind, { faces, curves, edges, bodies });
-  render(editor.state);
-}
 for (const kind of ['pipe', 'hole', 'mirror', 'rib', 'web', 'boundary-fill']) $(`#create-menu-${kind}`).addEventListener('click', () => startCreate(kind));
 for (const kind of ['hole', 'mirror']) $(`#tool-${kind}`).addEventListener('click', () => startCreate(kind));
 $('#create-cancel').addEventListener('click', cancelAll);
@@ -667,33 +580,6 @@ for (const kind of ['revolve', 'sweep', 'loft']) formButtons[kind]?.addEventList
 for (const kind of ['revolve', 'sweep', 'loft']) formMenuItems[kind].addEventListener('click', () => startForm(kind));
 $('#form-cancel').addEventListener('click', cancelAll);
 splitButton.addEventListener('click', startSplit);
-// ---- Offset Face, Draft, Scale, Split Face, Delete, Remove (modify-ui.js) ------------------------------
-// Select-then-command: selected faces fill the face list (every exact piece of each), selected bodies the body list.
-function startModify(type) {
-  closeMenu();
-  if (!modifyUI || !canStartCommand({ bodies: 1 })) return false;
-  const state = editor.state;
-  const picked = resolveSelection(selectedKeys, state.mesh?.faces ?? []).filter((face) => modifyUI.isSolidBody(state.mesh, face.body));
-  // Move Face takes faces of every body selected (the exact faces of each); the other commands those of the first body.
-  const bodies = type === 'move-face' ? [...new Set(picked.map((face) => face.body))] : [null];
-  const faces = picked.length ? bodies.flatMap((body) => exactFacesOf(body ? picked.filter((face) => face.body === body) : picked, state.mesh)) : [];
-  const started = modifyUI.start(type, { faces, bodies: [...selection] });
-  render(editor.state);
-  return started;
-}
-// Press Pull (Q): one command that does what the selection calls for, as Fusion's does. It stores no feature type of its own:
-// a face (flat or curved) starts Offset Face, an edge starts Fillet, a sketch profile starts Extrude. With nothing selected it
-// waits for the next selection and routes that.
-function startPressPull() {
-  closeMenu();
-  if (inspectUI?.active || solidAnalysisUI?.active || assetUI?.active || libraryUI?.active || editor.state.draft || editor.state.pending || kernelState !== 'ready') return;
-  if (sketchUI?.selectedProfile) { setPressPullArmed(false); startExtrude(); return; }
-  if (selectedEdgeKeys.length) { setPressPullArmed(false); startRound(); return; }
-  if (selectedKeys.length) { setPressPullArmed(false); startModify('offset-face'); return; }
-  setPressPullArmed(!pressPullArmed);
-  setNotice(pressPullArmed ? 'Press Pull · select a face to offset, an edge to fillet or a sketch profile to extrude · Esc cancels' : '');
-  render(editor.state);
-}
 modifySplitItem.addEventListener('click', startSplit);
 splitCancelButton.addEventListener('click', cancelAll);
 installShellPanel();
@@ -1037,65 +923,7 @@ const closeMenu = () => {
   sketchUI?.closeMenus();
   drawingUI?.closeMenus();
 };
-// Inspect > Measure (ribbon, Inspect menu, I): read-only, so it opens only when nothing else is in progress and there is a
-// solid or a shown finished sketch to measure.
-function canStartMeasure() {
-  const state = editor.state;
-  return Boolean(inspectUI) && !viewportError && canStartCommand() && Boolean(state.mesh?.bodies.length || visibleSketchContent(state));
-}
-// The editor's own selection is handed over as references (it is not changed): a selected face counts only when it is exactly
-// one B-rep face, an edge only when the worker finds exactly one match, and a selected Browser component (a linked part's row selects
-// all of its bodies) is one component rather than its first two bodies (see mapPreselection). The selection filter is never changed.
-function startMeasure() {
-  const invoker = document.activeElement; // read before the menu closes and takes its focus with it
-  closeMenu();
-  if (inspectUI?.active || !canStartMeasure()) return;
-  const state = editor.state;
-  const meshFaces = state.mesh?.faces ?? [];
-  const faces = [];
-  let skipped = 0;
-  for (const key of selectedKeys) {
-    const pieces = meshFaces.filter((face) => faceKey(face) === key);
-    if (pieces.length && new Set(pieces.map((face) => `${face.body}|${face.index}`)).size === 1) faces.push(pieces[0]); else skipped++;
-  }
-  const assemblyRows = componentRows(assemblyOf(state.metadata), state.mesh?.bodies.map((body) => body.id) ?? []);
-  const components = selectedComponentIds.filter((id) => id !== 'root').map((id) => assemblyRows.find((row) => row.id === id)).filter((row) => row?.bodies.length && row.bodies.every((body) => selection.includes(body)))
-    .map((row) => ({ id: row.id, name: row.name, bodies: row.bodies }));
-  inspectUI.start({ preselect: { faces, edges: selectedEdgeRecords(state.mesh), bodies: [...selection], components, skipped }, invoker });
-}
-// Every implemented analysis command in the registry starts here.
-const startSolidAnalysis=(command)=>{
-  if(!solidAnalysisUI||!canStartCommand({bodies:command==='interference'?2:1}))return;
-  const invoker=inspectMenu.contains(document.activeElement)?inspectMenuButton:document.activeElement;closeMenu();
-  solidAnalysisUI.start(command,{bodies:[...selection],invoker});
-};
-function toggleComponentColors() { closeMenu(); componentUI?.toggleColors(); render(editor.state); }
-function toggleMeshGroups() { closeMenu(); setMeshGroupsOn(!meshGroupsOn); render(editor.state); }
-function startFindSimilar() {
-  const invoker = inspectMenu.contains(document.activeElement) ? inspectMenuButton : document.activeElement;
-  closeMenu();
-  libraryUI?.startSimilar(invoker);
-}
-const ANALYSIS_STARTERS = { findSimilar: startFindSimilar, componentColors: toggleComponentColors, meshFaceGroups: toggleMeshGroups, measure: startMeasure,section:()=>startSolidAnalysis('section'),interference:()=>startSolidAnalysis('interference'),centerOfMass:()=>startSolidAnalysis('centerOfMass') };
-const startAnalysis = (id) => (ANALYSIS_STARTERS[id]??(()=>startSolidAnalysis(id)))();
 
-function canStartPattern() {
-  return canStartCommand({ bodies: 1 });
-}
-function startPattern(kind) {
-  closeMenu();
-  if (!canStartPattern()) return;
-  if (!patternUI?.start(kind, selection)) return;
-  sketchUI?.clearProfileSelection();
-  render(editor.state);
-}
-function startThread() {
-  closeMenu();
-  if (!canStartCommand({bodies:1}) || !threadUI) return;
-  const faces=resolveSelection(selectedKeys,editor.state.mesh?.faces??[]).filter(f=>f.cylinder);
-  setSelectedKeys([]);setSelectedEdgeKeys([]);setSelectionList([]);
-  if (threadUI.start(faces)) render(editor.state);
-}
 $('#tool-thread').addEventListener('click',startThread);
 $('#create-menu-thread').addEventListener('click',startThread);
 if (patternButton) patternButton.addEventListener('click', () => startPattern('rectangular'));
@@ -1151,13 +979,6 @@ assembleMenuButton.addEventListener('click', () => {
   assembleMenuButton.setAttribute('aria-expanded', String(open));
 });
 wireMenuKeys(assembleMenuButton, assembleMenu);
-// Assemble commands (assemble-ui.js). A second click on an active tool button closes its command.
-function startAssemble(command, seed = {}) {
-  closeMenu();
-  if (!assembleUI || !canStartCommand({ bodies: command === 'component' ? 0 : 1 })) return;
-  assembleUI.start(command, seed);
-  render(editor.state);
-}
 for (const item of assembleItems) item.addEventListener('click', () => startAssemble(item.dataset.assemble));
 for (const [kind, button] of Object.entries(assembleTools)) button.addEventListener('click', () => { if (assembleUI?.command === kind) { cancelAll(); return; } startAssemble(kind); });
 // Insert menu commands. The invoker is read before the menu closes so focus can come back to it afterwards.
@@ -1166,14 +987,6 @@ for (const [key, run] of Object.entries({
   stl: (invoker) => assetUI?.chooseStl(invoker), step: (invoker) => assetUI?.chooseStep(invoker), faces: (invoker) => assetUI?.startFaces(invoker), convert: (invoker) => assetUI?.startMeshConvert(invoker),
   library: (invoker) => libraryUI?.open(invoker), bolt: (invoker) => assetUI?.startFastener('bolt', invoker), nut: (invoker) => assetUI?.startFastener('nut', invoker), washer: (invoker) => assetUI?.startFastener('washer', invoker),
 })) insertItems[key].addEventListener('click', () => { const invoker = insertInvoker(); closeMenu(); run(invoker); });
-// The component Save Component as Part works on: the Browser's active component, else the owner of the selected bodies.
-function partTargetComponent() {
-  const assembly = assemblyOf(editor.state.metadata);
-  const active = componentUI?.active;
-  if (active && active !== 'root') return active;
-  const owners = new Set(selection.map((body) => componentOfBody(assembly, body).id));
-  return owners.size === 1 && !owners.has('root') ? [...owners][0] : null;
-}
 partItems.part.addEventListener('click', () => { closeMenu(); void partsUI?.insertPart(); });
 partItems.linked.addEventListener('click', () => { closeMenu(); partsUI?.openDialog(); });
 partItems.save.addEventListener('click', () => { closeMenu(); const target = partTargetComponent(); if (target) void partsUI?.saveAsPart(target); });

@@ -5,17 +5,12 @@
 export let messageField;
 export let relativePoint;
 export let closeMenu;
-export let startModify;
 export let candidateFaceSafe;
 export let activeDocument;
-export let removeBodies;
-export let creatingStep;
-export let startPressPull;
-export let partTargetComponent;
 // render() lives in render.js, which imports nearly every module; drag-frames.js reaches it through here instead, so that module
 // stays free of import cycles (Fillet reads its DRAG_SETTLE_MS while it loads).
 export let render;
 
 export function provideHooks(hooks) {
-  ({ messageField, relativePoint, closeMenu, startModify, candidateFaceSafe, activeDocument, removeBodies, creatingStep, startPressPull, partTargetComponent, render } = hooks);
+  ({ messageField, relativePoint, closeMenu, candidateFaceSafe, activeDocument, render } = hooks);
 }

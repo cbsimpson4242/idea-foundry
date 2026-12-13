@@ -255,17 +255,26 @@ when their body, centre and name (or both no name) are (`thread.js validateThrea
 for by its name on the reference's own body only (no other body: a pattern's reference names its body, and a body gone gives today's
 guard): a face as a face reference is found (`findNamedFace`, then its axis as `move-kernel.js faceAxisLine` reads it, the picked
 sense kept), an edge as a round's edge is found (`resolveEdge` on the body's roundable edges by the view its mark says, by its name
-alone: `name` or `name-near`; a find by the stored coordinates is left to today's guard). Found at its stored index and on its stored
+alone: its exact name, its stored order, or the one edge meeting it, never the clearly nearest of several (`name-near`) nor by the
+stored coordinates, as a Move's reference). Found at its stored index and on its stored
 line, nothing changes; found elsewhere, the reference's `index`, `n` (the body's count now), `axis` (the line now, as today's
 resolver gives it) and the face's `center` or the edge's `a`, `m`, `b` (what an older app reads) are brought up to date and the step
 resolved again, so today's resolver (`resolveRefGeometry`, index guard) finds it. Found, but no longer giving a line of the kind
 picked (the face no longer cylindrical, conical or toroidal; the edge, picked straight or circular, no longer so: a straight edge's
 ends and midpoint stored in one line), the step is refused with the repairable error (*The ... on <body> that this step references
 no longer exists*), never handed to the index guard, which with the same face or edge count would take whatever face or edge is now
-at the stored index (`tests/pattern-names.test.js`: e2's side made flat while another arc's side took its index). Not found (a face
-or edge that is gone, a body without names), today's guard decides as before names: it refuses a reference whose index no longer
-gives a face or edge of the kind, or whose line moved while the body's face or edge count changed; with the count unchanged it takes
-the face or edge at the stored index wherever its line now is, which can be another face or edge than the one picked.
+at the stored index (`tests/pattern-names.test.js`: e2's side made flat while another arc's side took its index). Where the body has
+no names in the view the stored name is read against, nothing can be told by names and today's guard decides as before names. Where
+it has names and the name is not found (the face or edge is gone, or lost its name), or the lookup throws, the reference takes the
+strict rule of a Move's (`kernel.js lineStillStored`): the face or edge at the stored index is taken only where it is still exactly as
+stored (its line, and a face's centre or an edge's ends and midpoint), no other face or edge of the body is exactly as stored too
+(unambiguous), and its own name does not say it is another one (named in that view, a face sharing no name with the stored one, an
+edge not meeting both of the stored faces' names); otherwise the repairable error. The second half of today's guard (with the count
+unchanged, whatever the stored index now gives, wherever its line is) is never used for a reference that stores a name: a lost name
+no longer moves a pattern onto another face or edge without a word (`tests/pattern-strict-names.test.js`). A pattern saved with a name
+whose face or edge is still found by it resolves as before; one whose name is lost resolves as before where its face or edge is
+exactly as stored, and otherwise now asks for the reference to be picked again instead of turning about another line. The recipe is
+unchanged, so no file version is involved.
 A path's body edges (`{ body, edge: { a, m, b } }`, no index) store no name and are found by their coordinates, as before.
 
 **Move, Align and construction references** (`face-names.js namedReferences`, `kind: 'item'`; `reference-names-kernel.js

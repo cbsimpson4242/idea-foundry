@@ -23,9 +23,9 @@ import { Compound, CompSolid, DistanceQuery, Shell, Solid, Vector, assembleWire,
 import { add, conicPoint, cross, dot, length, scale, sectionConic, sub, unit, wedgeAngle } from './round-section.js';
 import { chamferTypeOf } from './round.js';
 import { buildEllipticTool, ellipticEnds } from './round-elliptic.js';
-import { roundCheck } from './round-check.js';
+import { roundCheck, strayFace } from './round-check.js';
 import { facePoints, splitLines, unify } from './face-ops-kernel.js';
-import { CUTS_PAST, OVERLAP, REACHES_AXIS } from './round-limit.js';
+import { CUTS_PAST, OVERLAP, REACHES_AXIS, STRAY } from './round-limit.js';
 import { historyNames } from './topology-names-kernel.js';
 import { shapeFaces } from './edge-table-kernel.js';
 import { nameSet } from './topology-names.js';
@@ -251,10 +251,13 @@ function blendNames(from, names, solid, labels, blends) {
 
 // Rounds `entries` ([{ item, s1, s2 (setbacks along face A and B), fillet, name (the blend name of its faces, or none) }]) of `shape`
 // (not consumed). `faces`: all faces of the body; `feature` names the marks; `names`: the face names of `shape`, or null.
+// `strict`: the round is being edited (new, or changed in more than refreshed edge references): an outside fillet that changes a face of
+// the body other than those beside its edge, their neighbours and faces through its ends (strayFace) is refused. A round rebuilt from
+// the document is not held to it, so a saved model builds as it did.
 // -> { shape, marks, names (of the result's faces: those of `shape` carried through, and each blend's name), cliff (a fillet ran past
 // a face beside its edge and ends at a sharp edge there) }, or throws SweepUnsupported (this route does not apply) or a plain-words
-// Error (the reason, to follow "too large for this edge: ").
-export function sweepRound(shape, entries, { faces, feature, names = null }) {
+// Error (the reason, to follow "too large for this edge: "; `stray: true` when it is STRAY, which the caller adds a size to).
+export function sweepRound(shape, entries, { faces, feature, names = null, strict = false }) {
   for (const { item } of entries) { const why = sweepSupport(item.frame); if (why) unsupported(why); }
   // Rounds that meet at a corner need OpenCascade's corner patches.
   const tolerance = 1e-7 * Math.max(1, ...entries.map(({ item }) => length(item.m)));
@@ -337,7 +340,8 @@ export function sweepRound(shape, entries, { faces, feature, names = null }) {
     // The round's own faces: those it made or changed that lie on its section's surface.
     let marks = [];
     let blendFaces = [];
-    const findBlends = (added) => {
+    let stray = false;
+    const findBlends = (added, removed) => {
       const samples = added.map((face) => facePoints(face, 1)[0] ?? facePoints(face, 3)[0]);
       const blends = tools.map(({ entry, section }) => {
         const tolerance = 1e-6 * Math.max(1, entry.s1, entry.s2, length(entry.item.m));
@@ -352,6 +356,13 @@ export function sweepRound(shape, entries, { faces, feature, names = null }) {
           return `the ${entries.some((entry) => entry.fillet) ? 'fillet' : 'chamfer'} ${CUTS_PAST}`;
         }
       }
+      // Past a narrow face, an outside fillet's arc may come back into material the round was never meant to reach.
+      const outside = tools.filter(({ entry }) => entry.fillet && entry.item.frame.convex).map(({ entry }) => entry.item);
+      if (strict && outside.length) {
+        // The result includes the inside fillets of this selection too. Their neighbours may legitimately change.
+        const found = strayFace(removed, tools.map(({ entry }) => entry.item));
+        if (found) { stray = true; return `the fillet ${STRAY} at (${found.center.map((value) => String(Math.round(value * 1000) / 1000)).join(', ')})`; }
+      }
       marks = [...ours].map((face) => ({ round: feature.id, type: face.geomType, center: face.center.toTuple() }));
       // Kept (as handles of their own) to be named once the result is accepted.
       blendFaces = blends.map((list) => list.map((face) => cast(face.wrapped)));
@@ -359,7 +370,7 @@ export function sweepRound(shape, entries, { faces, feature, names = null }) {
       return blends;
     };
     const why = roundCheck(shape, current, { items: tools.map(({ entry }) => entry.item), blends: findBlends, full: true });
-    if (why) throw new Error(why);
+    if (why) throw Object.assign(new Error(why), stray ? { stray: true } : {});
     const solids = current.solids;
     solid = solids[0];
     free(solids.slice(1));

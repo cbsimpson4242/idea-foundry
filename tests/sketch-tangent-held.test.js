@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { addConstraint, constraintResidual, constraintStatus, degreesOfFreedom, dragPoint, solveSketch } from '../src/sketch-solver.js';
 import { createSketchDraft } from '../src/sketch-draft.js';
 import { extendSketch, filletSketch } from '../src/sketch-modify.js';
-import { inferDirection, inferredSpecs, tangentSources } from '../src/sketch-infer.js';
+import { inferDirection, tangentSources } from '../src/sketch-infer.js';
 import { coordinates, emptySketch, entityOf } from '../src/sketch-model.js';
 import { sketchOf } from './sketch-fixtures.js';
 
@@ -274,24 +274,37 @@ test('old files: sketches the Slot, Fillet and Tangent Arc tools make, with or w
   }
 });
 
-// ---- Pinned, decision pending --------------------------------------------------------------------------------------------
-// Whether a line that doubles back along an arc from its end (a cusp: within the 3 degree snap of the reverse of the arc's
-// tangent there) should infer Tangent is an open question for the project owner. This only pins what happens today.
-test('PINNED (cusp decision pending): a line doubling back along an arc from its end infers Tangent today', () => {
+// ---- A cusp is not inferred ------------------------------------------------------------------------------------------------
+// A line that doubles back along an arc from its end (within the 3 degree snap of the reverse of the arc's tangent there) meets it
+// in a cusp, a sharp point: Tangent is not inferred for it (sketch-infer.js smooth). A line carrying on the way the arc left the end
+// is a smooth join and is. A Tangent the user adds at the cusp with the Tangent tool is kept and solved.
+test('a line doubling back along an arc from its end infers no Tangent; one carrying on does; an explicit Tangent at the cusp is kept', () => {
   const RAD = Math.PI / 180, e = [10 * Math.cos(30 * RAD), 10 * Math.sin(30 * RAD)];
   const s0 = { ...blank(), points: [{ id: 'c', u: 0, v: 0 }, { id: 's', u: 10, v: 0 }, { id: 'e', u: e[0], v: e[1] }],
     entities: [{ id: 'a1', kind: 'arc', c: 'c', s: 's', e: 'e', ccw: true, construction: false }], next: 5 };
-  // The arc arrives at e going counter-clockwise; back the way it came, 2 degrees off, is a cusp with the arc.
   const forward = forwardAtEnd(s0, 'a1'), turn = 2 * RAD;
-  const back = [-(forward[0] * Math.cos(turn) - forward[1] * Math.sin(turn)), -(forward[0] * Math.sin(turn) + forward[1] * Math.cos(turn))];
-  const r = inferDirection(e, [e[0] + 20 * back[0], e[1] + 20 * back[1]], { tangents: tangentSources(s0, e, { round: true }) });
-  assert.equal(r?.type, 'tangent', 'today: Tangent is inferred for the cusp');
-  assert.ok(dot(sub(r.p, e), forward) < 0, 'and the line goes back along the arc');
+  const turned = (v) => [v[0] * Math.cos(turn) - v[1] * Math.sin(turn), v[0] * Math.sin(turn) + v[1] * Math.cos(turn)];
+  const sources = tangentSources(s0, e, { round: true });
+  // Back the way the arc came, 2 degrees off: a cusp, nothing inferred (the slanted end is far from H / V).
+  const back = turned([-forward[0], -forward[1]]);
+  assert.equal(inferDirection(e, [e[0] + 20 * back[0], e[1] + 20 * back[1]], { tangents: sources }), null, 'no Tangent at the cusp');
+  // On the way the arc left the end, 2 degrees off: a smooth join, snapped onto the tangent.
+  const on = turned(forward);
+  const r = inferDirection(e, [e[0] + 20 * on[0], e[1] + 20 * on[1]], { tangents: sources });
+  assert.equal(r?.type, 'tangent');
+  assert.ok(dot(sub(r.p, e), forward) > 0, 'the line carries on the way the arc went');
+  // The line drawn back along the arc exactly, then made Tangent with the Tangent tool: kept, solved, nothing moves.
+  const p = [e[0] - 20 * forward[0], e[1] - 20 * forward[1]];
   const draft = createSketchDraft(s0);
-  draft.draw('line', [e, r.p], false, true, {}, (s, made) => inferredSpecs(r, made[0]).map((spec) => ({ spec, quiet: true })));
-  const s = draft.sketch;
-  assert.ok(s.constraints.some((c) => c.type === 'tangent'), 'today: the Tangent is kept');
+  draft.draw('line', [e, p], false, true, {}, () => []);
+  const drawn = draft.sketch, line = drawn.entities.at(-1);
+  assert.ok(!drawn.constraints.some((c) => c.type === 'tangent'), 'nothing inferred');
+  const s = ok(addConstraint(drawn, { type: 'tangent', entities: ['a1', line.id] }));
+  assert.ok(s.constraints.some((c) => c.type === 'tangent'), 'the explicit Tangent is kept');
   assert.ok(constraintResidual(s) <= 1e-9);
+  sameCoords(s, drawn, 1e-9, 'nothing moves');
+  const solved = ok(solveSketch(JSON.parse(JSON.stringify(s))));
+  sameCoords(solved, s, 1e-9, 'a saved cusp solves to where it was');
 });
 
 // ---- The kind of touch a Tangent stores follows the solve ---------------------------------------------------------------

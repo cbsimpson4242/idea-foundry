@@ -12,6 +12,8 @@ import { displayName, featuresBefore, geometryFeatures, timelinePositionOf } fro
 import { originPatternReference, edgePatternReference } from './pattern-references.js';
 import { AXIS_PROMPT, DIRECTION_PROMPT, axisCandidateLabel, axisSegment, constructionSegment, patternAxisReference, pickAxisCandidate } from './axis-pick.js';
 import { NEW_PATTERN_BOOLEANS, combinesBooleans } from './pattern-speedup.js';
+import { assemblyOf, componentRows, ownerOf, ROOT } from './component-model.js';
+import { componentPatternMetadata, componentPatternSources, componentPatternSummary } from './component-pattern.js';
 
 const $ = id => document.getElementById(id);
 
@@ -80,6 +82,8 @@ function buildPlainFeature(id, s) {
   // Features: all the instances that change a body in one Boolean (pattern.js `booleans`), unless the step applies them one by one.
   // Stored only where Combined applies (`s.combines`, createPatternUI syncBooleans), so a pattern that cannot combine keeps its version.
   if (s.objectType === 'features' && s.booleans === 'combined' && s.combines === true) f.booleans = 'combined';
+  // Components: the bodies the picked components own at the step (component-pattern.js), what the engine places again.
+  if (s.objectType === 'components') f.bodies = [...(s.bodies ?? [])];
   if (s.kind === 'rectangular') {
     const dirs = s.useDir2 ? s.directions : [s.directions[0]];
     f.directions = dirs.map(d => {
@@ -151,7 +155,7 @@ function updateSuppressOverlay(host, viewport, container, session, mesh, draftId
 
 function sourceCentre(s) {
  if(s.sourcePoint)return s.sourcePoint;
- const mesh=s.inputMesh,ids=s.objects,faces=mesh?.faces?.filter(f=>ids.includes(f.body))??[];
+ const mesh=s.inputMesh,ids=s.objectType==='components'?(s.bodies??[]):s.objects,faces=mesh?.faces?.filter(f=>ids.includes(f.body))??[];
  if(!faces.length)return [0,0,0];return [0,1,2].map(i=>(Math.min(...faces.map(f=>f.bounds.min[i]))+Math.max(...faces.map(f=>f.bounds.max[i])))/2);
 }
 // ── Exported factory ───────────────────────────────────────────────────────────
@@ -191,12 +195,41 @@ export function createPatternUI({ editor, viewport, container, changed, kernel =
     if (!session || !editor.state.draft || editor.state.pending) return;
     try{const f=buildFeature(editor.state.draft.id,session),validCount=n=>Number.isInteger(n)&&n>0&&n<=100;if(f.kind==='rectangular'?f.directions.every(d=>validCount(d.count))&&f.directions.reduce((n,d)=>n*d.count,1)<=100:validCount(f.count)){const keys=patternKeys(f);session.suppressed=session.suppressed.filter(k=>keys.includes(k));}}catch{}
     session.notice='';session.sourcePoint=null;
+    if(session.objectType==='components')syncComponents();
     if(session.objectType==='features'){try{const f=resolveFeatures(geometryFeatures(editor.state)).find(f=>session.objects.includes(f.id));if(f&&['box','cylinder'].includes(f.type))session.sourcePoint=planePoint(f.plane,f.u+(f.length??0)/2,f.v+(f.width??0)/2,f.height/2);}catch{}}
     if (isValid()) void editor.preview(candidate());
     else if (editor.discardPreview) editor.discardPreview();
     changed?.();
     changed?.();renderPanel(editor.state, { unavailable: false });
   };
+
+  // ── Components (Object Type = Components; component-pattern.js) ─────────────
+  // The picked components' bodies at the step, from the model before it. An existing step keeps the bodies it stored while its
+  // components are the ones it had (they may own other bodies later in the timeline); picking others reads them again.
+  const assembly = () => assemblyOf(editor.state.metadata);
+  const componentName = (id) => assembly().components.find((item) => item.id === id)?.name ?? id;
+  function syncComponents() {
+    const s = session;
+    if (s.storedComponents && s.storedComponents.objects === JSON.stringify(s.objects)) { s.bodies = [...s.storedComponents.bodies]; return; }
+    if (s.inputPending || !s.objects.length) { s.bodies = []; return; }
+    const ids = (s.inputMesh?.bodies ?? []).map((body) => body.id);
+    const rows = new Map(componentRows(assembly(), ids).map((row) => [row.id, row]));
+    const kinds = new Map((s.inputMesh?.bodies ?? []).map((body) => [body.id, body.kind]));
+    const found = componentPatternSources({ components: s.objects, assembly: assembly(), rows, kinds, patternId: editor.state.draft?.id ?? null });
+    if (found.problem) { s.bodies = []; s.notice = found.problem; return; }
+    s.bodies = found.bodies;
+  }
+  // A Browser row or a body on the canvas picks (or, picked again, drops) its component.
+  function pickComponent(id) {
+    if (!session || session.objectType !== 'components' || session.field !== 'objects' || editor.state.pending) return false;
+    if (!id || id === ROOT) { session.notice = 'That body is in no component: Pattern > Components places components. Pattern its bodies instead, or put them in a component.'; changed?.(); renderPanel(editor.state, { unavailable: false }); return true; }
+    session.objects = session.objects.includes(id) ? session.objects.filter((other) => other !== id) : [...session.objects, id];
+    afterChange();
+    return true;
+  }
+  const pickComponentOfBody = (body) => pickComponent(ownerOf(assembly(), body)?.id ?? ROOT);
+  // The bodies shown as picked (the Browser, the canvas): a Components pattern's are its components' bodies; otherwise Objects, as before.
+  const selectedBodies = () => (!session ? [] : session.objectType === 'components' ? [...(session.bodies ?? [])] : session.objects);
 
   // ── Axis and direction references ───────────────────────────────────────────
   // Picks are made on the model before this step (the frozen input mesh), so a face or edge index is the one the kernel resolves.
@@ -300,13 +333,13 @@ export function createPatternUI({ editor, viewport, container, changed, kernel =
   function missingReference() {
     if (!session) return null;
     let field = null, prompt = '';
-    if (!session.objects.length) { field = 'objects'; prompt = 'Select the bodies or features to pattern'; }
+    if (!session.objects.length) { field = 'objects'; prompt = session.objectType === 'components' ? 'Select the components to pattern' : 'Select the bodies or features to pattern'; }
     else if (session.kind === 'circular' && !session.axis) { field = 'axis'; prompt = AXIS_PROMPT; }
     else if (session.kind === 'rectangular') { const n = session.directions.slice(0, session.useDir2 ? 2 : 1).findIndex((d) => !d.reference); if (n >= 0) { field = `dir${n + 1}-ref`; prompt = DIRECTION_PROMPT; } }
     else if (session.kind === 'path' && !session.pathRefs.length) { field = 'path'; prompt = PATH_PROMPT; }
     if (!field) return null;
     // Only when filling that field would make the rest valid (a bad quantity still disables OK and says so).
-    const filled = { ...session, objects: session.objects.length ? session.objects : ['probe'], axis: session.axis ?? originPatternReference('Z'), directions: session.directions.map((d, i) => ({ ...d, reference: d.reference ?? originPatternReference(i ? 'Y' : 'X') })), pathRefs: session.pathRefs.length ? session.pathRefs : [{ sketch: 'probe', entity: 'probe' }] };
+    const filled = { ...session, objects: session.objects.length ? session.objects : ['probe'], bodies: session.bodies?.length ? session.bodies : ['probe'], axis: session.axis ?? originPatternReference('Z'), directions: session.directions.map((d, i) => ({ ...d, reference: d.reference ?? originPatternReference(i ? 'Y' : 'X') })), pathRefs: session.pathRefs.length ? session.pathRefs : [{ sketch: 'probe', entity: 'probe' }] };
     try { validatePattern(buildFeature('x', filled)); return { field, prompt }; } catch { return null; }
   }
   // Hover in an Axis or Direction field: what a click would pick, highlighted, with the axis it gives drawn as a line.
@@ -382,6 +415,7 @@ export function createPatternUI({ editor, viewport, container, changed, kernel =
       return `Feature: ${featureName(answer.feature)} (click to ${session.objects.includes(answer.feature) ? 'remove' : 'select'})`;
     }
     if (session.field === 'objects' && session.objectType === 'features') return 'select features: click a face of each, or its step in the timeline';
+    if (session.field === 'objects' && session.objectType === 'components') return 'select components: click a body of each, or its Browser row';
     if (session.field === 'axis') return session.axis ? `Axis: ${refLabel(session.axis, session.axisLabel)} (click to replace)` : AXIS_PROMPT.toLowerCase();
     if (session.field?.startsWith('dir')) return DIRECTION_PROMPT.toLowerCase();
     if (session.field === 'path') return PATH_PROMPT.toLowerCase();
@@ -389,7 +423,7 @@ export function createPatternUI({ editor, viewport, container, changed, kernel =
   }
   // Read-only test hook: the armed field, what a click would pick and the axis lines drawn.
   const dataset = () => (session ? { field: session.field, hover: session.hover ? { ref: session.hover.candidate.ref, label: session.hover.label, segment: session.hover.segment } : null, axisLabel: session.kind === 'circular' ? refLabel(session.axis, session.axisLabel) : null, lines: chosenSegments(),
-    objectType: session.objectType, objects: [...session.objects], finding: Boolean(session.finding),
+    objectType: session.objectType, objects: [...session.objects], bodies: [...(session.bodies ?? [])], finding: Boolean(session.finding),
     featureHover: session.featureHover ? { face: session.featureHover.key, feature: session.featureHover.answer?.feature ?? null, reason: session.featureHover.answer?.reason ?? null, faces: hoverFaces().map(faceKey) } : null,
     objectFaces: objectFaces().map(faceKey) } : null);
 
@@ -426,6 +460,8 @@ export function createPatternUI({ editor, viewport, container, changed, kernel =
     session = {
       objectType: feature.objectType, objects: [...feature.objects], kind: feature.kind,
       field: 'objects',
+      // Components: the step as it was (its components are kept or removed against it) and the bodies it stored.
+      ...(feature.objectType === 'components' ? { previous: feature, bodies: [...feature.bodies], storedComponents: { objects: JSON.stringify(feature.objects), bodies: [...feature.bodies] } } : {}),
       directions: feature.kind === 'rectangular'
         ? feature.directions.map(d => ({ reference: d.reference, refLabel: labelForPatternRef(d.reference), count: d.count, spacing: d.spacing, mode: d.mode ?? 'spacing', distribution: d.distribution ?? feature.distribution ?? 'one-direction' }))
         : [defaultDir('X'), defaultDir('Y')],
@@ -473,6 +509,7 @@ export function createPatternUI({ editor, viewport, container, changed, kernel =
         void pickFeatureFace(face);
         return true;
       }
+      if (session.objectType === 'components') return id ? pickComponentOfBody(id) : false;
       if (!id) return false;
       const already = session.objects.includes(id);
       session.objects = already ? session.objects.filter(o => o !== id) : [...session.objects, id];
@@ -533,7 +570,14 @@ export function createPatternUI({ editor, viewport, container, changed, kernel =
       if (missing) { session.field = missing.field; session.notice = missing.prompt; changed?.(); renderPanel(editor.state, { unavailable: false }); }
       return false;
     }
-    const applied = await editor.apply(candidate());
+    const feature = candidate();
+    // A Components pattern commits the components of its instances with the step, as one Undo step (component-pattern.js).
+    let options;
+    if (feature.objectType === 'components') {
+      try { options = { metadata: componentPatternMetadata(editor.state.metadata, feature, session.previous ?? null) }; }
+      catch (error) { session.notice = `The components of the pattern could not be made: ${error instanceof Error ? error.message : String(error)}`; changed?.(); renderPanel(editor.state, { unavailable: false }); return false; }
+    }
+    const applied = await editor.apply(feature, options);
     if (applied) { handles.end();session = null;handleHost.replaceChildren();handleHost.setAttribute('hidden',''); if (overlayHost) { overlayHost.replaceChildren(); overlayHost.setAttribute('hidden',''); } }
     return Boolean(applied);
   }
@@ -601,7 +645,7 @@ export function createPatternUI({ editor, viewport, container, changed, kernel =
     const objClear = $('pattern-objects-clear'); if (objClear) { objClear.hidden = !s.objects.length; objClear.disabled = locked; }
 
     let chips=$('pattern-object-chips');if(!chips){chips=document.createElement('div');chips.id='pattern-object-chips';chips.className='pattern-suppress-list';$('pattern-objects').closest('.panel-row').after(chips);}
- const chipName=id=>s.objectType==='features'?featureName(id):bodyName(id);const chipSig=JSON.stringify([s.objectType,s.objects.map(chipName)]);if(chips.dataset.sig!==chipSig){chips.dataset.sig=chipSig;chips.replaceChildren(...s.objects.map(id=>{const b=document.createElement('button');b.type='button';b.textContent=chipName(id)+' ×';b.dataset.object=id;b.setAttribute('aria-label','Remove pattern object '+chipName(id));b.addEventListener('click',()=>{if(!session)return;session.objects=session.objects.filter(v=>v!==id);afterChange();});return b;}));}
+ const chipName=id=>s.objectType==='features'?featureName(id):s.objectType==='components'?componentName(id):bodyName(id);const chipSig=JSON.stringify([s.objectType,s.objects.map(chipName)]);if(chips.dataset.sig!==chipSig){chips.dataset.sig=chipSig;chips.replaceChildren(...s.objects.map(id=>{const b=document.createElement('button');b.type='button';b.textContent=chipName(id)+' ×';b.dataset.object=id;b.setAttribute('aria-label','Remove pattern object '+chipName(id));b.addEventListener('click',()=>{if(!session)return;session.objects=session.objects.filter(v=>v!==id);afterChange();});return b;}));}
  let pathChips=$('pattern-path-chips');if(!pathChips){pathChips=document.createElement('div');pathChips.id='pattern-path-chips';pathChips.className='pattern-suppress-list';$('pattern-path-ref').closest('.panel-row').after(pathChips);}pathChips.hidden=s.kind!=='path';
  const pathSig=JSON.stringify(s.pathRefs);if(pathChips.dataset.sig!==pathSig){pathChips.dataset.sig=pathSig;pathChips.replaceChildren(...s.pathRefs.map((ref,i)=>{const b=document.createElement('button');b.type='button';b.textContent=(i+1)+': '+labelForPatternRef(ref)+' ×';b.setAttribute('aria-label','Remove path segment '+(i+1));b.addEventListener('click',()=>{if(!session)return;session.pathRefs.splice(i,1);afterChange();});return b;}));}
     // Kind-specific rows — show/hide via CSS data-kind selector
@@ -664,6 +708,13 @@ export function createPatternUI({ editor, viewport, container, changed, kernel =
     const hasSym = (s.kind === 'rectangular' && s.directions.some(d => d.distribution === 'symmetric'))
                || (s.kind==='circular' && s.distribution==='symmetric') || (s.kind==='path' && s.pathDistribution==='symmetric');
     const symNote = $('pattern-sym-note'); if (symNote) { symNote.hidden = !hasSym; }
+    // Components: what the step makes (instances that follow the definition, not copies).
+    const componentNote = $('pattern-component-note');
+    if (componentNote) {
+      let text = '';
+      if (s.objectType === 'components' && s.objects.length && s.bodies?.length) { try { text = componentPatternSummary(candidate(), componentName); } catch { text = ''; } }
+      componentNote.textContent = text; componentNote.hidden = !text;
+    }
 
     // Error note
     const missing = missingReference();
@@ -700,12 +751,12 @@ export function createPatternUI({ editor, viewport, container, changed, kernel =
     // Object type
     // Bodies and features are different objects: changing the type empties Objects and arms it. Features mode asks the engine now
     // what each step made, so the first face under the pointer answers at once.
-    const ot = $('pattern-object-type'); if (ot) ot.addEventListener('change', () => { if (!session || editor.state.pending) return; session.objectType = ot.value; session.objects = [];session.field='objects';session.featureHover=null; if (session.objectType === 'features') void ask({ op: 'prepare' }).catch(() => {}); afterChange(); });
+    const ot = $('pattern-object-type'); if (ot) ot.addEventListener('change', () => { if (!session || editor.state.pending) return; session.objectType = ot.value; session.objects = []; session.bodies = []; session.storedComponents = null; session.field='objects';session.featureHover=null; if (session.objectType === 'features') void ask({ op: 'prepare' }).catch(() => {}); afterChange(); });
     const bo = $('pattern-booleans'); if (bo) bo.addEventListener('change', () => { if (!session || editor.state.pending) return; session.booleans = bo.value; session.booleansChosen = true; afterChange(); });
 
     // Objects
     const objBtn = $('pattern-objects'); if (objBtn) objBtn.addEventListener('click', () => { if (!session || editor.state.pending) return; arm('objects'); });
-    const objClr = $('pattern-objects-clear'); if (objClr) objClr.addEventListener('click', () => { if (!session || editor.state.pending) return; session.objects = []; afterChange(); });
+    const objClr = $('pattern-objects-clear'); if (objClr) objClr.addEventListener('click', () => { if (!session || editor.state.pending) return; session.objects = []; session.bodies = []; afterChange(); });
 
     // Dir rows
     for (const n of [1, 2]) {
@@ -761,7 +812,7 @@ export function createPatternUI({ editor, viewport, container, changed, kernel =
  // A selected Objects feature: its timeline step shows pressed.
  function featurePicked(index){const id=editor.state.features[index]?.id;return Boolean(session&&session.objectType==='features'&&id&&session.objects.includes(id));}
  function pickFeature(index){if(!canPickFeature(index))return;const id=editor.state.features[index].id;session.objects=session.objects.includes(id)?session.objects.filter(v=>v!==id):[...session.objects,id];afterChange();}
- function pickBody(id){if(!id||!session||session.field!=='objects')return;if(session.objectType==='features'){const i=editor.state.features.findIndex(f=>f.id===id);pickFeature(i);return;}session.objects=session.objects.includes(id)?session.objects.filter(v=>v!==id):[...session.objects,id];afterChange();}
+ function pickBody(id){if(!id||!session||session.field!=='objects')return;if(session.objectType==='components'){pickComponentOfBody(id);return;}if(session.objectType==='features'){const i=editor.state.features.findIndex(f=>f.id===id);pickFeature(i);return;}session.objects=session.objects.includes(id)?session.objects.filter(v=>v!==id):[...session.objects,id];afterChange();}
  function pickSketch(sketchId,entityId){if(!session)return;const ref={sketch:sketchId,entity:entityId};if(session.field==='path'){session.pathRefs.push(ref);session.pathLabels.push('Sketch entity');}else if(session.field==='axis'){session.axis=ref;session.axisLabel='Sketch entity';}else if(session.field.startsWith('dir')){const n=session.field==='dir1-ref'?0:1;session.directions[n].reference=ref;session.directions[n].refLabel='Sketch entity';}else return;session.hover=null;afterChange();}
  function draw(){
  if(!session||!editor.state.draft){handles.draw([]);return;}
@@ -775,6 +826,6 @@ export function createPatternUI({ editor, viewport, container, changed, kernel =
  handles.draw(items);updateSuppressOverlay(overlayHost,viewport,container,session,mesh,editor.state.draft.id,afterChange);
  }
   return { panelMessage, get active() { return isActive(); }, get isDraft() { return isDraft(); }, get session() { return session; },
-           start, editExisting, visibleMesh, draw, pickSketch, pickBody, canPickFeature, featurePicked, pickFeature, pickAt, pickOriginAxis, pickConstructionRow, cancel, confirm, key, render: renderPanel, attachListeners,
+           start, editExisting, visibleMesh, draw, pickSketch, pickBody, pickComponent, selectedBodies, canPickFeature, featurePicked, pickFeature, pickAt, pickOriginAxis, pickConstructionRow, cancel, confirm, key, render: renderPanel, attachListeners,
            pointerMove, pointerLeave, edgeLines, faceTint, faceSignature, dataset, prompt };
 }

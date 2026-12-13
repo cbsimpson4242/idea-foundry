@@ -870,7 +870,7 @@
         <section id="pattern-panel" role="group" aria-label="Pattern" data-kind="rectangular" hidden>
           <header><span aria-hidden="true">&#8722;</span> <span id="pattern-title">RECTANGULAR PATTERN</span></header>
           <div class="panel-row"><span class="row-label">Object Type</span>
-            <select id="pattern-object-type" aria-label="Pattern object type"><option value="bodies">Bodies</option><option value="features">Features</option></select></div>
+            <select id="pattern-object-type" aria-label="Pattern object type"><option value="bodies">Bodies</option><option value="features">Features</option><option value="components" title="Each instance is an instance of the component: it follows every edit of the component (the definition)">Components</option></select></div>
           <div class="panel-row" hidden><span class="row-label">Booleans</span>
             <select id="pattern-booleans" aria-label="Pattern Booleans" title="Combined applies every instance that changes a body in one Boolean: much faster for many instances, the same solid, with its faces numbered differently. New patterns combine. Changing it on an existing step can break face references made after it: Speed Up Pattern (timeline menu) checks that first."><option value="per-instance">One per instance</option><option value="combined">Combined</option></select></div>
           <div class="panel-row"><span class="row-label" id="pattern-objects-label">Objects</span>
@@ -953,6 +953,7 @@
             <div id="pattern-suppress-list" class="pattern-suppress-list" aria-label="Per-instance suppression"></div>
           </div>
           <p id="pattern-sym-note" class="combine-note" role="status" hidden>Symmetric uses total count including seed in solids; sketch uses count per side. Even solid totals are seed-first, not centered. Exact Fusion numeric equivalence is not yet qualified.</p>
+          <p id="pattern-component-note" class="combine-note" role="status" hidden></p>
           <p id="pattern-note" class="combine-note" role="alert" hidden></p>
           <footer><span class="info" title="Select bodies or features to repeat. Pick a direction edge or X/Y/Z. Solid symmetric total N: seed-first 0,+1,-1,+2,-2. Sketch symmetric: per-side count including source (different). Uncheck to suppress instances. Enter/OK confirms, Esc cancels." aria-hidden="true">i</span>
             <button id="pattern-ok" class="primary" type="button" disabled>OK</button><button id="pattern-cancel" type="button">Cancel</button></footer>

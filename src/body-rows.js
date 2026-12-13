@@ -154,7 +154,7 @@ export function renderSelectedRows(subCounts = new Map()) {
     if (badge) badge.textContent = [counts.faces && `${counts.faces}F`, counts.edges && `${counts.edges}E`, counts.vertices && `${counts.vertices}V`].filter(Boolean).join(' ');
     const extrudeTargets = extrudeTargetsOf();
     const role = combineSession ? (combineSession.target === id ? 'target' : combineSession.tools.includes(id) ? 'tool' : '') : extrudeTargets?.targets && TARGET_OPERATIONS.includes(extrudeTargets.operation) ? (extrudeTargets.targets.includes(id) ? 'target' : '') : splitUI?.active ? splitUI.roleOf(id) : modifyUI?.active ? modifyUI.roleOf(id) : '';
-    row.setAttribute('aria-selected', String(patternUI?.active ? patternUI.session.objects.includes(id) : combineSession || splitUI?.active || modifyUI?.active ? Boolean(role) : shellSession ? shellSession.body === id : solidAnalysisUI?.active ? solidAnalysisUI.selectedBodies().includes(id) : selection.includes(id)));
+    row.setAttribute('aria-selected', String(patternUI?.active ? patternUI.selectedBodies().includes(id) : combineSession || splitUI?.active || modifyUI?.active ? Boolean(role) : shellSession ? shellSession.body === id : solidAnalysisUI?.active ? solidAnalysisUI.selectedBodies().includes(id) : selection.includes(id)));
     if (role) row.dataset.role = role; else delete row.dataset.role;
   });
 }
@@ -196,6 +196,8 @@ export function selectComponentBodies(ids, id) {
   if (moveSession?.objectType === 'components') { toggleMoveComponent(id); return; }
   if (inspectUI?.active) { inspectUI.pickComponent(id); return; }
   if (solidAnalysisUI?.active) { solidAnalysisUI.setBodies?.(ids, id); return; }
+  // Pattern > Components: the row picks (or drops) the component.
+  if (patternUI?.active && patternUI.pickComponent(id)) { render(editor.state); return; }
   if (sketchUI?.active || inspectUI?.active || combineSession || splitUI?.active || patternUI?.active || planeSession || editor.state.draft || editor.state.pending || current().state.phase !== 'idle') return;
   setBodySelection(ids, ids.length ? [id] : []);
 }

@@ -1,3 +1,4 @@
+import { describeInstanceFeature, instanceFeatureName, isInstanceFeature, validateInstanceFeature } from './instance.js';
 import { isShell, validateShell, shellEqual, describeShell } from './shell.js';
 import { isThread, validateThread, threadEqual, describeThread } from './thread.js';
 import { isSplit, validateSplit, splitEqual, describeSplit, resolveSplit } from './split.js';
@@ -137,7 +138,7 @@ export function resolveFeatures(features) {
 // undo a failed step passes a copy (timeline.js plans each step once this way instead of resolving its whole prefix again).
 export const stepReplacesResolved = (feature) => isMotionLink(feature) || (isMove(feature) && Boolean(feature.sketches?.length));
 export function resolveFeatureStep(feature, resolved, ids) {
-  if (isAssetFeature(feature)) { resolved.push(feature); return; }
+  if (isAssetFeature(feature) || isInstanceFeature(feature)) { resolved.push(feature); return; }
   // Assemble (joint-math.js): joints resolve their origins in the kernel; a motion link sets its second joint's linked value.
   if (isMotionLink(feature)) { resolved.push(applyMotionLink(feature, resolved)); return; }
   if (isAssemblyFeature(feature)) { resolved.push(feature); return; }
@@ -187,6 +188,7 @@ export function validateFeature(feature) {
   validateFeatureShape(feature);
 }
 function validateFeatureShape(feature) {
+  if (isInstanceFeature(feature)) { validateInstanceFeature(feature); return; }
   if (isAssemblyFeature(feature)) { validateAssemblyFeature(feature); return; }
   if (isShell(feature)) { validateShell(feature); return; }
   if (isThread(feature)) { validateThread(feature); return; }
@@ -267,6 +269,7 @@ export function describeSketch(feature) {
 }
 
 export function describeFeature(feature) {
+  if (isInstanceFeature(feature)) return describeInstanceFeature(feature);
   if (isAssemblyFeature(feature)) return describeAssemblyFeature(feature);
   if (isShell(feature)) return describeShell(feature, formatMm);
   if (isThread(feature)) return describeThread(feature);
@@ -332,6 +335,7 @@ export function featureName(features, id) {
   const { type } = features[index];
   if (isAssemblyFeature(features[index])) return assemblyFeatureName(features, index);
   if (isAssetFeature(features[index])) return features[index].name??(type==='validate'?'Validate':type==='mesh-convert'?'Convert Mesh to Solid':'Mesh Face Groups');
+  if (isInstanceFeature(features[index])) return instanceFeatureName(features, index);
   if (type === 'split') return `Split ${features.slice(0, index + 1).filter(isSplit).length}`;
   if (isFaceOp(features[index])) return `${faceOpLabel(type)} ${features.slice(0, index + 1).filter((feature) => feature.type === type).length}`;
   if (type === 'shell') return `Shell ${features.slice(0, index + 1).filter(isShell).length}`;

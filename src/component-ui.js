@@ -13,7 +13,7 @@ const esc = (value) => String(value).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', 
 // Browser > Components: the real component tree of the document (state.metadata.assembly). Every change is one editor.setMetadata
 // call, so it is one global Undo step and never touches geometry; there is no second history. Moving a component selects its bodies
 // (recursively) and hands over to the existing Move command.
-export function createComponentUI({ editor, host, container, getBodyIds, getSelection, selectBodies, moveBodies, changed, notify, linkOf = () => null, linkStatus = () => 'unknown', ground = null, documentName = null, partOf = () => null, partMenu = () => [] }) {
+export function createComponentUI({ editor, host, container, getBodyIds, getSelection, selectBodies, moveBodies, changed, notify, linkOf = () => null, linkStatus = () => 'unknown', ground = null, documentName = null, partOf = () => null, partMenu = () => [], instanceOf = () => null, instanceMenu = () => [], beforeRemove = () => true }) {
   // Fusion's tree: the document row is the root component; its own bodies sit in the top-level Bodies folder and every other
   // component follows the root folders, each with a caret, its own Bodies folder and its child components nested inside it.
   const folder = host.querySelector('#browser-components');
@@ -99,6 +99,14 @@ export function createComponentUI({ editor, host, container, getBodyIds, getSele
     selectBodies(componentRows(known, getBodyIds()).find((row) => row.id === id)?.bodies ?? [], id);
   };
 
+  // Delete Component: a definition of instances is not deleted while they follow it (instances-ui.js asks what to do instead).
+  function removeComponent(id) {
+    if (locked()) { notify('Finish or cancel the current command before changing components.', true); return false; }
+    if (!beforeRemove(id)) return false;
+    if (active === id) active = ROOT;
+    return act({ type: 'remove', component: id });
+  }
+
   // ---- context menu ---------------------------------------------------------------------------
   function openMenu(id, anchor) {
     const known = assembly();
@@ -117,6 +125,8 @@ export function createComponentUI({ editor, host, container, getBodyIds, getSele
       ['remove', 'Delete Component', !isRoot],
       // Linked parts (parts-ui.js): Save as Part…, and on a linked part Get Latest, Open Part, Break Link…; on the root Linked Parts…
       ...partMenu(id).map(([key, text, enabled]) => [`part:${key}`, text, enabled]),
+      // Instances (instances-ui.js): Copy, Paste Instance, Paste New; on an instance Make Independent and Make Definition.
+      ...instanceMenu(id).map(([key, text, enabled]) => [`instance:${key}`, text, enabled]),
     ];
     menu.replaceChildren(...items.map(([key, text, enabled]) => {
       const item = document.createElement('button');
@@ -142,6 +152,12 @@ export function createComponentUI({ editor, host, container, getBodyIds, getSele
     if (!button || button.disabled) return;
     const id = menu.dataset.component;
     closeMenu();
+    if (button.dataset.action.startsWith('instance:')) {
+      const item = instanceMenu(id).find(([key]) => `instance:${key}` === button.dataset.action);
+      await item?.[3]?.();
+      changed();
+      return;
+    }
     if (button.dataset.action.startsWith('part:')) {
       const item = partMenu(id).find(([key]) => `part:${key}` === button.dataset.action);
       await item?.[3]?.();
@@ -157,7 +173,7 @@ export function createComponentUI({ editor, host, container, getBodyIds, getSele
       ground: () => ground?.(id, !assembly().components.find((item) => item.id === id)?.grounded),
       rename: () => rename(id),
       reparent: () => reparent(id),
-      remove: () => { if (active === id) active = ROOT; act({ type: 'remove', component: id }); },
+      remove: () => removeComponent(id),
     }[button.dataset.action];
     await run?.();
     changed();
@@ -181,6 +197,11 @@ export function createComponentUI({ editor, host, container, getBodyIds, getSele
   const twist = (key, label) => `<button type="button" class="tree-twist" data-twist="${esc(key)}" aria-expanded="${!collapsed.has(key)}" aria-label="Expand or collapse ${esc(label)}">${collapsed.has(key) ? '▸' : '▾'}</button>`;
   // A linked part's chain mark ({ mark, state, text } from parts-ui.js): distinct from the library's `lib` badge; a warning variant when
   // a newer save exists, the words in its tooltip.
+  // An instance's or a definition's mark (instances-ui.js): the words in its tooltip.
+  const instanceMarkOf = (row) => {
+    const mark = instanceOf(row);
+    return mark ? `<span class="component-instance" data-kind="${esc(mark.kind)}" title="${esc(mark.text)}" aria-label="${esc(mark.text)}">${mark.kind === 'instance' ? '⧉' : `⧉${mark.count}`}</span>` : '';
+  };
   const partMark = (row) => {
     const part = partOf(row);
     return part ? `<span class="component-part" data-state="${esc(part.state)}" title="${esc(part.text)}" aria-label="${esc(part.text)}"><svg class="icon" aria-hidden="true"><use href="#i-part-link" /></svg>${esc(part.mark)}</span>` : '';
@@ -198,7 +219,7 @@ export function createComponentUI({ editor, host, container, getBodyIds, getSele
     const linkState = (row) => { const link = links.get(row.id); return link ? [link.id, link.version, linkStatus(link)] : null; };
     const groundedOf = (row) => Boolean(known.components.find((component) => component.id === row.id)?.grounded);
     const next = JSON.stringify([rows.map((row) => [row.id, row.name, row.depth, row.hidden, row.effectiveHidden, row.swatch, row.directBodies, row.bodies.length, row.shown, linkState(row), groundedOf(row)]),
-      rows.map((row) => row.bodies.length > 0 && row.bodies.every((body) => selected.has(body))), active, disabled, docLabel(), rows.map((row) => partOf(row)), selected.size > 0, [...collapsed].sort(), [...hiddenBodies].sort()]);
+      rows.map((row) => row.bodies.length > 0 && row.bodies.every((body) => selected.has(body))), active, disabled, docLabel(), rows.map((row) => partOf(row)), rows.map((row) => instanceOf(row)), selected.size > 0, [...collapsed].sort(), [...hiddenBodies].sort()]);
     if (next !== signature) {
       signature = next;
       tree.querySelectorAll('.component-row:not(#browser-root), .component-bodies').forEach((row) => row.remove());
@@ -230,6 +251,7 @@ export function createComponentUI({ editor, host, container, getBodyIds, getSele
           + `<span class="component-count" aria-hidden="true">${row.shown === row.bodies.length ? row.bodies.length : row.shown + '/' + row.bodies.length}</span>`
           + (links.get(row.id) ? `<span class="component-link" data-missing="${linkState(row)[2] === 'missing'}" title="${linkState(row)[2] === 'missing' ? 'Missing source: the library entry was deleted. This component keeps its geometry.' : `Local library · version ${links.get(row.id).version}`}">${linkState(row)[2] === 'missing' ? 'lib ⚠' : 'lib'}</span>` : '')
           + (isRoot ? '' : partMark(row))
+          + (isRoot ? '' : instanceMarkOf(row))
           + (groundedOf(row) ? '<span class="component-ground" title="Grounded: joints and dragging never move this component" aria-label="grounded">📌</span>' : '')
           + (isRoot ? `<button type="button" id="component-new" class="folder-action" data-act="new" aria-label="Create Component" title="Create Component"${disabled ? ' disabled' : ''}>+</button>` : '')
           + `<button type="button" class="component-more" data-act="menu" aria-haspopup="menu" aria-label="${esc(row.name)} actions" title="Component actions">⋯</button>`;
@@ -307,7 +329,7 @@ export function createComponentUI({ editor, host, container, getBodyIds, getSele
     if (!row) return;
     const id = row.dataset.component;
     if (event.key === 'F2' && id !== ROOT) { event.preventDefault(); void rename(id); }
-    if (event.key === 'Delete' && id !== ROOT && !locked()) { event.preventDefault(); act({ type: 'remove', component: id }); }
+    if (event.key === 'Delete' && id !== ROOT && !locked()) { event.preventDefault(); removeComponent(id); }
     // Arrow keys open and close a component, like a tree.
     if ((event.key === 'ArrowRight' || event.key === 'ArrowLeft') && id !== ROOT && (event.key === 'ArrowRight') === collapsed.has(id)) { event.preventDefault(); toggle(id); }
   });
@@ -381,7 +403,7 @@ export function createComponentUI({ editor, host, container, getBodyIds, getSele
   document.addEventListener('dragend', clearDrop);
 
   return {
-    render, select, createFromSelection, closeMenu, rename, act, bodyPlace, toggle,
+    render, select, createFromSelection, closeMenu, rename, act, bodyPlace, toggle, removeComponent,
     isCollapsed: (key) => collapsed.has(key),
     // What this tree shows of one document (document tabs keep it while their tab is not shown): its collapsed nodes and the active
     // component.

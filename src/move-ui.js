@@ -420,8 +420,10 @@ export function editFaceEdit(index) {
   if (!canOpenEdit() || !isFaceEdit(feature)) return;
   beginFaceEdit(index, feature);
 }
-export function startMove() {
+// `options.copy`: start with Create Copy on (Paste New, instances-ui.js). A click on the button passes its event, which is no option.
+export function startMove(options = null) {
   if (!canStartMove()) return;
+  const copy = options?.copy === true;
   const state = editor.state;
   if (!selection.length && selectedKeys.length) {
     const picked = selectedFaceForEdit(state);
@@ -439,7 +441,7 @@ export function startMove() {
   setSelectedEdgeKeys([]);
   setPreselectKey(null);
   if (components.length) {
-    setMoveSession({ ...newMoveSession('free', 'components'), components });
+    setMoveSession({ ...newMoveSession('free', 'components'), components, ...(copy ? { copy: true } : {}) });
   } else if (sketches.length && !selection.length) {
     setMoveSession({ ...newMoveSession('free', 'sketches'), sketches });
     setSelectionList([]);

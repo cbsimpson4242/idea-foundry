@@ -76,10 +76,34 @@ function blockEdge(rng, part) {
 
 // One random change of `features` -> [description, next features] (null when nothing applies). `bodies`: the ids the current
 // document's result has.
-function mutate(rng, features, serial, parts, bodies = [], faces = []) {
-  const kind = rng.pick(KINDS);
+// With `model.instances` (docs/INSTANCES.md) the changes also place a block again (an Instance step, translated or turned), move an
+// instance body, and make one independent; the plain run keeps its own sequence of kinds.
+const INSTANCE_KINDS = [...KINDS, 'instance', 'instance', 'instance', 'move-instance', 'move-instance', 'independent'];
+function mutate(rng, features, serial, parts, bodies = [], faces = [], kinds = KINDS) {
+  const kind = rng.pick(kinds);
   const insert = (at, step, what) => [what, [...features.slice(0, at), step, ...features.slice(at)], kind];
   const later = (from) => from + rng.int(features.length - from + 1);
+  if (kind === 'instance') {
+    // A whole block placed again, after it is made (later steps that change it reach the instance; one that severs it is refused).
+    const blocks = bodies.filter((id) => partOf(id) !== null && !id.includes('.') && !id.includes(':'));
+    if (!blocks.length) return null;
+    const body = rng.pick(blocks);
+    const part = partOf(body);
+    const [u, v] = partOrigin(part);
+    const at = later(features.findIndex((feature) => feature.id === `b${part}`) + 1);
+    const turn = rng.chance(0.3) ? [0, 0, rng.pick([90, 45, 180])] : [0, 0, 0];
+    const step = { id: `i${serial}`, type: 'instance', of: `component-${part}`, bodies: [body], transform: { t: [rng.int(41) - 20, rng.int(41) - 20, 30 + rng.int(20)], r: turn, pivot: [u + 20, v + 20, 0] } };
+    return insert(at, step, `instance ${step.id} of ${body} at ${at} turned ${turn}`);
+  }
+  if (kind === 'move-instance' || kind === 'independent') {
+    const placed = bodies.filter((id) => /^i\d+:/.test(id));
+    if (!placed.length) return null;
+    const body = rng.pick(placed);
+    const at = later(features.findIndex((feature) => feature.id === body.split(':')[0]) + 1);
+    if (kind === 'independent') return insert(at, { id: `n${serial}`, type: 'make-independent', bodies: [body] }, `make ${body} independent at ${at}`);
+    const move = { id: `m${serial}`, type: 'move', bodies: [body], t: [rng.int(21) - 10, rng.int(21) - 10, rng.int(11)], r: rng.chance(0.3) ? [0, 0, 90] : [0, 0, 0], pivot: [0, 0, 0], ...(rng.chance(0.3) ? { copy: true } : {}) };
+    return insert(at, move, `${move.copy ? 'copy' : 'move'} instance ${body} by ${move.t} at ${at}`);
+  }
   if (kind === 'sever') {
     // A slab through a block (and anything on it): the block becomes two pieces, `b<part>` and `b<part>.2`.
     const part = rng.int(parts);
@@ -345,7 +369,7 @@ export function fuzzSteps({ kernel, resolveFeatures, seed = 1, operations = 100,
     for (let operation = 1; operation <= operations; operation++) {
       if (cursor > 0 && rng.chance(0.1)) { cursor--; compare(history[cursor], 'undo', operation); continue; }
       if (cursor + 1 < history.length && rng.chance(0.3)) { cursor++; compare(history[cursor], 'redo', operation); continue; }
-      const change = mutate(rng, history[cursor], operation, model.parts ?? 40, bodies[cursor], faces[cursor]);
+      const change = mutate(rng, history[cursor], operation, model.parts ?? 40, bodies[cursor], faces[cursor], model.instances ? INSTANCE_KINDS : KINDS);
       if (!change) continue;
       const [what, next] = change;
       const kind = change[2] ?? what.split(' ')[0];

@@ -3,7 +3,7 @@
 // component assembly) and the timeline marker. It is saved as one portable, versioned JSON file and reopened exactly. Evaluated
 // geometry is NOT stored: it is rebuilt by the kernel on open, so a file stays small and can never disagree with its recipe.
 //
-//   { format: 'idea-foundry-project', version: 1 … 24, app, name, savedAt, summary: { steps }, document: { features, metadata, timelinePosition } }
+//   { format: 'idea-foundry-project', version: 1 … 25, app, name, savedAt, summary: { steps }, document: { features, metadata, timelinePosition } }
 //
 // This module is pure (no DOM, no kernel): everything a file contains is validated here before the editor is touched.
 //
@@ -76,6 +76,9 @@
 // sheet with a key it does not know (drawing-sheet.js validateSheet), so without a new version it would say "The drawings are
 // invalid" instead of asking for a newer app. A project whose sheets have neither key is written as before (the version its names and
 // other features need: 20 to 23). Their references store names as every picker does, `full: 23` included.
+// 25: instances (instance.js; docs/INSTANCES.md): the steps `instance` (a component placed again, following its definition),
+// `make-independent` and `instance-definition`; an older app would refuse them as unknown steps. A project without them is written
+// as before (the version its other features and metadata need).
 import { validateFeature } from './document.js';
 import { fullNamesVersion } from './face-names.js';
 import { usesAssemblyVersion12 } from './joint-math.js';
@@ -96,9 +99,10 @@ import { usesParameters, validateParameterData } from './parameters.js';
 import { hasProjectLinks } from './part-model.js';
 import { usesDrawings, validateDrawings } from './drawing-sheet.js';
 import { usesAnnotations } from './drawing-annotations.js';
+import { INSTANCE_VERSION, usesInstances } from './instance.js';
 
 export const PROJECT_FORMAT = 'idea-foundry-project';
-export const PROJECT_VERSION = 24;
+export const PROJECT_VERSION = 25;
 export const PROJECT_EXTENSION = '.foundry.json';
 export const DEFAULT_PROJECT_NAME = 'Untitled';
 export const MAX_PROJECT_BYTES = 400 * 1024 * 1024;
@@ -166,7 +170,7 @@ function usesVersion10(feature, features) {
   return feature?.type === 'pattern' && feature.objectType === 'features' && (feature.objects ?? []).some((id) => PATTERN_V10_SOURCES.has(features.find((item) => item.id === id)?.type));
 }
 // The lowest file version that describes these features (see the header).
-export const projectVersionFor = (features, metadata = {}) => usesAnnotations(metadata) ? 24 : Math.max(0, ...features.map(fullNamesVersion)) || (features.some(isMixedExtrude) ? 21 : usesDrawings(metadata) ? 20
+export const projectVersionFor = (features, metadata = {}) => usesInstances(features) ? INSTANCE_VERSION : usesAnnotations(metadata) ? 24 : Math.max(0, ...features.map(fullNamesVersion)) || (features.some(isMixedExtrude) ? 21 : usesDrawings(metadata) ? 20
   : features.some(usesTextVersion) ? 19 : features.some(usesTargets) ? 18 : features.some((feature) => multiBodyIds(feature)) ? 17 : features.some((feature) => feature?.type === 'hole' && feature.center !== undefined) ? 16 : features.some((feature) => feature?.type === 'pattern' && feature.booleans !== undefined) ? 15 : hasProjectLinks(features) ? 14 : features.some((feature) => feature?.type === 'extrude' && feature.extraFaces?.length) ? 13 : usesAssemblyVersion12(features, metadata) ? 12 : usesParameters(features, metadata) ? 11 : features.some((feature) => usesVersion10(feature, features)) ? 10 : features.some(usesMoveVersion9) || usesAppearance(metadata) || usesMaterials(metadata) ? 9 : usesVersion8(features) ? 8 : features.some((feature) => isFaceOp(feature) || usesRoundOptions(feature)) ? 7 : features.some((feature) => CREATE_V6_TYPES.includes(feature?.type)) ? 6 : features.some(usesVersion5) ? 5 : features.some(isForm) ? 4 : features.some(usesVersion3) ? 3 : features.some((feature) => hasExtrudeOptions(feature) ||
   (['profile-extrude', 'extrude', 'box', 'cylinder'].includes(feature?.type) && feature.operation === 'intersect')) ? 2 : 1);
 

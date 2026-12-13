@@ -322,6 +322,44 @@ Run the browser suites with `npm run test:browser:component-inspect` (set `CHROM
 
 **With the timeline.** Everything Inspect asks the kernel about (Measure picks, Section, Center of Mass, Interference, manufacturing and surface maps, library capture and search, STEP import, Validate) is about the model on screen: the steps before the marker that are not suppressed and could be built. A step rolled back, suppressed or broken is not pickable, measurable or captured, and retained analyses and Design Advice follow it: they go stale when their geometry leaves the model and recover by their original references when the marker returns or Undo brings the step back. Component metadata (ownership, colors, names, visibility) is part of the same global Undo/Redo history, restores the marker it was made at, and never retargets a later body onto a deleted step's component (feature ids are never reused). Inserting an STL, STEP, fastener or library component while rolled back puts one asset step and its new component at the marker in a single transaction and keeps the later steps. An asset's name is its identity: it can be renamed from the timeline, never cleared. Timeline tiles show one swatch per owning component. While an Inspect, component-library or asset command is running the timeline is locked like any other command. `npm run test:browser:timeline` runs these integration cases in both builds. Fillet and Chamfer rounds (one handle, or A and B for two sizes and elliptical fillets) are ordinary timeline steps: Inspect measures, sections and weighs the true blend, the outline drawn along its faces is display only (not pickable, not a model triangle, gone with the step), and the round handles are hidden while Inspect owns the pointer.
 
+## Instances (Copy, Paste, Paste New, Make Independent)
+
+One component placed several times, where every placement follows the definition's edits (Fusion's occurrences). Stage A1 of
+[INSTANCES.md](INSTANCES.md); the component pattern, the bill of materials, edits picked on an instance, instances of linked parts and
+STEP instancing come later (A2, A3).
+
+- **Copy / Paste.** Select a component (its Browser row, or bodies of it) and press **Ctrl+C**, then **Ctrl+V**: an *Instance* step
+  places its bodies again, as a new component named `Bracket:2` (`Bracket:3`, … the first free name) beside the original, and Move
+  starts on it, as Insert Part does: place it, or press Esc to leave it where it is. The step and the component are one Undo step.
+  Pasting a copied instance places its definition again, from where the copied instance is. A component with sub-components, or
+  with a mesh body, is refused with the reason (use Paste New). The component menu has Copy, Paste Instance and Paste New too.
+- **Paste New** (**Ctrl+Shift+V**): an independent copy: Move with Create Copy starts on the copied component.
+- **Edit one, edit all.** The original component is the *definition*. Every step that changes one of its bodies after the Instance
+  step (a cut, a fillet, a Join into it, an edited earlier step) changes every instance, at its own place. Moving the definition
+  moves only the definition; moving an instance (Move, Align, joints, rigid groups, dragging) moves only that instance, which keeps
+  following its definition. Move with Create Copy and Paste New always make independent copies, including when the source is
+  itself an instance.
+- **What may not change an instance** (A1). A step that names an instance body to change it (Fillet, Chamfer, Shell, Thread, a face
+  edit, Combine, a Pattern or Mirror of bodies, an Extrude or Hole into it) is refused: *Body f7:f1 is an instance: this step cannot
+  change it. Edit the definition (every instance follows), or make the instance independent first.* A Join, Cut or Intersect never
+  reaches an instance by itself (a cut placed only on an instance removes nothing). Sketches, construction geometry, Measure,
+  Section, Interference, drawings and exports use an instance as any body.
+- **Make Independent** (component menu of an instance): from this point of the timeline on the instance is an ordinary body,
+  exactly what Move with Create Copy makes (its id and face names kept), and can be edited on its own. One step, one Undo.
+- **Make Definition** (component menu of an instance): the instance takes over from its definition; every other instance follows it
+  instead, and nothing moves. The former definition is then an ordinary body.
+- **Deleting a definition.** Delete Component of a definition is refused while instances follow it; the dialog offers *Make
+  Bracket:2 the definition and delete*, which does both in one Undo step. A step that removes a definition body (Remove, a
+  Combine that consumes it) or splits it into several bodies fails at that step, naming the instances, until an instance is made the
+  definition or the instances are made independent.
+- **The Browser** marks an instance component (⧉, *Instance of Bracket*) and a definition (⧉ with the count, *Definition of 2
+  instances*). Visibility, colour, name and grounding are each instance's own (ordinary component metadata).
+- **Files.** A project with an Instance, Make Independent or Make Definition step is file version 25; any other project is written as
+  before. Copies, patterns and insertions in older files stay what they were: nothing is converted.
+- **The engine.** An instance body is a real body: its definition's shape under the instance's placement (shared geometry when the
+  placement only translates), with face names under the Instance step's prefix (`f7:copy#f1:end`) and its own id `f7:f1`. Step
+  reuse treats every step after the first instance as reading every body, so it replays what a definition edit may reach.
+
 ## Linked parts (Insert Part, Get Latest, Save as Part)
 
 With a project store (see *Projects in the project store*), any project can be put into another one as a **linked part**, the way
@@ -2041,7 +2079,14 @@ The other move types and objects (file version 9; a plain Free Move or Translate
 - **Create Copy**: the selected bodies stay and moved copies are added, with stable ids `<move>:copy:<source>` (like Mirror
   and Pattern instances). The copies are rebuilt from their sources on every rebuild, so they follow upstream edits; later steps
   reference them by id. Copying components also creates one new component per copied component, "<name> (Copy)", in the same
-  Undo step. A copy that is not moved is still made (Fusion allows a coincident copy).
+  Undo step. A copy that is not moved is still made (Fusion allows a coincident copy). A copy is drawn with its source's
+  tessellation, face and edge records carried through the Move (as a Bodies pattern's copies are), in the preview, on OK and on
+  reopening alike, instead of tessellating it again.
+- **Shared geometry**: a Move, joint, Bodies pattern or import placement that only translates puts the motion on the body as an
+  OpenCascade location, so a moved body or copy shares its source's surfaces, curves and triangulation instead of holding its own
+  copy (`src/located-shape.js`). The exact body is the same (faces, face order, names, volume, later Booleans) and it comes back
+  from the geometry cache bit for bit. A motion that turns still copies the geometry: OpenCascade reads a stored rotation back
+  with its last bits changed, so a cached rotated body would differ from a rebuild.
 - **Components**: a click on a body (or a component row in the Browser) adds or removes its whole component, nested components
   included. The bodies are stored with the component ids (`components`), so re-editing shows Components.
 - **Sketch Objects**: whole sketches (a click on any of their curves, or their Browser rows). The sketch is carried rigidly:

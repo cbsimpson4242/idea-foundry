@@ -16,7 +16,9 @@ import { applyMove, validateMove } from './move-math.js';
 import { effectiveMove, faceAxisLine, resolveRefGeometry } from './move-kernel.js';
 import { bindEdgeTable, computeEdgeTable, createRecordCache, shapeFaces } from './edge-table-kernel.js';
 import { copyBodyId } from './move-refs.js';
-import { describeFace, movedDisplay, patternMaps, transformedDisplay } from './moved-display.js';
+import { describeFace, movedDisplay, patternMaps, rigidMaps, transformedDisplay } from './moved-display.js';
+import { moveMotion, movedShape, patternMotion } from './located-shape.js';
+import { createInstanceKernel } from './instance-kernel.js';
 import { chamferTypeOf, edgeKey, edgeMatches, radiusTypeOf, roundSets } from './round.js';
 import { buildEllipticTool, ellipticEnds, ellipticSupport, reachMessage } from './round-elliptic.js';
 import { filletOpenEnds, sizeLimitMessage } from './round-ends.js';
@@ -522,12 +524,13 @@ function applyOperation(feature, tool, bodies, newId = feature.id, toolNames = n
 }
 
 // A Move carries the named bodies as one rigid group: X, Y then Z rotations about the world
-// axes through the pivot (matching `rotationMatrix` in move-math.js), then the translation.
-const AXES = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-function moveSteps(move) {
-  const steps = move.r.flatMap((degrees, axis) => degrees === 0 ? [] : [(shape) => shape.rotate(degrees, move.pivot, AXES[axis])]);
-  if (move.t.some((value) => value !== 0)) steps.push((shape) => shape.translate(move.t[0], move.t[1], move.t[2]));
-  return steps;
+// axes through the pivot (matching `rotationMatrix` in move-math.js), then the translation (located-shape.js moveMotion).
+// A translation is put on the shape as a location, which shares its source's geometry; a motion that turns copies it, as before
+// (located-shape.js). `consume`: the source handle is deleted.
+function moveShape(shape, move, consume = true) {
+  const moved = movedShape(shape, moveMotion(move));
+  if (consume) shape.delete();
+  return moved;
 }
 // A body carried by a move: its shape (consumed: the caller owns `body.shape` only when `consume`) and everything tied to it.
 // `pose` is the rigid motion the body has been carried by so far (Move and joint steps): rigid groups and as-built joints restore
@@ -559,16 +562,11 @@ function movedBody(body, move, consume = true, id = body.id) {
   if (body.kind==='mesh') return { ...moveMeshBody(body,move), id, pose: carriedPose(body, move) };
   // A rigid motion keeps every face (and the face order): the faces keep their names on the moved shape.
   const names = namesOf(body);
-  let shape = consume ? body.shape : body.shape.clone();
-  for (const step of moveSteps(move)) {
-    const next = step(shape);
-    shape.delete();
-    shape = next;
-  }
+  const shape = moveShape(body.shape, move, consume);
   // Rounded faces travel with their body: carry their marks through the same rigid motion.
   let display;
   if (carryDisplays && body.display?.mesh) { try { display = movedDisplay(body.display, move, id); } catch { display = undefined; } }
-  return { ...body, display, id, shape, names: namedRecord(shape, names), moved: true, pose: carriedPose(body, move), threads:body.threads?.map(t=>transformThread(t,p=>applyMove(move,p))), fastener:transformFastener(body.fastener,p=>applyMove(move,p)), link:transformLibraryLink(body.link,p=>applyMove(move,p)), marks: (body.marks ?? []).map((mark) => ({ ...mark, center: applyMove(move, mark.center) })) };
+  return { ...body, ...(body.instance ? { instance: instances.movedPlace(body.instance, move) } : {}), display, id, shape, names: namedRecord(shape, names), moved: true, pose: carriedPose(body, move), threads:body.threads?.map(t=>transformThread(t,p=>applyMove(move,p))), fastener:transformFastener(body.fastener,p=>applyMove(move,p)), link:transformLibraryLink(body.link,p=>applyMove(move,p)), marks: (body.marks ?? []).map((mark) => ({ ...mark, center: applyMove(move, mark.center) })) };
 }
 // A Move's transform is its stored one, or (Rotate about an edge, Point to Point, Point to Position, Align) the one its references
 // give at this step. Create Copy leaves the sources and appends a moved copy of each, `<move>:copy:<source>`. A sketch-only move
@@ -589,6 +587,12 @@ function moveBodies(feature, bodies, history = []) {
       const id = copyBodyId(feature, body.id);
       if (bodies.some((other) => other.id === id)) throw failure(feature, `Body ${id} already exists.`);
       const copy = { ...movedBody(body, move, false, id), id, lineage: [...new Set([body.id, ...(body.lineage ?? [])])] };
+      // Move with Create Copy (including Paste New) takes a snapshot at this step, even from a linked placement.
+      delete copy.instance;
+      // Drawn with its source's display record carried through the Move in every evaluation, preview or not, as a Bodies pattern's
+      // copies are (sourceDisplay / instanceDisplay), so a preview's copy is the one Apply and a cold replay draw.
+      const source = sourceDisplay(body);
+      if (source) copy.display = { instance: { source, move } };
       // The copy's faces are named under the Move that made it (topology-names.js copyNames), never as the source's.
       const sets = namesOf(copy);
       const named = sets ? namedRecord(copy.shape, copyNames(sets, feature.id)) : undefined;
@@ -1908,15 +1912,9 @@ const withPatternLayout = (body, metadata) => ({ ...body, patterns: [...(body.pa
 // What a pattern step (with applyFeature) makes of a body it leaves alone: a new handle on its shape with the step's layout. Step
 // reuse makes such bodies again this way (step-reuse.js); `inputs` are the step's input bodies.
 const patternKept = (body, metadata, inputs) => withLayouts(withPatternLayout(clonePatternBody(body), metadata), inputs, layoutsOf(inputs));
-function transformedPatternShape(shape, transform) {
-  let next = shape.clone();
-  try {
-    const { degrees, point, axis } = transform.rotation;
-    if (Math.abs(degrees) > 1e-10) { const rotated = next.rotate(degrees, point, axis); next.delete(); next = rotated; }
-    if (transform.translation.some(v => Math.abs(v) > 1e-10)) { const translated = next.translate(...transform.translation); next.delete(); next = translated; }
-    return next;
-  } catch (error) { next.delete(); throw error; }
-}
+// A pattern instance's shape: the source carried by the instance's transform (a location when it only translates; located-shape.js);
+// the source is not consumed.
+const transformedPatternShape = (shape, transform) => movedShape(shape, patternMotion(transform));
 // A Bodies-pattern copy is drawn with its source's display record (tessellation, volume, face and edge records) carried through the
 // copy's rigid transform (moved-display.js transformedDisplay) instead of tessellating and reading every face and edge of each copy
 // from OCCT again: that was most of a many-instance preview after the coincidence test. Every evaluation (preview, Apply, open, a
@@ -1927,8 +1925,9 @@ function transformedPatternShape(shape, transform) {
 // no kind and a `kind: 'solid'` body (an imported STEP / BRep solid, a linked or library part, a fastener, a mesh converted to a
 // solid) are drawn by the same displayBody path, so the carried record is the one tessellating the copy gives (to rounding). Surface
 // and mesh bodies never get here (a pattern refuses them); null for them, and when there is no record.
+// A Move's copy is drawn the same way (moveBodies), from its source's record carried through the Move.
 // `setPatternInstancing(false)` (tests only; the app never calls it) tessellates every copy instead, the record a carried one is
-// compared with (tests/pattern-instances.test.js).
+// compared with (tests/pattern-instances.test.js, tests/located-shape.test.js).
 let patternInstancing = true;
 export function setPatternInstancing(on = true) { patternInstancing = on !== false; }
 function sourceDisplay(body) {
@@ -1937,10 +1936,10 @@ function sourceDisplay(body) {
 }
 // Fill a copy's record from its source's; false (and the copy is tessellated) when that record is a provisional one here.
 function instanceDisplay(display, id) {
-  const { source, transform } = display.instance;
+  const { source, transform, move } = display.instance;
   delete display.instance;
   if (!source?.mesh || (source.carried && !carryDisplays)) return false;
-  const made = timed('pattern:instances', () => transformedDisplay(source, patternMaps(transform), id));
+  const made = timed('pattern:instances', () => transformedDisplay(source, move ? rigidMaps(move) : patternMaps(transform), id));
   Object.assign(display, made);
   if (timing) timing.instanced = (timing.instanced ?? 0) + 1;
   return true;
@@ -2145,9 +2144,7 @@ function carryRecords(pattern, records, feature, move) {
     if (!touched.length) continue;
     if (touched.length !== prior.affected.length) throw failure(pattern, 'A later Move only carries part of a selected operation; select an unambiguous operation group.');
     for (const item of prior.shapes) {
-      let shape = item.shape;
-      for (const step of moveSteps(move)) { const next = step(shape); shape.delete(); shape = next; }
-      item.shape = shape;
+      item.shape = moveShape(item.shape, move);
     }
     if (prior.marks) prior.marks = prior.marks.map(mark => ({ ...mark, center: applyMove(move, mark.center) }));
   }
@@ -2509,10 +2506,27 @@ function patternBodies(feature, bodies, history) {
   finally { free(records.flatMap(r => r.shapes.map(s => s.shape))); }
 }
 
+// What instance-kernel.js uses of the engine. An instance's placement is applied as a move (joint-math.js moveOf), the same way at the
+// instance step and whenever its definition changes, so both give the same shape.
+const instances = createInstanceKernel({
+  failure,
+  placedShape: (shape, place) => movedShape(shape, moveMotion(moveOf(place))),
+  namedCopy: (shape, definition, prefix) => { const sets = namesOf(definition); return sets ? namedRecord(shape, copyNames(sets, prefix)) : undefined; },
+  displayOf: (definition, place) => { const source = sourceDisplay(definition); return source ? { instance: { source, move: moveOf(place) } } : undefined; },
+  carried: (definition, place) => {
+    const move = moveOf(place), point = (p) => applyMove(move, p);
+    return { threads: definition.threads?.map((t) => transformThread(t, point)), fastener: transformFastener(definition.fastener, point), link: transformLibraryLink(definition.link, point), marks: (definition.marks ?? []).map((mark) => ({ ...mark, center: point(mark.center) })) };
+  },
+  isRigidStep: (feature) => rigidStep(feature),
+  isMesh: (body) => body.kind === 'mesh',
+  free: (shape) => { try { shape?.delete(); } catch { /* already gone */ } },
+});
 // Returns the new body list. `bodies` shapes are consumed only on success.
 function applyFeature(feature, bodies, history = []) {
   const layouts = layoutsOf(bodies);
-  const next = applyFeatureGeometry(feature, bodies, history);
+  // Instances (instance-kernel.js): instance steps, and every other step kept away from instance bodies it may not change, with each
+  // instance following its definition afterwards.
+  const next = instances.guard(feature, bodies, (given) => applyFeatureGeometry(feature, given, history));
   // Layout belongs to document history, not to one surviving shape. Keep it
   // through downstream moves, Boolean replacement and dress-ups as well.
   return next.map(body => withLayouts(body, bodies, layouts));
@@ -2738,6 +2752,8 @@ function meshBodies(bodies, features) {
     ...(Object.keys(roundFrames).length ? { roundFrames } : {}),
     ...(Object.keys(roundNotes).length ? { roundNotes } : {}),
     ...(bodies.some(b => b.patterns?.length) ? { patterns: [...new Map(bodies.flatMap(b => b.patterns ?? []).map(p => [p.id, p])).values()] } : {}),
+    // Each instance body, its definition body and its placement (instance-kernel.js); absent without instances.
+    ...(bodies.some(instances.isInstance) ? { instances: instances.report(bodies) } : {}),
   };
 }
 
@@ -3013,13 +3029,7 @@ function replayBodies(input, from = null, onStep = null, features = [...input]) 
 const PROVENANCE_TOOL_STEPS = (feature) => (BUILDERS[feature.type] || isExtrude(feature) || isProfileExtrude(feature) || isForm(feature) || isPipe(feature)) && feature.operation !== 'cut';
 const rigidStep = (feature) => feature.type === 'move' || isAssemblyFeature(feature);
 const removesOnly = (feature) => isHole(feature) || (feature.operation === 'cut' && (Boolean(BUILDERS[feature.type]) || isExtrude(feature) || isProfileExtrude(feature) || isForm(feature) || isPipe(feature)));
-function transportedShape(shape, transform) {
-  let next = shape.clone();
-  try {
-    for (const step of moveSteps(moveOf(transform))) { const moved = step(next); next.delete(); next = moved; }
-    return next;
-  } catch (error) { next.delete(); throw error; }
-}
+const transportedShape = (shape, transform) => moveShape(shape, moveOf(transform), false);
 function fusedOf(shapes) {
   if (shapes.length === 1) return shapes[0].clone();
   const union = fuseAll(shapes);
@@ -3474,7 +3484,7 @@ export function createDocumentEvaluator(limits = {}) {
             // Steps from `staleFrom` on were resolved again: each is keyed once, as the replay reaches it.
             if (index >= staleFrom) keys[index] = keysOf([features[index]], true)[0];
             const history = historyBefore(features, index);
-            if (index === inferIndex) bodies = replayStep(features, index, bodies, history, (step, given) => (isMixedExtrude(step) ? extrudeFace(step, given, history, inference) : (isForm(step) ? formBodies : isPipe(step) ? pipeBodies : extrudeProfiles)(step, given, inference, history)), false);
+            if (index === inferIndex) bodies = replayStep(features, index, bodies, history, (step, given) => instances.guard(step, given, (kept) => (isMixedExtrude(step) ? extrudeFace(step, kept, history, inference) : (isForm(step) ? formBodies : isPipe(step) ? pipeBodies : extrudeProfiles)(step, kept, inference, history))), false);
             else if (reusing) {
               // The step's recorded result when its own inputs are unchanged; otherwise it runs (and is recorded).
               const stepInput = bodies;

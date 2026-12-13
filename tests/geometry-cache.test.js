@@ -133,6 +133,24 @@ test('a Features pattern added after a read entry still finds the pattern record
   evaluator.dispose();
 });
 
+test('bodies a translation located (a Move, its copy, a rectangular Bodies pattern) read back from an entry are exactly the rebuilt model', async () => {
+  const move = (id, bodies, t, copy = false) => ({ id, type: 'move', bodies, t, r: [0, 0, 0], pivot: [0, 0, 0], ...(copy ? { copy } : {}) });
+  const features = [...blocks(), move('m1', ['f1'], [0, 0, 20.125], true), move('m2', ['f4'], [-0.3, 1e-3, 5]),
+    { id: 'p1', type: 'pattern', kind: 'rectangular', objectType: 'bodies', objects: ['m1:copy:f1'], directions: [{ reference: { origin: 'Z' }, count: 2, spacing: 30 }] }];
+  const entry = await written(features);
+  const evaluator = kernel.createDocumentEvaluator();
+  evaluator.seedCheckpoint(checkpointOf(entry, brep));
+  const again = timed(evaluator, features, { accepted: true });
+  assert.equal(again.cached, features.length, 'every step came from the entry');
+  assert.deepEqual(again.mesh, cold(features));
+  // A cut through the located bodies, resumed from the entry, gives what a rebuild gives.
+  const longer = [...features, hole('f9', 30, 30, { height: 120 })];
+  const next = timed(evaluator, longer, { accepted: true });
+  assert.equal(next.replayed, 1);
+  assert.deepEqual(next.mesh, cold(longer));
+  evaluator.dispose();
+});
+
 test('anything doubtful is refused before it is trusted', async () => {
   const features = blocks();
   const keys = keysOf(features);

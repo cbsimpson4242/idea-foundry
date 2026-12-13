@@ -41,6 +41,8 @@ export function dependencyGraph(features) {
     const implicitStock = (feature.type === 'hole' || (feature.operation && feature.operation !== 'new')) && !feature.body && !feature.target;
     if (implicitStock) for (const id of stock) { refs.add(id); if (lastTouch.has(id)) refs.add(lastTouch.get(id)); }
     graph.set(feature.id, refs);
+    // An instance step makes its instance bodies (`<step>:<body>`) and changes none of the bodies it places again.
+    if (feature.type === 'instance') { for (const body of feature.bodies) lastTouch.set(`${feature.id}:${body}`, feature.id); continue; }
     if (!isSketch(feature) && !isReferenceFeature(feature)) {
       if (!isEdit(feature) && feature.operation === 'new' || feature.type === 'profile-extrude' && feature.operation === 'new' || ['mesh','fastener','import'].includes(feature.type) && !feature.targets?.length) stock.add(feature.id);
       for (const body of touches) lastTouch.set(body, feature.id);

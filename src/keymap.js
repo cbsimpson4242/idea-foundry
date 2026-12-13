@@ -9,7 +9,7 @@ const RESERVED = new Set([
   'Escape', 'Enter', 'Tab', 'Space', 'Backspace', 'Delete', 'Shift+Tab', 'Shift+Space', 'Shift+Enter',
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown',
   'Ctrl+K', 'Ctrl+Z', 'Ctrl+Y', 'Ctrl+Shift+Z', 'Ctrl+S', 'Ctrl+Shift+S', 'Ctrl+O', 'Ctrl+F1',
-  'Ctrl+C', 'Ctrl+V', 'Ctrl+X', 'Ctrl+A', 'Ctrl+R', 'Ctrl+W', 'Ctrl+T', 'Ctrl+N', 'Ctrl+Shift+R', 'Ctrl+Shift+T', 'Ctrl+Shift+N', 'Ctrl+Shift+I', 'F5', 'F11', 'F12',
+  'Ctrl+C', 'Ctrl+V', 'Ctrl+Shift+V', 'Ctrl+X', 'Ctrl+A', 'Ctrl+R', 'Ctrl+W', 'Ctrl+T', 'Ctrl+N', 'Ctrl+Shift+R', 'Ctrl+Shift+T', 'Ctrl+Shift+N', 'Ctrl+Shift+I', 'F5', 'F11', 'F12',
   // Next / Previous Document (document tabs).
   'Ctrl+Tab', 'Ctrl+Shift+Tab',
 ]);

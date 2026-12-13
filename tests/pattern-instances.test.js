@@ -81,7 +81,10 @@ test('every Bodies-pattern copy is drawn from its source record and agrees with 
   for (let k = 1; k < 5; k++) {
     // The same rigid motion as a Move with Create Copy, whose copy OCCT tessellates: a rotation about the tilted axis through (5, -3, 0).
     const degrees = 72 * k;
-    const fresh = run([...features, { id: 'm1', type: 'move', bodies: ['f1'], copy: true, t: [0, 0, 0], r: axisAngleEuler(tilted, degrees), pivot: [5, -3, 0] }]);
+    // (A Move copy is drawn from its source's record too, unless instancing is off.)
+    setPatternInstancing(false);
+    let fresh;
+    try { fresh = run([...features, { id: 'm1', type: 'move', bodies: ['f1'], copy: true, t: [0, 0, 0], r: axisAngleEuler(tilted, degrees), pivot: [5, -3, 0] }]); } finally { setPatternInstancing(true); }
     compare(mesh, patternInstanceId('p1', String(k), 'f1'), fresh, 'm1:copy:f1');
   }
 });

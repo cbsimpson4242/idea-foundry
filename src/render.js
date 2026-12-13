@@ -730,6 +730,8 @@ export function render(state, { drag: dragging = false } = {}) {
   setData('document', activeDoc?.id);
   setData('documents', documentList.size);
   setData('bodies', state.mesh ? bodyCount : null);
+  // Instances (instances-ui.js): each instance body, its definition and placement.
+  setData('instances', state.mesh?.instances ? JSON.stringify(state.mesh.instances) : null);
   if (featuresHook.features !== state.features) featuresHook = { features: state.features, text: state.features.length ? JSON.stringify(state.features.map(featureForHook)) : null };
   setData('features', featuresHook.text);
   setData('timelinePosition', state.features.length ? timelinePosition : null);

@@ -509,7 +509,9 @@ export function createStepReuse(access, limits = {}) {
     // `historyIds`: the ids of every feature before the step. -> { bodies, reused }
     // `force`: run the step even when a recording matches (it is recorded all the same).
     step({ features, index, bodies, history, historyIds, key, run, force = false }) {
-      const reach = stepReach(features[index]);
+      // Once there are instance bodies, every step reads every body: a step that changes a definition body changes its instances
+      // too (instance-kernel.js), whatever the step names.
+      const reach = bodies.some((body) => body.instance) ? stepReach(null) : stepReach(features[index]);
       const { base, declared, wants, shell } = baseOf(features, index, bodies, history, key, reach);
       if (!force) for (const entry of memo.get(base) ?? []) {
         if (matches(entry, bodies, historyIds)) return { bodies: reuse(entry, index, bodies), reused: true, ms: entry.ms };

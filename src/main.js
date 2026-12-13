@@ -43,6 +43,8 @@ import { createInspectUI } from './inspect-ui.js';
 import { analysisMenuCommands, isViewCommand } from './analysis.js';
 import { assemblyOf, componentRows, hiddenBodySet, ownerOf as componentOfBody } from './component-model.js';
 import { createComponentUI } from './component-ui.js';
+import { createInstancesUI } from './instances-ui.js';
+import './instances.css';
 import { createAssetUI } from './asset-ui.js';
 import { createLibraryUI } from './library-ui.js';
 import { installRibbon } from './ribbon.js';
@@ -731,7 +733,16 @@ if (viewport) setLibraryUI(createLibraryUI({
   getMeshBodies: () => editor.state.mesh?.bodies ?? [], getSelection: () => selection, getActiveComponent: () => componentUI?.active ?? 'root',
   canStart: () => canStartCommand(), notify: moduleNotify, changed: () => render(editor.state),
 }));
+// Instances (instances-ui.js): Copy / Paste / Paste New of components, Make Independent and Make Definition, the Browser's marks.
+const instancesUI = viewport ? createInstancesUI({
+  editor: () => editor, container, notify: moduleNotify, changed: () => render(editor.state), canStart: () => canStartCommand(),
+  selectedComponents: () => selectedComponentIds, selectedBodies: () => selection,
+  selectComponent: (id) => componentUI?.select(id), startMove: (options) => startMove(options),
+}) : null;
 if (viewport && solidAnalysisUI) setComponentUI(createComponentUI({
+  instanceOf: (row) => instancesUI?.markOf(row) ?? null,
+  instanceMenu: (id) => instancesUI?.menuOf(id) ?? [],
+  beforeRemove: (id) => instancesUI?.beforeRemove(id) ?? true,
   // The local library's mark; a linked part's link (kind 'project') has its own (partOf).
   linkOf: (body) => { const link = editor.state.mesh?.bodies.find((item) => item.id === body)?.link; return link && !link.kind ? link : null; },
   linkStatus: (link) => libraryUI?.linkStatus(link) ?? 'unknown',
@@ -1413,6 +1424,7 @@ redoButton.addEventListener('click', () => { if (!drawingUI?.editing) void edito
 fitButton.addEventListener('click', () => viewport?.fit(!['draw', 'spat'].includes(container.dataset.sketchPhase)));
 installKeyboard({
   createMenu, selectMenuButton, selectMenu, assembleMenu, propertiesPanel, modifyMenu, inspectMenu, insertMenu, constructMenu, current, closeMenu, startAnalysis, commandOpen, ribbonToggle, keymap, radialMenu, commandPalette, radialGestureAllowed, VIEW_KEYS, viewFaceButtons, setSelectMode, reachedByKeyboard, deleteTargetsViewport, deleteSelection, hideSelectedBodies, enterEdit, focusAfterEnd, confirmAndRefocus, cancelAll, confirm, setDisplayStyle,
+  instancesUI,
 });
 window.addEventListener('pagehide', (event) => {
   if (!event.persisted) { kernel.dispose(); viewport?.dispose(); }

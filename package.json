@@ -100,6 +100,7 @@
     "bench:shell-naming": "node tests/shell-naming-benchmark.js",
     "bench:face-edit-naming": "node tests/face-edit-naming-benchmark.js",
     "bench:pattern-naming": "node tests/pattern-naming-benchmark.js",
+    "bench:move-naming": "node tests/move-names-benchmark.js",
     "bench:section-live": "node tests/section-live-benchmark.js",
     "bench:open-cache": "node tests/open-cache-benchmark.js",
     "bench:geometry-share": "node tests/geometry-share-benchmark.js",

@@ -2,7 +2,7 @@ import { PRIMITIVES } from './primitives.js';
 import { NAMED_PLANES, canonicalPlane, frameOf, isValidPlane, liftPlane, planeFromNormal, planePoint } from './frames.js';
 import { coordinates, curveOf } from './sketch-model.js';
 import { parametric } from './sketch-curves.js';
-import { validFaceName } from './face-names.js';
+import { validFaceName, validRefNames } from './face-names.js';
 
 // Construction planes: reference geometry that is a timeline feature but never a body.
 //   { id, type: 'plane', method, ...references, ...value }
@@ -22,6 +22,9 @@ import { validFaceName } from './face-names.js';
 //   point  { point: 'origin' } | { xyz: [x, y, z] } | { vertex: { feature, faces: [a, b, c] } }
 //   path   an `edge` or `segment` line, or { circle: { feature, cap } }
 //   cylinder { feature }
+// A snapshot of a body's edge, vertex or curved face (`segment`, `xyz`, `curve`, `surface`) picked on a named item also stores the
+// item's persistent name in the step's `refNames` ({ [slot]: { body, name, meets? } }, face-names.js validRefNames), so the snapshot
+// follows that item when an earlier step moves it (docs/TOPOLOGY_NAMING.md).
 // Construction axes and points (construction-axes.js) add, wherever a line or point is taken:
 //   line   { construction: axisId } | { sketchLine: { sketch, entity } }
 //   point  { construction: pointId } | { sketchPoint: { sketch, point } }
@@ -160,6 +163,8 @@ export function validateConstruction(feature) {
     need(Boolean(feature.faceNames) && typeof feature.faceNames === 'object' && !Array.isArray(feature.faceNames) && Object.keys(feature.faceNames).length > 0, 'The face names of this plane are not valid.');
     for (const [slot, name] of Object.entries(feature.faceNames)) need(slots.has(slot) && feature[slot] !== undefined && validFaceName(name, { body: true }), 'The face names of this plane are not valid.');
   }
+  // The persistent names of the edges, vertices and curved faces picked for the fixed snapshots (face-names.js validRefNames).
+  if (feature.refNames !== undefined) need(validRefNames(feature, new Set(referencesOf(feature).map(([slot]) => slot))), 'The reference names of this plane are not valid.');
 }
 
 // ---- Resolution --------------------------------------------------------------------

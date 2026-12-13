@@ -30,7 +30,15 @@
 // `at` is the geometry when it was picked and `n` the number of edges (or faces) the body had then. On a rebuild the entity at the
 // index is used when it still sits at `at`, or when the body's topology count is unchanged (an upstream dimension edit moved it);
 // otherwise the reference is reported as gone (a repairable error), never replaced by a nearby guess.
+// A reference picked on a named face or edge also stores its persistent name (docs/TOPOLOGY_NAMING.md): `name`, the edge's name (an
+// edge, a vertex, an edge's midpoint, a circle's centre: topology-names.js validEdgeName) or the face's (a face, a face's centre or
+// axis: face-names.js validFaceName, without `body`), and on a vertex `meets`, the name of another edge that ends there, so the vertex
+// is the one end of the named edge that the other edge shares; on an edge's line `straight`, whether it was picked on a straight edge
+// (its line) or a circular one (its axis), which the edge found by the name must still be. The kernel finds the item by its name first and brings `edge` / `face`,
+// `n`, `at` (and a vertex's `end`) up to date with it (face-names.js namedReferences); an older app reads them and ignores the names.
 import { applyMove, eulerFromMatrix, multiply, rotationMatrix, transformVector, transpose } from './move-math.js';
+import { validFaceName } from './face-names.js';
+import { validEdgeName } from './topology-names.js';
 
 export const MOVE_TYPES = ['free', 'translate', 'rotate', 'point', 'position'];
 export const STORED_MOVE_TYPES = ['rotate', 'point', 'position'];
@@ -38,6 +46,9 @@ export const POSITION_MODES = ['offset', 'absolute'];
 const POINT_KINDS = ['origin', 'vertex', 'midpoint', 'center', 'face-center', 'sketch-point', 'construction-point'];
 const LINE_KINDS = ['axis', 'edge', 'face-axis', 'construction-axis'];
 const PLANE_KINDS = ['origin-plane', 'face', 'construction-plane'];
+// The references on a body's edge or face, which may store the item's persistent name.
+export const EDGE_KINDS = ['vertex', 'midpoint', 'center', 'edge'];
+export const FACE_KINDS = ['face-center', 'face-axis', 'face'];
 const AXIS_VECTORS = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
 const ORIGIN_PLANES = { XY: [0, 0, 1], XZ: [0, -1, 0], YZ: [1, 0, 0] };
 export const MAX_MOVE_SKETCHES = 64;
@@ -87,6 +98,14 @@ export function validateRef(ref, want = null, what = 'reference') {
     case 'face': validateTopology(ref, 'face', what); break;
     default: fail(`The ${what} is not a point, an axis or a plane.`);
   }
+  // The persistent name of the picked edge or face, where it had one (a vertex: with the other edge that ends there).
+  if (ref.name !== undefined || ref.meets !== undefined) {
+    const onEdge = EDGE_KINDS.includes(ref.kind);
+    if (!onEdge && !FACE_KINDS.includes(ref.kind)) fail(`The ${what} name is not valid.`);
+    if (!(onEdge ? validEdgeName(ref.name) : validFaceName(ref.name, { body: false }))) fail(`The ${what} name is not valid.`);
+    if (ref.kind === 'vertex' ? !validEdgeName(ref.meets) : ref.meets !== undefined) fail(`The ${what} name is not valid.`);
+    if (ref.kind === 'edge' ? typeof ref.straight !== 'boolean' : ref.straight !== undefined) fail(`The ${what} name is not valid.`);
+  } else if (ref.straight !== undefined) fail(`The ${what} name is not valid.`);
   // The geometry when picked (used for the live preview until the kernel answers, and as the guard).
   if (geometry === 'point' && !isVector(ref.at)) fail(`The ${what} has no position.`);
   if (geometry === 'line' && !(ref.at && isVector(ref.at.point) && isVector(ref.at.dir) && norm(ref.at.dir) > 1e-9)) fail(`The ${what} has no direction.`);

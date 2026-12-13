@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
-import { exerciseConstructInsert } from "./construct-insert-browser.js";
+import { exerciseConstructInsert, exerciseNamedConstruction } from "./construct-insert-browser.js";
 import { browserModes } from './browser-modes.js';
 
 // Runner for the construction axes / points and Insert Canvas, SVG, DXF and Decal browser suite.
@@ -33,6 +33,7 @@ try {
       await page.goto(origin);
       await page.waitForSelector('#status[data-state="ready"]', { timeout: 60000 });
       await exerciseConstructInsert(page, mode);
+      await exerciseNamedConstruction(page);
       assert.deepEqual(errors, [], 'no JavaScript or console errors');
       console.log(`PASS ${mode}: construction axes, points and inserts`);
     } catch (error) {

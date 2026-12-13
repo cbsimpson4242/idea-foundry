@@ -1,14 +1,26 @@
 import { axisSegment, isAxisOrPoint } from './construction-axes.js';
 import { circleReference, cylinderReference, curveFromSamples, edgeReference, surfaceReference, vertexReference } from './construction.js';
 import { pickMark, pickSketch, screenDistance } from './construction-picks.js';
+import { snapshotName } from './move-pick.js';
+import { storedFaceName } from './face-names.js';
 
 // The Construct command's view side for axes and points, kept out of main.js: what a click picks for each kind of reference
 // slot, and the marks (dashed axes, point markers) the viewport draws for the document and the feature being made.
 
 // What a click at the pointer would pick for a slot of `kind`, or null. `env`:
-//   viewport, before (resolved features before the edited one), pickEdge(x, y), resolvePlane(ref) -> plane, editing (id).
-// -> { kind, ref, hover } with `hover` what to highlight: { construction } | { edge } | { face } | { point } | { ref } | { samples }.
+//   viewport, before (resolved features before the edited one), pickEdge(x, y), resolvePlane(ref) -> plane, editing (id), mesh (the
+//   model shown: its edge records name a picked vertex).
+// -> { kind, ref, hover, name? } with `hover` what to highlight: { construction } | { edge } | { face } | { point } | { ref } |
+// { samples }, and `name` the persistent name stored beside a snapshot of a named item (move-pick.js snapshotName) or, for a point on
+// a face, the face's name (with its body, as a plane slot's; construction-tool.js keeps it in the slot's `refNames` entry).
 export function constructCandidate(kind, event, env) {
+  const found = candidateOf(kind, event, env);
+  if (!found || found.name) return found;
+  const name = snapshotName(env.mesh, found.ref, { edge: found.hover?.edge, face: found.hover?.face, body: found.body });
+  const { body: _body, ...rest } = found;
+  return name ? { ...rest, name } : rest;
+}
+function candidateOf(kind, event, env) {
   const { viewport, before, editing } = env;
   const x = event.clientX, y = event.clientY;
   const exclude = editing ? [editing] : [];
@@ -27,7 +39,7 @@ export function constructCandidate(kind, event, env) {
     const mark = pickMark(x, y, { kinds: ['point'], exclude });
     if (mark) return { kind, ref: { construction: mark.id }, hover: { construction: mark.id } };
     const vertex = viewport.pickVertex(x, y);
-    if (vertex) return { kind, ref: vertexReference(vertex.point, before, { moved: vertex.moved }), hover: { point: vertex.point } };
+    if (vertex) return { kind, ref: vertexReference(vertex.point, before, { moved: vertex.moved }), hover: { point: vertex.point }, body: vertex.body };
     const sketched = pickSketch(x, y, { kinds: ['point'] });
     if (sketched) return { kind, ref: { sketchPoint: { sketch: sketched.sketch, point: sketched.point } }, hover: { point: sketched.world } };
     return null;
@@ -80,7 +92,12 @@ export function constructCandidate(kind, event, env) {
     const at = plane && viewport.pointOnPlane(x, y, plane);
     if (!at) return null;
     const round = (value) => Math.round(value * 1e6) / 1e6 + 0;
-    return { kind, ref: { plane: ref, at: at.map(round) }, hover: support.kind === 'face' ? { face: support.face } : support.kind === 'origin' ? { origin: support.name } : { construction: support.id } };
+    // A point on a named face stores the face's name (the slot's `refNames` entry). The kernel then brings the stored plane up to date
+    // with the face's plane and keeps the stored point (`at`, in the plane's own coordinates): the axis follows the face along its
+    // normal and turns with it, but does not follow the face sliding within its plane (a face moved or resized sideways leaves the
+    // axis where it was, which may then be off the face).
+    const name = support.kind === 'face' && !support.face.ref && ref.frame ? storedFaceName(support.face.name, support.face.body) : null;
+    return { kind, ref: { plane: ref, at: at.map(round) }, hover: support.kind === 'face' ? { face: support.face } : support.kind === 'origin' ? { origin: support.name } : { construction: support.id }, ...(name ? { name } : {}) };
   }
   return null;
 }

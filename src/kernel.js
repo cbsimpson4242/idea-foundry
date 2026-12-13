@@ -62,6 +62,7 @@ import { builderNames, faceEditNaming, finishedNames, solidNames as namesOfSolid
 import { copyNames, edgeNamesWithPrior, edgeRecordNames, instanceMarked, instanceNames, resolveEdge, timelineRank } from './topology-names.js';
 import { faceRecordNames, mergeFaceRefresh } from './face-names.js';
 import { findNamedFace, nameFaceExtrudeSides, refreshStep, reresolveFrom } from './face-names-kernel.js';
+import { namedItem } from './reference-names-kernel.js';
 import { checkPatternSpeedup } from './pattern-speedup-kernel.js';
 import { writeStepFile } from './step-export-kernel.js';
 import { carryFactToken, carryToken, createStepReuse } from './step-reuse.js';
@@ -980,7 +981,7 @@ function refreshNamedFaces(features, index, bodies, onChange = null) {
 function refreshNamedStep(features, index, bodies, onChange) {
   const feature = features[index];
   if (refreshFailures.has(feature.id)) throw failure(feature, refreshFailures.get(feature.id));
-  const refreshed = refreshStep(feature, bodies, historyBefore(features, index), { namedLine });
+  const refreshed = refreshStep(feature, bodies, historyBefore(features, index), { namedLine, namedItem: (list, ref) => namedItem(list, ref, (body, only) => edgeTableOf(body.shape, body.display ?? null, { only })) });
   if (!refreshed) return;
   if (refreshed.refused) throw failure(feature, refreshed.refused);
   const { list, failures } = reresolveFrom(features, index, refreshed.raw, historyBefore(features, index));
@@ -1408,11 +1409,15 @@ const MARK_MATCH = 1e-4;
 // lets the display mesh itself be reused), and as a guard the table is only used for a shape with the hash (TShape and location)
 // of the one it was made from; bindEdgeTable also checks the face and edge counts. No handle is held: the shape is freed with its
 // checkpoint as before.
+// A named Move or construction reference found during the replay (reference-names-kernel.js) asks with `only` for the part of the
+// table it reads (edge-table-kernel.js computeEdgeTable): the whole table where the display record already holds it, else that part,
+// worked out for the lookup and not kept (the shape it is asked of is often one a later step replaces, never displayed).
 const edgeTables = new WeakMap();
-function edgeTableOf(shape, display = null) {
+function edgeTableOf(shape, display = null, { only = null } = {}) {
   const held = display ? edgeTables.get(display) : null;
   const hash = shape.hashCode;
   if (held && held.hash === hash) return held.table;
+  if (only) return computeEdgeTable(shape, { cache: recordCache, only });
   const table = computeEdgeTable(shape, { cache: recordCache });
   if (display) edgeTables.set(display, { table, hash });
   return table;

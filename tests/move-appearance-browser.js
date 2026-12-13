@@ -338,6 +338,69 @@ export async function exerciseAlign(page) {
   await accepted(page, 3);
 }
 
+// ---- Names: a Point to Point and an Align picked on named items follow them through an upstream edit --------------------------------
+// A pick stores the persistent name of the vertex (its edge and the other edge ending there) or the face it is on (move-pick.js
+// namedRef); after Box 1 is made longer and Box 2 taller through the timeline, the steps stand on the same corner and face, and their
+// stored references are brought up to date (docs/TOPOLOGY_NAMING.md).
+export async function exerciseNamedReferences(page) {
+  await openProject(page, { features: TWO_BOXES, metadata: {}, timelinePosition: 2 }, 'names');
+  const camera = await cameraPosition(page);
+  const near = camera[1] < 10 ? 0 : 20;
+  // Point to Point: B's top corner onto A's far top corner (30, near, 25).
+  await startMoveOn(page, [1]);
+  await button(page, 'Point to Point').click();
+  await clickWorld(page, [40, near, 25]);
+  await page.waitForFunction(() => document.querySelector('#status').dataset.moveField === 'to');
+  await clickWorld(page, [30, near, 25]);
+  await draftWhere(page, 'moveDraft', (draft) => draft.moveType === 'point' && Math.abs(draft.t[0] + 10) < 1e-6);
+  const draft = await read(page, 'move-draft');
+  for (const ref of [draft.from, draft.to]) {
+    assert.equal(ref.kind, 'vertex');
+    assert.ok(ref.name?.faces?.length === 2 && ref.meets?.faces?.length === 2, `a vertex stores its edge's name and the other edge's: ${JSON.stringify(ref)}`);
+  }
+  await heading(page).click();
+  await page.keyboard.press('Enter');
+  await accepted(page, 3);
+  await boundsNear(page, 'f2', [30, 0, 0, 50, 20, 25]);
+  // Box 1 made 6 mm longer: its corner moved to x = 36, and B follows it there.
+  await page.locator('.timeline-feature').nth(0).dblclick();
+  await field(page, 'Length').waitFor({ state: 'visible' });
+  await field(page, 'Length').fill('36');
+  await page.keyboard.press('Enter');
+  await accepted(page, 3);
+  await boundsNear(page, 'f2', [36, 0, 0, 56, 20, 25]);
+  const moved = (await features(page))[2];
+  close(moved.to.at, [36, near, 25], 'the stored target point is brought up to date');
+  assert.deepEqual(moved.to.name, draft.to.name, 'the stored name is kept');
+
+  // Align: A's top face onto B's top face; then B made 5 mm taller, and A sits on B's top where it now is.
+  await page.locator('#undo').click();
+  await accepted(page, 3);
+  await page.locator('#undo').click();
+  await accepted(page, 2);
+  await page.keyboard.press('Escape');
+  await page.locator('#modify-menu-button').click();
+  await page.locator('#modify-menu-align').click();
+  await page.locator('#align-panel').waitFor({ state: 'visible' });
+  await clickWorld(page, [12, 8, 25]);
+  await page.waitForFunction(() => document.querySelector('#status').dataset.alignField === 'to');
+  await clickWorld(page, [52, 12, 25]);
+  await page.waitForFunction(() => JSON.parse(document.querySelector('#status').dataset.alignDraft || 'null')?.align?.to?.body === 'f2');
+  const align = await read(page, 'align-draft');
+  assert.deepEqual([align.align.from.name, align.align.to.name], [{ faces: ['f1:+n'] }, { faces: ['f2:+n'] }], 'each face stores its name');
+  await boundsNear(page, 'f1', [35, 0, 25, 65, 20, 50]);
+  await page.keyboard.press('Enter');
+  await accepted(page, 3);
+  await page.locator('.timeline-feature').nth(1).dblclick();
+  await field(page, 'Height').waitFor({ state: 'visible' });
+  await field(page, 'Height').fill('30');
+  await page.keyboard.press('Enter');
+  await accepted(page, 3);
+  await boundsNear(page, 'f1', [35, 0, 30, 65, 20, 55]);
+  const aligned = (await features(page))[2];
+  close(aligned.align.to.at.origin, [50, 10, 30], 'the stored To face is brought up to date');
+}
+
 // ---- Appearance, Physical Material, Properties, selection highlight, save and 3MF -------------------------------------------------------------
 async function pixel(page, point) {
   const p = await at(page, point);

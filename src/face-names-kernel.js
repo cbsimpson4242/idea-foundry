@@ -4,11 +4,12 @@
 import { getOC, makeVertex } from 'replicad';
 import { shapeFaces } from './edge-table-kernel.js';
 import { namesOf } from './topology-names-kernel.js';
-import { besideNames } from './topology-names.js';
+import { INSTANCE_VIEW, besideNames } from './topology-names.js';
 import { extrudeOnFaces, faceCandidates, faceNameIndex, facePlane, faceStillStored, insideExtent, namedReferences, pickCandidate, planesAgree, refreshFields, withinSize } from './face-names.js';
 import { resolveFeatureStep, resolvePlacement, stepReplacesResolved } from './document.js';
 import { resolveSupport } from './construction.js';
 import { distance } from './extrude-kernel.js';
+import { surfaceAxis } from './display-kernel.js';
 import { frameOf, isValidPlane } from './frames.js';
 
 const free = (items) => items.forEach((item) => { try { item?.delete(); } catch { /* already freed */ } });
@@ -73,6 +74,22 @@ function facePlanes(body, facts, indices) {
   }
   return indices.map((index) => facts.info.get(index) ?? facts.planes.get(index));
 }
+// What a Move's or a construction step's reference reads of face `index` of `body` (reference-names-kernel.js): its facts (faceInfo)
+// and the axis of its surface of revolution (display-kernel.js surfaceAxis, null for any other surface), kept with the shape's facts,
+// so the body's faces are walked once per shape, not once per reference. -> { body, index, center, planar, normal?, plane?, axis,
+// count (the body's face count) }, or null (no such face, or a body without names).
+export function faceFacts(body, index) {
+  const facts = factsOf(body);
+  if (!facts) return null;
+  const [info] = faceInfo(body, facts, [index]);
+  if (!info) return null;
+  facts.axes ??= new Map();
+  if (!facts.axes.has(index)) {
+    const faces = shapeFaces(body.shape);
+    try { facts.axes.set(index, faces[index] ? surfaceAxis(faces[index]) : null); } finally { free(faces); }
+  }
+  return { ...info, axis: facts.axes.get(index), count: facts.sets.length };
+}
 // Whether `point`, taken onto a flat face's plane (as a Hole's point is), lies on face `item` of `body` (a curved face: the point
 // itself). Exact (BRepExtrema), within a micrometre-scale tolerance.
 function contains(body, item, point) {
@@ -101,6 +118,23 @@ function bodiesFor(bodies, bodyId) {
   const own = bodies.find((body) => body.id === bodyId && body.shape);
   if (own) return { own, others: [] };
   return { own: null, others: bodies.filter((body) => body.shape && successorOf(body, bodyId)).map((body) => ({ body, sibling: siblingOf(body, bodyId) })) };
+}
+
+// Does `body` have face names in the view a stored face name is read against? The views are faceCandidates' own: `full: 23` all of the
+// public names, `full: true` version 22's public names, a name without the mark the release's names together with the earlier view's
+// (the names a body had before the Shell and Thread names, kept for unmarked names only). Where it has none, a name that is not found
+// says nothing about the face (a step not named yet made the body last, or the release leaves it unnamed): today's guard decides as it
+// always did (reference-names-kernel.js).
+export function faceNamesInView(body, name) {
+  const facts = factsOf(body);
+  return facts ? namesInView(facts.index, name) : false;
+}
+// The same on a body's face name index (face-names.js faceNameIndex).
+function namesInView(built, name) {
+  if (name.full === INSTANCE_VIEW) return built.sets.some(Boolean);
+  if (name.full) return (built.main ?? built).sets.some(Boolean);
+  const view = built.prior ?? built;
+  return view.sets.some(Boolean) || Boolean(view.earlier?.some(Boolean));
 }
 
 // The face of `bodies` a stored name means, or null (today's guard then decides, and gives the repairable error where the face is
@@ -224,7 +258,9 @@ function namedFaces(bodies, bodyId, name, point) {
 // named axis or direction (a `line` reference, face-names.js namedReferences): -> { body, index, n, at, center? | a?, m?, b?, still }
 // (`still`: the reference is where it was stored), or null (today's guard decides), or { refused: message } (found by its name, but it
 // gives no line of the kind picked). -> also { refused: message } then: the kernel refuses the step with it.
-export function refreshStep(feature, bodies, history, { namedLine = null } = {}) {
+// `namedItem(bodies, ref)`: the kernel's finding of a Move's, an Align's or a construction snapshot's named reference (`kind: 'item'`,
+// reference-names-kernel.js): -> { fields | value, still }, null or { refused: message }, as `namedLine`.
+export function refreshStep(feature, bodies, history, { namedLine = null, namedItem = null } = {}) {
   let raw = feature;
   while (raw?.movedBy) raw = raw.before;
   const refs = namedReferences(raw);
@@ -283,14 +319,22 @@ export function refreshStep(feature, bodies, history, { namedLine = null } = {})
   for (const ref of refs) {
     if (ref.position !== undefined && ref.name.of === undefined) continue;
     let found = null;
-    try { found = ref.kind === 'line' ? namedLine?.(bodies, ref) ?? null : findNamedFace(bodies, ref.body, ref.name, ref.kind, ref.stored); } catch { found = null; }
+    try {
+      found = ref.kind === 'line' ? namedLine?.(bodies, ref) ?? null : ref.kind === 'item' ? namedItem?.(bodies, ref) ?? null
+        : findNamedFace(bodies, ref.body, ref.name, ref.kind, ref.stored);
+    } catch {
+      // A Move's, an Align's or a construction snapshot's named reference is never left to today's guard by an error in its lookup
+      // (the guard would take whatever the stored index now gives): the repairable error (namedItem itself applies the strict rule).
+      found = ref.kind === 'item' ? { refused: `The ${ref.entity} on ${ref.body} that this step references no longer exists. Edit the step and select it again.` } : null;
+    }
     if (found) resolved.set(ref, found);
   }
-  // A pattern's axis or direction whose name finds its face or edge, which no longer gives a line of the kind picked: refused (the
-  // kernel's namedLine), never left to the index guard.
+  // A pattern's axis or direction whose name finds its face or edge, which no longer gives a line of the kind picked, or a Move's,
+  // an Align's or a construction snapshot's reference whose item is gone or no longer gives what it needs: refused (the kernel's
+  // namedLine, namedItem), never left to the index guard.
   for (const found of resolved.values()) if (found.refused) return { refused: found.refused };
   for (let [ref, found] of resolved) {
-    if (ref.kind === 'line') {
+    if (ref.kind === 'line' || ref.kind === 'item') {
       if (found.still) continue;
     } else if (ref.kind === 'plane') {
       let current = null;

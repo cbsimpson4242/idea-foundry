@@ -1290,9 +1290,14 @@ inline rename (double-click or F2; the same undoable rename as the timeline). Th
 primitives, sketch points, lines and curves, origin geometry and other construction planes, axes and points are stored
 symbolically, so editing them moves the axis or point and everything built from it in the same replay. A pick on a body that no
 primitive owns any more (a Revolve's cone, a moved or combined body) is stored as an exact fixed snapshot of that curve or surface
-that names its body, so deleting that body's feature is a repairable timeline error; it does not follow later edits of that body
-(the same rule as construction planes). A reference that disappears is always an error on the step (and on its dependents),
-never a nearest guess; Delete lists the dependents.
+that names its body, so deleting that body's feature is a repairable timeline error. Where the picked edge, vertex or face has a
+persistent name (an edge's segment, a vertex's point, a circular edge's curve, a cylinder's, cone's or torus's surface, and a plane
+or flat face picked for a plane slot or for Axis Perpendicular at Point), the step stores it beside the snapshot (`refNames`,
+`faceNames`), and the snapshot follows that item through upstream edits of its body: the kernel finds it by its name and brings
+the snapshot up to date, keeping the sense it was picked with; an item that is gone, or no longer straight, circular or of its
+surface kind, makes the step a repairable error, never another item. A snapshot picked where the body has no names (a step not
+named yet made it last) stays where it was picked, as before. A reference that disappears is always an error on the step (and on
+its dependents), never a nearest guess; Delete lists the dependents.
 
 **Persistent names in project files.** A face or edge picked where the part's names differ from those version 21 gives (a
 face-edited body, a Shell face over two kept faces of one plane, a body joined with one of those) stores its name marked `full`,
@@ -2038,6 +2043,16 @@ and the body's edge (face) count: on a rebuild the entity at that index is used 
 the body's topology count is unchanged (an upstream dimension edit moved it); otherwise the step fails with a repairable error
 ("the vertex on f1 that this step references no longer exists"), never a nearby guess. Re-editing the step and picking again
 repairs it. Construction axes and points are accepted through `src/move-construction-adapter.js`, which is not yet connected.
+A reference picked on a named edge or face (Rotate's axis on an edge or a curved face, Point to Point's and Point to Position's
+vertices, edge midpoints, circle centres and face centres, Align's From and To) also stores the item's persistent name: the edge's or
+the face's, and for a vertex its edge's and that of another edge ending there (`move-pick.js namedRef`). The kernel finds the item
+by its name first, so the step follows it through an upstream edit that moves it and changes the body's topology (a hole or a
+chamfer inserted before it), where the index and count alone would refuse it; the stored index, count and picked geometry are
+brought up to date in the same Undo step, so an older app reading the file finds the item from them. A named item that is gone, or no
+longer gives what the step needs (an edge picked straight that is now an arc, a face no longer flat or no longer a cylinder, cone or
+torus), is the repairable error, never another item; on a body that carries names, a named reference whose name is not found is
+taken only where it is still exactly as picked, never whatever the stored index now gives. References picked on bodies without
+names, and those saved before names, resolve exactly as before (`docs/TOPOLOGY_NAMING.md`).
 
 ## Align
 
@@ -2068,7 +2083,8 @@ for end; picking the two circular rim edges instead seats rim on rim). The pairi
 **Flip** reverses the direction (for planes: same side instead of face to face); **Angle** turns the result about the To line or
 the To normal (⟳ cycles the four 90° orientations; any angle can be typed). The preview is live; OK/Enter adds one **Align N**
 step (one Undo step), stored as a Move with `align: { from, to, flip?, angle? }` whose transform is re-made from both references
-on every rebuild, so it follows upstream edits of either body. A reference that disappears makes the step a repairable error. The
+on every rebuild, so it follows upstream edits of either body. A reference that disappears makes the step a repairable error. A
+From or To picked on a named face, edge or vertex stores its name and is found by it first, as Move's references are (above). The
 To geometry may not be on a moving body. A line perpendicular to the plane it should lie in (or a plane perpendicular to the line
 it should contain) is refused.
 

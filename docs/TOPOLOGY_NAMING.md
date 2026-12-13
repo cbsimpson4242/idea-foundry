@@ -9,7 +9,8 @@ sits on no longer exists".
 This document is the scheme, what stage 1 implements (Fillet and Chamfer), what stage 2 has converted so far (the face references
 of a sketch on a face, face Extrude, Hole on a face, Extrude From / To Object and a construction plane on a face; then Shell and
 Thread; then the face edits: Press Pull, Offset Face, Move Face, Draft, Delete Face, Replace Face and Split Face; then patterns and
-Mirror: the names of their copies and the axes, directions and plane they were picked on) and what is left.
+Mirror: the names of their copies and the axes, directions and plane they were picked on; then the references of Move, Align and
+construction axes, points and planes picked on a body's edge, vertex or face) and what is left.
 
 ## Names
 
@@ -229,6 +230,11 @@ reference does not name its body itself.
 | Draft pull direction picked on a face | `pullName` (with `body`) beside `pull: { frame }` (a plane reference keeps its one-key shape; a primitive's face, `pull: { face }`, follows its primitive and stores no name) | the fixed plane |
 | Mirror plane picked on a flat face | `plane: { kind: 'face', body, index, center, planar, source?, name }` (a face object: the pick stored the name before; it is now looked for) | the face index and its exact centre |
 | Pattern axis (Circular) or direction (Rectangular) picked on a cylindrical, conical or toroidal face, or on an edge | `{ body, face: { center, index, n, axis, name } }`, `{ body, edge: { a, m, b, index, n, axis, name } }` (an edge's `name` is an edge name, *References and resolution* above) | the face or edge index, the body's face or edge count and the line when picked (`move-refs.js` LineRef guard) |
+| Move's Rotate axis, Point to Point's and Point to Position's points, Align's From and To, picked on an edge: a straight or circular edge's line, an edge's midpoint, a circle's centre | `{ kind: 'edge' \| 'midpoint' \| 'center', body, edge, n, at, name }` (an edge name), and on an edge's line `straight` (picked on a straight edge or a circle) | the edge index, the body's edge count and the geometry when picked, `at` (`move-refs.js` PointRef / LineRef guard) |
+| The same, picked on a vertex | `{ kind: 'vertex', body, edge, end, n, at, name, meets }`: the names of the vertex's edge and of another edge ending there (*Move, Align and construction references* below) | the edge index, its end, the count and the point |
+| The same, picked on a face: a flat face's plane, a face's centre, a cylindrical, conical or toroidal face's axis | `{ kind: 'face' \| 'face-center' \| 'face-axis', body, face, n, at, name }` (a face name without `body`) | the face index, the body's face count and the geometry when picked |
+| Construction axis, point or plane: a fixed snapshot of a body's straight edge, vertex, circular edge or curved face (Axis Through Edge, Axis Through Two Points, Axis Through Cylinder/Cone/Torus, Point at Vertex, Point Through Two Edges, Point at Center, Point at Edge and Plane, Point Along Path, Plane at Angle, Plane Through Two Edges, Plane Through Three Points, Tangent Plane, Plane Perpendicular to Plane, Plane Along Path) | `refNames: { [slot]: { body, name, meets? } }` beside the slot's `{ segment }`, `{ xyz }`, `{ curve }` or `{ surface }` (Plane Through Three Points' slots `p0` to `p2`; the slot references keep their strict one-key shapes) | the fixed snapshot, which never followed its body |
+| Construction axis or point on a face picked for a plane slot (Axis Through Two Planes, Axis Perpendicular to Face at Point, Point Through Three Planes, Point at Edge and Plane), and the face of Axis Perpendicular at Point | `faceNames: { [slot]: name }` (with `body`), as a construction plane's; for Axis Perpendicular at Point `faceNames.support` names the face of `support: { plane, at }` | the stored plane `{ frame }` |
 
 A Shell face is looked for on the Shell's body only; a found face that another removed face of the same Shell already stands on
 (two merged since) is not taken. A reference whose stored values contradict each other is treated as corrupt and resolved by
@@ -261,6 +267,63 @@ or edge that is gone, a body without names), today's guard decides as before nam
 gives a face or edge of the kind, or whose line moved while the body's face or edge count changed; with the count unchanged it takes
 the face or edge at the stored index wherever its line now is, which can be another face or edge than the one picked.
 A path's body edges (`{ body, edge: { a, m, b } }`, no index) store no name and are found by their coordinates, as before.
+
+**Move, Align and construction references** (`face-names.js namedReferences`, `kind: 'item'`; `reference-names-kernel.js
+namedItem`). The item is looked for by its name on the reference's own body only (the reference names it; a body gone gives today's
+guard), and only by name: an edge as a round's edge is found (`resolveEdge` by the view its mark says, through the body's name index)
+but by its name alone, its stored order or one edge meeting the name (`by: 'name'`), never by coordinates or the clearly nearest of
+several edges of the name (a Move's reference stores no edge coordinates; a construction snapshot's are where the edge was); a face as
+a face reference is found (`findNamedFace`, with the stored centre where the reference has one: a face's centre or a flat face's
+origin; a face's axis stores none, so of several pieces of the name none is taken).
+
+- **A vertex** has no name of its own. A pick on it stores the name of its edge (`name`) and of another named edge ending there that
+  shares exactly that one end with it (`meets`, the first such edge record of the body; `move-pick.js otherEdgeAt`): the vertex is
+  the end of the first edge where the second ends. Both are found by their names; where they no longer meet at exactly one end (a
+  chamfer inserted between them took the corner) the vertex is gone. Where no other named edge ends at the vertex, nothing is stored
+  and today's guard decides. An end told by its edge's direction (`end: 'start' | 'end'`, OpenCascade's orientation of the edge) or by
+  the order of its ends' coordinates was not used: either can turn round with an upstream edit that rebuilds the edge (a Boolean, a
+  reversed extrusion), which would put the reference on the other end of the same edge without a word.
+- **Found**, the item gives what the reference needs, read as today's resolver reads it (`move-kernel.js resolveRefGeometry`: a
+  vertex's point, an edge's midpoint, a circle's centre, a straight edge's line through its midpoint from its start to its end, a
+  circular edge's axis, a face's centre, a flat face's plane, a curved face's axis through the point of it nearest the face's centre
+  with the picked sense), from the body's edge table and the face facts kept with its name index (no walk over the body's edges or
+  faces per reference: on a body of a thousand faces such a walk costs more than the Move). Found at its stored index, end and
+  geometry, nothing changes; found elsewhere, the reference's `edge` or `face`, `n`, `at` (and a vertex's `end`) are brought up to
+  date and the step resolved again, so today's resolver finds it from them. A construction snapshot found where it no longer is
+  takes what a pick on the item now stores: a straight edge's ends (in the stored order: the segment keeps its sense, so a plane
+  through it faces the same way), a vertex's point, a circular edge's `curve` made from exact points along the edge as a pick makes
+  it from the display's samples (run the way the stored curve runs; a full circle starts at its seam, as a pick's does), a curved
+  face's `surface` (its axis with the picked sense, its zero direction and radius); its `refNames` are kept.
+- **Found but no longer giving what it needs**: an edge's line picked straight (`straight: true`) that is now a circle's axis, or the
+  reverse; a circle's centre on an edge no longer circular; a flat face no longer flat; a face's axis on a face no longer a cylinder,
+  cone or torus; a snapshot's straight edge no longer straight, circular edge no longer circular, or surface no longer of its kind:
+  the step is refused with the repairable error (*The ... on <body> that this step references no longer exists. Edit the step and
+  select it again.*), never handed to today's guard.
+- **Not found.** Where the body has no names in the view the stored name is read against (a step not named yet made it last, or the
+  release's view of a face-edited body), nothing can be told by names and today's guard decides, unchanged: the index guard for a
+  Move's reference, the fixed snapshot for a construction step. Where the body does have names there, the named item is gone: a
+  Move's reference is taken only where it is still exactly as stored (the item at its stored index, still at its stored geometry:
+  the first half of today's guard), and a snapshot not at all; otherwise the repairable error. The second half of today's guard (with
+  the count unchanged, whatever the stored index now gives, wherever it is) is not used for a reference that stores a name: it is
+  the weak spot noted for patterns above (an edge of the same count of edges at the stored index, `tests/move-names.test.js`), and no
+  file saved before holds a name here, so no earlier file resolves differently.
+
+A construction axis's or point's face names (`faceNames`) were stored by the Construct tool before this stage but read only on a
+plane; they are now read as a plane's are (found, the slot's plane is that face's; not found, the stored plane stays): with nothing
+upstream edited the face is where its plane is stored, so such a file rebuilds as before (`tests/move-main.test.js`), and after an
+edit that moves the face the axis or point follows it.
+
+`tests/fixtures/move-main-values.json` was recorded by `tests/move-main-record.js` on the version before this stage, before any of
+its changes, for every reference shape a Move, an Align, a construction axis, point or plane stores on a body (34 steps), picked as
+that version picks them, on a block and a cylinder before and after a resize, a hole inserted upstream, a chamfer inserted upstream
+(the bodies' edge and face indices shift) and a reversed direction: the moved block's box, the resolved line, point or plane, what
+was brought up to date, or the refusal. `tests/move-main.test.js` checks that every one of them stored without a name gives the same
+here, value for value, and that the construction planes' face names, followed then, are followed the same way. `tests/move-names.test.js`
+picks the same steps with names: each follows its item through every edit (compared with a fresh pick of the item that carries the
+name on the edited model), is refused where the item is gone (a chamfer on the picked edge, the cylinder made a box), where a found
+item no longer gives what it needs (a D-shaped profile whose arc becomes a line), and where the index guard alone would take another
+item of the same count; resolves by today's guard on a body without names; stores the right mark on a pattern's copy, a Mirror's image,
+a shelled and a face-edited body, with the file versions above; and saves, opens and saves again unchanged.
 
 A face edit's face (`faces[i]`, a face tool) is found on the body the step names only, as a Shell's: a face found on another body, or
 where another face of the same step already is (two merged since), is left to today's guard. The pieces of a face cut in two are told
@@ -583,6 +646,25 @@ A name stored in a pattern's axis or direction reference (*Pattern axes and dire
 released version reads or checks a field it does not know there (`pattern.js validatePatternReference`), so `fullNamesVersion` does
 not count those names; such an app reads the reference by its stored index, count and line, which the kernel keeps up to date.
 
+**Move, Align and construction names.** No new project version. Every earlier build accepts the fields these names add and reads the
+references as before: `move-refs.js validateRef`, as on the version before this stage and on the first public release alike, checks
+only the fields of each reference kind (`body`, `edge` / `face`, `n`, `end`, `at`) and ignores any other, so a Move's or an Align's
+`name`, `meets` and `straight` are ignored and the reference resolved by its index, count and `at`, which the kernel keeps up to date;
+`align.js validateAlign` checks the references the same way. A construction step's slot references are strict one-key shapes
+(`construction.js isLineRef`, `isPointRef`, `isPathRef`, `isRevolvedRef`, `isCylinderRef`; `construction-axes.js isFacePointRef`, two
+keys), so a name inside them would make an older build refuse the step and the file: the names are a field beside them, `refNames`,
+which neither `validateConstruction` nor `validateAxisPoint` of any earlier build looks at (they check the method's references and
+values, and the version before this stage a plane's `faceNames` only). A plane's `faceNames` stays what that version validates (a
+plane slot's face name with `body`): the names of a plane's edges, vertices and cylinder go into `refNames`, not into `faceNames`,
+which that version would refuse for a slot that is not a plane. An axis's or point's `faceNames` (Axis Perpendicular at Point's
+`support` among them) is a field no earlier build validates. So an older build opens the file, reads every snapshot and index as
+stored (brought up to date by the last build that resolved them), and keeps the names when it saves. The marks still say which
+reading a name needs, exactly as on every other reference: `fullNamesVersion` sees these names (every object of the step but a
+pattern's axis, direction and path references is looked at), so a project holding a Move's, an Align's or a construction step's name
+marked `full: 23` is file version 23, one marked `full: true` (and none `full: 23`) version 22, and one holding only unmarked names the
+version its steps need otherwise (9 for a reference-driven Move, 8 for a construction axis or point): an older build that cannot
+read a marked name does not open the file, as for a Fillet's or a sketch's name (`tests/move-names.test.js`).
+
 **For later stages.** A later stage may give names to a face an earlier release already named, or to a face it left unnamed, only
 with the mark (or a mark of its own read the same way), so that the names that release gave can be read back from the names kept,
 and every stored reference keeps resolving as the release that saved it resolved it.
@@ -770,9 +852,31 @@ nested cases of the tests are as short: `m1#1:p1#2,0:b2:+n` (17), `p2#1,0:m1#1:b
 step adds its prefix (`<id>#<key>:`, 5 to 10 characters), so a name passes 200 characters only after some twenty nested copying steps,
 where its face is left unnamed in the copy.
 
+Move, Align and construction references read what a found item gives from the body's edge table (its ends, midpoint, kind and
+circle, worked out once per body shape) and the face facts kept with the body's name index, and find an edge by its name through an
+index of the body's edge names (resolveEdge's `resolver`), built once per shape: no walk over the body's edges or faces per
+reference. The first version walked the body's exact edges for each reference as today's resolver does (replicad's `shape.edges`),
+and on the plate below its `names` phase took 9.1 s. A table asked for this before the body has a display record is kept with the
+shape until meshing asks for it, so a rebuilt body's edge table is worked out once either way (in the `names` phase instead of in
+meshing). `npm run bench:move-naming` (`tests/move-names-benchmark.js`: a plate with a 10 x 10 Combined Features pattern of ten-sided
+through holes and one round hole, 1007 faces; a block rotated about a named edge of the plate and moved from a named vertex onto a
+named face's centre, and a construction axis through the round hole's cylinder; through one evaluator, the steps appended to the
+plate's checkpoint, and the whole document rebuilt after the plate is made 0.1 mm longer, which brings two references up to date; the
+version before this stage, whose kernel ignores the names, against this one, alternated, five runs each; Node, one machine without a
+GPU, so the times are indicative):
+
+| Case | Before | After | `names` phase, after |
+| --- | --- | --- | --- |
+| steps appended (found where stored) | 9047, 8596, 8873, 8758, 9263 ms (median 8873) | 9023, 9301, 9464, 9096, 8911 ms (median 9096) | 98 to 112 ms |
+| rebuilt after the plate is made longer (brought up to date) | 16828, 16470, 16442, 16987, 17418 ms (median 16828) | 16544, 17012, 17134, 17396, 16707 ms (median 17012) | 840 to 889 ms, about 750 of it the plate's edge table, which meshing then reuses |
+
+The differences of the medians (+2.5% and +1.1%) are within the spread of runs of the same code; the Move steps themselves (today's
+resolver, unchanged) take most of the time.
+
 ## Stage 2: the other references
 
-Done (first group, *Face references (stage 2)* above, Shell and Thread, the face edits, and patterns and Mirror):
+Done (first group, *Face references (stage 2)* above, Shell and Thread, the face edits, patterns and Mirror, and Move, Align and
+construction references):
 
 | Reference | Files | Done |
 | --- | --- | --- |
@@ -782,13 +886,26 @@ Done (first group, *Face references (stage 2)* above, Shell and Thread, the face
 | Earlier view | `topology-names.js` (`publicNames`, `earlierNames`, `newOnly`, `besideNames`, `edgeNames`), `face-names.js` (`faceNameIndex`) | names that reach faces only through Shell or Thread, or a side named otherwise than before, are kept apart so edge names and face names stored before are read exactly as they were given |
 | Face edits: Press Pull, Offset Face, Move Face (one body or several), Draft, Delete Face, Replace Face, Split Face | `face-names.js` (`namedReferences`), `face-ops.js` (validation), `modify-session.js` / `modify-ui.js` (`toolOfFace`, `pullNameOfFace`), `main.js` (`faceEditPick`), `face-ops-kernel.js`, `face-ops-names-kernel.js`, `kernel.js` (`editFace`), `topology-names.js` (`faceEditName`), `face-sample-kernel.js` | the names of every face a step was picked on (the faces changed, a Draft's pull direction, a Replace Face target, a Split Face tool face) stored beside today's references; found by name before the step is built and the stored values brought up to date; the result's faces named through the splitter, Boolean and draft builders' history and a bounded exact match through the merge of one surface's faces, with new `wall:`, `front:` and `back:` faces, so references picked on a face-edited body follow upstream edits |
 
+| Move / Align / Rotate references, construction axes, points and planes on a body's edge, vertex or face | `move-refs.js` (validation of `name`, `meets`, `straight`), `move-pick.js` (`namedRef`, `otherEdgeAt`, `snapshotName`; `pickReference` `named`), `align-ui.js`, `main.js` (Move picks, the Construct picks), `construct-scene.js`, `construction-tool.js` (`refNames`), `construction.js` / `construction-axes.js` (validation of `refNames`, an axis's or point's `faceNames`), `face-names.js` (`namedReferences` `kind: 'item'`, `snapshotOf`, `slotPath`, `validRefNames`), `reference-names-kernel.js` (`namedItem`), `face-names-kernel.js` (`refreshStep` `namedItem`, `faceFacts`, `faceNamesInView`), `kernel.js` (`edgeTableOf` keep) | a pick on a named edge, vertex or face stores its name beside the index, count and `at` (a vertex: its edge's and another edge's ending there) or beside a construction step's fixed snapshot (`refNames`); found by it first on the reference's body and the stored index, count and `at`, or the snapshot, brought up to date; an item gone or no longer of the kind the reference needs refused; on a body with names, a name not found is taken only where it is still exactly as stored; an axis's or point's face names, stored before but not read, followed as a plane's |
 | Pattern (Bodies, Features, Combined; Rectangular, Circular, path), Mirror (bodies, features) | `topology-names.js` (`instanceNames`, `instanceMarked`, `INSTANCE_ONLY`, `mainSets`, `mainEdgeNames`, `derivedView`, `viewOf`), `kernel.js` (`patternBodies`, `applyRepeatedTool`, `combinedPatternBodies`, `featurePatternTools`, `mirrorBodies`, `mirrorFeatures`, `namedLine`, `meshBodies`), `face-names.js` (`namedReferences`, `fullNamesVersion`), `face-names-kernel.js` (`refreshStep`), `axis-pick.js` (`patternAxisReference`), `pattern.js`, `pattern-ui.js`, `shell-kernel.js`, `face-ops-names-kernel.js`, `brep-transfer.js`, `project.js` (version 23) | every copy's faces named under its instance (`<step>#<key>:`), fused copies' names handed to the merged faces, a Combined result named through its one Boolean; all of them kept out of version 22's names (`INSTANCE_ONLY`), with `full: 23` on a pick that differs from version 22's; a pattern's axis and direction picked on a face or an edge store its name, found by it first and brought up to date; a Mirror's plane picked on a face found by its name |
 
 Left for patterns and Mirror: a path's body edges store no name (they keep their exact coordinates); a Hole's, a Revolve's, a Sweep's,
 a Loft's and a Pipe's tools are unnamed in their own steps, so their instances are too; an Intersect repeated by a Features pattern
 on its target alone (a Combine Intersect) leaves its result unnamed, as before; a pattern's reference whose body id is gone (joined
 into another body) is left to today's guard; Move, Align, Rotate and construction axes and points (the same LineRef and PointRef
-shapes) store no name yet (the next row).
+shapes) were the next row (done: *Move, Align and construction references* above).
+
+Left for Move / Align / construction: a reference whose body id is gone (joined into another body) is left to today's guard (it names
+its body; the index guard then reports the body gone, and a snapshot stays fixed), and a construction snapshot is not looked for on
+another body; a vertex where no other named edge ends (an isolated corner of unnamed edges, the end of a closed edge alone) stores no
+name and stays on today's guard; a Move's or an Align's reference on a body without names and Joints' origins (`joint-pick.js`, the
+row below) store none; Revolve's axis picked on a body keeps the pattern's shape without its name (`axis-pick.js
+patternAxisReference` without `named`); Set Pivot's snapped point and a translation along a picked edge or face normal store no
+reference at all (the transform only), so there is nothing to name; an edge's direction (a straight edge's start to end, a circular
+edge's axis) is the edge's own, as today's resolver reads it, so an upstream edit that rebuilds the edge reversed (a reversed
+extrusion) turns a Rotate about it the other way, as it does without names (a face's axis keeps its picked sense, as before);
+a full circle brought up to date starts at its seam as a pick on it does, so a Point Along Path or Plane Along Path on it measures
+from where the seam now is; the timeline does not count a construction step's named body as a dependency (its snapshot never did).
 
 Left for Shell and Thread: a Shell picked on a body whose faces have no names (a step not converted yet made it last) resolves as
 before; Shell names are given only where a face lies on a kept face, a removed face's surface or at the thickness from the kept faces
@@ -811,7 +928,6 @@ impact. The pattern for each: store the face (or edge) name beside today's refer
 
 | Reference | Files | Today | Needs |
 | --- | --- | --- | --- |
-| Move / Align / Rotate references, construction axes and points | `move-refs.js`, `move-kernel.js` (`edgeReferenceData`), `construction.js`, `construction-axes.js` | index + count + `at` | as Pattern's axes (`kernel.js namedLine`): the name beside index + count + `at`, found by it first |
 | Inspect, Section Analysis, Surface / Solid analysis | `inspect-kernel.js`, `analysis-geometry.js`, `solid-analysis.js`, `docs/SURFACE_ANALYSIS.md`, `docs/SOLID_ANALYSIS.md` | the whole source revision (stale on any edit) | face / edge names, so a reference survives an edit that keeps the face |
 | Assemble joint origins on faces / edges | `joint-pick.js`, `joint-kernel.js` | geometry snapshot | names |
 | Primitives not named yet (Sphere, Torus, Coil), Revolve, Sweep, Loft, Pipe tools, Combine, Split, two-size (elliptical) fillets and fillets rebuilt by `round-ends.js` | `create-kernel.js`, `form-kernel.js`, `kernel.js` (`combineResult`, `ellipticRound`), `split-kernel.js`, `round-ends.js` | their bodies are unnamed after the step | role names for their faces; history through their builders |

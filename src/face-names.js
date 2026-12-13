@@ -29,7 +29,11 @@
 //   - the face-level Modify steps' faces (face-ops.js: Offset Face, Delete Face, Draft, Replace Face, Move Face, Split Face):
 //     `faces[i]: { index, center, plane?, source?, name }` (a Move Face of several bodies: `bodyFaces[g].faces[i]`), a Replace Face or
 //     Split Face face tool `tool: { kind: 'face', body, index, center, source?, name }`, and a Draft's pull direction picked on a
-//     face, `pullName` (with `body`) beside `pull: { frame }`.
+//     face, `pullName` (with `body`) beside `pull: { frame }`;
+//   - a Move's and an Align's references picked on a body (move-refs.js): `name` beside the guarded index, count and `at` (an edge
+//     name on an edge, a vertex with `meets`, an edge's midpoint or a circle's centre; a face name without `body` on a face);
+//   - a construction plane's, axis's or point's fixed snapshots of a body's edge, vertex or curved face: `refNames: { [slot]: { body,
+//     name, meets? } }` beside the strict slot references; an axis's or point's plane slots picked on a face: `faceNames`, as a plane's.
 //
 // The kernel finds the named face on the bodies the step sees (face-names-kernel.js). When it is found and it is no longer where the
 // reference's stored values say (its plane, or its index and centre), the step's stored values are brought up to date with the face

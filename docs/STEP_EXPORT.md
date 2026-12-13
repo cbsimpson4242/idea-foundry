@@ -68,9 +68,14 @@ The product tree follows the Browser:
   (`NEXT_ASSEMBLY_USAGE_OCCURRENCE`) carries the same name.
 - Components that hold exported bodies (directly or below) become assemblies with their names, nested as in the Browser; empty
   components and the root component itself are not written (the top product, named after the project, stands for the root).
-- Every instance is placed at the identity: bodies are written in model coordinates, where they are. Moves and joints are already
-  in the exact shapes (joint steps move the bodies in the kernel), so a body moved by a joint is written where the model shows it.
-  A body that appears several times (a pattern) is several parts, not one part instanced several times.
+- A body's occurrence is placed at the identity: bodies are written in model coordinates, where they are. Moves and joints are
+  already in the exact shapes (joint steps move the bodies in the kernel), so a body moved by a joint is written where the model
+  shows it. A body that appears several times as copies (a Bodies pattern, Move with Create Copy) is several parts.
+- **Instances** (Paste, Pattern ▸ Components; [INSTANCES.md](INSTANCES.md), A3): a definition and its instances with the same colours
+  are ONE part placed several times. The part is written once (named after the definition); each instance is an occurrence of it in
+  its own component, named after its body, located by its placement (`ITEM_DEFINED_TRANSFORMATION`). The engine's instance records
+  decide this, never a comparison of geometry, and each occurrence is checked vertex by vertex before it is written; one that does
+  not match is a part of its own, and the message says so. An instance of another colour is a part of its own.
 - **Colours**: the body's colour is exactly what 3MF writes (main.js `nameBodies`): its Appearance or its physical material's
   appearance, else the colour picked for its component; the automatic palette is a display aid and is not written. Face
   appearances are written as colours of those faces (XCAF sub-shapes). Colours are surface colours (`XCAFDoc_ColorSurf`),
@@ -111,6 +116,7 @@ STEP import), and compares with the exact bodies they came from: body count, vol
 1e-7 mm) and face count; and, with a small STEP reader (`tests/step-structure.js`, since the build has no XCAF reader), the schema,
 the unit, the product tree with its names (decoding `\X2\` and `\X4\`) and the colours. Cases: curved faces (cylinder, sphere), several
 bodies in nested components with body and face colours, a selected body, a body moved by a joint, a body that carries a location,
+instances written as one part (`tests/export-placements.test.js`, read back through `STEPControl_Reader` vertex by vertex),
 a surface body, names with accents, CJK, an emoji, apostrophes and backslashes (the file is 7-bit and the names read back the
 same), mesh bodies left out and refused, two exports giving the same file, an interrupted write (no virtual file left, settings
 restored), the body list with the marker rolled back, and the global OCCT settings restored. `tests/step-export-editor.test.js`

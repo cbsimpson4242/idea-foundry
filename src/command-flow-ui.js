@@ -12,11 +12,12 @@ import { hasObjects } from './move-session.js';
 import { moveButton } from './move-ui.js';
 import { roundButton, roundSetsOf } from './round-ui.js';
 import { assembleTools, canvasButton, measureButton, modifyAppearanceItem, pressPullButton, status, validateItem } from './app-elements.js';
-import { cancelAll, closeMenu, confirm, confirmAndRefocus, focusAfterEnd, render } from './app-hooks.js';
+import { closeMenu, render } from './app-hooks.js';
 import { activeType, alignUI, appearanceUI, assembleUI, assetUI, combineSession, createUI, drawingUI, editor, extrudeSession, faceSession, formUI, insertUI, inspectUI, kernelDetail, kernelState, libraryUI, materialUI, modifyUI, moveSession, patternUI, planeSession, roundSession, shellSession, sketchUI, solidAnalysisUI, splitUI, threadUI, viewportError } from './app-state.js';
 import { selection } from './selection-state.js';
 import { editable } from './keyboard-shortcuts.js';
 import { current } from './primitive-ui.js';
+import { cancelAll, confirmAndRefocus, focusAfterEnd, confirm } from './command-lifecycle.js';
 const $ = (selector) => document.querySelector(selector);
 // Which commands currently own the canvas. Every "can this command start?" check asks this one list, so a new command is
 // added here once; `skip` names commands a particular start check has always allowed to coexist.

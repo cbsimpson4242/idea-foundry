@@ -56,23 +56,25 @@ test('a vertex of a D shape: named by an edge that shares just that end, it stay
   const mesh = run(dShape());
   for (const corner of [[0, 0, 5], [10, 0, 5]]) {
     const edges = mesh.selectionEdges.filter((edge) => edge.body === 'f2' && (near(edge.a, corner) || near(edge.b, corner)));
-    assert.ok(edges.length >= 3, 'the line, the arc and the side edge end there');
+    assert.equal(edges.length, 3, 'the line, the arc and the side edge end there');
+    const line = edges.find((item) => item.line && near(item.m, [5, 0, 5])), arc = edges.find((item) => item.circle);
+    const side = edges.find((item) => item !== line && item !== arc);
+    assert.ok(line && arc && side && line.name && arc.name && side.name, 'the top line, the top arc and the side edge, all named');
     for (const edge of edges) {
       const ref = namedRef(mesh, vertexRef(edge, corner));
-      const line = edges.find((item) => item.line && near(item.m, [5, 0, 5])), arc = edges.find((item) => item.circle);
-      // The top line and the top arc share both ends: neither is ever the other's `meets`.
-      if (ref.meets) {
-        assert.ok(!(sameJSON(ref.name, line?.name) && sameJSON(ref.meets, arc?.name)) && !(sameJSON(ref.name, arc?.name) && sameJSON(ref.meets, line?.name)), 'never the edge that shares both ends');
-        const meets = mesh.selectionEdges.find((item) => item.body === 'f2' && sameJSON(item.name, ref.meets));
-        const shared = [meets.a, meets.b].filter((end) => near(end, edge.a) || near(end, edge.b));
-        assert.equal(shared.length, 1, 'the meets edge shares exactly this end');
-      }
+      // Every pick there stores a `meets`: on the top line or the top arc, the side edge (the one edge that shares just this end with
+      // either: the line and the arc share both ends, so neither is ever the other's `meets`); on the side edge, the line or the arc.
+      assert.ok(ref.meets, `${JSON.stringify(corner)}: a pick on ${edge === side ? 'the side edge' : edge === line ? 'the top line' : 'the top arc'} stores a meets edge`);
+      if (edge === side) assert.ok(sameJSON(ref.meets, line.name) || sameJSON(ref.meets, arc.name), 'the side edge is met by the line or the arc');
+      else assert.ok(sameJSON(ref.meets, side.name), 'the line and the arc are met by the side edge');
+      const meets = mesh.selectionEdges.find((item) => item.body === 'f2' && sameJSON(item.name, ref.meets));
+      const shared = [meets.a, meets.b].filter((end) => near(end, edge.a) || near(end, edge.b));
+      assert.equal(shared.length, 1, 'the meets edge shares exactly this end');
       const step = toPoint(ref);
       validateFeature(step);
       // Wider, and extruded the other way: the corner on the same side (x 0 stays 0, x 10 becomes 14).
       for (const [options, want] of [[{ wide: 14 }, [corner[0] ? 14 : 0, 0, 5]], [{ depth: -5 }, null]]) {
         const got = valuesOf([...dShape(options), step], 'move');
-        if (!ref.meets) { assert.deepEqual(got, valuesOf([...dShape(options), withoutNames(step)], 'move'), 'no name: today\'s guard'); continue; }
         assert.ok(!got.failed, got.message);
         const at = movedTo(got);
         if (want) assert.ok(near(at, want), `${JSON.stringify(corner)} on ${JSON.stringify(options)}: ${JSON.stringify(at)}`);
@@ -118,11 +120,11 @@ test('a vertex whose `meets` edge is split upstream: taken only where it is stil
     const steps = withCuts([notch], edit);
     const now = run(steps);
     const got = valuesOf([...steps, toPoint(ref)], 'move');
-    // Exactly as stored: the edge at the stored index still ends there (its stored end at the stored point).
+    // Exactly as stored: the edge at the stored index (the top front edge, not the one notched) still ends there with its stored end at
+    // the stored point, so the vertex is taken where it was stored.
     const there = now.selectionEdges.find((edge) => edge.body === 'b1' && edge.index === ref.edge);
-    const exactly = Boolean(there) && near(vertexRef(there, corner).at, corner) && (near(there.a, corner) || near(there.b, corner)) && vertexRef(there, corner).end === ref.end;
-    if (exactly) assert.deepEqual(resultOf(got), resultOf(valuesOf([...modelSteps(), toPoint(ref)], 'move')), `${edit}: taken where it was stored`);
-    else assert.match(got.message ?? '', GONE, `${edit}: refused`);
+    assert.ok(there && near(vertexRef(there, corner).at, corner) && (near(there.a, corner) || near(there.b, corner)) && vertexRef(there, corner).end === ref.end, `${edit}: the stored index still holds the vertex exactly as stored`);
+    assert.deepEqual(resultOf(got), resultOf(valuesOf([...modelSteps(), toPoint(ref)], 'move')), `${edit}: taken where it was stored`);
   }
   // Made taller as well: the vertex moved, so it is refused (never the other end of the top edge, never another vertex).
   const taller = withCuts([notch]).map((step) => (step.id === 'b1' ? { ...step, height: 14 } : step));

@@ -5,8 +5,8 @@ import { setStatusWritten, setUnexpectedError, statusWritten } from './message-r
 import { activeDoc, documentList, hiddenDocuments, kernel } from './open-documents.js';
 import { restartEngines, stepReuseEnabled } from './step-reuse-setting.js';
 import { status } from './app-elements.js';
-import { render } from './app-hooks.js';
 import { drawingUI, editor, kernelDetail, kernelState, setNotice } from './app-state.js';
+import { render } from './render.js';
 const $ = (selector) => document.querySelector(selector);
 // Long operations (editor.js abort): the status line says what is running and that Esc stops it; a Stop button joins it once the
 // operation has run for STOP_DELAY_MS (quick ones never flash it). Restart appears when the engine is in an error state Restart can fix.

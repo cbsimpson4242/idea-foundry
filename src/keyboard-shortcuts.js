@@ -13,9 +13,9 @@ import { isRibbonToggleKey } from './ribbon-toggle.js';
 import { armedEdges, dismissArmedFillet, roundKey } from './round-ui.js';
 import { selectModeForKey, selectionSize } from './selection.js';
 import { container, labelInputs } from './app-elements.js';
-import { render } from './app-hooks.js';
 import { alignUI, appearanceUI, assembleBrowser, assembleUI, assetUI, combineSession, componentUI, displayStyleBeforeXray, drawingUI, editor, insertUI, inspectUI, kernelState, lastPointer, libraryUI, materialUI, moveSession, notice, parametersUI, patternSpeedupUI, patternUI, planeSession, roundSession, setPropertiesBody, sketchUI, solidAnalysisUI, timelineUI, viewport } from './app-state.js';
 import { selectedPlaneId, selection } from './selection-state.js';
+import { render } from './render.js';
 export const editable = (target) => target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"]');
 export function installKeyboard({ createMenu, selectMenuButton, selectMenu, assembleMenu, propertiesPanel, modifyMenu, inspectMenu, insertMenu, constructMenu, current, closeMenu, startAnalysis, commandOpen, ribbonToggle, keymap, radialMenu, commandPalette, radialGestureAllowed, VIEW_KEYS, viewFaceButtons, setSelectMode, reachedByKeyboard, deleteTargetsViewport, deleteSelection, hideSelectedBodies, enterEdit, focusAfterEnd, confirmAndRefocus, cancelAll, confirm, setDisplayStyle }) {
   // An open modal dialog (any <dialog> shown with showModal: the project name, export, timeline, Cancel Sketch and any added later)

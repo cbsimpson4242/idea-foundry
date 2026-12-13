@@ -31,9 +31,10 @@ import { isSplit } from './split.js';
 import { featuresBefore, geometryFeatures } from './timeline-view.js';
 import { focusSoon } from './typed-focus.js';
 import { container, labelInputs, panelInputs } from './app-elements.js';
-import { closeMenu, render } from './app-hooks.js';
+import { closeMenu } from './app-hooks.js';
 import { activeType, alignUI, appearanceUI, assembleUI, assetUI, combineSession, createUI, editor, extrudeSession, faceGizmo, faceSession, formUI, gizmo, insertUI, inspectUI, kernelState, libraryUI, materialUI, modifyUI, moveSession, patternUI, planeSession, roundSession, setActiveType, setCombineSession, setExtrudeSession, setFaceSession, setHighlighted, setMoveSession, setNotice, setPlaneSession, setPressPullArmed, setRoundSession, setShellSession, setSupportPlane, shellSession, sketchUI, solidAnalysisUI, splitUI, threadUI } from './app-state.js';
 import { selectedEdgeKeys, selectedKeys, setPreselectEdgeKey, setPreselectKey, setSelectedEdgeKeys, setSelectedKeys, setSelectedPlaneId, setSelectionList } from './selection-state.js';
+import { render } from './render.js';
 export function startPrimitive(type) {
   closeMenu();
   const state = editor.state;

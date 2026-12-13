@@ -25,8 +25,8 @@ import { displayName } from './timeline-view.js';
 import { ringOrder } from './typed-focus.js';
 import { renderGizmoField, setGizmoFieldLater } from './typed-handles.js';
 import { POSITION, SLOTS, container, cornerHandles, heightHandle, labelInputs, overlay, panel, panelInputs, positionInputs, primitiveOptions, viewControls } from './app-elements.js';
-import { render } from './app-hooks.js';
 import { activeType, centerMarker, centerMarkerState, centreMarkers, drag, edgeLayer, editor, extrudeSession, faceGizmo, faceGizmoCentre, faceSession, gizmo, historicalEdit, insertUI, kernelState, moveSession, positionDrag, positionTexts, positionable, setDrag, setPositionTexts, supportPlane, viewCube, viewport } from './app-state.js';
+import { render } from './render.js';
 // One tool per primitive; only the active one ever leaves `idle`.
 const tools = Object.fromEntries(PRIMITIVE_TYPES.map((type) => [type, createPrimitiveTool(type)]));
 export const current = () => tools[activeType];

@@ -7,10 +7,10 @@ import { extrudeEmpty, extrudeOptions } from './extrude-ui.js';
 import { createFileFailures } from './file-failures.js';
 import { activeDoc } from './open-documents.js';
 import { isShell } from './shell.js';
-import { render } from './app-hooks.js';
 import { alignUI, appearanceUI, assembleUI, assetUI, combineSession, createUI, drawingUI, editor, extrudeSession, faceSession, formUI, insertUI, materialUI, modifyUI, moveSession, patternUI, planeSession, roundSession, setNotice, shellSession, sketchUI, splitUI, threadUI } from './app-state.js';
 import { openCommand, runningCommands } from './command-flow-ui.js';
 import { editExisting } from './command-lifecycle.js';
+import { render } from './render.js';
 // An error nothing else handled (the window's error and unhandledrejection listeners below).
 export let unexpectedError = '';
 export function setUnexpectedError(value) { unexpectedError = value; }
@@ -162,3 +162,12 @@ export function installSafetyNet() {
     showUnexpected(event.reason);
   });
 }
+// A project note the status line shows even while a command owns it (a Save that leaves an open sketch out, recovery copies off),
+// and the source that said it; cleared by that source's next message or any change of the shown document.
+export let projectNote = '';
+export function setProjectNote(value) { projectNote = value; }
+export let projectNoteOwner = '';
+export function setProjectNoteOwner(value) { projectNoteOwner = value; }
+// The source of the status line's file information while it is `notice`: { owner, text, doc }.
+export let noticeFrom = null;
+export function setNoticeFrom(value) { noticeFrom = value; }

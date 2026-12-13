@@ -132,3 +132,15 @@ export let centerMarkerState = null;
 export function setCenterMarkerState(value) { centerMarkerState = value; }
 export let centreMarkers;
 export function setCentreMarkers(value) { centreMarkers = value; }
+
+// ---- Elements main.js creates or finds at start-up that render() reads ----
+export let canvasNotice; // the canvas notice (messages.js createCanvasNotice), stacked above the store's and the linked parts' bars
+export function setCanvasNotice(value) { canvasNotice = value; }
+export let inspectMenuMeasure; // Inspect > Measure, found once the Inspect menu is built from the analysis registry
+export function setInspectMenuMeasure(value) { inspectMenuMeasure = value; }
+export let pointer = null;
+export function setPointer(value) { pointer = value; }
+export let partsUI;
+export function setPartsUI(value) { partsUI = value; }
+export let meshGroupsOn = false;
+export function setMeshGroupsOn(value) { meshGroupsOn = value; }

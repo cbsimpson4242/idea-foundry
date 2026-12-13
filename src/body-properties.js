@@ -9,9 +9,10 @@ import { assemblyOf, ownerOf as componentOfBody, componentRows } from './compone
 import { isBodyHidden } from './components.js';
 import { bodyDensity, bodyMaterial, formatMass, massGrams, materialAppearanceOfBody, materialAppearanceOfComponent, materialsOf } from './materials.js';
 import { displayName } from './timeline-view.js';
-import { closeMenu, creatingStep, removeBodies, render } from './app-hooks.js';
+import { closeMenu, creatingStep, removeBodies } from './app-hooks.js';
 import { alignUI, appearanceUI, editor, materialUI, modifyUI, propertiesBody, setPropertiesBody, timelineUI } from './app-state.js';
 import { selectedComponentIds, selection, setPreselectEdgeKey, setPreselectKey, setSelectedEdgeKeys, setSelectedKeys } from './selection-state.js';
+import { render } from './render.js';
 const $ = (selector) => document.querySelector(selector);
 const bodyContext = $('#body-context');
 export const propertiesPanel = $('#properties-panel');

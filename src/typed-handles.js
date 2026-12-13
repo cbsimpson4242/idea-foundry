@@ -13,8 +13,8 @@ import { activeRoundSet, roundGizmo, roundGizmoState, roundPairShown, roundShows
 import { shellGizmo, shellGizmoState, shellInside, shellOutside } from './shell-ui.js';
 import { ringOrder, takesTyping } from './typed-focus.js';
 import { POSITION, positionInputs } from './app-elements.js';
-import { render } from './app-hooks.js';
 import { createUI, editor, extrudeSession, faceGizmo, faceSession, gizmo, gizmoField, historicalEdit, kernelState, moveSession, planeSession, positionDrag, positionTexts, positionable, roundSession, shellSession, viewportError } from './app-state.js';
+import { render } from './render.js';
 const $ = (selector) => document.querySelector(selector);
 // Typed handles (gizmo-field.js): the pill, then field, at the Move gizmo handle last used, a view of that handle's panel fields.
 // A Move keeps its handle in `moveSession.fieldHandle`; `positionFieldHandle` is the one of a new primitive being positioned.

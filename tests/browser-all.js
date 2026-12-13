@@ -52,6 +52,8 @@ const SUITES = [
   ['linked-parts', 'tests/linked-parts-browser-runner.js'],
   ['instances', 'tests/instances-browser-runner.js'],
   ['instance-edits', 'tests/instance-edits-browser-runner.js'],
+  ['component-pattern', 'tests/component-pattern-browser-runner.js'],
+  ['bom', 'tests/bom-browser-runner.js'],
   ['command-access', 'tests/command-access-browser-runner.js'],
   ['keyboard-safety', 'tests/keyboard-safety-browser-runner.js'],
   ['command-flow', 'tests/command-flow-browser-runner.js'],

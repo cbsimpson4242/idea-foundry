@@ -13,7 +13,7 @@ import { selectableEdges } from './selection.js';
 import { exactFacesOf } from './shell-session.js';
 import { container, inspectMenu, inspectMenuButton } from './app-elements.js';
 import { closeMenu } from './app-hooks.js';
-import { assembleUI, assetUI, componentUI, createUI, editor, formUI, inspectUI, kernelState, libraryUI, meshGroupsOn, modifyUI, patternUI, pressPullArmed, setMeshGroupsOn, setNotice, setPressPullArmed, sketchUI, solidAnalysisUI, splitUI, threadUI, timelineUI, viewportError } from './app-state.js';
+import { assembleUI, assetUI, bomUI, componentUI, createUI, editor, formUI, inspectUI, kernelState, libraryUI, meshGroupsOn, modifyUI, patternUI, pressPullArmed, setMeshGroupsOn, setNotice, setPressPullArmed, sketchUI, solidAnalysisUI, splitUI, threadUI, timelineUI, viewportError } from './app-state.js';
 import { selectedComponentIds, selectedEdgeKeys, selectedKeys, selectedPlaneId, selectedSketchKeys, selectedVertexKeys, selection, setSelectedEdgeKeys, setSelectedKeys, setSelectionList } from './selection-state.js';
 // ---- Delete on the canvas selection ---------------------------------------------
 // Delete (not Backspace) with nothing open: selected bodies are removed (Modify > Remove), selected faces deleted (Modify > Delete
@@ -168,7 +168,13 @@ function startFindSimilar() {
   closeMenu();
   libraryUI?.startSimilar(invoker);
 }
-const ANALYSIS_STARTERS = { findSimilar: startFindSimilar, componentColors: toggleComponentColors, meshFaceGroups: toggleMeshGroups, measure: startMeasure,section:()=>startSolidAnalysis('section'),interference:()=>startSolidAnalysis('interference'),centerOfMass:()=>startSolidAnalysis('centerOfMass') };
+// Bill of Materials: a read-only panel that follows the model; it opens beside a running command and never ends one.
+function startBillOfMaterials() {
+  const invoker = inspectMenu.contains(document.activeElement) ? inspectMenuButton : document.activeElement;
+  closeMenu();
+  bomUI?.open(invoker);
+}
+const ANALYSIS_STARTERS = { billOfMaterials: startBillOfMaterials, findSimilar: startFindSimilar, componentColors: toggleComponentColors, meshFaceGroups: toggleMeshGroups, measure: startMeasure,section:()=>startSolidAnalysis('section'),interference:()=>startSolidAnalysis('interference'),centerOfMass:()=>startSolidAnalysis('centerOfMass') };
 export const startAnalysis = (id) => (ANALYSIS_STARTERS[id]??(()=>startSolidAnalysis(id)))();
 function canStartPattern() {
   return canStartCommand({ bodies: 1 });

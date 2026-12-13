@@ -4,7 +4,8 @@ A pattern is one timeline edit; `resolveFeatures` preserves its record and the k
 
 ```js
 { id:'p', type:'pattern', kind:'rectangular'|'circular'|'path',
-  objectType:'bodies'|'features', objects:['body-or-feature-id'],
+  objectType:'bodies'|'features'|'components', objects:['body-or-feature-or-component-id'],
+  bodies:['body-id'], // Components only: the bodies its components own at the step
   compute:'identical', suppressed:[],
   booleans:'combined', // optional, Features only: see "Combined Booleans" below
   // rectangular:
@@ -16,6 +17,14 @@ A pattern is one timeline edit; `resolveFeatures` preserves its record and the k
   startOffset:0, reverse:false, orientation:'identical'|'path'
 }
 ```
+
+**Components** (`src/component-pattern.js`, docs/INSTANCES.md A2): `objects` are component ids (metadata, never read by the engine
+or the timeline's reference graph) and `bodies` the bodies they own at the step. Each non-seed, unsuppressed instance places every
+body again as an *instance* (`src/instance-kernel.js`), id `pattern-id:instance-key:body-id`, placement the instance's rigid transform
+(`patternPlacement`), faces named `<pattern id>#<key>:<name>`; it is reported in `mesh.instances` with its `key` and follows every
+later edit of its definition body. A body that is itself an instance places its definition from where it is. Mesh bodies and more
+than 1000 instance bodies are refused; `booleans` is refused. The step's components (`<pattern>:<key>:<component>`) are committed in
+the same Undo step by the panel (`componentPatternMetadata`). Project file version 26.
 
 Counts include the original seed (index zero), bounded to 100 total lattice positions and 256 selected objects, with a second limit of 1000 generated solid/tool applications per pattern. Exact geometrically coincident copied solids are refused (overlap without full coincidence is allowed). Rectangular instance keys are `i,j` (one-direction uses j=0); circular/path keys are `i`. Seed keys `0,0` / `0` cannot be suppressed. Suppression omits instances without renumbering others. Body copy IDs are `pattern-id:instance-key:seed-body-id`, collision checked. Circular full turns use angle/count; partial sweeps use angle/(count-1). Rectangular spacing is signed mm. Angles are signed degrees. Path spacing is positive arc length in mm; startOffset is nonnegative distance from the directed start. Seed remains unchanged; copy displacement is path(startOffset+i*spacing)-path(startOffset). Path-following orientation rotates about the start sample using the minimal tangent-aligning rotation, then translates; corners use the outgoing tangent. Reverse reverses chain order and each curve. Closed paths may wrap once but repeated seam instances are refused. Only `compute:'identical'` (or omitted) is supported; optimized/adjust modes are explicitly rejected.
 

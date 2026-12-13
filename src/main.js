@@ -69,6 +69,8 @@ import { createStoreUI } from './store-ui.js';
 import { createStorePanel } from './store-panel.js';
 import { createPartsUI } from './parts-ui.js';
 import './parts.css';
+import { createBomUI } from './bom-ui.js';
+import './bom.css';
 import './store.css';
 import './form.css';
 import { createFormUI } from './form-ui.js';
@@ -99,7 +101,7 @@ import { createCanvasNotice, fieldOf } from './messages.js';
 import { createBrowserPanel } from './browser-panel-ui.js';
 import './panels.css';
 import { analysisStore, installBrowserFolders } from './browser-folders.js';
-import { setSolidAnalysisUI, solidAnalysisUI, editor, extrudeSession, faceSession, kernelState, moveSession, planeSession, positionDrag, roundSession, setEditor, setKernelState, setPositionDrag, shellSession, assetUI, combineSession, gizmoField, inspectUI, lastPointer, libraryUI, modifyUI, setAssetUI, setGizmoField, setHighlighted, setInspectUI, setLibraryUI, setModifyUI, setNotice, setPressPullArmed, setSketchUI, setSplitUI, setViewport, setViewportError, sketchUI, splitUI, viewportError, viewport, createUI, displayedMesh, formUI, insertUI, patternUI, setCreateUI, setFormUI, setInsertUI, setPatternUI, faceGizmo, setFaceGizmo, gizmo, setGizmo, alignUI, assembleUI, setAlignUI, setAssembleUI, supportPlane, historicalEdit, patternSpeedupUI, projectUI, recoveryUI, setKernelDetail, setKernelError, setPatternSpeedupUI, setProjectUI, setRecoveryUI, setStoreUI, storeUI, appearanceUI, drawingUI, materialUI, setAppearanceUI, setDrawingUI, setMaterialUI, setThreadUI, threadUI, setEdgeLayer, componentUI, parametersUI, setAssembleBrowser, setComponentUI, setDisplayStyleBeforeXray, setParametersUI, setTimelineUI, timelineUI, setCenterMarker, setCentreMarkers, setViewCube, viewCube, canvasNotice, partsUI, pointer, setCanvasNotice, setInspectMenuMeasure, setPartsUI, setPointer } from './app-state.js';
+import { setBomUI, setSolidAnalysisUI, solidAnalysisUI, editor, extrudeSession, faceSession, kernelState, moveSession, planeSession, positionDrag, roundSession, setEditor, setKernelState, setPositionDrag, shellSession, assetUI, combineSession, gizmoField, inspectUI, lastPointer, libraryUI, modifyUI, setAssetUI, setGizmoField, setHighlighted, setInspectUI, setLibraryUI, setModifyUI, setNotice, setPressPullArmed, setSketchUI, setSplitUI, setViewport, setViewportError, sketchUI, splitUI, viewportError, viewport, createUI, displayedMesh, formUI, insertUI, patternUI, setCreateUI, setFormUI, setInsertUI, setPatternUI, faceGizmo, setFaceGizmo, gizmo, setGizmo, alignUI, assembleUI, setAlignUI, setAssembleUI, supportPlane, historicalEdit, patternSpeedupUI, projectUI, recoveryUI, setKernelDetail, setKernelError, setPatternSpeedupUI, setProjectUI, setRecoveryUI, setStoreUI, storeUI, appearanceUI, drawingUI, materialUI, setAppearanceUI, setDrawingUI, setMaterialUI, setThreadUI, threadUI, setEdgeLayer, componentUI, parametersUI, setAssembleBrowser, setComponentUI, setDisplayStyleBeforeXray, setParametersUI, setTimelineUI, timelineUI, setCenterMarker, setCentreMarkers, setViewCube, viewCube, canvasNotice, partsUI, pointer, setCanvasNotice, setInspectMenuMeasure, setPartsUI, setPointer } from './app-state.js';
 import { provideHooks } from './app-hooks.js';
 import { DRAG_SETTLE_MS, scheduleDragRender, setDragPreviewTimer, setProfileDragging, stopDragPreviewTimer } from './drag-frames.js';
 import { viewPreferences } from './remembered-values.js';
@@ -868,6 +870,8 @@ setPartsUI(createPartsUI({
   changed: () => render(editor.state),
 }));
 storePanel.attachParts(partsUI.panelParts);
+// Inspect > Bill of Materials (bom-ui.js): reads the accepted model of the shown document.
+setBomUI(createBomUI({ state: () => editor.state, bodyName: (id) => bodyName(editor.state, id) }));
 projectUI.useStore(storeUI);
 void storeUI.detect().catch(() => {});
 void recoveryUI.start();

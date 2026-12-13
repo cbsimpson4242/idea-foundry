@@ -34,7 +34,7 @@ export async function exerciseManufacturingAnalysis(page,mode='development'){
  await page.evaluate(()=>localStorage.removeItem('idea-foundry.last-values'));await page.reload();await ready(page);
  await box(page,{count:1});
  await page.setViewportSize({width:420,height:520});await page.locator('#inspect-menu-button').focus();await page.keyboard.press('ArrowDown');await page.keyboard.press('End');
- assert.equal(await page.evaluate(()=>document.activeElement.id),'inspect-menu-findSimilar');const last=await page.locator('#inspect-menu-findSimilar').boundingBox();assert.ok(last.y>=0&&last.y+last.height<=520,'all thirteen menu items are reachable in a compact viewport');await page.keyboard.press('Escape');await page.setViewportSize({width:1200,height:800});
+ assert.equal(await page.evaluate(()=>document.activeElement.id),'inspect-menu-billOfMaterials');const last=await page.locator('#inspect-menu-billOfMaterials').boundingBox();assert.ok(last.y>=0&&last.y+last.height<=520,'all thirteen menu items are reachable in a compact viewport');await page.keyboard.press('Escape');await page.setViewportSize({width:1200,height:800});
  await box(page,{x:-5,y:-5,z:15,l:30,w:30,h:5,count:2});
  const original=await page.locator('#status').getAttribute('data-features'),triangles=await page.locator('canvas').getAttribute('data-triangles');
  console.log('manufacturing',mode,'draft');

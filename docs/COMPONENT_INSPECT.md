@@ -7,7 +7,7 @@ backend (`src/components.js`, `asset-features.js`, `asset-kernel.js`, `asset-ana
 `fastener-kernel.js`, `library-geometry.js`, `local-library.js`, `inspect-kernel.js`, `solid-analysis.js`); the frontend never computes a
 geometric result itself.
 
-## The seventeen Inspect commands
+## The eighteen Inspect commands
 
 `ANALYSIS_COMMANDS` (src/analysis.js) lists exactly the commands that exist. The four added here:
 
@@ -17,6 +17,7 @@ geometric result itself.
 | Display Mesh Face Groups | view toggle | Shift+F | Paints each generated face group of imported meshes. Group colors win over component colors on a mesh. |
 | Fastener Stack Analysis | retained | - | Bearing contacts, thread engagement, protrusion and bolt/part interference of inserted custom hardware. |
 | Find Similar Components | transient | - | Searches the local component library (see below). |
+| Bill of Materials | transient | - | Items with quantity, material and exact mass; Copy CSV ([BOM.md](BOM.md)). |
 
 View toggles are a new `retention: 'view'`: they hold no result, never create an analysis item and never enter history. **Validate** is not a
 catalog command; it is contextual (**Inspect > Validate Imported Body...**, enabled for one selected imported BRep body).

@@ -1,6 +1,7 @@
 import { extrudeBodies, isExtrude } from './extrude.js';
 import { multiBodyIds } from './face-ops.js';
 import { isEdit, isReferenceFeature, isSketch, resolveFeatureStep, stepReplacesResolved, validateFeature } from './document.js';
+import { isComponentPattern } from './pattern.js';
 
 // References are named feature/body sources, never incidental strings such as labels or
 // sketch entity ids. Pattern instance bodies retain the id of their generating feature.
@@ -18,7 +19,8 @@ export function featureReferences(feature) {
       } else if (typeof item === 'object') visit(item);
     }
   }
-  visit(feature);
+  // A Components pattern's `objects` are component ids (metadata, not steps): its sources are its `bodies`.
+  visit(isComponentPattern(feature) ? { ...feature, objects: [] } : feature);
   refs.delete(feature.id);
   return refs;
 }
@@ -43,6 +45,8 @@ export function dependencyGraph(features) {
     graph.set(feature.id, refs);
     // An instance step makes its instance bodies (`<step>:<body>`) and changes none of the bodies it places again.
     if (feature.type === 'instance') { for (const body of feature.bodies) lastTouch.set(`${feature.id}:${body}`, feature.id); continue; }
+    // So does a Components pattern (its instance bodies `<pattern>:<key>:<body>` are found by their step's id).
+    if (isComponentPattern(feature)) continue;
     if (!isSketch(feature) && !isReferenceFeature(feature)) {
       if (!isEdit(feature) && feature.operation === 'new' || feature.type === 'profile-extrude' && feature.operation === 'new' || ['mesh','fastener','import'].includes(feature.type) && !feature.targets?.length) stock.add(feature.id);
       for (const body of touches) lastTouch.set(body, feature.id);

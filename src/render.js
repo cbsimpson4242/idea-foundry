@@ -53,7 +53,7 @@ import { describeShell, isShell, shellEqual } from './shell.js';
 import { displayName, featuresBefore, geometryFeatures, movedLater as movedLaterIn, timelinePositionOf, touchedLater } from './timeline-view.js';
 import { setGizmoFieldLater } from './typed-handles.js';
 import { POSITION, SLOTS, assembleItems, assembleTools, canvasButton, chamferButton, constructItems, constructMenuButton, container, cornerHandles, createButtons, createMenuItems, fitButton, formButtons, formMenuItems, heightHandle, insertItems, insertMenuItems, inspectMenu, labelInputs, labels, measureButton, modifyAlignItem, modifyAppearanceItem, modifyChamferItem, modifyCommandItems, modifyManageMaterialsItem, modifyMaterialItem, modifyMoveItem, modifyParametersItem, modifyPressPullItem, modifyRoundItem, modifySplitItem, okButton, operationSelect, overlay, panel, panelInputs, panelRows, panelTitle, partItems, patternButton, patternMenuItems, placementChip, placementClear, positionInputs, positionRows, pressPullButton, prompt, quickCommands, redoButton, selectButton, selectModeButtons, splitButton, status, undoButton, validateItem } from './app-elements.js';
-import { activeType, alignUI, appearanceUI, assembleBrowser, assembleUI, assetUI, canvasNotice, combineSession, componentUI, createUI, displayedMesh, drag, drawingUI, editor, extrudeSession, faceSession, formUI, highlighted, insertUI, inspectMenuMeasure, inspectUI, kernelDetail, kernelError, kernelState, libraryUI, materialUI, meshGroupsOn, modifyUI, moveSession, notice, parametersUI, partsUI, patternSpeedupUI, patternUI, planeSession, pointer, positionDrag, positionTexts, positionable, pressPullArmed, projectUI, recoveryUI, roundSession, setCombineSession, setDisplayedMesh, setExtrudeSession, setFaceSession, setHighlighted, setHistoricalEdit, setMoveSession, setPlaneSession, setPositionable, setRoundSession, setShellSession, shellSession, sketchUI, solidAnalysisUI, splitUI, storeUI, threadUI, timelineUI, viewport, viewportError } from './app-state.js';
+import { activeType, alignUI, appearanceUI, assembleBrowser, assembleUI, assetUI, bomUI, canvasNotice, combineSession, componentUI, createUI, displayedMesh, drag, drawingUI, editor, extrudeSession, faceSession, formUI, highlighted, insertUI, inspectMenuMeasure, inspectUI, kernelDetail, kernelError, kernelState, libraryUI, materialUI, meshGroupsOn, modifyUI, moveSession, notice, parametersUI, partsUI, patternSpeedupUI, patternUI, planeSession, pointer, positionDrag, positionTexts, positionable, pressPullArmed, projectUI, recoveryUI, roundSession, setCombineSession, setDisplayedMesh, setExtrudeSession, setFaceSession, setHighlighted, setHistoricalEdit, setMoveSession, setPlaneSession, setPositionable, setRoundSession, setShellSession, shellSession, sketchUI, solidAnalysisUI, splitUI, storeUI, threadUI, timelineUI, viewport, viewportError } from './app-state.js';
 import { assignPickableSelection, preselectEdgeKey, preselectKey, selectedComponentIds, selectedEdgeKeys, selectedKeys, selectedPlaneId, selectedSketchKeys, selectedVertexKeys, selection, selectionSignature, setPreselectEdgeKey, setPreselectKey, setSelectedComponentIds, setSelectedEdgeKeys, setSelectedKeys, setSelectedPlaneId, setSelectedSketchKeys, setSelectedVertexKeys, setSelectionList, setSelectionSignature } from './selection-state.js';
 import { fileErrorText } from './document-switching.js';
 import { partTargetComponent, startPressPull } from './command-starters.js';
@@ -106,6 +106,7 @@ export function render(state, { drag: dragging = false } = {}) {
     assetUI?.sync(state, { unavailable: kernelState !== 'ready' || Boolean(viewportError) });
     libraryUI?.sync(state, { unavailable: kernelState !== 'ready' || Boolean(viewportError) });
     partsUI?.sync();
+    bomUI?.sync(state);
     if (state.documentId !== lastDocumentId) { lastDocumentId = state.documentId; setProjectNote(''); setUnexpectedError(''); setRefusal(null); }
     projectUI?.sync(state, { unavailable: kernelState !== 'ready' || Boolean(viewportError) });
     recoveryUI?.observe(activeDoc, state);
@@ -251,7 +252,7 @@ export function render(state, { drag: dragging = false } = {}) {
   viewport?.setGhost(creating && createUI.kind === 'hole' ? createUI.ghost() : null);
   viewport?.setBodyPickMesh(bodyPickSource ?? null);
   viewport?.setDraft(editing || movingEdit || facingEdit || extrudingEdit || rounding || combining || shelling || splitting || modifying || forming || creating || (aligning && Boolean(state.draft)) || (isAssemblyFeature(state.draft) && Boolean(state.previewFeature)));
-  viewport?.setSelectedBodies(aligning ? alignUI.selectedBodies() : assembling ? assembleUI.selectedBodies() : modifying ? modifyUI.targetBodies() : splitting ? splitUI.targetBodies() : combining ? [combineSession.target].filter(Boolean) : pattering ? patternUI.session.objects : creating ? createUI.selectedBodies() : measuring ? inspectUI.selectedBodies() : solidAnalysisUI?.active ? solidAnalysisUI.selectedBodies() : libraryUI?.active ? libraryUI.selectedBodies() : selection, splitting ? splitUI.toolBodies() : combining ? combineSession.tools : []);
+  viewport?.setSelectedBodies(aligning ? alignUI.selectedBodies() : assembling ? assembleUI.selectedBodies() : modifying ? modifyUI.targetBodies() : splitting ? splitUI.targetBodies() : combining ? [combineSession.target].filter(Boolean) : pattering ? patternUI.selectedBodies() : creating ? createUI.selectedBodies() : measuring ? inspectUI.selectedBodies() : solidAnalysisUI?.active ? solidAnalysisUI.selectedBodies() : libraryUI?.active ? libraryUI.selectedBodies() : selection, splitting ? splitUI.toolBodies() : combining ? combineSession.tools : []);
   viewport?.setPlanePicking(Boolean(insertUI?.planePicking()) || Boolean(extrudePick) || phase === 'plane' || Boolean(sketchUI?.planePicking) || (planing && planeToolState.wantsAny().includes('plane')) || (splitting && splitUI.planePicking()) || (modifying && modifyUI.planePicking()) || (panelUI && panelUI.planePicking()) || Boolean(solidAnalysisUI?.planePicking()));
   // Highlight the support: an origin plane, or the picked flat face while the mesh is the
   // accepted one (a face's triangles are not tracked through previews).
@@ -470,6 +471,8 @@ export function render(state, { drag: dragging = false } = {}) {
         item.setAttribute('aria-checked',String(item.dataset.analysis==='componentColors'?Boolean(componentUI?.colors):meshGroupsOn));
         continue;
       }
+      // Bill of Materials only reads the accepted model: it opens beside a running command.
+      if(item.dataset.analysis==='billOfMaterials'){item.disabled=unavailable||!bodyIds.length;continue;}
       item.disabled=unavailable||state.pending||held||bodyIds.length<(item.dataset.analysis==='interference'?2:1);
     }
     // Insert menu: assets are new draft commands, so they need an idle, ready workspace; Face Groups needs one imported mesh selected.

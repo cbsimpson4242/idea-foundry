@@ -148,7 +148,7 @@ test('malformed annotations are refused by validation or measured without throwi
   const box = boxResult();
   const good = refOf(box, 0);
   const circle = { b: 'f1', e: 0, g: { a: [10, 0, 0], m: [0, 10, 0], b: [10, 0, 0], k: 'circle', c: [0, 0, 0], x: [0, 0, 1], r: 10 } };
-  const cylinder = { b: 'f1', f: 0, g: { c: [0, 0, 0], y: { x: [0, 0, 1], p: [0, 0, 0], r: 5 } } };
+  const cylinder = { b: 'f1', f: 0, g: { c: [0, 0, 0], k: 'cylinder', s: [10, 10, 10], y: { x: [0, 0, 1], p: [0, 0, 0], r: 5 } } };
   const malformed = [
     { kind: 'diameter', refs: [{ ...cylinder, g: { ...cylinder.g, y: { ...cylinder.g.y, x: [0, 0, 0] } } }] },
     { kind: 'radius', refs: [{ ...circle, g: { ...circle.g, x: [0, 0, 0] } }] },
@@ -227,8 +227,10 @@ test('a reference brought up to date keeps its stored name when the item it foun
   assert.deepEqual(refreshedRef({ ...refOf(result, 0) }, resolveRef(marked, refOf(result, 0))).n, { faces: [['f1:+n'], ['f1:-v']], full: true });
   // A face found without a name keeps its name too.
   const faced = boxResult();
-  faced.model.f1.faces = [{ c: [15, 10, 10] }];
-  const face = { b: 'f1', f: 0, n: { faces: ['f1:+n'] }, g: { c: [15, 10, 10] } };
+  const top = { c: [15, 10, 10], k: 'plane', s: [30, 20, 0], pl: { x: [0, 0, 1], p: [0, 0, 10] } };
+  faced.model.f1.faces = [top];
+  const face = { b: 'f1', f: 0, n: { faces: ['f1:+n'] }, g: structuredClone(top) };
+  assert.equal(resolveRef(faced, face).by, 'coordinates');
   assert.deepEqual(refreshedRef(face, resolveRef(faced, face)).n, face.n);
 });
 
@@ -253,23 +255,28 @@ test('a face reference stores its surface: its kind, its box size and a cylinder
   const face = (g) => ({ kind: 'note', view: 'v1', refs: [{ b: 'f1', f: 0, g }], at: [5, 5], text: 'Face' });
   const plane = { c: [0, 0, 5], k: 'plane', s: [10, 10, 0], pl: { x: [0, 0, 1], p: [0, 0, 5] } };
   const cylinder = { c: [0, 0, 5], k: 'cylinder', s: [20, 20, 10], y: { x: [0, 0, 1], p: [0, 0, 0], r: 10 } };
-  for (const g of [plane, cylinder, { c: [0, 0, 5], k: 'other', s: [1, 2, 3] }, { c: [0, 0, 5] }, { c: [0, 0, 5], y: cylinder.y }]) {
+  for (const g of [plane, cylinder, { c: [0, 0, 5], k: 'other', s: [1, 2, 3] }]) {
     assert.doesNotThrow(() => addAnnotation(drawings, id, face(g)), JSON.stringify(g));
   }
   const refused = [
     [{ ...plane, pl: undefined }, /no plane/], [{ ...plane, k: 'other' }, /a plane on a face that is not flat/], [{ ...cylinder, y: undefined }, /no cylinder/],
     [{ ...plane, y: cylinder.y }, /a cylinder on a face that is not one/], [{ ...plane, s: undefined }, /face size/], [{ ...plane, s: [1, -1, 0] }, /face size/],
-    [{ ...plane, k: 'cone' }, /face kind/], [{ c: [0, 0, 5], s: [1, 1, 1] }, /without its kind/], [{ ...plane, pl: { x: [0, 0, 0], p: [0, 0, 5] } }, /invalid plane/],
+    [{ ...plane, k: 'cone' }, /face kind/], [{ c: [0, 0, 5], s: [1, 1, 1] }, /no face kind/], [{ c: [0, 0, 5] }, /no face kind/], [{ c: [0, 0, 5], y: cylinder.y }, /no face kind/], [{ ...plane, pl: { x: [0, 0, 0], p: [0, 0, 5] } }, /invalid plane/],
     [{ ...plane, pl: { ...plane.pl, q: 1 } }, /unknown setting/],
   ];
   for (const [g, message] of refused) assert.throws(() => addAnnotation(drawings, id, face(JSON.parse(JSON.stringify(g)))), message, JSON.stringify(g));
 });
 
-test('a face reference stored without its kind (before kinds were stored) is found only on a face of the same kind of cylinder or not', () => {
+test('a face reference stores its kind and size: without them it is refused by validation, and (bypassing it) is on no face', () => {
   const result = boxResult();
   result.model.f1.faces = [{ c: [0, 0, 5], k: 'cylinder', s: [10, 10, 10], y: { x: [0, 0, 1], p: [0, 0, 0], r: 5, w: 2 * Math.PI } }, { c: [0, 0, 5], k: 'cylinder', s: [20, 20, 10], y: { x: [0, 0, 1], p: [0, 0, 0], r: 10, w: 2 * Math.PI } }];
-  assert.equal(resolveRef(result, { b: 'f1', f: 0, g: { c: [0, 0, 5], y: { x: [0, 0, -1], p: [0, 0, 7], r: 10 } } }).index, 1, 'the cylinder of its radius and axis');
-  assert.equal(resolveRef(result, { b: 'f1', f: 0, g: { c: [0, 0, 5] } }).lost, 'its face is gone from the model', 'no face that is not a cylinder');
+  assert.equal(resolveRef(result, { b: 'f1', f: 0, g: { c: [0, 0, 5], k: 'cylinder', s: [20, 20, 10], y: { x: [0, 0, -1], p: [0, 0, 7], r: 10 } } }).index, 1, 'the cylinder of its radius and axis');
+  const base = annotatedSheet();
+  for (const g of [{ c: [0, 0, 5], y: { x: [0, 0, -1], p: [0, 0, 7], r: 10 } }, { c: [0, 0, 5] }, { c: [0, 0, 5], k: 'cylinder', y: { x: [0, 0, 1], p: [0, 0, 0], r: 10 } }]) {
+    const annotation = { id: 'a9', kind: 'diameter', view: 'v1', at: [5, 5], refs: [{ b: 'f1', f: 0, g }] };
+    assert.throws(() => validateDrawings({ sheets: [{ ...base, annotations: [...base.annotations, annotation] }] }), /no face kind|invalid face size/, JSON.stringify(g));
+    if (g.k === undefined) assert.equal(resolveRef(result, { b: 'f1', f: 0, g }).lost, 'its face is gone from the model', `${JSON.stringify(g)}: on no face`);
+  }
 });
 
 test('an angle whose label is on its vertex keeps the sector stored when it was placed, also when an edge comes back reversed', async () => {
@@ -294,6 +301,16 @@ test('an angle whose label is on its vertex keeps the sector stored when it was 
   const edge = reversed.model.f1.edges[1];
   [edge.a, edge.b] = [edge.b, edge.a];
   assert.deepEqual([value(placed, reversed).state, value(placed, reversed).text], ['ok', '60°']);
+  // A drag that leaves the label on the vertex and brings the references up to date with the reversed edge (its stored direction
+  // turned): the sector stored with them is turned too, so it is still the 60° one, measured on the new references and on the model.
+  const refreshed = [placed.sheets[0].annotations[0].refs[0], { ...placed.sheets[0].annotations[0].refs[1], g: { ...structuredClone(edge), a: edge.a, b: edge.b } }];
+  const turnedSector = angleSector(placed.sheets[0], { ...placed.sheets[0].annotations[0], at: [0, 0], refs: refreshed }, placed.sheets[0].annotations[0].refs);
+  assert.deepEqual(turnedSector, [1, 1], 'the second sign turned with its edge');
+  const moved = updateAnnotation(placed, id, 'a1', { at: [0, 0], refs: refreshed, sector: turnedSector });
+  assert.deepEqual([value(moved, reversed).text, value(moved, result).text], ['60°', '60°'], 'the same sector on either model');
+  // (Kept unturned along the new references, it would have meant the other sector: 120°.)
+  assert.equal(value(updateAnnotation(placed, id, 'a1', { at: [0, 0], refs: refreshed, sector: [1, -1] }), reversed).text, '120°');
+  assert.deepEqual(angleSector(placed.sheets[0], { ...placed.sheets[0].annotations[0], at: [0, 0], refs: refreshed }), [1, -1], 'without the references it was stored along, the sign is read as stored');
   // Without a stored sector the same label gives the sector d1 + d2 points into: 120° before the edge turned, 60° after.
   const bare = structuredClone(placed);
   delete bare.sheets[0].annotations[0].sector;

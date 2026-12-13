@@ -1,5 +1,6 @@
 // The two views of a body's names (topology-names.js, "Two views") are told apart inside the kernel by a mark at the end of a name
-// (NEW_ONLY, EARLIER_ONLY), and the names only this version gives by a third (JOINED_ONLY, "The prior view"). The marks never leave
+// (NEW_ONLY, EARLIER_ONLY), the names the version before the face edits did not give by a third (JOINED_ONLY, "The prior view") and
+// those version 22 did not give (a pattern's or a Mirror's copy's) by a fourth (INSTANCE_ONLY). The marks never leave
 // the kernel (a record hands the names the version before the face edits gave as a plain `priorName`): everything the page receives for a shelled, threaded and pushed model
 // and face-edited models (meshes with their face and edge names, refresh patches, drawing views, Inspect answers, a model opened
 // from kept shapes) and everything a pick stores in the document holds no string with either mark. The exact bodies handed from one engine to another
@@ -15,7 +16,7 @@ import { defaultThread, threadFaceReference } from '../src/thread.js';
 import { faceObject } from '../src/extrude-options.js';
 import { exactFaceReference } from '../src/face-reference.js';
 import { applyFaceRefresh, storedFaceName } from '../src/face-names.js';
-import { EARLIER_ONLY, JOINED_ONLY, NEW_ONLY } from '../src/topology-names.js';
+import { EARLIER_ONLY, INSTANCE_ONLY, JOINED_ONLY, NEW_ONLY } from '../src/topology-names.js';
 import { orientationFrame, viewRequest } from '../src/drawing-views.js';
 import { EMPTY_DRAWINGS, addAnnotation, addSheet, addView } from '../src/drawing-sheet.js';
 import { refFromSource } from '../src/drawing-measure.js';
@@ -39,7 +40,7 @@ function strings(value, path = '$', out = [], seen = new Set()) {
   for (const [key, item] of Object.entries(value)) { strings(key, `${path}.<key>`, out, seen); strings(item, `${path}.${key}`, out, seen); }
   return out;
 }
-const marked = (value) => strings(value).filter(([, text]) => text.includes(NEW_ONLY) || text.includes(EARLIER_ONLY) || text.includes(JOINED_ONLY));
+const marked = (value) => strings(value).filter(([, text]) => text.includes(NEW_ONLY) || text.includes(EARLIER_ONLY) || text.includes(JOINED_ONLY) || text.includes(INSTANCE_ONLY));
 const noMarks = (value, what) => assert.deepEqual(marked(value).slice(0, 5), [], `${what} holds no marked string`);
 // A drawing view's model table picked as the Dimension and Note tools pick (drawing-measure.js refFromSource: a reference to every edge
 // and face of every drawn body) and stored as notes with leaders on a sheet of a project file: neither the references nor the file
@@ -312,5 +313,53 @@ test('no string the page receives or a pick stores carries a mark after Delete F
       noMarks(reopened, 'the model opened from kept shapes');
       assert.deepEqual(reopened, mesh, 'the model opened from kept shapes is the model built');
     } finally { opened.dispose(); }
+  } finally { evaluator.dispose(); drawer.dispose(); }
+});
+
+// Patterns and Mirror: a box patterned as a body, a boss patterned into it with combined Booleans and mirrored, a Fillet and a sketch
+// picked on a copy. The copies' names carry INSTANCE_ONLY inside the kernel; nothing the page receives or a pick stores does: the mesh,
+// a drawing view's model table, the drawing references picked on it (`full: 23` on the copies' names) and a file holding them.
+test('no string the page receives or a pick stores carries a mark: patterns and Mirror', async () => {
+  const steps = [
+    { id: 'f40', type: 'box', operation: 'new', placement: XY, u: 0, v: 0, length: 40, width: 10, height: 10 },
+    { id: 'f41', type: 'box', operation: 'cut', placement: { frame: { axis: 'z', sign: 1, offset: 6 } }, u: 2, v: 3, length: 4, width: 4, height: 5 },
+    { id: 'f42', type: 'pattern', kind: 'rectangular', objectType: 'features', booleans: 'combined', objects: ['f41'], directions: [{ reference: { origin: 'X' }, count: 3, spacing: 10 }] },
+    { id: 'f43', type: 'mirror', objectType: 'features', objects: ['f41'], plane: { kind: 'plane', ref: { frame: { axis: 'x', sign: 1, offset: 20 } } } },
+    { id: 'f44', type: 'pattern', kind: 'circular', objectType: 'bodies', objects: ['f40'], axis: { origin: 'Z' }, count: 3, angle: 360 },
+  ];
+  const evaluator = createDocumentEvaluator();
+  const drawer = createDocumentEvaluator();
+  try {
+    let mesh = evaluator.evaluate(resolveFeatures(steps), { accepted: true });
+    const edge = mesh.edges.find((item) => item.body === 'f44:1:f40' && item.name);
+    const top = mesh.faces.find((item) => item.body === 'f44:1:f40' && item.name && item.normal === '+z');
+    assert.ok(edge && top, 'the copy is named');
+    const features = [...steps, { id: 'f45', type: 'round', body: 'f44:1:f40', kind: 'fillet', size: 0.5, edges: [{ a: edge.a, m: edge.m, b: edge.b, d: edge.d, name: edge.name }] },
+      rectangle(1, 1, { id: 'f46', placement: { frame: top.plane, name: storedFaceName(top.name, top.body) } })];
+    noMarks(features, 'the picked steps');
+    noMarks(serializeProject({ name: 'Marks', features, metadata: {}, timelinePosition: features.length }), 'the project file');
+    const resolved = resolveFeatures(features);
+    mesh = evaluator.evaluate(resolved, { accepted: true });
+    const handed = evaluator.exactBodies(resolved);
+    const inner = strings(handed.bodies.map((item) => item.body.names)).map(([, text]) => text);
+    assert.ok(inner.some((text) => text.endsWith(`${INSTANCE_ONLY}${JOINED_ONLY}${NEW_ONLY}`)), 'the kernel keeps the copies\' names marked');
+    noMarks(mesh, 'the mesh');
+    const shown = new Set(mesh.faces.flatMap((face) => face.name?.faces ?? []));
+    for (const name of ['f42#1,0:f41:-n', 'f43#1:f41:-n', 'f44#1:f40:+n', 'f44#2:f41:-n']) assert.ok(shown.has(name), `${name} is shown`);
+    // The circular pattern's copies keep the Combined pattern's and the Mirror's prefixes under their own (nested copies).
+    for (const name of ['f44#1:f42#1,0:f41:-n', 'f44#2:f42#2,0:f41:-n', 'f44#1:f43#1:f41:-n']) assert.ok(shown.has(name), `${name} is shown`);
+    noMarks(evaluator.inspect(resolved, { op: 'topology' }), 'Inspect\'s topology');
+    // Drawing views, drawn in another engine from the handed bodies as the drawing worker draws them; every edge and face picked.
+    for (const orientation of ['top', 'iso-top-right']) {
+      const view = drawer.analyze(resolved, viewRequest(orientationFrame(orientation), null), () => {}, handed.bodies);
+      noMarks(view, `the ${orientation} view`);
+      const refs = drawingPicks(view, orientation, `the ${orientation} view`);
+      assert.ok(refs.some((ref) => ref.n?.full === 23 && ref.e !== undefined) && refs.some((ref) => ref.n?.full === 23 && ref.f !== undefined), 'the copies\' edges and faces are picked with their names, marked full: 23');
+      assert.ok(refs.some((ref) => ref.n?.faces.flat().includes('f44#1:f42#1,0:f41:-n')), 'a nested copy\'s name is picked');
+    }
+    const longer = features.map((step) => (step.id === 'f40' ? { ...step, length: 44 } : step));
+    const edited = evaluator.evaluate(resolveFeatures(longer), { accepted: true });
+    noMarks(edited, 'the mesh after an upstream edit, with its refresh patches');
+    noMarks(applyFaceRefresh(longer, edited.faceRefresh), 'the recipe brought up to date');
   } finally { evaluator.dispose(); drawer.dispose(); }
 });

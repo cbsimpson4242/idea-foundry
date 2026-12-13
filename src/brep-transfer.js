@@ -19,8 +19,9 @@ export function writeExactBodies(bodies) {
   return bodies.map((body) => {
     const { shape, display, ...record } = body;
     const copy = structuredClone(record);
-    // Names made for another shape (a pattern's copy carries its source's record: namesOf gives it none) are not handed over: re-keyed
-    // to the shape read back, they would name a body the engine that made it leaves unnamed (the mesh, and so every picker).
+    // Names made for another shape (a pattern's copy carries its source's record; a step that made a new shape without naming its
+    // faces left them behind: namesOf gives it none) are not handed over: re-keyed to the shape read back, they would name a body the
+    // engine that made it leaves unnamed (the mesh, and so every picker).
     if (copy.names && !namesOf(body)) delete copy.names;
     if (!shape) return { body: copy, brep: null };
     const file = scratch(oc), range = new oc.Message_ProgressRange();

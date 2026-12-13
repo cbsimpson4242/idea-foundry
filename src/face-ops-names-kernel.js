@@ -23,7 +23,7 @@
 import { getOC } from 'replicad';
 import { shapeFaces } from './edge-table-kernel.js';
 import { faceIdentity, historyNames, sameFaceNames } from './topology-names-kernel.js';
-import { faceEditName, joinedNames, nameSet, stableRoot } from './topology-names.js';
+import { derivedView, faceEditName, instanceOnly, joinedNames, nameSet, stableRoot } from './topology-names.js';
 import { analyticSurface, boxDistance, exactBox, innerPoints, surfaceDistance } from './face-sample-kernel.js';
 
 const free = (items) => items.forEach((item) => { try { item?.delete(); } catch { /* already freed */ } });
@@ -76,17 +76,21 @@ export const faceEditNaming = timed(function faceEditNaming(shape, sets, feature
     setOf(face) { const index = find(face.wrapped ?? face); return index >= 0 ? sets[index] ?? null : null; },
     // The name a wall between changed face `face` and its coplanar neighbour `other` gets (after both), or null.
     wallSet(face, other) {
-      const roots = [this.setOf(face), this.setOf(other)].map((set) => stableRoot(set, rank));
+      const from = [this.setOf(face), this.setOf(other)];
+      const roots = from.map((set) => stableRoot(set, rank));
       if (!roots.every(Boolean)) return null;
       const name = faceEditName(featureId, 'wall', roots);
-      return name ? [name] : null;
+      return name ? instanceMarkedAfter([name], from) : null;
     },
     // The name of a piece of a face cut in two on side `role` ('front' or 'back') of the tool, or null (also for no role).
-    pieceName(set, role) { const root = role ? stableRoot(set, rank) : null; return root ? faceEditName(featureId, role, [root]) : null; },
+    pieceName(set, role) { const root = role ? stableRoot(set, rank) : null; const name = root ? faceEditName(featureId, role, [root]) : null; return name ? instanceMarkedAfter([name], [set])[0] : null; },
     dispose() { free(faces); },
   };
 });
 
+// A new face's names after faces `from`: of the names version 22 did not give (INSTANCE_ONLY) where one of those faces has none it
+// gave (a pattern's or a Mirror's copy's face: version 22 left the new face unnamed), else as they are (joinedNames marks them later).
+const instanceMarkedAfter = (names, from) => (derivedView(from) === 'instance' ? instanceOnly(names) : names);
 // Names through a splitter or Boolean `builder`: `inputs` [{ shape, names }] as historyNames takes them, where a single face may stand
 // with one set (`{ shape: face, set }`). -> names by face of `result`, or null.
 export const builderNames = timed(function builderNames(builder, inputs, result) {

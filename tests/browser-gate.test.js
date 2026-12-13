@@ -24,6 +24,7 @@ const NOT_IN_GATE = new Map([
   ['tests/step-reuse-benchmark.js', 'kernel-only benchmark (bench:step-reuse), run by hand with node'],
   ['tests/shell-naming-benchmark.js', 'kernel-only benchmark (bench:shell-naming), run by hand with node'],
   ['tests/face-edit-naming-benchmark.js', 'kernel-only benchmark (bench:face-edit-naming), run by hand with node'],
+  ['tests/pattern-naming-benchmark.js', 'kernel-only benchmark (bench:pattern-naming), run by hand with node'],
   ['tests/pattern-preview-benchmark.js', 'benchmark (bench:pattern-preview)'],
   ['tests/pattern-speed-benchmark.js', 'kernel-only benchmark (bench:pattern-speed), run by hand with node'],
   ['tests/pattern-speedup-benchmark.js', 'kernel-only benchmark (bench:pattern-speedup), run by hand with node'],
@@ -40,6 +41,7 @@ const NOT_IN_GATE = new Map([
   // Diagnostics: they log evidence and do not assert.
   ['tests/pattern-axis-repro-browser.js', 'diagnostic reproduction of the Circular Pattern axis report; logs, does not assert'],
   ['tests/round-limit-survey.js', 'kernel-only survey of Fillet / Chamfer size limits (node tests/round-limit-survey.js); prints a table, does not assert'],
+  ['tests/mesh-records-dump.js', 'kernel-only listing of every mesh record\'s names (node tests/mesh-records-dump.js), to compare two builds with diff; does not assert'],
 ]);
 
 // [name, file, pinned mode or null] rows of the SUITES table, read from the source so the gate script itself is not run.

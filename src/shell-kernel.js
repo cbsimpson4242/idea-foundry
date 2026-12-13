@@ -12,7 +12,7 @@ import { findNamedFace } from './face-names-kernel.js';
 import { shellNameUsable } from './face-names.js';
 import { namedRecord, namesOf } from './topology-names-kernel.js';
 import { analyticSurface, boxDistance, exactBox, innerPoints, surfaceDistance } from './face-sample-kernel.js';
-import { joinedOnly, nameSet, newOnly, publicNames, shellName, stableRoot, timelineRank, withoutJoined } from './topology-names.js';
+import { derivedView, instanceOnly, joinedOnly, nameSet, newOnly, publicNames, shellName, stableRoot, timelineRank, withoutInstances } from './topology-names.js';
 const free = items => items.forEach(item => { try { item?.delete(); } catch {} });
 const close = (a, b) => a.every((x, i) => Math.abs(x - b[i]) <= 1e-5 * Math.max(1, Math.abs(x), Math.abs(b[i])));
 const center = face => { const point = face.center; try { return point.toTuple(); } finally { point.delete(); } };
@@ -487,9 +487,12 @@ function shellNamesOf(featureId, input, sets, removedIndices, result, inside, ou
     // The faces of the body within `reach` of `p` by their boxes (no face further away can be nearer).
     const within = (p, reach) => { const found = []; for (let index = 0; index < boxes.length; index++) if (boxes[index] && boxDistance(boxes[index], p) <= reach) found.push(index); return found; };
     // A wall or rim after a face the version before the face edits left unnamed (all its names are JOINED_ONLY: a face-edited face)
-    // was unnamed in that version: its name is this version's alone (JOINED_ONLY, topology-names.js "The prior view").
-    const given = (from) => from.every((index) => publicNames(withoutJoined(sets[index])));
-    const named = (name, from) => (given(from) ? nameSet([name].filter(Boolean)) : joinedOnly([name].filter(Boolean)));
+    // was unnamed in that version: its name is this version's alone (JOINED_ONLY, topology-names.js "The prior view"); after a face
+    // version 22 left unnamed (a pattern's or a Mirror's copy's), version 22 left it unnamed too (INSTANCE_ONLY).
+    const named = (name, from) => {
+      const view = derivedView(from.map((index) => sets[index]));
+      return (view === 'given' ? nameSet : view === 'joined' ? joinedOnly : instanceOnly)([name].filter(Boolean));
+    };
     const rim = (index) => (roots[index] ? named(shellName(featureId, 'rim', [roots[index]]), [index]) : null);
     const wall = (role, from) => (from.every((index) => roots[index]) ? named(shellName(featureId, role, from.map((index) => roots[index])), from) : null);
     // The other kept input faces a result face lying on kept face(s) `keptOn` also covers: one result face may cover several input faces
@@ -532,8 +535,11 @@ function shellNamesOf(featureId, input, sets, removedIndices, result, inside, ou
       // covers are added as names that choose no root (JOINED_ONLY), so a step that names a face after it names it as that version did.
       if (keptOn.length) {
         const own = newOnly(nameSet(keptOn.flatMap((index) => sets[index] ?? [])));
-        const more = coveredAlso(face, onFace, keptOn, onTolerance).flatMap((index) => publicNames(sets[index]) ?? []);
-        return nameSet([...(own ?? []), ...(joinedOnly(more, publicNames(own)) ?? [])]);
+        // (Names version 22 did not give stay of the names it did not give: INSTANCE_ONLY.)
+        const covered = coveredAlso(face, onFace, keptOn, onTolerance);
+        const more = covered.flatMap((index) => publicNames(withoutInstances(sets[index])) ?? []);
+        const added = covered.flatMap((index) => publicNames(sets[index]) ?? []);
+        return nameSet([...(own ?? []), ...(joinedOnly(more, publicNames(own)) ?? []), ...(instanceOnly(added, [...(publicNames(own) ?? []), ...more]) ?? [])]);
       }
       if (on.length) return rim(on[0]);
       // A wall offset from one face, settled at once when the face lies on the offset of the surface of exactly the input face

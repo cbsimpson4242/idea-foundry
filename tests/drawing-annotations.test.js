@@ -169,11 +169,8 @@ test('the project file: version 24 only for sheets with dimensions or notes; eve
   assert.equal(serializeProject({ name: fixture.name, features: fixture.features, metadata: cleared, timelinePosition: 1 }, { now: new Date(Date.UTC(2026, 0, 2)), app: 'Idea Foundry 3.0' }), fixtureText);
   // This build reads 24 and refuses 25 with the newer-version message.
   assert.equal(PROJECT_VERSION, 24);
-  assert.throws(() => parseProject(text.replace('"version":24,', '"version":25,')), /newer Idea Foundry \(file version 25; this one reads versions 1 to 22 and 24\)/);
-  // 23 is reserved for another change not in this build: refused as newer (not as invalid drawings), naming the versions it reads.
-  assert.throws(() => parseProject(text.replace('"version":24,', '"version":23,')), /newer Idea Foundry \(file version 23; this one reads versions 1 to 22 and 24\)/);
-  assert.throws(() => parseProject(fixtureText.replace('"version":20,', '"version":23,')), /newer Idea Foundry \(file version 23;/);
-  assert.equal(parseProject(fixtureText.replace('"version":20,', '"version":22,')).metadata.drawings.sheets.length, 1, 'the versions around it are read');
+  assert.throws(() => parseProject(text.replace('"version":24,', '"version":25,')), /newer Idea Foundry \(file version 25; this one reads up to 24\)/);
+  for (const version of [22, 23]) assert.equal(parseProject(fixtureText.replace('"version":20,', `"version":${version},`)).metadata.drawings.sheets.length, 1, `version ${version} is read`);
   // A file that claims an older version but carries annotations is refused by this build's own validation of that data only if the
   // data is wrong; the version is the writer's promise, so the release (which reads up to 22) refuses the 24 by its version check.
   assert.throws(() => parseProject(text.replace('"at":[0,-12]', '"at":[0,"x"]')), /The drawings are invalid/);

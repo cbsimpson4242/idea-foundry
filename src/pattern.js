@@ -1,6 +1,8 @@
 // Serializable solid-pattern recipe and rigid instance layout. Geometry references are
 // resolved by the exact kernel adapter; this module also runs in the main thread.
 import { geometryOfRef, validateRef } from './move-refs.js';
+import { validFaceName } from './face-names.js';
+import { validEdgeName } from './topology-names.js';
 export const MAX_PATTERN_INSTANCES = 100;
 export const isPattern = f => f?.type === 'pattern';
 export const patternInstanceId = (pattern, key, object) => `${typeof pattern === 'string' ? pattern : pattern.id}:${key}:${object}`;
@@ -21,6 +23,10 @@ export const isLinePatternReference = r => Boolean(r) && typeof r === 'object' &
 // ({point, dir}: the line when picked). Such a reference follows its body through upstream edits (resolved as the LineRef below);
 // one without `index` is the older exact-geometry selector. An older app reads the extended shape by its centre or coordinates, so
 // it builds the same pattern while the geometry is unchanged and refuses (a repairable error) once it has moved; never a guess.
+// A Pattern's pick also stores the face's or edge's persistent name, `name` beside `index` (docs/TOPOLOGY_NAMING.md): the kernel
+// finds the face or edge by it first and brings `index`, `n`, `axis` and the centre or ends up to date (face-names.js
+// namedReferences), so they always describe it. No released version reads or checks that field (validatePatternReference ignores a
+// field it does not know there), so it needs no file version.
 export const isParametricBodyReference = r => Boolean(r?.body) && Number.isInteger((r.face ?? r.edge)?.index);
 export function asLineReference(r) {
  if (!isParametricBodyReference(r)) return r;
@@ -50,6 +56,7 @@ export function validatePatternReference(r) {
  if (t && ['index','n','axis'].some(k=>t[k]!==undefined)) {
   if(!Number.isInteger(t.index)||t.index<0||!Number.isInteger(t.n)||t.n<=t.index||!t.axis||!vector(t.axis.point)||!vector(t.axis.dir)||Math.hypot(...t.axis.dir)<1e-9)fail(`invalid ${r.face?'face':'edge'} topology reference.`);
  }
+ if (t?.name!==undefined&&(!Number.isInteger(t.index)||!(r.face?validFaceName(t.name,{body:false}):validEdgeName(t.name))))fail(`invalid ${r.face?'face':'edge'} name.`);
  if (r.reversed!==undefined&&typeof r.reversed!=='boolean') fail('invalid reference reversal.');
 }
 export function patternKeys(f) {

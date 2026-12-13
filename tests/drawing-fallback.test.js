@@ -157,3 +157,48 @@ test('a hole made of two half faces gives Ø from either half and either semicir
   const fillet = front.model.f1.faces.findIndex((face) => face.y);
   assert.deepEqual(kindOf('front', front, { b: 'f1', f: fillet }), ['radius', 'ok', 'R6']);
 });
+
+test('the total turn of a body\'s pieces of one circle or cylinder, bucketed by radius and place, is what comparing them all gives', async () => {
+  const { totalTurns } = await import('../src/drawing-kernel.js');
+  // The walk over every pair of one radius (how the turns were summed before the place buckets).
+  const walked = (items, same) => {
+    const buckets = new Map();
+    for (const item of items) { const key = item.r.toPrecision(8); (buckets.get(key) ?? buckets.set(key, []).get(key)).push(item); }
+    for (const bucket of buckets.values()) {
+      const left = new Set(bucket);
+      for (const item of bucket) {
+        if (!left.has(item)) continue;
+        const group = [...left].filter((other) => other === item || same(item, other));
+        const total = group.reduce((sum, other) => sum + other.w, 0);
+        for (const other of group) { other.t = total; left.delete(other); }
+      }
+    }
+  };
+  let seed = 7;
+  const random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const close = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) <= 1e-9 * Math.max(1, ...p.map(Math.abs), ...q.map(Math.abs));
+  const parallel = (u, v) => Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) <= 1e-9;
+  const onLine = (q, p, x) => { const d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]]; return Math.hypot(d[1] * x[2] - d[2] * x[1], d[2] * x[0] - d[0] * x[2], d[0] * x[1] - d[1] * x[0]) <= 1e-9 * Math.max(1, ...q.map(Math.abs), ...p.map(Math.abs)); };
+  const sameRadius = (r, s) => Math.abs(r - s) <= 1e-9 * Math.max(1, r, s);
+  // A plate of holes (pieces of circles on a grid, some sharing a centre, some a hair apart, radii 2 and 3, a few axes turned) and the
+  // cylinders through them (pieces along a line, the same line given by points far apart along it, and lines a hair off).
+  const circles = [], cylinders = [];
+  for (let n = 0; n < 600; n++) {
+    const c = [Math.floor(random() * 6) * 10 + (random() < 0.1 ? 1e-12 : 0), Math.floor(random() * 6) * 10, random() < 0.2 ? 5 : 0];
+    const x = random() < 0.1 ? [1, 0, 0] : [0, 0, random() < 0.5 ? 1 : -1];
+    const r = random() < 0.5 ? 2 : 3 + (random() < 0.05 ? 1e-6 : 0);
+    circles.push({ c, x, r, w: Math.PI * (0.25 + random()) });
+    const along = random() * 400 - 200;
+    cylinders.push({ x, p: [c[0] + x[0] * along, c[1] + x[1] * along, c[2] + x[2] * along + (random() < 0.05 ? 1e-3 : 0)], r, w: Math.PI * (0.25 + random()) });
+  }
+  const sameCircle = (u, v) => sameRadius(u.r, v.r) && parallel(u.x, v.x) && close(u.c, v.c);
+  const sameCylinder = (u, v) => sameRadius(u.r, v.r) && parallel(u.x, v.x) && onLine(v.p, u.p, u.x);
+  const foot = (y) => { const along = y.p[0] * y.x[0] + y.p[1] * y.x[1] + y.p[2] * y.x[2]; return y.p.map((value, axis) => value - along * y.x[axis]); };
+  for (const [what, items, same, pointOf] of [['circles', circles, sameCircle, (edge) => edge.c], ['cylinders', cylinders, sameCylinder, foot]]) {
+    const expected = structuredClone(items), actual = structuredClone(items);
+    walked(expected, same);
+    totalTurns(actual, same, pointOf);
+    assert.deepEqual(actual.map((item) => item.t), expected.map((item) => item.t), what);
+    assert.ok(new Set(expected.map((item) => item.t)).size > 20 && expected.some((item) => item.t > 2 * Math.PI), `${what}: groups of several pieces`);
+  }
+});

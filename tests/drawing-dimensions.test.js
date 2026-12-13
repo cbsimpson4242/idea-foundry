@@ -412,6 +412,7 @@ test('drawing references store and resolve names as every other picker does (the
         if (!record) return;
         assert.deepEqual(refFromSource(drawn, { b: body.id, e }).n, record.name, `${what}: edge ${e} of ${body.id}`);
         assert.deepEqual(edge.priorName, record.priorName, `${what}: the release's name of edge ${e}`);
+        assert.deepEqual(edge.mainName, record.mainName, `${what}: version 22's name of edge ${e}`);
         if (record.name?.full) marked++;
       });
       for (const face of mesh.faces.filter((item) => item.body === body.id)) {
@@ -430,5 +431,191 @@ test('drawing references store and resolve names as every other picker does (the
     assert.ok(found.geometry, `${what}: found`);
     const span = [Math.min(found.geometry.a[0], found.geometry.b[0]), Math.max(found.geometry.a[0], found.geometry.b[0])];
     assert.ok(span[0] < x && span[1] > x && found.geometry.m[2] > 5, `${what}: the same edge (${JSON.stringify(found.geometry.m)})`);
+  }
+});
+
+// ---- Dimensions on the copies of patterns and Mirror ---------------------------------------------------------------------------------
+// A dimension picked on a copy (never the source) stores the copy's names (`full: 23`) and follows that copy through the pattern's or
+// the Mirror's edits and upstream edits, found by name; where the copy is gone it is lost, never moved to another instance, also where
+// another instance now stands exactly where the picked one stood. Each model: a plate with a Ø4 boss (c2, a cylinder joined on its top,
+// x 3), the top view; `x`: the boss centre the picks are on, `steps(options)`, the edits with where the picked copy's centre is then
+// (null: gone).
+const plateStep = (u, length) => ({ id: 'b1', type: 'box', operation: 'new', placement: XY, u, v: 0, length, width: 10, height: 10 });
+const bossStep = ({ at = 3, diameter = 4 } = {}) => ({ id: 'c2', type: 'cylinder', operation: 'join', placement: { frame: { axis: 'z', sign: 1, offset: 10 } }, u: at, v: 5, diameter, height: 3 });
+const bossRow = (id, objects, { count = 3, spacing = 10, reversed = false } = {}) => ({ id, type: 'pattern', kind: 'rectangular', objectType: 'features', objects, directions: [{ reference: { origin: 'X', ...(reversed ? { reversed: true } : {}) }, count, spacing }] });
+const mirrorAt = (objectType, objects, offset, extra = {}) => ({ id: 'm1', type: 'mirror', objectType, objects, plane: { kind: 'plane', ref: { frame: { axis: 'x', sign: 1, offset } } }, ...extra });
+const holeUpstream = (u = -30) => ({ id: 'h1', type: 'cylinder', operation: 'cut', placement: { frame: { axis: 'z', sign: 1, offset: -1 } }, u, v: 5, diameter: 2, height: 20 });
+const COPY_MODELS = {
+  // A Features pattern of the boss along X, three 10 apart, fused into the plate: picks on instance 1 (x 13).
+  'a pattern\'s copy': {
+    body: 'b1', x: 13,
+    steps: ({ insert = false, diameter, ...row } = {}) => [plateStep(-60, 120), ...(insert ? [holeUpstream()] : []), bossStep({ diameter }), bossRow('p1', ['c2'], row)],
+    edits: [['four instances', { count: 4 }, 13], ['two instances', { count: 2 }, 13], ['one instance (the copy gone)', { count: 1 }, null],
+      ['the direction reversed', { reversed: true }, -7], ['spaced 5 (instance 2 where instance 1 was)', { spacing: 5 }, 8], ['the boss made Ø5', { diameter: 5 }, 13],
+      ['a hole inserted upstream', { insert: true }, 13]],
+  },
+  // A Mirror of the boss as a feature about x 20, its image fused into the plate at x 37: picks on the image.
+  'a Mirror\'s image': {
+    body: 'b1', x: 37,
+    steps: ({ plane = 20, at = 3, diameter, insert = false } = {}) => [plateStep(-20, 80), ...(insert ? [holeUpstream(50)] : []), bossStep({ at, diameter }), mirrorAt('features', ['c2'], plane)],
+    edits: [['the plane moved', { plane: 22 }, 41], ['the boss moved to where its image was (the image where the boss was)', { at: 37 }, 3],
+      ['the boss made Ø5', { diameter: 5 }, 37], ['a hole inserted upstream', { insert: true }, 37]],
+  },
+  // A Mirror, as a new body about x -50, of the plate holding the boss patterned three times 10 apart (a nested copy: the image of
+  // instance 1 is named `m1#1:p1#1,0:c2:*`): picks on the image of instance 1 (x -113).
+  'a nested copy (the Mirror of a pattern\'s instance)': {
+    body: 'm1:mirror:b1', x: -113,
+    steps: ({ insert = false, diameter, ...row } = {}) => [plateStep(-40, 80), ...(insert ? [holeUpstream()] : []), bossStep({ diameter }), bossRow('p1', ['c2'], row), mirrorAt('bodies', ['b1'], -50, { operation: 'new' })],
+    edits: [['four instances', { count: 4 }, -113], ['one instance (the copy gone)', { count: 1 }, null], ['the direction reversed', { reversed: true }, -93],
+      ['spaced 5 (the image of instance 2 where the picked one was)', { spacing: 5 }, -108], ['the boss made Ø5', { diameter: 5 }, -113], ['a hole inserted upstream', { insert: true }, -113]],
+  },
+};
+// The boss's top rim (an edge) and its side (a face) at x in a top view's model table of `body`. -> { rim, side } (indices; -1: none)
+function bossAt(result, body, x) {
+  const table = result.model[body];
+  const rim = table.edges.findIndex((edge) => edge.k === 'circle' && Math.abs(edge.c[0] - x) < 1e-6 && Math.abs(edge.c[1] - 5) < 1e-6 && Math.abs(edge.c[2] - 13) < 1e-6);
+  const side = table.faces.findIndex((face) => face.y && Math.abs(face.y.p[0] - x) < 1e-6 && Math.abs(face.y.p[1] - 5) < 1e-6);
+  return { rim, side };
+}
+for (const [model, { body, x, steps, edits }] of Object.entries(COPY_MODELS)) {
+  test(`a dimension on ${model} follows that copy through its edits and upstream edits, and is lost where it is gone`, () => {
+    const top = view(steps(), 'top');
+    const picked = bossAt(top, body, x);
+    assert.ok(picked.rim >= 0 && picked.side >= 0, `${model}: the copy's rim and side`);
+    const rim = ref(top, body, picked.rim), side = refFromSource(top, { b: body, f: picked.side });
+    assert.equal(rim.n?.full, 23, `${model}: the rim's name is a copy's (${JSON.stringify(rim.n)})`);
+    assert.equal(side.n?.full, 23, `${model}: the side's name is a copy's (${JSON.stringify(side.n)})`);
+    const drawings = place(sheetOf('top'), [{ kind: 'diameter', refs: [rim], at: [20, 20] }, { kind: 'note', refs: [side], at: [30, 30], text: 'Boss' }]);
+    assert.deepEqual([...measure(drawings, top).values()].map((item) => [item.state, item.text]), [['ok', 'Ø4'], ['ok', 'Boss']]);
+    for (const [what, options, now] of edits) {
+      const after = view(steps(options), 'top');
+      const foundRim = resolveRef(after, rim), foundSide = resolveRef(after, side);
+      const measured = [...measure(drawings, after).values()];
+      if (now === null) {
+        assert.ok(foundRim.lost && foundSide.lost, `${model}, ${what}: lost (${JSON.stringify([foundRim.lost ? foundRim : foundRim.geometry.c, foundSide.lost ? foundSide : foundSide.geometry.y])})`);
+        assert.deepEqual(measured.map((item) => item.state), ['lost', 'lost'], `${model}, ${what}`);
+        continue;
+      }
+      const there = bossAt(after, body, now);
+      assert.deepEqual([foundRim.by, foundRim.index, foundSide.by, foundSide.index], ['name', there.rim, 'name', there.side], `${model}, ${what}: the same copy, found by name at x ${now}`);
+      assert.deepEqual(measured.map((item) => [item.state, item.text]), [['ok', `Ø${options.diameter ?? 4}`], ['ok', 'Boss']], `${model}, ${what}`);
+    }
+  });
+}
+
+// A reference stored before the names of pattern and Mirror copies (by the version with drawing dimensions and version 22's names: a
+// name marked `full: true` where the item's names are not the release's, else unmarked, made from version 22's names) resolves on a
+// table of this version as that version resolves it on its own table: against version 22's names (`mainName` where a record has one)
+// or the release's (`priorName`), never against a copy's names.
+test('a drawing reference stored with version 22\'s names resolves on patterned and mirrored bodies as that version resolves it', async () => {
+  const models = await import('./naming-models.js');
+  const { resolveEdge, sameEdgeName } = await import('../src/topology-names.js');
+  const { faceCandidates, faceRecordIndex, sameFaceName } = await import('../src/face-names.js');
+  const { edgeMatches } = await import('../src/round.js');
+  const plain = (name) => { if (!name) return name; const { full: _mark, ...rest } = name; return rest; };
+  let edges = 0, faces = 0, marked = 0;
+  // Each model as it is, and with its block's front pushed out first (every name of the pushed block is none of the release's: names
+  // stored against version 22's names are marked `full: true`).
+  const pushed = ([block, ...rest]) => {
+    const mesh = models.run([block]);
+    const front = mesh.faces.find((face) => face.body === block.id && face.normal === '-y');
+    return [block, models.pressPull('f9', front, mesh, 1), ...rest];
+  };
+  const list = ['featuresJoined', 'combinedPockets', 'mirroredFeature', 'patternOfMirrored', 'mirrorOfPatterned', 'patternOfMirrorJoined', 'twoPatterns', 'mergedInstances']
+    .flatMap((name) => [[name, models[name]().steps], [`${name}, pushed`, pushed(models[name]().steps)]]);
+  for (const [what, steps] of list) {
+    const top = view(steps, 'top');
+    for (const [body, table] of Object.entries(top.model)) {
+      // That version's table: version 22's names as all of the names, the release's where they differ.
+      const thenEdges = table.edges.map((edge) => ({ ...edge, name: edge.mainName !== undefined ? edge.mainName : plain(edge.name) }));
+      thenEdges.forEach((edge, at) => {
+        if (!edge.name) return;
+        const prior = table.edges[at].priorName;
+        const stored = prior !== undefined && !sameEdgeName(prior, edge.name) ? { ...edge.name, full: true } : edge.name;
+        if (stored.full) marked++;
+        const ref = { a: edge.a, m: edge.m, b: edge.b, name: stored };
+        const names = thenEdges.map((item) => item.name ?? null);
+        const priors = table.edges.some((item) => item.priorName !== undefined) ? table.edges.map((item, index) => (item.priorName !== undefined ? item.priorName : names[index])) : null;
+        const then = resolveEdge(ref, thenEdges, names, edgeMatches, { prior: stored.full ? null : priors });
+        const found = resolveRef(top, { b: body, e: at, n: stored, g: { a: edge.a, m: edge.m, b: edge.b, k: edge.k, ...(edge.k === 'circle' ? { c: edge.c, x: edge.x, r: edge.r } : {}) } });
+        assert.equal(found.index ?? null, then?.by === 'name-near' ? null : then?.index ?? null, `${what}: ${body} edge ${at} ${JSON.stringify(stored)}`);
+        edges++;
+      });
+      const thenFaces = table.faces.map((face) => ({ ...face, name: face.mainName !== undefined ? face.mainName : plain(face.name), mainName: undefined }));
+      const thenIndex = faceRecordIndex(thenFaces.map(({ mainName: _main, ...face }) => face)), nowIndex = faceRecordIndex(table.faces);
+      thenFaces.forEach((face, at) => {
+        if (!face.name) return;
+        const stored = face.priorName !== undefined && !sameFaceName(face.priorName, face.name) ? { ...face.name, full: true } : face.name;
+        const centreOf = (index) => table.faces[index].c;
+        // That version matched a `full` name against all of its names (version 22's), with no earlier view.
+        const expected = faceCandidates(stored.full ? { ...stored, full: 23 } : stored, thenIndex, centreOf);
+        assert.deepEqual(faceCandidates(stored, nowIndex, centreOf), expected, `${what}: ${body} face ${at} ${JSON.stringify(stored)}`);
+        faces++;
+      });
+    }
+  }
+  assert.ok(edges > 100 && faces > 50 && marked > 0, `${edges} edges, ${faces} faces, ${marked} marked`);
+});
+
+test('on patterned and mirrored bodies, drawing references store the names the mesh\'s records carry, version 22\'s included', async () => {
+  const { featuresJoined, mirrorOfPatterned, patternOfMirrored, rectangularBodies, run } = await import('./naming-models.js');
+  const { storedFaceName } = await import('../src/face-names.js');
+  const { EARLIER_ONLY, INSTANCE_ONLY, JOINED_ONLY, NEW_ONLY } = await import('../src/topology-names.js');
+  const marks = [EARLIER_ONLY, INSTANCE_ONLY, JOINED_ONLY, NEW_ONLY];
+  const close = (p, q) => p.every((value, axis) => Math.abs(value - q[axis]) < 1e-7);
+  const seen = { 23: 0, main: 0 };
+  for (const [what, steps] of [['a features pattern', featuresJoined().steps], ['a mirror of a patterned body', mirrorOfPatterned().steps], ['a pattern of a mirrored feature', patternOfMirrored().steps], ['a pattern of bodies', rectangularBodies().steps]]) {
+    const mesh = run(steps);
+    const drawn = view(steps, 'top');
+    for (const body of mesh.bodies) {
+      drawn.model[body.id].edges.forEach((edge, e) => {
+        const record = mesh.edges.find((item) => item.body === body.id && close(item.m, edge.m));
+        if (!record) return;
+        assert.deepEqual(refFromSource(drawn, { b: body.id, e }).n, record.name, `${what}: edge ${e} of ${body.id}`);
+        assert.deepEqual([edge.priorName, edge.mainName], [record.priorName, record.mainName], `${what}: the earlier views' names of edge ${e} of ${body.id}`);
+        if (record.name?.full === 23) seen[23]++;
+        if (record.mainName !== undefined) seen.main++;
+      });
+      for (const face of mesh.faces.filter((item) => item.body === body.id)) {
+        assert.deepEqual(refFromSource(drawn, { b: body.id, f: face.index }).n, storedFaceName(face.name), `${what}: face ${face.index} of ${body.id}`);
+        // No kernel mark reaches the table.
+        assert.ok(!marks.some((mark) => JSON.stringify(drawn.model[body.id]).includes(mark)), `${what}: ${body.id}: no mark`);
+      }
+    }
+  }
+  assert.ok(seen[23] > 0 && seen.main > 0, JSON.stringify(seen));
+});
+
+test('file versions: a name marked full: 23 alone is 23; dimensions are 24, with such a name too, and reopen with both', async () => {
+  const { parseProject, projectVersionFor, serializeProject } = await import('../src/project.js');
+  const { withDrawings } = await import('../src/drawing-sheet.js');
+  // A box 20 x 10 x 10 patterned as a body along X, three 30 apart: picks on instance 1.
+  const steps = [boxStep({ length: 20, width: 10 }), { id: 'f2', type: 'pattern', kind: 'rectangular', objectType: 'bodies', objects: ['f1'], directions: [{ reference: { origin: 'X' }, count: 3, spacing: 30 }] }];
+  const top = view(steps, 'top');
+  const body = 'f2:1,0:f1';
+  const index = top.model[body].edges.findIndex((edge) => edge.k === 'line' && Math.abs(edge.m[1]) < 1e-9 && Math.abs(edge.m[2] - 10) < 1e-9);
+  const picked = ref(top, body, index);
+  assert.equal(picked.n?.full, 23, 'the copy\'s edge is stored marked full: 23');
+  const edge = evaluateDocument(resolveFeatures(steps)).edges.find((item) => item.body === body && item.name && Math.abs(item.m[1]) < 1e-9 && Math.abs(item.m[2] - 10) < 1e-9);
+  const fillet = { id: 'f3', type: 'round', body, kind: 'fillet', size: 1, edges: [{ a: edge.a, m: edge.m, b: edge.b, d: edge.d, name: edge.name }] };
+  assert.equal(edge.name.full, 23);
+  const features = [...steps, fillet];
+  const drawings = place(sheetOf('top'), [{ kind: 'length', refs: [picked], at: [0, -12] }]);
+  const metadata = withDrawings({}, drawings);
+  const now = new Date(Date.UTC(2026, 0, 2));
+  assert.equal(projectVersionFor(features), 23, 'a name marked full: 23 alone');
+  assert.equal(projectVersionFor(steps, metadata), 24, 'dimensions alone');
+  assert.equal(projectVersionFor(features, metadata), 24, 'dimensions and a name marked full: 23');
+  for (const [what, list, data, version] of [['the name', features, {}, 23], ['both', features, metadata, 24]]) {
+    const text = serializeProject({ name: 'Copies', features: list, metadata: data, timelinePosition: list.length }, { now });
+    assert.equal(JSON.parse(text).version, version, what);
+    const opened = parseProject(text);
+    assert.deepEqual(opened.features, JSON.parse(JSON.stringify(list)), `${what}: the steps reopen with their names`);
+    if (version === 24) {
+      const [annotation] = opened.metadata.drawings.sheets[0].annotations;
+      assert.deepEqual(annotation.refs[0].n, picked.n, 'the dimension reopens with its name, its mark included');
+      const [measured] = measureSheet(opened.metadata.drawings.sheets[0], new Map([['v1', { result: view(steps, 'top'), state: 'current' }]])).values();
+      assert.deepEqual([measured.state, measured.text, measured.found[0].by], ['ok', '20', 'name']);
+    }
   }
 });

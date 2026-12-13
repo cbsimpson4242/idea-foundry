@@ -66,8 +66,10 @@ export function threadSupportFaces(feature,mesh) {
    Math.hypot(...face.center.map((v,i)=>v-ref.center[i]))<1e-4);
   // Among the faces at the stored centre: the one whose names are exactly the stored ones, in the names the stored name was stored
   // against (topology-names.js resolveEdge): all of the names (a record's name) for a name marked `full`, else the names the release
-  // gives (a record's priorName, where they differ); else the first. A Thread face has no partial match and no order to go by.
-  const given=face=>(ref.name?.full||face.priorName===undefined?face.name?.faces:face.priorName?.faces);
+  // gives (a record's priorName, where they differ); for a name marked `full: true`, the names version 22 gives (a record's mainName,
+  // where they differ) and for `full: 23` all of them; else the first. A Thread face has no partial match and no order to go by.
+  const view=face=>(ref.name?.full===23?face.name:ref.name?.full?(face.mainName===undefined?face.name:face.mainName):(face.priorName===undefined?face.name:face.priorName));
+  const given=face=>view(face)?.faces;
   return (found.length>1&&ref.name?found.find(face=>same(given(face),ref.name.faces)):null)??found[0];
  }).filter(Boolean);
 }

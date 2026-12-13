@@ -13,7 +13,7 @@ import { Face, Vector, assembleWire, basicFaceExtrusion, cast, getOC, makeBox, m
 import { boxBounds } from './box-params.js';
 import { frameOf, isAxisPlane, planeFromNormal, planePoint, toPlaneCoordinates } from './frames.js';
 import { applyMove, validateMove } from './move-math.js';
-import { effectiveMove } from './move-kernel.js';
+import { effectiveMove, faceAxisLine, resolveRefGeometry } from './move-kernel.js';
 import { bindEdgeTable, computeEdgeTable, createRecordCache, shapeFaces } from './edge-table-kernel.js';
 import { copyBodyId } from './move-refs.js';
 import { describeFace, movedDisplay, patternMaps, transformedDisplay } from './moved-display.js';
@@ -59,9 +59,9 @@ import { runSolidAnalysis } from './solid-analysis.js';
 import { readExactBodies, writeExactBodies } from './brep-transfer.js';
 import { extrudeNames, historyNames, namedBoolean, namedRecord, namesOf, primitiveNames, sameFaceNames } from './topology-names-kernel.js';
 import { builderNames, faceEditNaming, finishedNames, solidNames as namesOfSolid, startFaceEditNaming, unifyNames } from './face-ops-names-kernel.js';
-import { copyNames, edgeNamesWithPrior, edgeRecordNames, resolveEdge, timelineRank } from './topology-names.js';
+import { copyNames, edgeNamesWithPrior, edgeRecordNames, instanceMarked, instanceNames, resolveEdge, timelineRank } from './topology-names.js';
 import { faceRecordNames, mergeFaceRefresh } from './face-names.js';
-import { nameFaceExtrudeSides, refreshStep, reresolveFrom } from './face-names-kernel.js';
+import { findNamedFace, nameFaceExtrudeSides, refreshStep, reresolveFrom } from './face-names-kernel.js';
 import { checkPatternSpeedup } from './pattern-speedup-kernel.js';
 import { writeStepFile } from './step-export-kernel.js';
 import { carryFactToken, carryToken, createStepReuse } from './step-reuse.js';
@@ -980,8 +980,9 @@ function refreshNamedFaces(features, index, bodies, onChange = null) {
 function refreshNamedStep(features, index, bodies, onChange) {
   const feature = features[index];
   if (refreshFailures.has(feature.id)) throw failure(feature, refreshFailures.get(feature.id));
-  const refreshed = refreshStep(feature, bodies, historyBefore(features, index));
+  const refreshed = refreshStep(feature, bodies, historyBefore(features, index), { namedLine });
   if (!refreshed) return;
+  if (refreshed.refused) throw failure(feature, refreshed.refused);
   const { list, failures } = reresolveFrom(features, index, refreshed.raw, historyBefore(features, index));
   if (list.length !== features.length) return;
   features.splice(0, features.length, ...list);
@@ -989,6 +990,59 @@ function refreshNamedStep(features, index, bodies, onChange) {
   faceRefresh.set(feature.id, mergeFaceRefresh(faceRefresh.get(feature.id), refreshed.fields));
   onChange?.(index);
   if (refreshFailures.has(feature.id)) throw failure(feature, refreshFailures.get(feature.id));
+}
+// A pattern's axis or direction picked on a face's axis or an edge (face-names.js namedReferences, `kind: 'line'`), found by its name on
+// the reference's own body only (the face as a face reference is found, findNamedFace; the edge as a round's edge is, resolveEdge, by
+// its name alone: neither its stored coordinates nor its index decide here), with the line it gives now, read by today's resolver
+// from the found index and the body's count (move-kernel.js). -> { body, index, n, at: { point, dir }, center? | a?, m?, b?, still }
+// or null (not found: today's guard decides), or { refused: message } where the name finds the face or edge but it no longer gives
+// a line of the kind picked (the face is no longer cylindrical, conical or toroidal; the edge, picked straight or circular, is no
+// longer so): the step is refused with the repairable error, never handed to the index guard, which with an unchanged count could
+// take another face or edge at the stored index.
+function namedLine(bodies, ref) {
+  const body = bodies.find((item) => item.id === ref.body && item.shape);
+  if (!body) return null;
+  // Still where it was stored: the same index, and its line where the stored line is (the index guard's own test, move-kernel.js).
+  const close = (p, q) => p.every((value, axis) => Math.abs(value - q[axis]) <= 1e-6 * Math.max(1, Math.abs(value), Math.abs(q[axis])));
+  const unitOf = (v) => { const length = Math.hypot(...v); return length > 0 ? v.map((value) => value / length) : v; };
+  const still = (index, at) => index === ref.stored.index && close(at.point, ref.stored.at.point) && close(unitOf(at.dir), unitOf(ref.stored.at.dir));
+  if (ref.entity === 'face') {
+    const face = findNamedFace(bodies, ref.body, ref.name, 'face', { index: ref.stored.index, center: ref.stored.center });
+    if (!face || face.body !== ref.body) return null;
+    const n = faceCount(body.shape);
+    let line;
+    try { line = faceAxisLine({ kind: 'face-axis', body: ref.body, face: face.index, n, at: ref.stored.at }, bodies); } catch { return { refused: lineGone(ref, 'cylindrical, conical or toroidal face') }; }
+    const at = { point: line.point, dir: line.dir };
+    return { body: ref.body, index: face.index, n, at, center: face.center, still: still(face.index, at) };
+  }
+  const sets = namesOf(body);
+  if (!sets) return null;
+  const table = edgeTableOf(body.shape, body.display ?? null);
+  const items = table.roundable;
+  const { names, prior, main } = edgeNamesWithPrior(items.map((item) => ({ m: item.m, faces: item.faceIndices })), sets);
+  const { a, m, b } = ref.stored;
+  if (![a, m, b].every((point) => Array.isArray(point) && point.length === 3)) return null;
+  const match = resolveEdge({ a, m, b, name: ref.name }, items, names, edgeMatches, { prior, main });
+  if (!match || match.by === 'coordinates') return null;
+  const index = items[match.index].edge, n = table.edges.length, edge = table.edges[index];
+  // Picked straight (its stored midpoint on the line of its ends) or circular: the edge found must still be so.
+  const straight = collinear(a, m, b);
+  const what = straight ? 'straight edge' : 'circular edge';
+  let line;
+  try { line = resolveRefGeometry({ kind: 'edge', body: ref.body, edge: index, n, at: ref.stored.at }, bodies); } catch { return { refused: lineGone(ref, what) }; }
+  if (line.kind !== 'line' || (line.source === 'line') !== straight) return { refused: lineGone(ref, what) };
+  const at = { point: line.point, dir: line.dir };
+  return { body: ref.body, index, n, at, a: [...edge.a], m: [...edge.m], b: [...edge.b], still: still(index, at) };
+}
+// The repairable error of a pattern's axis or direction whose face or edge no longer gives its line (as move-kernel.js words a gone one).
+const lineGone = (ref, what) => `The ${what} on ${ref.body} that this step references no longer exists. Edit the step and select it again.`;
+// Do three points lie on one line (a straight edge's ends and midpoint)?
+function collinear(a, m, b) {
+  const d = b.map((value, axis) => value - a[axis]), e = m.map((value, axis) => value - a[axis]);
+  const length = Math.hypot(...d);
+  if (!(length > 0)) return false;
+  const cross = [d[1] * e[2] - d[2] * e[1], d[2] * e[0] - d[0] * e[2], d[0] * e[1] - d[1] * e[0]];
+  return Math.hypot(...cross) / length <= 1e-6 * Math.max(1, length);
 }
 const projectionReport = () => Object.fromEntries([...projectedSketches].map(([id, sketch]) => [id, { points: sketch.points, entities: sketch.entities, constraints: sketch.constraints, projections: sketch.projections, next: sketch.next }]));
 // The exact tool solids of a profile extrude, one per selected profile, with every Extrude option applied. A Thin Extrude of an
@@ -1282,6 +1336,8 @@ function mirrorPlaneOf(feature, bodies, history) {
   return { origin: object.plane.origin, normal: unit3(object.plane.normal) };
 }
 const mirroredShape = (shape, plane) => shape.clone().mirror(plane.normal, plane.origin);
+// The instance key a Mirror's image is named under (topology-names.js instanceNames): its one copy, as a pattern's instance 1.
+const MIRROR_INSTANCE = '1';
 // A mirror image turns a right-handed thread into a left-handed one.
 const mirrorThread = (thread, plane) => ({ ...transformThread(thread, (point) => reflectPoint(point, plane)), direction: thread.direction === 'left' ? 'right' : 'left' });
 function mirrorBodies(feature, bodies, history = []) {
@@ -1298,11 +1354,15 @@ function mirrorBodies(feature, bodies, history = []) {
   try {
     for (const body of sources) {
       const shape = mirroredShape(body.shape, plane);
-      const copy = { id: mirrorBodyId(feature, body.id), shape, moved: true, marks: (body.marks ?? []).map((mark) => ({ ...mark, center: reflectPoint(mark.center, plane) })), ...(body.threads?.length ? { threads: body.threads.map((thread) => mirrorThread(thread, plane)) } : {}) };
+      // The image's faces are the body's faces in the same order, named under the Mirror's one instance (`<mirror id>#1:`).
+      const sets = namesOf(body);
+      const names = sets ? instanceNames(sets, feature.id, MIRROR_INSTANCE) : null;
+      const record = namedRecord(shape, names);
+      const copy = { id: mirrorBodyId(feature, body.id), shape, moved: true, ...(record ? { names: record } : {}), marks: (body.marks ?? []).map((mark) => ({ ...mark, center: reflectPoint(mark.center, plane) })), ...(body.threads?.length ? { threads: body.threads.map((thread) => mirrorThread(thread, plane)) } : {}) };
       if (current.some((other) => other.shape && coincidentPatternBody(other.shape, shape))) { shape.delete(); throw failure(feature, 'The mirror image coincides with an existing body: the body may be symmetric about this plane already.'); }
       if (feature.operation === 'new') { current = [...current, copy]; made.push(copy); continue; }
       const before = current;
-      current = join(feature, shape, current);
+      current = join(feature, shape, current, names);
       // The joined body keeps the threads of everything it absorbed.
       current = current.map((item) => (before.includes(item) ? item : { ...item, threads: [...(before.find((other) => other.id === item.id)?.threads ?? []), ...(copy.threads ?? [])] }));
     }
@@ -1327,7 +1387,7 @@ function mirrorFeatures(feature, bodies, history, plane) {
     const point = (p) => reflectPoint(p, plane);
     for (const record of records) {
       for (const item of record.shapes) {
-        current = applyRepeatedTool(feature, record, item, mirroredShape(item.shape, plane), current, () => claim(item.seed), point, (thread) => mirrorThread(thread, plane));
+        current = applyRepeatedTool(feature, record, item, mirroredShape(item.shape, plane), current, () => claim(item.seed), point, (thread) => mirrorThread(thread, plane), coincidentPatternBody, item.toolNames ? instanceNames(item.toolNames, feature.id, MIRROR_INSTANCE) : null);
       }
     }
     free(bodies.map((body) => body.shape));
@@ -1520,13 +1580,14 @@ function ellipticRound(feature, target, picked) {
 function pickRoundEdges(feature, found, sets, frames, offset = 0, faceNames = null, setOffset = 0) {
   const groups = [];
   const edges = faceNames ? found.map((item) => ({ m: item.m, faces: item.faceIndices })) : null;
-  // With the names the version before the face edits gave them, where they differ (a face has names this version alone gives).
-  const { names, prior } = faceNames ? edgeNamesWithPrior(edges, faceNames) : { names: null, prior: null };
+  // With the names the version before the face edits gave them, and those version 22 gave them, where they differ (a face has names
+  // this version alone gives).
+  const { names, prior, main } = faceNames ? edgeNamesWithPrior(edges, faceNames) : { names: null, prior: null, main: null };
   let index = offset;
   sets.forEach((set, setIndex) => {
     const picked = [], labels = [];
     set.edges.forEach((reference, edgeIndex) => {
-      const match = resolveEdge(reference, found, names, edgeMatches, prior);
+      const match = resolveEdge(reference, found, names, edgeMatches, { prior, main });
       if (!match) throw failure(feature, 'An edge this rounding sits on no longer exists. Edit the feature and select the edges again.');
       const item = found[match.index];
       if (!picked.includes(item) && !groups.some((group) => group.picked.includes(item))) {
@@ -1859,33 +1920,37 @@ export function deltaReplayInput(feature, bodies) {
 }
 const PATTERN_SOURCE_LABELS = { round: 'This fillet or chamfer', face: 'This face edit', 'offset-face': 'Offset Face', 'delete-face': 'Delete Face', 'replace-face': 'Replace Face', 'move-face': 'Move Face', draft: 'Draft', mirror: 'This Mirror', rib: 'This Rib', web: 'This Web', 'boundary-fill': 'This Boundary Fill' };
 const patternSourceLabel = (feature) => PATTERN_SOURCE_LABELS[feature.type] ?? feature.type;
+// Each tool shape carries the names of its faces where the step names them (`toolNames`: by face index, as the step's own tool is named:
+// a primitive's, an Extrude's caps and sides, a Combine's tool bodies', a dress-up's material change after the faces it came from), so
+// each instance can name its copy (topology-names.js instanceNames).
 function featurePatternTools(feature, bodies, history = []) {
   feature = asNewBody(feature);
-  let make = (shapes, targetIds = null) => ({ operation: feature.operation, shapes: shapes.map((shape, i) => ({ shape, seed: i ? `${feature.id}.${i + 1}` : feature.id })), targetIds, affected: [] });
+  let make = (shapes, targetIds = null, names = []) => ({ operation: feature.operation, shapes: shapes.map((shape, i) => ({ shape, seed: i ? `${feature.id}.${i + 1}` : feature.id, ...(names[i] ? { toolNames: names[i] } : {}) })), targetIds, affected: [] });
   // Extrude and primitive Intersect leave bodies the tool misses alone, unlike Combine (which only names its target).
-  if (BUILDERS[feature.type]) return { ...make([BUILDERS[feature.type](feature)]), keepOthers: true };
+  if (BUILDERS[feature.type]) { const tool = BUILDERS[feature.type](feature); return { ...make([tool], null, [primitiveNames(feature, tool)]), keepOthers: true }; }
   // An Extrude that lists its participating bodies repeats onto those bodies only (followed through lineage, like any targets),
   // and a Join keeps the same body's identity (targetScope).
   if (isExtrude(feature) || isProfileExtrude(feature)) {
     const scope = targetScope(feature);
     const plain = make;
-    make = (shapes) => ({ ...plain(shapes, feature.targets ?? null), ...(scope.keep ? { keep: scope.keep } : {}) });
+    make = (shapes, _targets, names) => ({ ...plain(shapes, feature.targets ?? null, names), ...(scope.keep ? { keep: scope.keep } : {}) });
   }
   if (isExtrude(feature)) {
-    const tools = faceExtrusionTools(feature, bodies, history);
+    const named = [];
+    const tools = faceExtrusionTools(feature, bodies, history, named);
     // A mixed Extrude repeats its faces' and its profiles' tools together.
     if (isMixedExtrude(feature)) {
-      try { tools.push(...profileStepTools(feature, bodies, history).tools); } catch (error) { free(tools); throw error; }
+      try { const profiled = profileStepTools(feature, bodies, history); tools.push(...profiled.tools); named.push(...profiled.names); } catch (error) { free(tools); throw error; }
     }
     if (tools.length > 1 && (feature.operation === 'cut' || feature.operation === 'intersect')) {
       // Several faces cut (or intersect) as one aggregate tool, like extrudeFace.
       let merged;
-      try { merged = fuseAll(tools); } catch (error) { free(tools); throw error; }
+      try { merged = fuseAllNamed(tools, named); } catch (error) { free(tools); throw error; }
       const shape = merged.owned ? merged.shape : tools[0].clone();
       free(tools);
-      return { ...make([shape]), keepOthers: true };
+      return { ...make([shape], null, [merged.names]), keepOthers: true };
     }
-    return { ...make(tools), keepOthers: true };
+    return { ...make(tools, null, named), keepOthers: true };
   }
   if (isProfileExtrude(feature)) {
     const available = feature.profiles.length ? profilesOf(liveSketch(feature.source)) : [];
@@ -1894,15 +1959,18 @@ function featurePatternTools(feature, bodies, history = []) {
       const { profiles: chosen, missing, error: lost } = pickProfiles(available, feature.profiles);
       if (missing) throw failure(feature, lost ?? `Profile ${missing} no longer exists.`);
       tools = profileTools(feature, chosen, bodies, history);
+      // The tools' faces named as the step names them (profileStepTools).
+      const segments = chosen.flatMap((profile) => (profile.parts ?? [profile]).flatMap((part) => [part.outer, ...part.holes]).flatMap((loop) => loop.segments));
+      const names = tools.map((tool) => extrudeNames(feature.id, tool, feature.source.plane, extrudeSign(feature), segments));
       if (feature.operation === 'cut' || feature.operation === 'intersect') {
         // Repeat the selected profiles as one Cut, just like extrudeProfiles:
         // an individual profile may miss while the aggregate removes material.
-        const merged = fuseAll(tools);
+        const merged = fuseAllNamed(tools, names);
         const shape = merged.owned ? merged.shape : tools[0].clone();
         free(tools); tools.length = 0;
-        return { ...make([shape]), keepOthers: true };
+        return { ...make([shape], null, [merged.names]), keepOthers: true };
       }
-      return make(tools);
+      return make(tools, null, names);
     } catch (error) { free(tools); throw error; }
   }
   if (isForm(feature)) {
@@ -1947,19 +2015,20 @@ function featurePatternTools(feature, bodies, history = []) {
     } finally { free(removed); free(output.map(b => b.shape)); }
   }
   if (isCombine(feature)) {
-    const shapes = [];
+    const shapes = [], names = [];
     try {
       for (const id of feature.tools) {
         const body = bodies.find(b => b.id === id);
         if (!body) throw failure(feature, `Body ${id} no longer exists.`);
         shapes.push(body.shape.clone());
+        names.push(namesOf(body));
       }
       // Combine treats all selected tools as one operation; a late tool may
       // bridge a disconnected earlier one, so never Join them independently.
-      const union = fuseAll(shapes);
+      const union = fuseAllNamed(shapes, names);
       const shape = union.owned ? union.shape : shapes[0].clone();
       free(shapes);
-      return make([shape], [feature.target]);
+      return make([shape], [feature.target], [union.names]);
     } catch (error) { free(shapes); throw error; }
   }
   if (DELTA_REPLAY[feature.type] || isMirror(feature)) {
@@ -1975,14 +2044,15 @@ function featurePatternTools(feature, bodies, history = []) {
         const after = output.find(b => b.id === before.id);
         if (after === input[at]) continue; // untouched
         if (!after) throw failure(feature, `${patternSourceLabel(feature)} merges or removes a body, so its change cannot be repeated on its own: pattern the bodies instead.`);
-        for (const [operation, a, b] of [['cut', before.shape, after.shape], ['join', after.shape, before.shape]]) {
-          const delta = a.cut(b);
-          if (measureVolume(delta) > EMPTY_VOLUME) shapes.push({ shape: delta, seed: feature.id, operation });
+        // Each change named after the faces it came from (the Boolean's history: a Fillet's blend faces by their blend names).
+        for (const [operation, a, aNames, b, bNames] of [['cut', before.shape, namesOf(before), after.shape, namesOf(after)], ['join', after.shape, namesOf(after), before.shape, namesOf(before)]]) {
+          const { shape: delta, names } = namedBoolean('cut', a, aNames, b, bNames);
+          if (measureVolume(delta) > EMPTY_VOLUME) shapes.push({ shape: delta, seed: feature.id, operation, ...(names ? { toolNames: names } : {}) });
           else delta.delete();
         }
       }
       // Bodies the step made (Mirror of bodies as New Body) are repeated as new bodies.
-      for (const [index, made] of output.filter(b => !bodies.some(prior => prior.id === b.id)).entries()) shapes.push({ shape: made.shape.clone(), seed: index ? `${feature.id}.${index + 1}` : feature.id, operation: 'new' });
+      for (const [index, made] of output.filter(b => !bodies.some(prior => prior.id === b.id)).entries()) { const names = namesOf(made); shapes.push({ shape: made.shape.clone(), seed: index ? `${feature.id}.${index + 1}` : feature.id, operation: 'new', ...(names ? { toolNames: names } : {}) }); }
       if (!shapes.length) throw failure(feature, `${patternSourceLabel(feature)} adds or removes no material, so there is nothing to repeat.`);
       const marks = output.flatMap(b => (b.marks ?? []).filter(m => m.round === feature.id));
       return { operation: 'delta', shapes, targetIds: null, affected: [], marks };
@@ -2068,7 +2138,9 @@ function replayedOperationRecords(pattern, history) {
 }
 // One repeated exact tool (Solid Pattern, Mirror Features) applied to the current bodies with its feature's own operation. `tool` is
 // owned here; `newId()` names a New Body copy; `point` and `thread` carry the record's marks and cosmetic threads to the copy.
-function applyRepeatedTool(feature, record, item, tool, current, newId, point, thread, coincident = coincidentPatternBody) {
+// `toolNames`: the names of the copy's faces (topology-names.js instanceNames), or null: a New Body copy carries them, a Join or Cut
+// hands them to the faces of the result they come from.
+function applyRepeatedTool(feature, record, item, tool, current, newId, point, thread, coincident = coincidentPatternBody, toolNames = null) {
   const operation = item.operation ?? record.operation;
   if (operation === 'new') {
     let id;
@@ -2076,16 +2148,17 @@ function applyRepeatedTool(feature, record, item, tool, current, newId, point, t
     try {
       if (timed('pattern:coincidence', () => current.some(b => coincident(b.shape, tool)))) throw failure(feature, 'Geometrically coincident body instances.');
     } catch (error) { tool.delete(); throw error; }
-    return [...current, { id, shape: tool, moved: true }];
+    const names = namedRecord(tool, toolNames);
+    return [...current, { id, shape: tool, moved: true, ...(names ? { names } : {}) }];
   }
   const scoped = record.targetIds ? current.filter(b => record.targetIds.includes(b.id) || record.targetIds.some(id => (b.lineage ?? []).includes(id))) : current;
   if (!scoped.length) { tool.delete(); throw failure(feature, 'The patterned operation target no longer exists.'); }
   let changed;
-  if (operation === 'join') changed = join(feature, tool, scoped, null, { keep: record.keep });
+  if (operation === 'join') changed = join(feature, tool, scoped, toolNames, { keep: record.keep });
   else if (operation === 'intersect') {
-    try { changed = record.keepOthers ? intersectBodies(feature, tool, scoped, current.map(b => b.id)) : intersectPatternBodies(feature, tool, scoped, current.map(b => b.id)); }
+    try { changed = record.keepOthers ? intersectBodies(feature, tool, scoped, current.map(b => b.id), toolNames) : intersectPatternBodies(feature, tool, scoped, current.map(b => b.id)); }
     finally { tool.delete(); }
-  } else { try { changed = cut(feature, tool, scoped, current.map(b => b.id)); } finally { tool.delete(); } }
+  } else { try { changed = cut(feature, tool, scoped, current.map(b => b.id), toolNames); } finally { tool.delete(); } }
   changed = keepThreads(changed, scoped);
   // A tapped hole's cosmetic (or modeled) thread record goes with the copy into the body it cut.
   const threads = (record.threads ?? []).map(thread);
@@ -2181,8 +2254,9 @@ const combinedLog = new Map();
 export function patternBooleanReport() { const report = Object.fromEntries(combinedLog); combinedLog.clear(); return report; }
 const wantsCombined = (feature) => feature.objectType === 'features' && (booleansOverride ?? feature.booleans ?? 'per-instance') === 'combined';
 // One OpenCascade Boolean of `object` with every shape of `tools` ('cut', 'fuse' or 'common'), its inputs left as they are. Simplified
-// as replicad's own Booleans are when `simplify`. Returns a new shape the caller owns.
-function booleanOf(kind, object, tools, simplify) {
+// as replicad's own Booleans are when `simplify`. Returns a new shape the caller owns. `history` (optional): { inputs } as
+// historyNames takes them; the names of the result's faces are set on it as `names` (null when none, or when naming fails).
+function booleanOf(kind, object, tools, simplify, history = null) {
   const oc = getOC();
   const builder = kind === 'cut' ? new oc.BRepAlgoAPI_Cut() : kind === 'fuse' ? new oc.BRepAlgoAPI_Fuse() : new oc.BRepAlgoAPI_Common();
   const objects = new oc.NCollection_List_TopoDS_Shape(), others = new oc.NCollection_List_TopoDS_Shape();
@@ -2196,7 +2270,9 @@ function booleanOf(kind, object, tools, simplify) {
     builder.Build(range);
     if (builder.HasErrors() || !builder.IsDone()) throw new Error(`The combined ${kind} failed.`);
     if (simplify) builder.SimplifyResult(true, true, 0.001);
-    return cast(builder.Shape());
+    const shape = cast(builder.Shape());
+    if (history) { try { history.names = history.inputs.some((input) => input.names) ? historyNames(builder, history.inputs, shape) : null; } catch { history.names = null; } }
+    return shape;
   } finally { range.delete(); objects.delete(); others.delete(); builder.delete(); }
 }
 // The volume of a Boolean result (any number of solids), which it frees.
@@ -2237,7 +2313,7 @@ function combinedPatternBodies(feature, records, copies, bodies) {
     for (const transform of copies) {
       for (const entry of entries) {
         const tool = transformedPatternShape(entry.item.shape, transform);
-        uses.push({ ...entry, transform, tool, box: reachBox(tool), hits: [] });
+        uses.push({ ...entry, transform, tool, box: reachBox(tool), hits: [], names: entry.item.toolNames ? instanceNames(entry.item.toolNames, feature.id, transform.key) : null });
       }
     }
     if (!toolsApart(uses)) return fallBack('instances touch or overlap each other');
@@ -2260,10 +2336,18 @@ function combinedPatternBodies(feature, records, copies, bodies) {
     }
     const changes = new Map();
     for (const use of uses) for (const hit of use.hits) { if (!changes.has(hit.body)) changes.set(hit.body, []); changes.get(hit.body).push({ use, amount: hit.amount }); }
+    const named = new Map();
     for (const [body, list] of changes) {
-      const solids = solidsOf(booleanOf(operation === 'cut' ? 'cut' : 'fuse', body.shape, list.map(({ use }) => use.tool), true));
-      if (solids.length !== 1) { free(solids); return fallBack('a body would split or vanish'); }
-      const shape = simplified(solids[0]);
+      // The faces' names through the one Boolean's history (each instance's faces by its instance names), every one of them of the
+      // names version 22 did not give (it left a combined body unnamed: topology-names.js instanceMarked).
+      const history = { inputs: [{ shape: body.shape, names: namesOf(body) }, ...list.map(({ use }) => ({ shape: use.tool, names: use.names }))] };
+      const result = booleanOf(operation === 'cut' ? 'cut' : 'fuse', body.shape, list.map(({ use }) => use.tool), true, history);
+      const solids = result.solids;
+      if (solids.length !== 1) { free(solids); result.delete(); return fallBack('a body would split or vanish'); }
+      let made;
+      try { made = namedSolid(solids[0], result, history.names ? history.names.map(instanceMarked) : null); } finally { result.delete(); }
+      const shape = made.shape;
+      if (made.names) named.set(body, made.names);
       results.set(body, shape);
       const volume = volumes.get(body), change = list.reduce((sum, { amount }) => sum + amount, 0);
       const expected = operation === 'cut' ? volume - change : volume + change;
@@ -2278,7 +2362,7 @@ function combinedPatternBodies(feature, records, copies, bodies) {
       const marks = [...(body.marks ?? [])];
       for (const { use } of changes.get(body)) marks.push(...(use.record.marks ?? []).map((mark) => ({ ...mark, center: transformPatternPoint(use.transform, mark.center) })));
       const lineage = operation === 'cut' ? [...new Set([...(body.lineage ?? []), body.id])] : [...new Set([body.id, ...(body.lineage ?? [])])];
-      const made = { id: body.id, shape, moved: true, marks, lineage };
+      const made = { id: body.id, shape, moved: true, marks, lineage, ...(named.has(body) ? { names: named.get(body) } : {}) };
       return body.threads?.length ? { ...made, threads: body.threads } : made;
     });
     results.clear();
@@ -2318,6 +2402,9 @@ function patternBodies(feature, bodies, history) {
     const coincident = coincidenceCheck();
     // Each source's display record, which its copies are drawn with (sourceDisplay); made on the working copy that later steps get.
     const displays = new Map(feature.objectType === 'bodies' && !combined ? sources.map(body => [body.id, sourceDisplay(current.find(b => b.id === body.id))]) : []);
+    // Each source's face names: every copy carries them under its instance (topology-names.js instanceNames), keyed to the copy's
+    // shape (a rigid motion keeps the faces and their order). No face is read for it.
+    const sourceNames = new Map(feature.objectType === 'bodies' ? sources.map(body => [body.id, namesOf(body)]) : []);
     if (combined) current = combined;
     else for (const transform of copies) {
       if (feature.objectType === 'bodies') {
@@ -2327,13 +2414,15 @@ function patternBodies(feature, bodies, history) {
           try {
             if (timed('pattern:coincidence', () => current.some(b => coincident(b.shape, shape)))) throw failure(feature, 'Geometrically coincident body instances.');
           } catch (error) { shape.delete(); throw error; }
-          current.push({ ...body, display: displays.get(body.id) ? { instance: { source: displays.get(body.id), transform } } : undefined, id, shape, moved: true, threads:body.threads?.map(t=>transformThread(t,p=>transformPatternPoint(transform,p))), fastener:transformFastener(body.fastener,p=>transformPatternPoint(transform,p)), link:transformLibraryLink(body.link,p=>transformPatternPoint(transform,p)), marks: (body.marks ?? []).map(mark => ({ ...mark, center: transformPatternPoint(transform, mark.center) })) });
+          const sets = sourceNames.get(body.id);
+          current.push({ ...body, display: displays.get(body.id) ? { instance: { source: displays.get(body.id), transform } } : undefined, id, shape, names: sets ? namedRecord(shape, instanceNames(sets, feature.id, transform.key)) : undefined, moved: true, threads:body.threads?.map(t=>transformThread(t,p=>transformPatternPoint(transform,p))), fastener:transformFastener(body.fastener,p=>transformPatternPoint(transform,p)), link:transformLibraryLink(body.link,p=>transformPatternPoint(transform,p)), marks: (body.marks ?? []).map(mark => ({ ...mark, center: transformPatternPoint(transform, mark.center) })) });
         }
       } else {
         for (const record of records) {
           for (const item of record.shapes) {
             const point = (p) => transformPatternPoint(transform, p);
-            current = applyRepeatedTool(feature, record, item, transformedPatternShape(item.shape, transform), current, () => claim(transform.key, item.seed), point, (thread) => transformThread(thread, point), coincident);
+            const names = item.toolNames ? instanceNames(item.toolNames, feature.id, transform.key) : null;
+            current = applyRepeatedTool(feature, record, item, transformedPatternShape(item.shape, transform), current, () => claim(transform.key, item.seed), point, (thread) => transformThread(thread, point), coincident, names);
           }
         }
       }
@@ -2532,10 +2621,12 @@ function meshBodies(bodies, features) {
     // Where a face's names differ from those the release (the version before the face edits) gives it (it has names this version
     // alone gives), those too, as `priorName` (null: the release gives it none), so the page finds a name the release stored as the
     // release does (thread.js); and what a pick on it stores is its name marked `full` (face-names.js faceRecordNames, as a drawing
-    // view's model table has them).
+    // view's model table has them). And where they differ from those version 22 gives (a pattern's or a Mirror's copy's names), those
+    // as `mainName`; a pick then stores its name marked `full: 23`. A copy's names alone (a pattern's or a Mirror's copy: every name
+    // INSTANCE_ONLY): every name is stored marked `full: 23`, and the records carry no `priorName` / `mainName` (faceRecordNames).
     const faceNamed = faceRecordNames(display.faces, fits ? bodyFaceNames : null);
     for (const [at, face] of structuredClone(display.faces).entries()) {
-      faces.push({ ...structuredClone(faceNamed[at]),
+      faces.push({ ...faceNamed[at],
         body: body.id, start: triangleOffset + face.start, count: face.count, index: face.index,
         surface: face.surface, cylinder: face.cylinder, ...(face.axis ? { axis: face.axis } : {}), ...(face.collapse ? { collapse: face.collapse } : {}), plane: face.plane, normal: face.normal || null, bounds: face.bounds, center: face.center,
         ref: face.plane && !body.moved && !body.source && !body.fastener ? matchFaceRef(face, features) : null,
@@ -2547,11 +2638,19 @@ function meshBodies(bodies, features) {
     // are not part of the display record (that belongs to the exact shape alone).
     // With the names the release (the version before the face edits) gives the edges, where they differ (`priorName`, null: none), so
     // a re-edited round finds a name the release stored as the release does (topology-names.js refreshEdgeRefs): both in one pass.
-    // What a pick on an edge stores is its name, marked `full` where it is not the release's (topology-names.js edgeRecordNames, as a
-    // drawing view's model table has them).
+    // What a pick on an edge stores is its name, marked `full` where it is not the release's and `full: 23` where it is not version
+    // 22's, with version 22's names where they differ (`mainName`; topology-names.js edgeRecordNames, as a drawing view's model table
+    // has them).
     const edgeNamed = edgeRecordNames(display.edges, fits ? bodyFaceNames : null);
     const namedOf = new Map(display.edges.flatMap((edge, index) => (Object.keys(edgeNamed[index]).length ? [[edge.key, edgeNamed[index]]] : [])));
-    const withName = (edge) => (namedOf.has(edge.key) ? { ...edge, ...structuredClone(namedOf.get(edge.key)) } : edge);
+    // (Each record its own copy of a name: plain arrays of strings, copied without structuredClone.)
+    const copyName = (name) => name && { ...name, faces: name.faces.map((set) => [...set]) };
+    const withName = (edge) => {
+      const named = namedOf.get(edge.key);
+      if (!named) return edge;
+      return { ...edge, ...('name' in named ? { name: copyName(named.name) } : {}), ...('priorName' in named ? { priorName: copyName(named.priorName) } : {}),
+        ...('mainName' in named ? { mainName: copyName(named.mainName) } : {}) };
+    };
     edges.push(...structuredClone(display.edges).map(withName));
     selectionEdges.push(...structuredClone(display.selectionEdges ?? display.edges).map(withName));
     if (timing) timing.phases.meshRecords = (timing.phases.meshRecords ?? 0) + now() - recordsStarted;

@@ -220,14 +220,16 @@ function sourceOf(body, frame) {
       } finally { adaptor.delete(); }
     });
     // The edges' names as every picker stores and resolves them (topology-names.js edgeRecordNames, as kernel.js meshBodies gives the
-    // mesh's edge records): `stored`, what a pick stores (marked `full` where the release names it otherwise), and `prior`, the
-    // release's name where it differs; `name`, the edge's name without the mark, for the curve's source link.
+    // mesh's edge records): `stored`, what a pick stores (marked `full` where the release names it otherwise, `full: 23` where version
+    // 22 does), `prior` and `main`, the release's and version 22's names where they differ; `name`, the edge's name without the mark,
+    // for the curve's source link.
     const fits = faceNames && faceNames.length === faces.length;
     const named = edgeRecordNames(records.map((record) => ({ m: record.m3, faces: record.faces.length === 2 ? record.faces : null })), fits ? faceNames : null);
     records.forEach((record, index) => {
-      const { name, priorName } = named[index];
+      const { name, priorName, mainName } = named[index];
       if (name) { record.stored = name; const { full: _mark, ...plain } = name; record.name = plain; }
       if (priorName !== undefined) record.prior = priorName;
+      if (mainName !== undefined) record.main = mainName;
     });
     const faceRecords = faces.map((face, index) => {
       const type = face.geomType;
@@ -488,12 +490,13 @@ function mergeCentres(centres, tolerance) {
 // model and find their edges and faces again after the model changes, by name first (topology-names.js resolveEdge, face-names.js
 // faceCandidates on the names here), without another kernel request (docs/DRAWINGS.md, Dimensions and notes).
 //   edges[i] (the body's edge index i): { a, m, b: start, middle and end, k: 'line' | 'circle' | 'curve', c?, x?, r?, w?: a circle's
-//              centre, axis, radius and sweep, t?: the sweep of all of the body's arcs of that circle together, name?, priorName?: its
-//              names as the mesh's edge records have them (topology-names.js edgeRecordNames: what a pick stores, marked `full` where
-//              the release names it otherwise, and the release's name where it differs; its order among edges of the same names
+//              centre, axis, radius and sweep, t?: the sweep of all of the body's arcs of that circle together, name?, priorName?,
+//              mainName?: its names as the mesh's edge records have them (topology-names.js edgeRecordNames: what a pick stores, marked
+//              `full` where the release names it otherwise and `full: 23` where version 22 does, and the release's and version 22's
+//              names where they differ; its order among edges of the same names
 //              counted among this table's edges, every edge between two faces, where the mesh counts only the roundable ones) }
 //   faces[i]: { c: centre of its box, k: 'plane' | 'cylinder' | 'other' (its surface), s: its box's size along x, y and z, name?,
-//              priorName?: as the mesh's face records have them (face-names.js faceRecordNames: its public names, and its order among
+//              priorName?, mainName?: as the mesh's face records have them (face-names.js faceRecordNames: its public names, and its order among
 //              faces of the same names counted by these box centres: the mesh counts by OpenCascade's face centres, so the order can
 //              differ; a reference stored from this table is resolved on this table),
 //              y?: { x: axis, p: a point on it, r, w: the turn it covers about its axis, t: the turn all of the body's faces of that
@@ -505,6 +508,7 @@ function modelTable(source) {
     if (record.circle) Object.assign(item, { c: record.circle.c, x: record.circle.axis, r: record.circle.r, w: record.circle.sweep });
     if (record.stored) item.name = record.stored;
     if (record.prior !== undefined) item.priorName = record.prior;
+    if (record.main !== undefined) item.mainName = record.main;
     return item;
   });
   const faces = source.faces.map((record) => {
@@ -517,8 +521,8 @@ function modelTable(source) {
   // `t`: the turn all of the body's pieces of one cylinder (the same axis line and radius) or of one circle (the same centre, axis and
   // radius) cover together, connected or not: a hole made of two half faces (as some STEP files and Booleans give one) is a full
   // turn, though each half is half of one; a fillet's face alone a quarter.
-  totalTurns(faces.filter((face) => face.y).map((face) => face.y), (u, v) => sameRadius(u.r, v.r) && parallel(u.x, v.x) && onAxisLine(v.p, u.p, u.x));
-  totalTurns(edges.filter((edge) => edge.k === 'circle'), (u, v) => sameRadius(u.r, v.r) && parallel(u.x, v.x) && samePoint(u.c, v.c));
+  totalTurns(faces.filter((face) => face.y).map((face) => face.y), (u, v) => sameRadius(u.r, v.r) && parallel(u.x, v.x) && onAxisLine(v.p, u.p, u.x), (y) => axisFoot(y.p, y.x));
+  totalTurns(edges.filter((edge) => edge.k === 'circle'), (u, v) => sameRadius(u.r, v.r) && parallel(u.x, v.x) && samePoint(u.c, v.c), (edge) => edge.c);
   return { edges, faces };
 }
 const SAME = 1e-9;
@@ -529,20 +533,40 @@ const sameRadius = (r, s) => Math.abs(r - s) <= SAME * Math.max(1, r, s);
 const parallel = (u, v) => size3(cross3(u, v)) <= SAME * size3(u) * size3(v);
 const onAxisLine = (q, p, x) => size3(cross3([q[0] - p[0], q[1] - p[1], q[2] - p[2]], x)) / size3(x) <= SAME * scaleOf(q, p);
 const samePoint = (p, q) => size3([p[0] - q[0], p[1] - q[1], p[2] - q[2]]) <= SAME * scaleOf(p, q);
-// Sets `t` on each of `items` (each with `r` and `w`): the sum of `w` over the items `same` says are one with it. Bucketed by radius.
-function totalTurns(items, same) {
+// Sets `t` on each of `items` (each with `r` and `w`): the sum of `w` over the items `same` says are one with it. Bucketed by radius
+// and by a point `pointOf(item)` gives (a circle's centre, the foot of a cylinder's axis line from the origin), on a grid far coarser
+// than `same`'s tolerance: an item is compared only with the items of its radius in its grid cell and the cells around it, which hold
+// every item `same` can say is one with it, so a body of many holes of one radius is not compared all with all.
+export function totalTurns(items, same, pointOf) {
+  if (!items.length) return;
+  const points = new Map(items.map((item) => [item, pointOf(item)]));
+  const order = new Map(items.map((item, at) => [item, at]));
+  // The largest coordinate by a loop: a spread of every coordinate into one Math.max call overflows the call stack on a body of
+  // some tens of thousands of circles.
+  let reach = 0;
+  for (const point of points.values()) for (const value of point) reach = Math.max(reach, Math.abs(value));
+  const size = Math.max(1e-3, 1e-6 * reach);
+  const cellOf = (point) => point.map((value) => Math.floor(value / size));
   const buckets = new Map();
-  for (const item of items) { const key = item.r.toPrecision(8); (buckets.get(key) ?? buckets.set(key, []).get(key)).push(item); }
-  for (const bucket of buckets.values()) {
-    const left = new Set(bucket);
-    for (const item of bucket) {
-      if (!left.has(item)) continue;
-      const group = [...left].filter((other) => other === item || same(item, other));
-      const total = group.reduce((sum, other) => sum + other.w, 0);
-      for (const other of group) { other.t = total; left.delete(other); }
+  const keyOf = (radius, cell) => `${radius}|${cell.join(',')}`;
+  for (const item of items) { const key = keyOf(item.r.toPrecision(8), cellOf(points.get(item))); (buckets.get(key) ?? buckets.set(key, []).get(key)).push(item); }
+  const left = new Set(items);
+  const around = [-1, 0, 1];
+  for (const item of items) {
+    if (!left.has(item)) continue;
+    const radius = item.r.toPrecision(8), [i, j, k] = cellOf(points.get(item));
+    const group = [];
+    for (const di of around) for (const dj of around) for (const dk of around) {
+      for (const other of buckets.get(keyOf(radius, [i + di, j + dj, k + dk])) ?? []) if (left.has(other) && (other === item || same(item, other))) group.push(other);
     }
+    // (Summed in the items' order, as a walk over all of them sums.)
+    group.sort((x, y) => order.get(x) - order.get(y));
+    const total = group.reduce((sum, other) => sum + other.w, 0);
+    for (const other of group) { other.t = total; left.delete(other); }
   }
 }
+// The foot of the axis line through p along x from the origin (the same point for every point p of the line).
+const axisFoot = (p, x) => { const length = size3(x), along = (p[0] * x[0] + p[1] * x[1] + p[2] * x[2]) / (length * length); return [p[0] - along * x[0], p[1] - along * x[1], p[2] - along * x[2]]; };
 
 // ---- The view ---------------------------------------------------------------------------------------------------------------------------
 export function projectDrawingView(bodies, request, progress = () => {}) {

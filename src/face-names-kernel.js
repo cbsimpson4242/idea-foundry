@@ -220,18 +220,23 @@ function namedFaces(bodies, bodyId, name, point) {
 // A step's named references brought up to date with the faces they name on `bodies` (the bodies the step sees). `history`: the
 // resolved steps before it (to resolve a plane reference as its stored values give it). -> { raw, fields } (the step's recipe with
 // its references moved onto their faces, and just the fields that changed), or null when every named reference is still where it
-// was stored, or its face is not found (today's guard then decides).
-export function refreshStep(feature, bodies, history) {
+// was stored, or its face is not found (today's guard then decides). `namedLine(bodies, ref)`: the kernel's finding of a pattern's
+// named axis or direction (a `line` reference, face-names.js namedReferences): -> { body, index, n, at, center? | a?, m?, b?, still }
+// (`still`: the reference is where it was stored), or null (today's guard decides), or { refused: message } (found by its name, but it
+// gives no line of the kind picked). -> also { refused: message } then: the kernel refuses the step with it.
+export function refreshStep(feature, bodies, history, { namedLine = null } = {}) {
   let raw = feature;
   while (raw?.movedBy) raw = raw.before;
   const refs = namedReferences(raw);
   if (!refs.length) return null;
   let next = raw;
-  // A face Extrude's faces stored without an order are taken by name together: every face that carries the name now.
+  // A face Extrude's faces stored without an order are taken by name together: every face that carries the name now. Faces of one
+  // name stored under different marks are different groups: each is looked for by the names its own mark says (one stored by the
+  // release among the release's names, one marked among all of the names), never by the first one's.
   const groups = new Map();
   for (const ref of refs) {
     if (ref.position === undefined || ref.name.of !== undefined) continue;
-    const key = JSON.stringify([ref.body, ref.name.faces]);
+    const key = JSON.stringify([ref.body, ref.name.faces, ref.name.full ?? null]);
     (groups.get(key) ?? groups.set(key, []).get(key)).push(ref);
   }
   for (const group of groups.values()) {
@@ -278,11 +283,16 @@ export function refreshStep(feature, bodies, history) {
   for (const ref of refs) {
     if (ref.position !== undefined && ref.name.of === undefined) continue;
     let found = null;
-    try { found = findNamedFace(bodies, ref.body, ref.name, ref.kind, ref.stored); } catch { found = null; }
+    try { found = ref.kind === 'line' ? namedLine?.(bodies, ref) ?? null : findNamedFace(bodies, ref.body, ref.name, ref.kind, ref.stored); } catch { found = null; }
     if (found) resolved.set(ref, found);
   }
+  // A pattern's axis or direction whose name finds its face or edge, which no longer gives a line of the kind picked: refused (the
+  // kernel's namedLine), never left to the index guard.
+  for (const found of resolved.values()) if (found.refused) return { refused: found.refused };
   for (let [ref, found] of resolved) {
-    if (ref.kind === 'plane') {
+    if (ref.kind === 'line') {
+      if (found.still) continue;
+    } else if (ref.kind === 'plane') {
       let current = null;
       try { current = ref.slot === null ? resolvePlacement(ref.ref, history) : resolveSupport(ref.ref, { before: history }); } catch { current = null; }
       if (current && planesAgree(current, found.plane)) continue;

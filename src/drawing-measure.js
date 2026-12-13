@@ -4,8 +4,8 @@
 // geometry, never from the drawn lines. No DOM, no OpenCascade.
 //
 // The names are stored and resolved exactly as every other picker's (docs/TOPOLOGY_NAMING.md, "Which names a reference was stored
-// against"): the model table's records carry the names the mesh's records carry (`name`, marked `full` where the release names the
-// item otherwise, and `priorName`), a pick stores the record's name as the other pickers do (main.js edgeReferenceOf,
+// against"): the model table's records carry the names the mesh's records carry (`name`, marked `full: 23` or `full` where an earlier
+// version of the file names the item otherwise, with `mainName` and `priorName` for those versions' names), a pick stores the record's name as the other pickers do (main.js edgeReferenceOf,
 // face-names.js storedFaceName), and the stored name's mark chooses the names it is matched against. An edge by topology-names.js
 // resolveEdgeIn (the stored name among the edges' names, its order among edges of the same names; then today's exact match of its
 // ends and midpoint, round.js edgeMatches), a face by face-names.js faceCandidates and pickCandidate (the stored name, then its stored
@@ -124,10 +124,10 @@ const sameCylinder = (y, z) => Boolean(y && z) && sameNumber(y.r, z.r) && parall
 const samePlane = (pl, ql) => Boolean(pl && ql) && parallel3(pl.x, ql.x) && Math.abs(dot3(sub3(ql.p, pl.p), pl.x)) / norm3(pl.x) <= SAME * Math.max(1, ...pl.p.map(Math.abs), ...ql.p.map(Math.abs));
 // Is the table's face `face` on the surface a stored face geometry `g` names: the same kind of surface; a cylinder the same radius
 // and axis line; a plane the same plane, and any face but a cylinder the same size of box (two faces of one plane about one centre:
-// a disc and the ring around it). A geometry stored without its kind (stored before kinds were) tells only a cylinder from any other
-// face.
+// a disc and the ring around it). Every face reference stores its kind and size (drawing-annotations.js validateGeometry); one without
+// them (data that bypassed validation) is on no face.
 export function sameSurface(face, g) {
-  if (g.k === undefined) return Boolean(face.y) === Boolean(g.y) && (!g.y || sameCylinder(face.y, g.y));
+  if (g.k === undefined) return false;
   const kind = face.k ?? (face.y ? 'cylinder' : undefined);
   if (kind !== g.k) return false;
   if (g.k === 'cylinder') return sameCylinder(face.y, g.y);
@@ -311,14 +311,18 @@ const turned = (ref, g) => {
 };
 // The sector an angle annotation stores (drawing-annotations.js `sector`): the one its label is in, measured on its stored geometry in
 // its view of `sheet`, or the one it stores already when its label is on the vertex. null for any other annotation, or where it cannot
-// be measured.
-export function angleSector(sheet, annotation) {
+// be measured. `before` (optional): the references the stored sector was stored along, where `annotation` has new ones (a drag that
+// brings them up to date): each sign is turned where its edge's stored direction is reversed between the two, so a label on the vertex
+// keeps the same sector of the same lines.
+export function angleSector(sheet, annotation, before = null) {
   if (annotation?.kind !== 'angle') return null;
   let frame;
   try { frame = sheetFrames(sheet).get(annotation.view); } catch { return null; }
   if (!frame) return null;
   try {
-    const measured = measureAnnotation(annotation, annotation.refs.map((ref) => ref.g), frame, annotation.at);
+    const sector = validSector(annotation.sector) && before?.length === 2 && annotation.refs?.length === 2
+      ? annotation.sector.map((sign, at) => sign * turned(before[at], annotation.refs[at].g)) : annotation.sector;
+    const measured = measureAnnotation({ ...annotation, ...(sector ? { sector } : {}) }, annotation.refs.map((ref) => ref.g), frame, annotation.at);
     return measured.problem ? null : measured.sector;
   } catch { return null; }
 }

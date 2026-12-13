@@ -38,12 +38,12 @@ function mixedDocument(distance = 5) {
 }
 const pure = () => mixedDocument().slice(0, -1);
 
-test('this build reads every version up to 24: 18, 19, 20 (drawing sheets), 21 (a mixed Extrude), 22 (a name marked full) and 24 (dimensions) open; 25 is refused', () => {
+test('this build reads every version up to 24: 18, 19, 20 (drawing sheets), 21 (a mixed Extrude), 22 (a name marked full), 23 (a name marked full: 23) and 24 (dimensions) open; 25 is refused', () => {
   assert.equal(PROJECT_VERSION, 24);
   const text = save(pure(), {});
   const declared = JSON.parse(text).version;
-  for (const version of [declared, 18, 19, 20, 21, 22, 24]) assert.equal(parseProject(text.replace(`"version":${declared},`, `"version":${version},`)).features.length, 4, `version ${version} opens`);
-  assert.throws(() => parseProject(text.replace(`"version":${declared},`, '"version":25,')), /newer Idea Foundry/);
+  for (const version of [declared, 18, 19, 20, 21, 22, 23, 24]) assert.equal(parseProject(text.replace(`"version":${declared},`, `"version":${version},`)).features.length, 4, `version ${version} opens`);
+  assert.throws(() => parseProject(text.replace(`"version":${declared},`, '"version":25,')), /newer Idea Foundry \(file version 25; this one reads up to 24\)/);
 });
 
 test('drawing sheets and a mixed Extrude are saved as version 21 and reopen with both; sheets alone 20, the mixed step alone 21', () => {
@@ -83,4 +83,23 @@ test('a drawing view of a document with a mixed Extrude computes, and follows an
     assert.ok(Math.abs(height(edited) - 28) < 1e-6, `the view is 28 high after the edit (${height(edited)})`);
     assert.notDeepEqual(edited.curves, first.curves);
   } finally { evaluator.dispose(); }
+});
+
+test('a marked name decides the version beside a mixed Extrude and drawing sheets: 22 for full: true, 23 for full: 23', () => {
+  // A Fillet on the block whose edge name is marked, added to the mixed document (21), to the document with sheets (20) and to both:
+  // the file is the marked name's version (a release that reads 21 or 20 refuses a marked name), and it reopens with all of it.
+  const features = mixedDocument();
+  const metadata = withDrawings({}, sheets());
+  const fillet = (full) => ({ id: 'f9', type: 'round', body: 'f2', kind: 'fillet', size: 1, edges: [{ a: [0, 0, 10], m: [10, 0, 10], b: [20, 0, 10], name: { faces: [['f2:end'], ['f2:side:e1']], full } }] });
+  for (const [full, version] of [[true, 22], [23, 23]]) {
+    for (const [steps, meta, what] of [[features, {}, 'mixed Extrude'], [pure(), metadata, 'sheets'], [features, metadata, 'both']]) {
+      const all = [...steps, fillet(full)];
+      assert.equal(projectVersionFor(all, meta), version, `${what}, full: ${full}`);
+      const text = save(all, meta);
+      assert.equal(JSON.parse(text).version, version, `${what}, full: ${full}: saved`);
+      const opened = parseProject(text);
+      assert.deepEqual(opened.features, all, `${what}, full: ${full}: reopened`);
+      if (meta.drawings) assert.deepEqual(opened.metadata.drawings, meta.drawings);
+    }
+  }
 });

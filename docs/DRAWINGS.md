@@ -15,8 +15,9 @@ through its edits by the persistent topology names of the edges and faces they m
   20; one without sheets is written exactly as before (no `drawings` key, the lowest version that describes it: 19 when it has
   sketch text). A project with sheets is 20 whatever else up to version 20 it uses, sketch text included, and reopens with its
   text and its sheets (`tests/drawing-text.test.js`); an Extrude of sketch profiles and faces together
-  makes any project 21, and a stored face or edge name marked `full` makes it 22 (`docs/TOPOLOGY_NAMING.md`). A sheet with dimensions
-  or notes makes it 24 (*File format* under *Dimensions and notes*). An older app opening a version 20
+  makes any project 21, a stored face or edge name marked `full` makes it 22 and one marked `full: 23` (a pick on a pattern's or a
+  Mirror's copy) 23 (`docs/TOPOLOGY_NAMING.md`). A sheet with dimensions or notes makes it 24 (*File format* under *Dimensions and
+  notes*). An older app opening a version 20
   file refuses it as newer, as for every version bump. Views of bodies made from sketch text (engraved or embossed letters) are
   drawn like any other exact body: the letters' edges are projected from the kernel's BREP.
 - **The timeline stays the model's.** Sheets are not timeline steps and do not change the model's geometry token. Every sheet edit
@@ -231,10 +232,11 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
   *model table*: every edge and face of each drawn body as exact kernel geometry (an edge's ends, middle, kind, a circle's centre,
   axis, radius and sweep; a face's box centre and size, its surface's kind, a cylinder's axis, radius and the turn it covers, a
   plane's normal and a point of it) with its persistent topology names in the
-  form the mesh's records carry them (`name` and, where the release names the item otherwise, `priorName`: `topology-names.js
-  edgeRecordNames`, `face-names.js faceRecordNames`, the helpers `kernel.js meshBodies` uses for the mesh). The reference stores the
-  name exactly as every other picker stores it (an edge's record name, a face's through `storedFaceName`), the `full` mark included
-  where the item's names differ from the release's (`docs/TOPOLOGY_NAMING.md`, *Which names a reference was stored against*), the
+  form the mesh's records carry them (`name`; where the release names the item otherwise, `priorName`; where version 22 does (a
+  pattern's or a Mirror's copy, nested copies included), `mainName`: `topology-names.js edgeRecordNames`, `face-names.js
+  faceRecordNames`, the helpers `kernel.js meshBodies` uses for the mesh). The reference stores the name exactly as every other picker
+  stores it (an edge's record name, a face's through `storedFaceName`), with its mark: `full` where the item's names differ from the
+  release's, `full: 23` where they differ from version 22's (`docs/TOPOLOGY_NAMING.md`, *Which names a reference was stored against*), the
   index and the geometry (`g`): the name finds it again after the model changes, the geometry is the fallback, and it also gives the
   value a dimension had when its geometry is gone. The table's names are the mesh records' names as far as the name sets go; a name's
   order among items of the same names (`index` and `of` along `axis`) is counted in the table's own lists and can differ from the
@@ -264,7 +266,7 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
 | Distance between parallel edges | two straight edges parallel in the view | their distance in the view's plane |
 | Diameter (Ø) | a full circle seen along its axis, or a silhouette of a full cylinder seen from the side (the pair's distance); full counts all of the body's arcs of the circle (the same centre, axis and radius), or faces of the cylinder (the same axis line and radius), together, connected or not: a hole made of two half faces (as some STEP files and Booleans give one) is full from either half or either semicircle | 2 r of the exact circle or cylinder |
 | Radius (R) | an arc seen along its axis, or a silhouette of a part of a cylinder under a full turn (a fillet's face) seen from the side, counted as for Ø (two coaxial quarter faces of one radius are half a turn: R) | r (from the axis to the silhouette on the face's side) |
-| Angle | two straight edges not parallel in the view, meeting within 100 widths of the paper from the view (nearly parallel edges that meet further away are refused: *These edges are so nearly parallel that they meet too far off the sheet to show their angle.*) | the angle between the drawn lines, in the sector of the two lines the label is in (the arc, its extension lines and the value all in that sector). The sector is stored with the angle when it is placed or dragged (`sector`: its half-lines' signs along the stored edges' directions), and decides while the label is on the vertex, where it has no direction: so an edge rebuilt the other way round never turns the angle into its supplement |
+| Angle | two straight edges not parallel in the view, meeting within 100 widths of the paper from the view (nearly parallel edges that meet further away are refused: *These edges are so nearly parallel that they meet too far off the sheet to show their angle.*) | the angle between the drawn lines, in the sector of the two lines the label is in (the arc, its extension lines and the value all in that sector). The sector is stored with the angle when it is placed or dragged (`sector`: its half-lines' signs along the stored edges' directions), and decides while the label is on the vertex, where it has no direction: so an edge rebuilt the other way round never turns the angle into its supplement (a drag that brings the references up to date turns each stored sign with its edge's stored direction) |
 | Note | an optional leader target (a line or a point), then where the text goes | one line of text, at most 500 characters |
 
 ### Measuring rules
@@ -294,8 +296,9 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
 
 - After a model edit the views are computed again (as in stage 1), and each view's dimensions and notes are resolved against its new
   result in one pass. Per body of a result, the first reference to it indexes the body's edges by face name (`topology-names.js
-  edgeResolver`: every name in the list a stored name may be matched against, and the same without a copy prefix) and its faces by
-  name (`face-names.js faceRecordIndex`), and every annotation of every view on that result uses that index; an edge reference then
+  edgeResolver`: every name in the list a stored name may be matched against, whole with all of its copy and instance prefixes, and as
+  `byName` compares it with a plain stored name, its copy prefix taken off) and its faces by name (`face-names.js faceRecordIndex`:
+  the three lists of names a stored name may be matched against), and every annotation of every view on that result uses that index; an edge reference then
   looks only at the edges that share a face name with it, not at every edge of the body. The resolutions are kept per result and per
   reference list (`drawing-measure.js measureSheet`, `memo`), so dragging a dimension or moving a view resolves nothing again.
   *Measured* (`node tests/drawing-measure-benchmark.js`: 200 length dimensions on one body of 5000 named edges, a new result each
@@ -304,9 +307,14 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
 - **By name first,** by the shared path every step uses, with no drawing-specific logic: an edge by `topology-names.js resolveEdgeIn`
   (`resolveEdge` on the table's records: the stored names among the edges' names, the stored order among edges of the same names),
   a face by `face-names.js faceCandidates` and `pickCandidate` (with its stored centre as the guard). The stored name's mark chooses
-  the names it is matched against, as for every reference: one marked `full` against all of each item's names, any other against the
-  names the release gives (a record's `priorName` where it has one). When naming adds names, the shared helpers that fill the table
-  and resolve on it are the ones that change.
+  the names it is matched against, as for every reference (`topology-names.js viewOf`, `faceCandidates`), under all three readings:
+  one marked `full: 23` against all of each item's names (a copy's, `p1#1,0:b2:+n`, and a nested copy's, `m1#1:p1#1,0:b2:+n`), one
+  marked `full: true` against the names version 22 gives (a record's `mainName` where it has one), any other against the names the
+  release gives (a record's `priorName` where it has one). So a dimension picked on a pattern's copy, a Mirror's image or a nested
+  copy follows that copy through the count, the spacing, the direction and upstream edits and is lost where the copy is gone, never
+  moved to another instance, also where another instance now stands where it stood; and a reference stored with version 22's names
+  resolves as that version resolves it (`tests/drawing-dimensions.test.js`). When naming adds names, the shared helpers that fill the
+  table and resolve on it are the ones that change.
 - **Never silently on other geometry.** Where the shared resolver finds an edge only as the clearly nearest of several edges with its
   name (the edge split in two by a cut, one piece nearer to where it was), a Fillet takes it, but a dimension's meaning would have
   changed: the dimension is **lost** (*its edge was split or changed*) and the user re-attaches it. Found counts only a name that is
@@ -315,7 +323,8 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
   same centre, axis and radius), unique among the edges of the same body (`round.js edgeMatches`; the stored edge index is not used
   to find it); or a face whose box centre is the stored one **on the same surface**: the same kind (plane, cylinder or other), a
   cylinder with the same radius and axis line, a plane with the same normal and offset, and any face but a cylinder with the same box
-  size. Its stored index first; then, only for a reference stored without a name, any one such face. A centre alone does not tell
+  size (every face reference stores its surface's kind and box size; validation refuses one without them). Its stored index first;
+  then, only for a reference stored without a name, any one such face. A centre alone does not tell
   faces apart: a tube's outer wall and its bore (coaxial cylinders of one length) share their box centre, and so do a disc and the
   ring around it in one plane; so a Ø of a tube's outer wall whose sketch circle becomes a hexagon is lost, never moved to the bore
   (`tests/drawing-fallback.test.js`, also on an imported tube and for a note's leader to the disc). The three points of an edge fix
@@ -400,16 +409,15 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
 
 ### File format
 
-Project version **24** (`src/project.js`): a project whose sheets have `annotations` or a `dimStyle` is written as 24; any other
-project keeps the version it has today (20, 21 or 22). Version 23 is reserved for another change written at the same time; this
-version never writes it and does not read it: a version 23 file is refused as newer (*This project was saved by a newer Idea Foundry
-(file version 23; this one reads versions 1 to 22 and 24). Update the app to open it.*), not read and then refused as invalid. Why a new version: the released validation refuses a sheet with a key it does not know
+Project version **24** (`src/project.js`): a project whose sheets have `annotations` or a `dimStyle` is written as 24, whatever
+names its references and steps store (a name marked `full: 23`, version 23's, included); any other project keeps the version it has
+(20 to 23). Why a new version: the released validation refuses a sheet with a key it does not know
 (`src/drawing-sheet.js` `validateSheet`: `only(sheet, ['id', 'name', 'size', 'orientation', 'projection', 'title', 'views'], what)`,
 which throws *Sheet 1 has an unknown setting annotations.*), and `src/project.js` `validateProjectDocument` turns that into *The
 drawings are invalid: …*, refusing the whole file with a message that does not say a newer app wrote it. With 24 an older build
 refuses the file by its version check first (*This project was saved by a newer Idea Foundry (file version 24; this one reads up to
-22). Update the app to open it.*), and this build refuses 25 the same way, saying the versions it reads (*…; this one reads versions 1
-to 22 and 24).*), as for 23. (Inside the app, `drawingsOf` of the release would read
+22). Update the app to open it.*), and this build reads every version up to 24 and refuses 25 the same way (*…; this one reads up to
+24).*). (Inside the app, `drawingsOf` of the release would read
 such metadata as no sheets at all; the version check keeps such a file from ever reaching it.)
 
 ### Left out (for a later stage)
@@ -453,11 +461,16 @@ document), `tests/drawing-text.test.js` (file versions 19 and 20 together, a vie
 `tests/drawing-annotations.test.js` (dimension data, validation, edits, Undo and Redo through the editor, file version 24 and a stage 1
 file written byte for byte, the dimension's lines, arrowheads and text in the PDF, SVG and DXF), `tests/drawing-dimensions.test.js`
 (real OCCT: each kind's value on known solids, scale, following the model, lost and re-attached, the tools' picks, views that draw no
-bodies, a fillet's face given R, an edge split by a cut lost, names stored and resolved as the other pickers'), `tests/drawing-measure.test.js`
-(the sector of an angle with its arc, views that draw no bodies in the plot and the three writers, malformed annotations, a refreshed
+bodies, a fillet's face given R, an edge split by a cut lost, names stored and resolved as the other pickers', dimensions on a
+pattern's copy, a Mirror's image and a nested copy followed through their edits, references stored with version 22's names, file
+versions 23 and 24 together), `tests/drawing-measure.test.js`
+(the sector of an angle with its arc, kept through references brought up to date with an edge reversed, views that draw no bodies in the plot and the three writers, malformed annotations, a refreshed
 reference keeping its name, the fallback's curve and surface checks on tables made by hand), `tests/drawing-fallback.test.js` (real
 OCCT: a tube's wall lost, not moved to its bore, named and imported; a note's leader to a disc not moved to the ring around it; a hole
-of two half faces given Ø), `tests/naming-marks.test.js` (no internal mark in a view's model table, a pick on it or a file), and the browser
+of two half faces given Ø; the total turns bucketed by place as comparing them all gives them), `tests/naming-marks.test.js` (no
+internal mark, `INSTANCE_ONLY` included, in a view's model table, a pick on it or a file), `tests/record-names.test.js` (the shared
+helpers give the mesh's records; the edge resolver's index finds what a walk finds, on the naming models of patterns, Mirror and
+nested copies too), and the browser
 runners `npm run test:browser:drawing` (placing views with the pointer, Undo and panels, ids never reused, first angle, exports,
 save and open through a file, two document tabs, recovery after a reload, ten views of a 40-body assembly timed with pan and zoom
 while they compute, Stop, notes of a gone body, a failed step and a rolled-back timeline on screen and in the PDF, SVG and DXF, an

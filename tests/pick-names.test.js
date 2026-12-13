@@ -9,14 +9,16 @@ import { fileURLToPath } from 'node:url';
 import { createDocumentEvaluator, evaluateDocument, initializeKernel } from '../src/kernel.js';
 import { resolveFeatures } from '../src/document.js';
 import { exactFaceReference } from '../src/face-reference.js';
-import { faceCandidates, faceNameIndex, storedFaceName } from '../src/face-names.js';
+import { faceCandidates, faceNameIndex, faceNameRecords, planesAgree, sameFaceName, storedFaceName } from '../src/face-names.js';
+import { rectangle } from './sketch-fixtures.js';
 import { findNamedFace } from '../src/face-names-kernel.js';
 import { readExactBodies } from '../src/brep-transfer.js';
-import { edgeNames, priorEdgeNames, refreshEdgeRefs, resolveEdge, sameEdgeName } from '../src/topology-names.js';
+import { edgeNames, mainEdgeNames, mainSets, priorEdgeNames, priorSets, publicNames, refreshEdgeRefs, resolveEdge, sameEdgeName } from '../src/topology-names.js';
 import { edgeMatches } from '../src/round.js';
 import { canonicalPlane, frameOf } from '../src/frames.js';
 import { parseProject } from '../src/project.js';
-import { laterJoin, threeBlocks } from './naming-models.js';
+import { shellFaceReference } from '../src/shell.js';
+import { circularBodies, combinedPockets, copyOfPatterned, featuresJoined, laterJoin, mergedInstances, mirrorOfPatterned, mirroredBody, mirroredFeature, patternOfBodyAndCopy, patternOfMirrorJoined, patternOfMirrored, patternOfPatterned, rectangularBodies, threeBlocks, twoPatterns } from './naming-models.js';
 
 before(async () => initializeKernel({ wasmBinary: await readFile(fileURLToPath(import.meta.resolve('replicad-opencascadejs/wasm'))) }));
 
@@ -120,10 +122,11 @@ test('a pick on A\'s top or B\'s stores all of its names, in order, and follows 
 // For every face and edge record a model hands the page, the name a pick on it stores, resolved on the same model by the kernel's own
 // rules (its face name index; its edge names and prior edge names, recomputed here from the body's face name sets as the kernel
 // computes them for a Fillet), finds that record by its name (never by the coordinates or the guard): or the record carries no name.
-// The name is marked `full` exactly where it is not the name the release gives the item.
+// The name is marked `full` exactly where it is not the name the release gives the item, and `full: 23` exactly where it is not the
+// name version 22 gives it (a pattern's or a Mirror's copy's names).
 function checkPicks(features, what) {
   const evaluator = createDocumentEvaluator();
-  let counts = { faces: 0, edges: 0, unnamed: 0, marked: 0 };
+  let counts = { faces: 0, edges: 0, unnamed: 0, marked: 0, instances: 0 };
   try {
     const resolved = resolveFeatures(features);
     const mesh = evaluator.evaluate(resolved);
@@ -136,12 +139,23 @@ function checkPicks(features, what) {
       if (!sets) { assert.ok(faces.every((face) => !face.name) && edges.every((edge) => !edge.name), `${what}: ${body.id} has no names`); continue; }
       const index = faceNameIndex(sets);
       const centre = new Map(faces.map((face) => [face.index, face.center]));
+      const recordsOf = (list) => (list ? faceNameRecords(faces, list.map(publicNames)) : null);
+      const views = { all: recordsOf(sets), prior: recordsOf(priorSets(sets)), main: recordsOf(mainSets(sets)) };
       for (const face of faces) {
         if (!face.name) { counts.unnamed++; continue; }
         counts.faces++;
         if (face.name.full) counts.marked++;
-        const release = face.priorName !== undefined ? face.priorName : storedFaceName({ ...face.name, full: undefined });
-        assert.equal(Boolean(face.name.full), JSON.stringify(release) !== JSON.stringify(storedFaceName({ ...face.name, full: undefined })), `${what}: ${body.id} face ${face.index} is marked where it differs from the release's`);
+        if (face.name.full === 23) counts.instances++;
+        // The names the release and version 22 give the face, from the body's names by the kernel's own views (a record carries them as
+        // `priorName` / `mainName` where they differ, but for a copy's names alone, which neither gives).
+        const at = faces.indexOf(face);
+        const own = storedFaceName({ ...face.name, full: undefined });
+        assert.deepEqual(own, storedFaceName(views.all[at]), `${what}: ${body.id} face ${face.index}'s name`);
+        const release = views.prior ? views.prior[at] : views.all[at], kept = views.main ? views.main[at] : views.all[at];
+        if (face.priorName !== undefined) assert.deepEqual(face.priorName, release, `${what}: ${body.id} face ${face.index}'s release name`);
+        if (face.mainName !== undefined) assert.deepEqual(face.mainName, kept, `${what}: ${body.id} face ${face.index}'s version 22 name`);
+        const mark = !sameFaceName(kept, views.all[at]) ? 23 : !sameFaceName(release, views.all[at]) ? true : undefined;
+        assert.equal(face.name.full, mark, `${what}: ${body.id} face ${face.index} is marked where it differs from the release's, and from version 22's`);
         const name = storedFaceName(face.name);
         const candidates = faceCandidates(name, index, (at) => centre.get(at));
         assert.ok(candidates, `${what}: ${body.id} face ${face.index} ${JSON.stringify(name)} finds a face`);
@@ -149,12 +163,15 @@ function checkPicks(features, what) {
       }
       const named = edgeNames(edges, sets);
       const prior = priorEdgeNames(edges, sets);
+      const main = mainEdgeNames(edges, sets);
       edges.forEach((edge, at) => {
         if (!edge.name) { counts.unnamed++; return; }
         counts.edges++;
         if (edge.name.full) counts.marked++;
-        assert.equal(Boolean(edge.name.full), Boolean(prior) && !sameEdgeName(prior[at] ?? null, named[at]), `${what}: ${body.id} edge at ${edge.m} is marked where it differs from the release's`);
-        const found = resolveEdge(edgeReferenceOf(edge), edges, named, edgeMatches, prior);
+        if (edge.name.full === 23) counts.instances++;
+        const mark = main && !sameEdgeName(main[at] ?? null, named[at]) ? 23 : prior && !sameEdgeName(prior[at] ?? null, named[at]) ? true : undefined;
+        assert.equal(edge.name.full, mark, `${what}: ${body.id} edge at ${edge.m} is marked where it differs from the release's, and from version 22's`);
+        const found = resolveEdge(edgeReferenceOf(edge), edges, named, edgeMatches, { prior, main });
         assert.deepEqual(found, { index: at, by: 'name' }, `${what}: ${body.id} edge at ${edge.m} ${JSON.stringify(edge.name)}`);
       });
     }
@@ -205,7 +222,7 @@ function checkEdit(beforeFeatures, afterFeatures, map, what) {
       for (const edge of mine) {
         // Every edge here is straight (its midpoint on the line of its ends): the geometry below tells the same edge.
         assert.ok(onLine(edge.m, edge.a, edge.b) !== null, `${what}: a straight edge`);
-        const found = now && sets ? resolveEdge(edgeReferenceOf(edge), records, edgeNames(records, sets), edgeMatches, priorEdgeNames(records, sets)) : null;
+        const found = now && sets ? resolveEdge(edgeReferenceOf(edge), records, edgeNames(records, sets), edgeMatches, { prior: priorEdgeNames(records, sets), main: mainEdgeNames(records, sets) }) : null;
         if (!found) { counts.refused++; continue; }
         const same = sameEdgeAfter(edge, map, records);
         assert.ok(same.length === 1 && same[0] === found.index, `${what}: ${body} edge at ${edge.m} ${JSON.stringify(edge.name)} found ${found.by} at ${records[found.index].m}, the same edge is ${same.map((at) => records[at].m).join(' / ') || 'gone'}`);
@@ -306,4 +323,288 @@ test('a Fillet the release stored on a box, with an Offset Face inserted before 
   const edited = { ...fillet, edges: [refreshed] };
   assert.deepEqual(blendSpans(run([box(), offset, edited])), [[[0, 0, 9], [20, 1, 10]]]);
   assert.deepEqual(blendSpans(run([box(12), offset, edited])), [[[0, 0, 11], [20, 1, 12]]], 'by its name: the edge where it is now');
+});
+
+// ---- Patterns and Mirror (stage 2d) ------------------------------------------------------------------------------------------------
+// A pattern's or a Mirror's copy carries its source's names under its instance (`p1#1,0:b1:+n`), of the names version 22 did not give:
+// a pick on it stores them marked `full: 23`. For each model (tests/naming-models.js: a Rectangular pattern of a body, a Features
+// pattern fused into its body, a Circular pattern, a Combined pattern, a Mirror of a body and of a feature) a Fillet and a sketch are
+// picked on a copy (never the source); every record's stored name is found by name (checkPicks); after each upstream edit (the instance
+// count up and down, the spacing or the angle or the plane changed, the source resized, a step inserted upstream) every reference picked
+// before finds the same item, told by geometry, or none; and the Fillet rounds, and the sketch lies on, the same item of the same copy.
+const blendFaces = (mesh) => mesh.faces.filter((face) => face.name?.faces.some((name) => name.includes(':blend:')));
+const inside = (point, bounds, tolerance) => point.every((value, axis) => value >= bounds.min[axis] - tolerance && value <= bounds.max[axis] + tolerance);
+const planeNormal = (face) => (face.plane ? frameOf(face.plane).normal : null);
+// A rigid edit of a copy: `map` carries a point of the model before onto the model after, `turn(direction, point)` a direction at a
+// point (identity: an edit that only slides or resizes). Faces are flat faces here, compared by their plane: the face after facing the mapped normal, whose plane
+// holds the mapped centre and whose box holds it.
+function checkRigidEdit(beforeFeatures, afterFeatures, map, turn, what) {
+  const counts = { same: 0, refused: 0 };
+  const before = run(beforeFeatures);
+  const evaluator = createDocumentEvaluator();
+  let bodies = [];
+  try {
+    const resolved = resolveFeatures(afterFeatures);
+    const after = evaluator.evaluate(resolved);
+    bodies = readExactBodies(evaluator.exactBodies(resolved).bodies);
+    for (const body of new Set(before.edges.map((edge) => edge.body))) {
+      const now = bodies.find((item) => item.id === body);
+      const records = after.edges.filter((edge) => edge.body === body);
+      const sets = now?.names?.faces ?? null;
+      for (const edge of before.edges.filter((item) => item.body === body && item.name)) {
+        if (onLine(edge.m, edge.a, edge.b) === null) continue; // a curved edge: not told by this geometry
+        const found = now && sets ? resolveEdge(edgeReferenceOf(edge), records, edgeNames(records, sets), edgeMatches, { prior: priorEdgeNames(records, sets), main: mainEdgeNames(records, sets) }) : null;
+        if (!found) { counts.refused++; continue; }
+        const same = sameEdgeAfter(edge, map, records);
+        assert.ok(same.length === 1 && same[0] === found.index, `${what}: ${body} edge at ${edge.m} ${JSON.stringify(edge.name)} found ${found.by} at ${records[found.index].m}, the same edge is ${same.map((at) => records[at].m).join(' / ') || 'gone'}`);
+        counts.same++;
+      }
+    }
+    for (const face of before.faces.filter((item) => item.name && item.plane && Number.isInteger(item.index))) {
+      const found = findNamedFace(bodies, face.body, storedFaceName(face.name), 'face', { index: face.index, center: face.center });
+      if (!found) { counts.refused++; continue; }
+      const record = after.faces.find((item) => item.body === found.body && item.index === found.index);
+      const c = map(face.center), n = turn(planeNormal(face), face.center);
+      const same = after.faces.filter((item) => item.body === found.body && item.plane && near(planeNormal(item), n, 1e-6) && Math.abs(planeNormal(item).reduce((sum, value, axis) => sum + value * (c[axis] - item.center[axis]), 0)) <= 1e-6 && inside(c, item.bounds, 1e-6));
+      assert.ok(same.length === 1 && same[0] === record, `${what}: ${face.body} face ${face.index} ${JSON.stringify(face.name)} found at ${record?.center}, the same face is ${same.map((item) => item.center).join(' / ') || 'gone'}`);
+      counts.same++;
+    }
+  } finally { bodies.forEach((body) => body.shape?.delete()); evaluator.dispose(); }
+  return counts;
+}
+const near = (p, q, tolerance = 1e-6) => Boolean(p) && Boolean(q) && p.every((value, axis) => Math.abs(value - q[axis]) <= tolerance);
+const identity = (point) => point;
+const turnZ = (degrees) => (point) => { const a = degrees * Math.PI / 180; return [point[0] * Math.cos(a) - point[1] * Math.sin(a), point[0] * Math.sin(a) + point[1] * Math.cos(a), point[2]]; };
+// Points of the copy `of(point)` says (null: not moved) carried by its own rigid motion `move(k)`.
+const perCopy = (of, move) => (point) => { const k = of(point); return k === null ? point : move(k)(point); };
+const shift = (dx) => (point) => [point[0] + dx, point[1], point[2]];
+// A coordinate `axis` at `from` moved to `to`, where `where(point)` holds.
+const movingWhere = (axis, from, to, where = () => true) => (point) => (where(point) && Math.abs(point[axis] - from) < 1e-9 ? point.map((value, at) => (at === axis ? to : value)) : point);
+
+function checkPatternModel(model, edits, what) {
+  const base = model();
+  const mesh = run(base.steps);
+  const { edge, face } = base.pick(mesh);
+  assert.ok(edge.name?.full === 23 && face.name?.full === 23, `${what}: the copy's edge and face are named with its instance and stored marked full: 23 (${JSON.stringify(edge.name)}, ${JSON.stringify(face.name)})`);
+  assert.ok([...edge.name.faces.flat(), ...face.name.faces].every((name) => !name.startsWith('b')), `${what}: never the source's names`);
+  const fillet = { id: 'r1', type: 'round', body: edge.body, kind: 'fillet', size: 0.5, edges: [edgeReferenceOf(edge)] };
+  const sketch = rectangle(1, 1, { id: 's1', placement: { frame: face.plane, name: storedFaceName(face.name, face.body) } });
+  const picked = [...base.steps, fillet, sketch];
+  const counts = checkPicks(picked, what);
+  assert.ok(counts.instances > 0 && counts.faces > 0 && counts.edges > 0, `${what}: ${JSON.stringify(counts)}`);
+  // The Fillet rounds the picked edge of the copy.
+  const rounded = blendFaces(run(picked));
+  assert.ok(rounded.length === 1 && rounded[0].body === edge.body && inside(edge.m, rounded[0].bounds, 0.6), `${what}: the Fillet rounds the copy's edge`);
+  for (const [edit, map, turn, label] of edits) {
+    const after = model(edit);
+    const result = checkRigidEdit(base.steps, after.steps, map, turn, `${what}, ${label}`);
+    assert.ok(result.same > 5, `${what}, ${label}: ${JSON.stringify(result)}`);
+    // The Fillet and the sketch picked before the edit, on the model after it: the same edge and the same face of the same copy.
+    const built = run([...after.steps, fillet, sketch]);
+    const blends = blendFaces(built);
+    assert.ok(blends.length === 1 && blends[0].body === edge.body && inside(map(edge.m), blends[0].bounds, 0.6), `${what}, ${label}: the Fillet rounds the same edge (at ${map(edge.m)}): ${blends.map((item) => JSON.stringify(item.bounds)).join(' / ')}`);
+    const target = run(after.steps).faces.filter((item) => item.body === face.body && item.plane && near(planeNormal(item), turn(planeNormal(face), face.center)) && inside(map(face.center), item.bounds, 1e-6));
+    assert.equal(target.length, 1, `${what}, ${label}: the face after`);
+    const frame = (built.faceRefresh?.s1?.placement ?? sketch.placement).frame;
+    assert.ok(planesAgree(frame, target[0].plane), `${what}, ${label}: the sketch lies on the same face (${JSON.stringify(frame)}, ${JSON.stringify(target[0].plane)})`);
+  }
+}
+
+test('patterns and Mirror: a Rectangular pattern of a body, picks on a copy, after count, spacing, resize and an inserted step', () => {
+  const copyOf = (step) => (point) => (point[0] > step - 1e-6 ? Math.floor((point[0] + 1e-6) / step) : null);
+  checkPatternModel(rectangularBodies, [
+    [{ count: 4 }, identity, identity, 'four instances'],
+    [{ count: 2 }, identity, identity, 'two instances'],
+    [{ spacing: 35 }, perCopy(copyOf(30), (k) => shift(5 * k)), identity, 'spacing 35'],
+    [{ length: 24 }, (point) => (Math.abs((point[0] % 30) - 20) < 1e-9 ? shift(4)(point) : point), identity, 'the source 4 mm longer'],
+    [{ insert: true }, identity, identity, 'a hole inserted upstream'],
+  ], 'rectangular bodies');
+});
+
+test('patterns and Mirror: a Features pattern fused into its body, picks on an instance', () => {
+  const boss = (step, width = 4) => (point) => (point[2] >= 10 - 1e-9 && point[1] >= 3 - 1e-9 && point[1] <= 7 + 1e-9 ? [1, 2, 3, 4, 5].find((k) => point[0] >= 1 + step * k - 1e-9 && point[0] <= 1 + step * k + width + 1e-9) ?? null : null);
+  checkPatternModel(featuresJoined, [
+    [{ count: 4 }, identity, identity, 'four instances'],
+    [{ count: 2 }, identity, identity, 'two instances'],
+    [{ spacing: 12 }, perCopy(boss(10), (k) => shift(2 * k)), identity, 'spacing 12'],
+    [{ length: 5 }, (point) => (boss(10)(point) !== null || (point[2] >= 10 - 1e-9 && point[0] <= 5 + 1e-9) ? movingWhere(0, 5 + 10 * (boss(10)(point) ?? 0), 6 + 10 * (boss(10)(point) ?? 0), (p) => p[2] >= 10 - 1e-9)(point) : point), identity, 'the boss 1 mm longer'],
+    [{ insert: true }, identity, identity, 'a hole inserted upstream'],
+  ], 'features joined');
+});
+
+test('patterns and Mirror: a Circular pattern of a body, picks on a copy', () => {
+  // Instance k of the copies turned by k times the step about Z: from 90 degrees to 60 or 120 degrees each.
+  const copyAt = (point) => { if (Math.hypot(point[0], point[1]) < 1e-6) return null; const k = Math.round(Math.atan2(point[1], point[0]) / (Math.PI / 2)); return k > 0 ? k : k < 0 ? 4 + k : null; };
+  checkPatternModel((options = {}) => circularBodies({ count: 3, angle: 180, ...options }), [
+    [{ count: 4, angle: 270 }, identity, identity, 'four instances'],
+    [{ count: 2, angle: 90 }, identity, identity, 'two instances'],
+    [{ angle: 120 }, perCopy(copyAt, (k) => turnZ(-30 * k)), (direction, point) => (copyAt(point) === null ? direction : turnZ(-30 * copyAt(point))(direction)), 'angle 120'],
+    [{ height: 12 }, movingWhere(2, 10, 12), identity, 'the source 2 mm taller'],
+    [{ insert: true }, identity, identity, 'a hole inserted upstream'],
+  ], 'circular bodies');
+});
+
+test('patterns and Mirror: a Combined Features pattern, picks on an instance', () => {
+  const pocket = (step, width = 4) => (point) => (point[2] >= 6 - 1e-9 && point[2] <= 10 + 1e-9 && point[1] >= 3 - 1e-9 && point[1] <= 7 + 1e-9 ? [1, 2, 3, 4, 5].find((k) => point[0] >= 2 + step * k - 1e-9 && point[0] <= 2 + step * k + width + 1e-9) ?? null : null);
+  const mesh = run(combinedPockets().steps);
+  assert.ok(mesh.faces.filter((face) => face.body === 'b1').every((face) => !face.name || face.name.full === 23), 'version 22 left the combined body unnamed: every name is of the names it did not give');
+  checkPatternModel(combinedPockets, [
+    [{ count: 4 }, identity, identity, 'four instances'],
+    [{ count: 2 }, identity, identity, 'two instances'],
+    [{ spacing: 12 }, perCopy(pocket(10), (k) => shift(2 * k)), identity, 'spacing 12'],
+    [{ length: 5 }, (point) => { const k = pocket(10)(point) ?? (point[0] <= 6 + 1e-9 && pocket(10)(point.map((value, axis) => (axis ? value : value + 10))) !== null ? 0 : null); return k === null ? point : movingWhere(0, 6 + 10 * k, 7 + 10 * k)(point); }, identity, 'the pocket 1 mm longer'],
+    [{ insert: true }, identity, identity, 'a hole inserted upstream'],
+  ], 'combined pockets');
+});
+
+test('patterns and Mirror: a Mirror of a body, picks on the image', () => {
+  checkPatternModel(mirroredBody, [
+    [{ offset: 1 }, (point) => (point[0] < 0 ? shift(2)(point) : point), identity, 'the plane 1 mm along X'],
+    [{ length: 12 }, (point) => movingWhere(0, -15, -17)(movingWhere(0, 15, 17)(point)), identity, 'the source 2 mm longer'],
+    [{ insert: true }, identity, identity, 'a hole inserted upstream'],
+  ], 'mirrored body');
+});
+
+test('patterns and Mirror: a Mirror of a feature, picks on the image', () => {
+  const image = (point) => point[2] >= 10 - 1e-9 && point[0] >= 20 && point[1] >= 3 - 1e-9 && point[1] <= 7 + 1e-9;
+  checkPatternModel(mirroredFeature, [
+    [{ offset: 21 }, (point) => (image(point) ? shift(2)(point) : point), identity, 'the plane 1 mm along X'],
+    [{ length: 5 }, (point) => movingWhere(0, 34, 33, image)(movingWhere(0, 6, 7, (p) => p[2] >= 10 - 1e-9 && !image(p))(point)), identity, 'the boss 1 mm longer'],
+    [{ insert: true }, identity, identity, 'a hole inserted upstream'],
+  ], 'mirrored feature');
+});
+
+// ---- Nested copies (stage 2d, review) -------------------------------------------------------------------------------------------
+// A copy keeps every copy and instance prefix its source's names carry (`m1#1:p1#1,0:b2:+n` beside `m1#1:b2:+n`), so no two faces of a
+// body are told apart by their order alone where a pattern, a Mirror or a Move copies a body or a feature that already holds copies.
+// For each model (tests/naming-models.js: a Mirror of a patterned body, a pattern of a Mirror's image, a pattern of a mirrored body,
+// a pattern of a body joined to its own copy, a Move copy of a patterned body, a pattern of a patterned body, two patterns of one
+// feature (Combined and one Boolean each), instances merged with their neighbours): no record carries an order; every record's name
+// finds it (checkPicks); a Fillet and a sketch picked on a copy, never the source; and after every edit that reorders or renumbers the
+// instances (a direction reversed, the count up and down, an instance suppressed, the spacing changed so that instances merge or come
+// apart, a mirror plane or a copy moved across its source) every reference picked before finds the same item (told by geometry: the
+// part of the model it lies in, moved as the edit moves that part) or none, the Fillet rounds the same edge (or is refused where it is
+// gone) and the sketch lies on the same face.
+// A point carried from the parts before an edit to the parts after it: inside a part before (the first whose box holds it), moved as
+// that part moved; a part gone after the edit: nowhere (NaN, which no item lies on). A point in no part is not moved.
+const partsMap = (before, after) => (point) => {
+  const part = before.find(({ box: [min, max] }) => point.every((value, axis) => value >= min[axis] - 1e-6 && value <= max[axis] + 1e-6));
+  if (!part) return point;
+  const now = after.find((item) => item.label === part.label);
+  return now ? point.map((value, axis) => value + now.box[0][axis] - part.box[0][axis]) : point.map(() => NaN);
+};
+// No name of this stage's view (marked full: 23) carries an order: every face of every copy has a name set of its own. (A name the
+// release or version 22 gives keeps the order those versions give it: the release counts a copy's edges with its source's.)
+const noOrder = (mesh, what) => {
+  for (const item of [...mesh.faces, ...mesh.edges]) if (item.name?.full === 23) assert.equal(item.name.of, undefined, `${what}: ${item.body} ${item.index ?? item.m} ${JSON.stringify(item.name)} has a name of its own`);
+};
+function checkNestedModel(model, edits, what) {
+  const base = model();
+  const mesh = run(base.steps);
+  noOrder(mesh, what);
+  const { edge, face } = base.pick(mesh);
+  assert.ok(edge.body === base.copy && face.body === base.copy && edge.name?.full === 23 && face.name?.full === 23, `${what}: picked on the copy, marked full: 23 (${JSON.stringify(edge.name)}, ${JSON.stringify(face.name)})`);
+  const fillet = { id: 'r1', type: 'round', body: edge.body, kind: 'fillet', size: 0.5, edges: [edgeReferenceOf(edge)] };
+  const sketch = rectangle(1, 1, { id: 's1', placement: { frame: face.plane, name: storedFaceName(face.name, face.body) } });
+  const picked = [...base.steps, fillet, sketch];
+  const counts = checkPicks(picked, what);
+  assert.ok(counts.instances > 0, `${what}: ${JSON.stringify(counts)}`);
+  const rounded = blendFaces(run(picked));
+  assert.ok(rounded.length === 1 && rounded[0].body === edge.body && inside(edge.m, rounded[0].bounds, 0.6), `${what}: the Fillet rounds the picked edge`);
+  // `refusable`: the edit may take the picked edge or face away although its part remains (instances merged: a merged edge keeps the
+  // name version 22 gives it, which holds no instance's name; a side covered by a new neighbour): the Fillet is then refused, never
+  // moved, and the sketch keeps its stored plane.
+  for (const [options, label, { rigid = true, refusable = false } = {}] of edits) {
+    const after = model(options);
+    const map = partsMap(base.parts, after.parts);
+    const afterMesh = run(after.steps);
+    noOrder(afterMesh, `${what}, ${label}`);
+    checkPicks(after.steps, `${what}, ${label}`);
+    if (rigid) {
+      const result = checkRigidEdit(base.steps, after.steps, map, identity, `${what}, ${label}`);
+      assert.ok(result.same > 5, `${what}, ${label}: ${JSON.stringify(result)}`);
+    }
+    if (map(edge.m).some(Number.isNaN)) {
+      assert.throws(() => run([...after.steps, fillet]), /no longer exists/, `${what}, ${label}: the Fillet's edge is gone`);
+      continue;
+    }
+    let built;
+    try { built = run([...after.steps, fillet, sketch]); } catch (error) {
+      assert.ok(refusable && /no longer exists/.test(error.message), `${what}, ${label}: ${error.message}`);
+      built = run([...after.steps, sketch]);
+    }
+    const blends = blendFaces(built);
+    if (blends.length || !refusable) assert.ok(blends.length === 1 && blends[0].body === edge.body && inside(map(edge.m), blends[0].bounds, 0.6), `${what}, ${label}: the Fillet rounds the same edge (at ${map(edge.m)}): ${blends.map((item) => JSON.stringify(item.bounds)).join(' / ')}`);
+    const target = afterMesh.faces.filter((item) => item.body === face.body && item.plane && near(planeNormal(item), planeNormal(face)) && inside(map(face.center), item.bounds, 1e-6));
+    assert.equal(target.length, 1, `${what}, ${label}: the face after`);
+    const frame = (built.faceRefresh?.s1?.placement ?? sketch.placement).frame;
+    assert.ok(planesAgree(frame, target[0].plane), `${what}, ${label}: the sketch lies on the same face (${JSON.stringify(frame)}, ${JSON.stringify(target[0].plane)})`);
+  }
+}
+const REORDERS = [[{ spacing: -10 }, 'the direction reversed'], [{ count: 4 }, 'four instances'], [{ count: 2 }, 'two instances'], [{ suppressed: ['1,0'] }, 'instance 1 suppressed'], [{ spacing: 2.5 }, 'the instances merged', { refusable: true }]];
+
+test('the review\'s recipe: a Fillet and a sketch on the image of the source boss stay on it when the pattern is reversed', () => {
+  // A Mirror (m1, new body, x = -50) of a plate holding a boss (b2, x 1 to 5) and its pattern's instances (p1, x 11 to 15 and 21 to
+  // 25). The image of the source boss (x -105 to -101) is `m1#1:b2:+n`, the instances' images `m1#1:p1#k,0:b2:+n`: a pick on it stores
+  // no order. Reversed (instances at x -9 to -5 and -19 to -15, images at x -95 to -91 and -85 to -81), the Fillet and the sketch stay
+  // on the image of the source boss. (Before, all three images were `m1#1:b2:+n`, told apart by their order along X alone: the image
+  // of the source boss was the third of three, and reversed the third was instance 2's.)
+  const base = mirrorOfPatterned();
+  const mesh = run(base.steps);
+  const { edge, face } = base.pick(mesh);
+  assert.deepEqual(edge.name, { faces: [['m1#1:b2:+n'], ['m1#1:b2:-v']], full: 23 });
+  assert.deepEqual(face.name, { faces: ['m1#1:b2:+n'], full: 23 });
+  const tops = mesh.faces.filter((item) => item.body === 'm1:mirror:b1' && item.normal === '+z' && item.center[2] > 12).map((item) => item.name.faces[0]).sort();
+  assert.deepEqual(tops, ['m1#1:b2:+n', 'm1#1:p1#1,0:b2:+n', 'm1#1:p1#2,0:b2:+n']);
+  const fillet = { id: 'r1', type: 'round', body: edge.body, kind: 'fillet', size: 0.5, edges: [edgeReferenceOf(edge)] };
+  const sketch = rectangle(1, 1, { id: 's1', placement: { frame: face.plane, name: storedFaceName(face.name, face.body) } });
+  const reversed = run([...mirrorOfPatterned({ spacing: -10 }).steps, fillet, sketch]);
+  const blends = blendFaces(reversed);
+  assert.equal(blends.length, 1);
+  assert.ok(blends[0].bounds.min[0] > -105 - 1e-6 && blends[0].bounds.max[0] < -101 + 1e-6, `the image of the source boss: ${JSON.stringify(blends[0].bounds)}`);
+  assert.equal(reversed.faceRefresh?.s1, undefined, 'the sketch\'s face did not move');
+});
+
+test('nested copies: a Mirror of a patterned body', () => {
+  checkNestedModel(mirrorOfPatterned, [...REORDERS, [{ plane: -55 }, 'the plane 5 mm along -X']], 'mirror of a patterned body');
+});
+test('nested copies: a pattern of a Mirror\'s image, the plane moved across the source', () => {
+  checkNestedModel(patternOfMirrored, [[{ plane: -2 }, 'the plane moved across the boss'], [{ spacing: -20 }, 'the direction reversed'], [{ count: 4 }, 'four instances'], [{ count: 2 }, 'two instances'], [{ suppressed: ['2,0'] }, 'instance 2 suppressed']], 'pattern of a mirrored feature');
+});
+test('nested copies: a pattern of a mirrored body', () => {
+  checkNestedModel(patternOfMirrorJoined, [[{ count: 4 }, 'four copies'], [{ count: 2 }, 'two copies'], [{ spacing: -20 }, 'the direction reversed'], [{ suppressed: ['2,0'] }, 'copy 2 suppressed'], [{ plane: 8 }, 'the plane moved across the boss', { rigid: false }]], 'pattern of a mirrored body');
+});
+test('nested copies: a pattern of a body joined to its own copy', () => {
+  checkNestedModel(patternOfBodyAndCopy, [[{ count: 4 }, 'four copies'], [{ count: 2 }, 'two copies'], [{ spacing: -20 }, 'the direction reversed'], [{ suppressed: ['2,0'] }, 'copy 2 suppressed'], [{ shift: -22 }, 'the copy moved across the source', { rigid: false }]], 'pattern of a body and its copy');
+});
+test('nested copies: a Move copy of a patterned body', () => {
+  checkNestedModel(copyOfPatterned, REORDERS.map(([options, label, more]) => [options.suppressed ? { suppressed: ['2,0'] } : options, options.suppressed ? 'instance 2 suppressed' : label, more]), 'copy of a patterned body');
+});
+test('nested copies: a pattern of a patterned body', () => {
+  checkNestedModel(patternOfPatterned, REORDERS, 'pattern of a patterned body');
+});
+test('nested copies: two patterns of one feature, Combined and one Boolean each', () => {
+  const edits = [[{ spacing: -10 }, 'the direction reversed'], [{ count: 4 }, 'four instances'], [{ count: 2 }, 'two instances'], [{ suppressed: ['2,0'] }, 'instance 2 suppressed'], [{ across: 20 }, 'the second pattern\'s spacing']];
+  checkNestedModel(twoPatterns, edits, 'two patterns, combined');
+  checkNestedModel((options = {}) => twoPatterns({ booleans: null, ...options }), edits, 'two patterns, one Boolean each');
+});
+test('nested copies: instances merged with their neighbours come apart and merge again', () => {
+  checkNestedModel(mergedInstances, [[{ spacing: 10 }, 'the instances apart', { rigid: false }], [{ spacing: 2 }, 'closer'], [{ count: 4 }, 'four instances', { refusable: true }], [{ count: 2 }, 'two instances', { rigid: false }]], 'merged instances');
+});
+
+test('nested copies: a Shell of a mirrored patterned body names each wall after its own copy\'s face', () => {
+  // The image of mirrorOfPatterned shelled 0.5 mm inside, its bottom removed: the walls offset from the image bosses' sides are
+  // `s1:inner:m1#1:b2:+u` and `s1:inner:m1#1:p1#k,0:b2:+u` (their roots keep the copy's prefixes), never the same names told by order.
+  for (const options of [{}, { spacing: -10 }]) {
+    const { steps } = mirrorOfPatterned(options);
+    const mesh = run(steps);
+    const bottom = mesh.faces.find((face) => face.body === 'm1:mirror:b1' && face.normal === '-z');
+    const shell = { id: 's1', type: 'shell', body: 'm1:mirror:b1', faces: [shellFaceReference(bottom)], direction: 'inside', insideThickness: 0.5, outsideThickness: 0, kind: 'sharp', tangentChain: false };
+    const shelled = run([...steps, shell]);
+    noOrder(shelled, `shell ${JSON.stringify(options)}`);
+    const walls = shelled.faces.filter((face) => face.body === 'm1:mirror:b1' && face.name?.faces.some((name) => name.startsWith('s1:inner:') && name.endsWith(':b2:+u')));
+    assert.equal(walls.length, 3, 'one wall inside each boss\'s side');
+    assert.deepEqual(walls.map((face) => face.name.faces.find((name) => name.startsWith('s1:inner:'))).sort(), ['s1:inner:m1#1:b2:+u', 's1:inner:m1#1:p1#1,0:b2:+u', 's1:inner:m1#1:p1#2,0:b2:+u']);
+    checkPicks([...steps, shell], `shell ${JSON.stringify(options)}`);
+  }
 });

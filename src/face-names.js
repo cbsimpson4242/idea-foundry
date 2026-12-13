@@ -7,7 +7,9 @@
 // faces ordered along world axis `axis` (by their exact centres). `body` is stored where the reference does not name its body
 // itself (a sketch placement, a construction plane's support). `full: true` marks a name stored against all of the face's names where
 // they differ from the names the release (the version before the face edits) gives it (storedFaceNames); a name without it is the
-// release's, and is matched as the release matches it (faceCandidates).
+// release's, and is matched as the release matches it (faceCandidates). `full: 23` marks a name stored against all of the face's names
+// where they differ from those version 22 gives it (a pattern's or a Mirror's copy's names); `full: true` is then matched against
+// version 22's names.
 //
 // The references that carry one (namedReferences below):
 //   - a placement on a face (sketches and primitives): `placement: { face | frame, name }`;
@@ -15,11 +17,15 @@
 //     whose shapes construction.js keeps strict;
 //   - a face Extrude's faces: `faceRef: { index, center, name, bounds }` (and each extra face's; `bounds`, the box the face
 //     covered, tells the pieces of that face, split since, from other faces of the same name);
-//   - a face object reference (extrude-options.js faceObject: Extrude From / To Object faces, a Hole's face and To object):
+//   - a face object reference (extrude-options.js faceObject: Extrude From / To Object faces, a Hole's face and To object, a
+//     Mirror's plane):
 //     `{ kind: 'face', body, index, center, planar, source?, name }`;
 //   - a Shell's removed faces (shell.js shellFaceReference): `faces[i]: { index, center, plane?, source?, name }`;
 //   - a Thread's cylindrical faces (thread.js): `faces[i]: { body, center, name }`;
 //   - a face edit's faces (face-edit.js, Press Pull): `faceRef: { index, center, name, bounds? }` and each extra face's;
+//   - a pattern's axis and direction references picked on a body (pattern.js, axis-pick.js patternAxisReference): a face's axis
+//     `{ body, face: { center, index, n, axis, name } }` and an edge's line `{ body, edge: { a, m, b, index, n, axis, name } }`, the
+//     name of the face or of the edge (an edge name, topology-names.js) beside the guarded index, count and line;
 //   - the face-level Modify steps' faces (face-ops.js: Offset Face, Delete Face, Draft, Replace Face, Move Face, Split Face):
 //     `faces[i]: { index, center, plane?, source?, name }` (a Move Face of several bodies: `bodyFaces[g].faces[i]`), a Replace Face or
 //     Split Face face tool `tool: { kind: 'face', body, index, center, source?, name }`, and a Draft's pull direction picked on a
@@ -32,7 +38,7 @@
 // plane, the primitive face, the index and centre) then decides as it always did, and a face that was really removed still gives the
 // repairable error.
 import { frameOf, isValidPlane, planeFromNormal, samePlane } from './frames.js';
-import { earlierNames, hasMarks, priorSets, publicNames } from './topology-names.js';
+import { INSTANCE_VIEW, earlierNames, hasMarks, mainSets, onlyInstances, priorSets, publicNames } from './topology-names.js';
 
 const isId = (value) => typeof value === 'string' && value.length > 0;
 const FACE_OPS_WITH_FACES = new Set(['offset-face', 'delete-face', 'draft', 'replace-face', 'move-face', 'split-face']);
@@ -51,14 +57,14 @@ export function validFaceName(name, { body } = {}) {
   const ordinal = ['index', 'of', 'axis'].filter((key) => name[key] !== undefined);
   if (ordinal.length && ordinal.length !== 3) return false;
   if (ordinal.length && !(Number.isInteger(name.of) && name.of >= 2 && Number.isInteger(name.index) && name.index >= 0 && name.index < name.of && [0, 1, 2].includes(name.axis))) return false;
-  if (name.full !== undefined && name.full !== true) return false;
+  if (name.full !== undefined && name.full !== true && name.full !== INSTANCE_VIEW) return false;
   return Object.keys(name).every((key) => ['faces', 'index', 'of', 'axis', 'body', 'full'].includes(key));
 }
 // The name a reference stores for a face record of the mesh (the record's `name`), with `body` where the reference does not name
 // its body itself; undefined for an unnamed face.
 // Two face name records (or nulls) the same: the same names and the same order among faces of them.
 export const sameFaceName = (x, y) => x === y || (Boolean(x) && Boolean(y) && x.index === y.index && x.of === y.of && x.axis === y.axis && x.faces.length === y.faces.length && x.faces.every((name, at) => name === y.faces[at]));
-export const storedFaceName = (name, body = undefined) => (name ? { faces: [...name.faces], ...(name.of ? { index: name.index, of: name.of, axis: name.axis } : {}), ...(body ? { body } : {}), ...(name.full ? { full: true } : {}) } : undefined);
+export const storedFaceName = (name, body = undefined) => (name ? { faces: [...name.faces], ...(name.of ? { index: name.index, of: name.of, axis: name.axis } : {}), ...(body ? { body } : {}), ...(name.full ? { full: name.full } : {}) } : undefined);
 export function checkFaceName(name, what = 'face', options = {}) {
   if (name !== undefined && !validFaceName(name, options)) throw new Error(`The ${what} name is not valid.`);
 }
@@ -97,10 +103,11 @@ export function faceNameRecords(records, faceSets) {
 // them: where they carry marks (topology-names.js, "Two views"), `sets` are their public view and `earlier` the earlier view of the
 // faces where it differs, so a name stored by the version before (a face of a shelled body, a side it named otherwise) is still
 // found on its face. Where a face has names this version alone gives (JOINED_ONLY), `prior` is the index of the names the version
-// before the face edits gave (topology-names.js priorSets), which faceCandidates also asks.
+// before the face edits gave (topology-names.js priorSets), which faceCandidates also asks; where a face has names version 22 did not
+// give (INSTANCE_ONLY: a pattern's or a Mirror's copy's), `main` is the index of the names version 22 gave (mainSets).
 export function faceNameIndex(sets) {
-  const given = priorSets(sets);
-  return { ...nameIndex(sets), ...(given ? { prior: nameIndex(given) } : {}) };
+  const given = priorSets(sets), kept = mainSets(sets);
+  return { ...nameIndex(sets), ...(given ? { prior: nameIndex(given) } : {}), ...(kept ? { main: nameIndex(kept) } : {}) };
 }
 function nameIndex(sets) {
   const marked = sets.some(hasMarks);
@@ -125,51 +132,72 @@ function nameIndex(sets) {
 //      when the name was stored with an order.
 // Where the body has names the version before the face edits (the release) did not give (`prior` in the index), the stored name says
 // which names it is matched against: one marked `full` against all of each face's names, any other against the names the release
-// gives (the release's own matching of a name it stored). Each by these rules alone.
+// gives (the release's own matching of a name it stored). Where the body has names version 22 did not give (`main` in the index), one
+// marked `full: true` is matched against the names version 22 gives (its own matching of a name it stored), one marked `full: 23`
+// against all of them. Each by these rules alone.
 export function faceCandidates(name, index, centreOf) {
   if (!name || !index) return null;
   const built = Array.isArray(index) ? faceNameIndex(index) : index;
   // A marked name was made from the face records' names, which are the public view alone (faceNameRecords): it is matched against
   // those only, never against a face's earlier view (kept for names stored before the Shell and Thread names, which are unmarked).
-  return name.full ? candidatesIn(name, { ...built, earlier: null }, centreOf) : candidatesIn(name, built.prior ?? built, centreOf);
+  if (name.full === INSTANCE_VIEW) return candidatesIn(name, { ...built, earlier: null }, centreOf);
+  if (name.full) { const view = built.main ?? built; return candidatesIn(name, { ...view, earlier: null }, centreOf); }
+  return candidatesIn(name, built.prior ?? built, centreOf);
 }
 // The names a pick on each of a body's face records stores: its name (faceNameRecords of the names as they are), marked `full` where
 // the release gives the face another name or none (`given`: faceNameRecords of the names the release gives, null where nothing
-// differs); where they are the same, the release's name as the release stores it, unmarked. -> a list parallel to `names`.
-export function storedFaceNames(names, given) {
+// differs); where they are the same, the release's name as the release stores it, unmarked. Where they also differ from those version
+// 22 gives (`kept`: faceNameRecords of those, null where nothing differs), marked `full: 23` instead. -> a list parallel to `names`.
+export function storedFaceNames(names, given, kept = null) {
   if (!given || !names) return names;
-  return names.map((name, at) => (name && !sameFaceName(given[at] ?? null, name) ? { ...name, full: true } : name));
+  return names.map((name, at) => {
+    if (!name) return name;
+    if (kept && !sameFaceName(kept[at] ?? null, name)) return { ...name, full: INSTANCE_VIEW };
+    return !sameFaceName(given[at] ?? null, name) ? { ...name, full: true } : name;
+  });
 }
 // The names of a body's face records as kernel.js meshBodies puts them on the mesh's face records and drawing-kernel.js on a view's
 // model table: `name`, what a pick on the face stores (faceNameRecords of its public names, marked `full` where the release gives the
-// face another name or none: storedFaceNames), and `priorName`, the release's name for it (null: none), only where that differs.
+// face another name or none and `full: 23` where version 22 does: storedFaceNames), `priorName`, the release's name for it, and
+// `mainName`, version 22's (null: that version gives none), each only where it differs. On a copy whose every name is version 23's
+// (onlyInstances: a Bodies pattern's or a Mirror's New Body copy), neither earlier view names any face: every name is marked `full: 23`
+// and the records carry neither `priorName` nor `mainName` (a name stored against those views holds no copy's name, so it matches
+// none of a copy's names either way; a many-instance pattern's records stay light).
 // `records`: [{ index (in the body's face list), center }], `sets`: the body's face name sets by face index with the kernel's marks
-// (null: no names). -> a list parallel to `records` of { name?, priorName? }.
+// (null: no names). -> a list parallel to `records` of { name?, priorName?, mainName? }.
 // (One of the four places a drawing view's model table and its references depend on the naming scheme: topology-names.js
 // edgeRecordNames, faceRecordNames, topology-names.js edgeResolver with resolveEdgeIn, faceRecordIndex. A change to how names are read or
 // stored extends these, and the drawing code follows.)
 export function faceRecordNames(records, sets) {
   if (!sets) return records.map(() => ({}));
   const names = faceNameRecords(records, sets.map(publicNames));
-  const given = priorSets(sets);
+  const copied = onlyInstances(sets);
+  const given = copied ? null : priorSets(sets);
   const prior = given ? faceNameRecords(records, given.map(publicNames)) : null;
-  const stored = storedFaceNames(names, prior);
+  const kept = given ? mainSets(sets) : null;
+  const main = kept ? faceNameRecords(records, kept.map(publicNames)) : null;
+  const stored = copied ? names.map((name) => name && { ...name, full: INSTANCE_VIEW }) : storedFaceNames(names, prior, main);
+  const differs = (list, at) => Boolean(list) && !sameFaceName(list[at] ?? null, names[at] ?? null);
   return names.map((name, at) => ({
     ...(stored[at] ? { name: stored[at] } : {}),
-    ...(prior && !sameFaceName(prior[at] ?? null, name ?? null) ? { priorName: prior[at] ?? null } : {}),
+    ...(differs(prior, at) ? { priorName: prior[at] ?? null } : {}),
+    ...(differs(main, at) ? { mainName: main[at] ?? null } : {}),
   }));
 }
-// A body's face records ({ name?, priorName? }, by face index: the mesh's, or a view's model table) as a name index for
-// faceCandidates: the records' names and, where a record has a `priorName`, the release's names as `prior`, so a stored name is
-// matched against the names its mark says, as every face reference is. Built once per body. -> the index, or null (no names at all).
+// A body's face records ({ name?, priorName?, mainName? }, by face index: the mesh's, or a view's model table) as a name index for
+// faceCandidates: the records' names; where a record has a `priorName`, the release's names as `prior`; where a record has a
+// `mainName`, version 22's names as `main` (a record without one has the names it shows in that view). So a stored name is matched
+// against the names its mark says, as every face reference is (faceCandidates: `full: 23` all of the names, `full: true` version 22's,
+// none the release's), with faceNameIndex's three views. Built once per body. -> the index, or null (no names at all).
 // (One of the four places a drawing view's model table and its references depend on the naming scheme: topology-names.js
 // edgeRecordNames, faceRecordNames, topology-names.js edgeResolver with resolveEdgeIn, faceRecordIndex. A change to how names are read or
 // stored extends these, and the drawing code follows.)
 export function faceRecordIndex(records) {
   const shown = records.map((record) => record.name?.faces ?? null);
-  const given = records.some((record) => record.priorName !== undefined) ? records.map((record, at) => (record.priorName !== undefined ? record.priorName?.faces ?? null : shown[at])) : null;
-  if (!shown.some(Boolean) && !given?.some(Boolean)) return null;
-  return { ...nameIndex(shown), ...(given ? { prior: nameIndex(given) } : {}) };
+  const view = (key) => (records.some((record) => record[key] !== undefined) ? records.map((record, at) => (record[key] !== undefined ? record[key]?.faces ?? null : shown[at])) : null);
+  const given = view('priorName'), kept = view('mainName');
+  if (!shown.some(Boolean) && !given?.some(Boolean) && !kept?.some(Boolean)) return null;
+  return { ...nameIndex(shown), ...(given ? { prior: nameIndex(given) } : {}), ...(kept ? { main: nameIndex(kept) } : {}) };
 }
 function candidatesIn(name, { sets, earlier, byName }, centreOf) {
   const touched = new Set();
@@ -216,16 +244,26 @@ export function pickCandidate(candidates, stored = {}, { guarded = false, contai
 // Does a step store a name marked `full` (an edge name or a face name of any reference: a round's edges, a placement's, a construction
 // plane's, a face Extrude's, a face object's, a Shell's, a Thread's, a face edit's)? The release's validation refuses a stored name
 // with a field it does not know, and with it the whole file, so such a file needs project version 22 (project.js). Every object of the
-// step is looked at (a name is `{ faces: [...], ..., full: true }` wherever it is stored), except arrays of numbers and typed arrays.
-export function usesFullNames(feature) {
+// step is looked at (a name is `{ faces: [...], ..., full: true }` wherever it is stored), except arrays of numbers and typed arrays,
+// and a pattern's axis, direction and path references, whose names no released version reads or checks (pattern.js
+// validatePatternReference ignores fields it does not know there): such a name needs no version of its own.
+export const usesFullNames = (feature) => fullNamesVersion(feature) >= 22;
+// The project version a step's marked names need: 23 for a name marked `full: 23` (version 22 refuses that value, as version 21
+// refuses `full`), 22 for one marked `full: true`, else 0.
+export function fullNamesVersion(feature) {
+  let version = 0;
   const seen = (value, depth) => {
-    if (!value || typeof value !== 'object' || depth > 12 || ArrayBuffer.isView(value)) return false;
-    if (Array.isArray(value)) return typeof value[0] !== 'number' && value.some((item) => seen(item, depth + 1));
-    if (value.full === true && Array.isArray(value.faces)) return true;
-    for (const key in value) if (seen(value[key], depth + 1)) return true;
-    return false;
+    if (!value || typeof value !== 'object' || depth > 12 || ArrayBuffer.isView(value)) return;
+    if (Array.isArray(value)) { if (typeof value[0] !== 'number') value.forEach((item) => seen(item, depth + 1)); return; }
+    if (Array.isArray(value.faces) && (value.full === true || value.full === INSTANCE_VIEW)) version = Math.max(version, value.full === true ? 22 : 23);
+    for (const key in value) if (version < 23) seen(value[key], depth + 1);
   };
-  return seen(feature, 0);
+  if (feature?.type === 'pattern') {
+    const { axis: _axis, directions, path: _path, ...rest } = feature;
+    seen(rest, 0);
+    seen(Array.isArray(directions) ? directions.map(({ reference: _reference, ...direction }) => direction) : directions, 1);
+  } else seen(feature, 0);
+  return version;
 }
 
 // ---- Planes --------------------------------------------------------------------------------------------------------------
@@ -256,9 +294,36 @@ const closeTo = (p, q) => isVector(p) && isVector(q) && p.every((value, axis) =>
 // and `patch(feature, found, resolved)` -> the step with this reference brought up to date with the found face
 // (`found`: { body, index, center, plane }; `resolved`: a Map from each reference of the step found to its face, so a patch can see
 // where the step's other references are now, not where they were stored).
+//   { kind: 'line', entity: 'face' | 'edge', body, name, stored: { index, n, at: { point, dir }, center? | a?, m?, b? } }
+//                                                         a pattern's axis or direction picked on a face's axis or an edge: the
+//                                                         kernel finds the face (a face reference's rules) or the edge (a round's
+//                                                         rules) and the line it gives now, `found`: { body, index, n, at, center? |
+//                                                         a?, m?, b? }
 export function namedReferences(feature) {
   if (!feature || typeof feature !== 'object') return [];
   const out = [];
+  // A pattern's axis (Circular) and directions (Rectangular) picked on a body (axis-pick.js patternAxisReference): the face or edge
+  // is found by its name on the reference's body, and the reference's guarded index, count and line (and the face's centre or the
+  // edge's ends and midpoint, which an older app reads) brought up to date with it, so today's resolver (move-kernel.js
+  // resolveRefGeometry) finds it from them. (A path's body edges store no name.)
+  if (feature.type === 'pattern') {
+    const paths = feature.kind === 'circular' ? [['axis']] : feature.kind === 'rectangular' && Array.isArray(feature.directions) ? feature.directions.map((_, at) => ['directions', at, 'reference']) : [];
+    for (const path of paths) {
+      const ref = path.reduce((value, key) => value?.[key], feature);
+      if (!ref || typeof ref !== 'object' || typeof ref.body !== 'string') continue;
+      const entity = ref.face ? 'face' : ref.edge ? 'edge' : null;
+      const topology = ref.face ?? ref.edge;
+      if (!entity || !topology?.name || !Number.isInteger(topology.index) || !Number.isInteger(topology.n) || !isVector(topology.axis?.point) || !isVector(topology.axis?.dir)) continue;
+      out.push({ kind: 'line', entity, body: ref.body, name: topology.name,
+        stored: { index: topology.index, n: topology.n, at: topology.axis, ...(entity === 'face' ? { center: topology.center } : { a: topology.a, m: topology.m, b: topology.b }) },
+        patch: (step, found) => {
+          const current = path.reduce((value, key) => value[key], step);
+          const moved = { ...current[entity], index: found.index, n: found.n, axis: { point: [...found.at.point], dir: [...found.at.dir] },
+            ...(entity === 'face' ? { center: [...found.center] } : { a: [...found.a], m: [...found.m], b: [...found.b] }) };
+          return setPath(step, path, { ...current, body: found.body, [entity]: moved });
+        } });
+    }
+  }
   const placement = feature.placement;
   if (placement && typeof placement === 'object' && placement.name && placement.name.body) {
     out.push({ kind: 'plane', body: placement.name.body, name: placement.name, ref: placement, slot: null,
@@ -353,7 +418,7 @@ export function namedReferences(feature) {
         patch: (step, found) => ({ ...step, faces: step.faces.map((item, index) => (index === at ? { ...item, body: found.body, center: [...found.center] } : item)) }) });
     });
   }
-  // Face objects: Extrude's From / To Object faces, a Hole's face and To object.
+  // Face objects: Extrude's From / To Object faces, a Hole's face and To object, a Mirror's plane.
   const objects = [];
   if (feature.type === 'extrude' || feature.type === 'profile-extrude') {
     objects.push(['start', 'object'], ['extent', 'object']);
@@ -363,6 +428,8 @@ export function namedReferences(feature) {
     if (feature.placement === 'point') objects.push(['face']);
     if (feature.extent === 'object') objects.push(['object']);
   }
+  // A Mirror's plane picked on a flat face (mirror.js; the pick has stored its name since Mirror took face objects).
+  if (feature.type === 'mirror') objects.push(['plane']);
   for (const path of objects) {
     const object = path.reduce((value, key) => value?.[key], feature);
     if (object?.kind !== 'face' || !object.name) continue;

@@ -1068,7 +1068,9 @@ command panel's note) and leave the accepted model untouched.
   image touches) or Features (*Objects*: timeline tiles before the step, or a face such a feature made; *Compute Option*
   Identical); *Mirror Plane* an origin or construction plane (canvas, or a construction plane's Browser row) or a flat face. A mirrored body follows its
   source when it changes; mirrored features replay their exact tools (as Solid Pattern does), and a mirrored tapped hole's thread
-  becomes left-handed, as a mirror image does.
+  becomes left-handed, as a mirror image does. The image's faces are named after the source's under the Mirror
+  (`<mirror>#1:<name>`), so what is picked on the image follows upstream edits; a Mirror Plane picked on a face is found again by
+  its persistent name when an earlier step moves that face.
 
 **Choices and limits** (refused with a message, never approximated): Mirror's *Faces* and *Components* types are not offered,
 and Features mode has no *Adjust* compute (Solid Pattern has only Identical, so a mirrored feature is never re-evaluated on the
@@ -1150,11 +1152,16 @@ ambiguous faces ask for a timeline tile instead of substituting the owning body.
   edge, a construction axis or an origin axis* and arms the Axis field. Face and edge
   picks are stored parametrically: the face's centre or the edge's coordinates plus its
   exact face or edge index, the body's face/edge count and the axis when picked (the
-  guarded topology Move and joints use, resolved as their `face-axis` / `edge` LineRefs),
-  so the pattern follows a resized or moved body, survives timeline re-edit, Undo/Redo
-  and project files, and a face that disappears turns the step into a repairable timeline
-  error. An older version reads the same file by the stored centre/coordinates (the same
-  pattern until the body moves, then a repairable error), so no new file version. Full/Partial sweep, signed angle, quantity and direction
+  guarded topology Move and joints use, resolved as their `face-axis` / `edge` LineRefs)
+  and the face's or edge's persistent name, found first (docs/TOPOLOGY_NAMING.md), so the
+  pattern follows a resized or moved body, also when an earlier step adds or removes faces
+  of it, survives timeline re-edit, Undo/Redo and project files, and a face that
+  disappears turns the step into a repairable timeline error. The stored index, count,
+  axis and centre are brought up to date whenever the name finds the face elsewhere. An
+  older version reads the same file by the stored centre/coordinates (the same pattern
+  until the body moves, then a repairable error), so no new file version. Every copy's
+  faces are named under its instance (`<pattern>#<instance>:`), so what is picked on a copy
+  follows upstream edits too. Full/Partial sweep, signed angle, quantity and direction
   distribution are explicit controls. 25 copies about a cup's wall preview in about
   1 s (Bodies, Features as new bodies) and 3.5 s (Features joined into the cup).
 - Path: ordered connected sketch/body edges (analytic lines/arcs/circles), quantity,
@@ -1289,8 +1296,15 @@ never a nearest guess; Delete lists the dependents.
 
 **Persistent names in project files.** A face or edge picked where the part's names differ from those version 21 gives (a
 face-edited body, a Shell face over two kept faces of one plane, a body joined with one of those) stores its name marked `full`,
-which is matched against all of the names; a project holding such a name is file version 22, which older builds refuse as newer.
-Every other stored name is written as before and resolved exactly as version 21 resolves it ([TOPOLOGY_NAMING.md](TOPOLOGY_NAMING.md)).
+which is matched against all of the names version 22 gives; a project holding such a name is file version 22, which older builds
+refuse as newer. A face or edge picked where the names differ from those version 22 gives (a pattern's or a Mirror's copy, a face a
+copy merged into, a body a Combined pattern made) stores its name marked `full: 23`, matched against all of the names; such a
+project is file version 23. Every other stored name is written as before and resolved exactly as version 21 resolves it
+([TOPOLOGY_NAMING.md](TOPOLOGY_NAMING.md)). So a pick on a pattern's or a Mirror's copy, or on any face or edge of a body a Combined
+Features pattern made (a new Features pattern is Combined by default), makes the project file version 23 (24 when its drawing sheets
+also have dimensions or notes: that version holds both). Re-editing a Fillet or
+Chamfer saved by an older version on such a body and pressing OK stores the newer form of the names of the edges it brings up to
+date (those that moved since it was saved), and so can raise the file's version.
 
 **Where axes and points are accepted** (`{ construction: id }` in a line or point slot):
 plane types (Plane at Angle about an axis, Plane Through Two Edges with axes, Plane Through Three Points with construction or
@@ -2190,10 +2204,13 @@ the piece its point is on and an Extrude To / From Object face the piece its sto
 face Extrude extrudes every piece of the face, each stored as one of its faces, also after an earlier Move carries or turns the
 part, and only faces that together are no larger than the picked face (a face of the same name Joined on from another body is not a
 piece of it: the repairable error); when the pieces merge back into one face, it extrudes that face once. All of these references
-follow a Move of their body inserted before them, whether it carries the body or turns it. Combine results carry no face names yet. A sketch's plane follows the face; its coordinates stay measured
+follow a Move of their body inserted before them, whether it carries the body or turns it. Combine results carry no face names yet.
+Pattern and Mirror copies are named under their instance (`<pattern>#<instance>:<the source face's name>`; a face a copy is fused
+into carries the names of both), so a sketch, a Fillet or any other step picked on a copy follows upstream edits of the source, of
+the count, spacing or angle, and of the steps before them; instance k keeps its names whatever happens to the others. A sketch's plane follows the face; its coordinates stay measured
 from the world origin projected onto that plane, so a sideways move of the face does not slide the sketch, as before. References
-saved before names existed, and faces of steps not converted yet (Shell, the face edits, patterns, Revolve, Sweep, Loft), resolve
-exactly as before. See `docs/TOPOLOGY_NAMING.md`.
+saved before names existed, and faces of steps not converted yet (Revolve, Sweep, Loft, Combine), resolve exactly as before. See
+`docs/TOPOLOGY_NAMING.md`.
 
 ## Parameters (Change Parameters)
 
@@ -2326,4 +2343,4 @@ Design choices, line work rules and file formats are in [DRAWINGS.md](DRAWINGS.m
   or failed and has nothing to show) is kept where it was, in orange with its last value struck through, and the canvas
   notice says how many (the first by name, with why); **Re-attach Dimension** picks its geometry again, or Delete removes it.
   They are in every export (DXF layer DIMENSIONS: lines, SOLID arrowheads and TEXT), with *Dimensions in millimetres* above the
-  title block. A project whose sheets have dimensions, notes or a dimension style is file version 24; others keep their version. Version 23 is reserved for another change and is not read: such a file is refused as newer.
+  title block. A project whose sheets have dimensions, notes or a dimension style is file version 24; others keep their version. A dimension or a leader picked on a pattern's copy, a Mirror's image or a nested copy stores the copy's names (marked `full: 23`, as every pick on a copy) and follows that copy through the pattern's count, spacing and direction and upstream edits; where the copy is gone it is lost, never moved to another instance.

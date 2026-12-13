@@ -282,3 +282,40 @@ test('a note is written into the DXF as typed: % ^ \\ and characters beyond ASCI
   assert.equal(decoded, text);
   assert.doesNotMatch(written.replace(/%%%/g, ''), /%%/, 'no control code is left');
 });
+
+test('large values keep every decimal the precision asks for: no digits lost to twelve figures, no exponent, no -0', () => {
+  // Written as a person types them; each expected text is the value rounded half away from zero at that many places.
+  const cases = [
+    [1e3, ['1000', '1000', '1000', '1000', '1000']],
+    [1e6, ['1000000', '1000000', '1000000', '1000000', '1000000']],
+    [1e7, ['10000000', '10000000', '10000000', '10000000', '10000000']],
+    [123456789.123, ['123456789', '123456789.1', '123456789.12', '123456789.123', '123456789.123']],
+    [123456789.12345, ['123456789', '123456789.1', '123456789.12', '123456789.123', '123456789.1235']],
+    [12345678.98765, ['12345679', '12345679', '12345678.99', '12345678.988', '12345678.9877']],
+    [1234567.00005, ['1234567', '1234567', '1234567', '1234567', '1234567.0001']],
+    [1000000.0000001, ['1000000', '1000000', '1000000', '1000000', '1000000']],
+    [999999.99995, ['1000000', '1000000', '1000000', '1000000', '1000000']],
+    [9.9996, ['10', '10', '10', '10', '9.9996']],
+    [179.99996, ['180', '180', '180', '180', '180']],
+    [359.99995, ['360', '360', '360', '360', '360']],
+  ];
+  for (const [value, texts] of cases) {
+    texts.forEach((text, decimals) => {
+      assert.equal(formatNumber(value, decimals), text, `${value} at ${decimals} decimals`);
+      assert.equal(formatNumber(-value, decimals), `-${text}`, `${-value} at ${decimals} decimals`);
+    });
+  }
+  // Six places on a value of nine figures: the fifteen figures a double holds.
+  assert.equal(formatNumber(123456789.123456, 6), '123456789.123456');
+  assert.equal(formatNumber(9.9996, 3), '10', 'rounded up across a power of ten (10.000, its zeros after the point dropped)');
+  // Never an exponent, at any size; never -0.
+  assert.equal(formatNumber(1e21, 2), '1000000000000000000000');
+  assert.equal(formatNumber(1.5e22, 0), '15000000000000000000000');
+  assert.equal(formatNumber(-4e-7, 6), '0');
+  assert.equal(formatNumber(-0.00049, 3), '0');
+  // Through the sheet's units: a 1e6 mm length in metres and centimetres, an angle near a half turn.
+  assert.equal(valueText('length', 123456789.12345, { ...DIM_STYLE, decimals: 4, units: 'mm' }), '123456789.1235');
+  assert.equal(valueText('length', 1234567.5, { ...DIM_STYLE, decimals: 4, units: 'm' }), '1234.5675');
+  assert.equal(valueText('length', 1e6, { ...DIM_STYLE, decimals: 4, units: 'cm' }), '100000');
+  assert.equal(valueText('angle', 179.999999999, { ...DIM_STYLE, decimals: 4 }), '180°');
+});

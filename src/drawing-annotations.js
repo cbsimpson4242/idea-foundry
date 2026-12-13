@@ -226,18 +226,27 @@ export function withStyle(sheet, patch) {
 // zeros: 10, 250), never '-0'. Rounded half away from zero on the number as it is written (1.005 at two places is 1.01, as typed),
 // not on its binary value (which toFixed rounds, giving 1.00). First to 12 significant figures, so that the last bits of a unit
 // conversion or of the kernel's arithmetic do not move a tie: 0.35 mm in cm is 0.034999999999999996 (0.04 at two places, not 0.03),
-// a kernel's 1.0049999999999997 mm is 1.005 (1.01). (Twelve figures are far finer than any dimension's precision, and far coarser
-// than a double's last bits.)
+// a kernel's 1.0049999999999997 mm is 1.005 (1.01). Where the precision asks for more figures than twelve (a large value: 123456789.12345
+// at four places), to one figure past the last place shown, at most 15 (all a double holds), so no place the precision asks for is
+// lost. The rounding itself is done on the decimal digits, so no size of number is written with an exponent.
 export function formatNumber(value, decimals) {
   const number = Number(value);
   if (!Number.isFinite(number)) return String(number);
-  const magnitude = Math.abs(Number(number.toPrecision(12)));
-  // (Written with an exponent, a number is too small or too large for a tie at these places to matter.)
-  const written = String(magnitude);
-  const rounded = written.includes('e') || magnitude >= 1e15 ? magnitude : Number(`${Math.round(Number(`${written}e${decimals}`))}e-${decimals}`);
-  let text = rounded.toFixed(decimals);
-  if (text.includes('.')) text = text.replace(/0+$/, '').replace(/\.$/, '');
-  if (/^0*$/.test(text.replace('.', ''))) return '0';
+  const magnitude = Math.abs(number);
+  const whole = magnitude < 1 ? 1 : magnitude < 1e21 ? Math.floor(magnitude).toFixed(0).length : Math.floor(Math.log10(magnitude)) + 1;
+  const figures = Math.min(15, Math.max(12, whole + decimals + 1));
+  // The digits and where the decimal point goes among them (toPrecision may write an exponent: 1.00000000000e-7, 1.50000000000e+22).
+  const [mantissa, exponent = '0'] = magnitude.toPrecision(figures).split('e');
+  const [head, tail = ''] = mantissa.split('.');
+  const digits = head + tail;
+  const point = head.length + Number(exponent);
+  // Half away from zero at `decimals` places: the digits kept, plus one where the first digit dropped is 5 or more.
+  const keep = point + decimals;
+  let scaled = keep <= 0 ? 0n : BigInt(digits.slice(0, keep).padEnd(keep, '0'));
+  if (keep >= 0 && keep < digits.length && digits[keep] >= '5') scaled += 1n;
+  if (scaled === 0n) return '0';
+  let text = scaled.toString().padStart(decimals + 1, '0');
+  if (decimals > 0) text = `${text.slice(0, -decimals)}.${text.slice(-decimals)}`.replace(/0+$/, '').replace(/\.$/, '');
   return number < 0 ? `-${text}` : text;
 }
 // The text of a measured dimension: `measured` from drawing-measure.js ({ kind, value, trueLength? }).

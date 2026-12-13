@@ -16,7 +16,13 @@
 // Tangent (Fusion infers it too). The new geometry is snapped so that it is exactly tangent; the solver has nothing to move.
 //   tangentSources(sketch, p, { snap, round })     what a curve starting or ending at `p` can be tangent to: each line or arc
 //                                                    ending at `p`, and the curve an 'On curve' or quadrant snap at `p` names,
-//                                                    each with its unit tangent there ([{ curve, kind, dir, geometry }]).
+//                                                    each with its unit tangent there ([{ curve, kind, dir, geometry, out? }]).
+//                                                    `out` (an end only): the direction leaving that end away from the curve.
+// A cusp is not inferred: a new curve that leaves the end of a line or arc back along it (a line doubling back over the arc it
+// starts on) touches it with the tangent direction reversed, which is a sharp point, not a smooth join; only a curve that carries
+// on the way the other one left the end (its direction into the new curve within 90 degrees of `out`) is made Tangent there. On
+// a curve's middle (an On curve snap) either way along it is smooth. A Tangent constraint added with the Tangent tool is not
+// inference and is kept at a cusp too (the solver writes tangency at the shared point whichever way the curves run).
 //   inferDirection(.., { tangents })               a line leaving `a` within `tolerance` of one of those directions (a line
 //                                                    started on the end of an arc, or on a circle or arc) snaps onto it:
 //                                                    { type: 'tangent', curve, p }.
@@ -28,8 +34,10 @@
 //   inferArcThrough(s, m, p, sources)              a 3-Point Arc from `s` through `m`, within `tolerance` of tangent at `s` to
 //                                                    one of `sources`: its end `p` moved onto the circle through `m` that is
 //                                                    tangent there.
-//   exactTangents(dir, sources)                    the sources a curve with tangent `dir` at their point already touches
-//                                                    exactly (a click that cannot move, such as one snapped to a point).
+//   exactTangents(dir, sources, { into })          the sources a curve with tangent `dir` at their point already touches
+//                                                    exactly (a click that cannot move, such as one snapped to a point). With
+//                                                    `into`, `dir` points from that point into the new curve and a source end it
+//                                                    would double back over (a cusp) is left out.
 //   exactInference(p, matches)                     one inference from a list of those (the first decides, the rest `also`).
 //   inferredSpecs(infer, entity)                   every constraint an inference means for the new `entity`.
 // An inference is { type, p, curve?, previousLine?, also? }: `type` the one that won (it decided `p`), `also` others that hold
@@ -51,13 +59,17 @@ const RADIANS = Math.PI / 180;
 const unit = (v) => { const l = Math.hypot(v[0], v[1]); return l > 0 ? [v[0] / l, v[1] / l] : null; };
 // The angle (0 to 90 degrees) between two directions, whichever way either one points.
 const lineAngle = (d, e) => Math.acos(Math.min(1, Math.abs(d[0] * e[0] + d[1] * e[1]))) / RADIANS;
+// Does a new curve leaving the point in the direction `into` join `source` there smoothly? Always on a curve's middle; at an end
+// only when it carries on the way the source left that end (not a cusp, where it would double back over it).
+export const smooth = (into, source) => !source?.out || !into || into[0] * source.out[0] + into[1] * source.out[1] > 0;
 
 // Directions a segment from a point can be inferred onto: [{ type, dir, curve?, angle }] (angle in degrees from `d`).
+// `d` points away from the start, into the new segment: a tangent source whose end it would double back over is no candidate.
 function candidates(d, previous, tangents) {
   const out = [{ type: 'horizontal', dir: [1, 0] }, { type: 'vertical', dir: [0, 1] }];
   const before = previous ? unit(previous) : null;
   if (before && lineAngle(before, [1, 0]) > 1e-6 && lineAngle(before, [0, 1]) > 1e-6) out.push({ type: 'perpendicular', dir: [-before[1], before[0]] });
-  for (const t of tangents ?? []) { const dir = unit(t.dir ?? []); if (dir) out.push({ type: 'tangent', dir, curve: t.curve }); }
+  for (const t of tangents ?? []) { const dir = unit(t.dir ?? []); if (dir && smooth(d, t)) out.push({ type: 'tangent', dir, curve: t.curve }); }
   return out.map((c) => ({ ...c, angle: lineAngle(d, c.dir) }));
 }
 const same = (x, y) => x.type === y.type && x.curve === y.curve;
@@ -109,20 +121,32 @@ export function curveTangent(curve, q) {
   return null;
 }
 
+// The direction leaving the end `end` ('a' / 'b' of a line, 's' / 'e' of an arc) away from the curve, given its unit tangent `dir`
+// there, or null. An arc runs from s to e, counter-clockwise unless `ccw` is false.
+function leaving(geometry, end, dir) {
+  if (geometry.kind === 'line') return unit(end === 'b' ? [geometry.b[0] - geometry.a[0], geometry.b[1] - geometry.a[1]] : [geometry.a[0] - geometry.b[0], geometry.a[1] - geometry.b[1]]);
+  if (geometry.kind !== 'arc') return null;
+  // `dir` is the counter-clockwise direction at the point (curveTangent); the arc travels it when ccw, leaving through e.
+  const sense = (geometry.ccw === false ? -1 : 1) * (end === 'e' ? 1 : -1);
+  return [dir[0] * sense, dir[1] * sense];
+}
+
 export function tangentSources(sketch, p, { snap = null, round = false } = {}) {
   const out = [];
   if (!sketch || !finite(p)) return out;
-  const take = (entity, q) => {
+  const take = (entity, q, end = null) => {
     if (round && !ROUND.includes(entity.kind)) return;
     if (out.some((o) => o.curve === entity.id)) return;
     const geometry = curveOf(sketch, entity), dir = geometry && curveTangent(geometry, q);
-    if (dir) out.push({ curve: entity.id, kind: entity.kind, dir, geometry });
+    if (!dir) return;
+    const away = end && leaving(geometry, end, dir);
+    out.push({ curve: entity.id, kind: entity.kind, dir, geometry, ...(away ? { out: away } : {}) });
   };
   for (const entity of sketch.entities ?? []) {
     if (entity.kind !== 'line' && entity.kind !== 'arc') continue;
     for (const end of entity.kind === 'line' ? ['a', 'b'] : ['s', 'e']) {
       const q = coordinates(sketch, entity[end]);
-      if (q && distance(q, p) < 1e-6) { take(entity, q); break; }
+      if (q && distance(q, p) < 1e-6) { take(entity, q, end); break; }
     }
   }
   if (snap && (snap.kind === 'curve' || snap.kind === 'quadrant') && snap.entity) {
@@ -175,7 +199,9 @@ export function inferArcThrough(s, m, p, sources, { tolerance = INFER_DEGREES } 
   const circle = circumcircle(s, m, p);
   const at = circle && curveTangent({ kind: 'circle', c: circle.center }, s);
   if (!at) return null;
-  const matches = sources.map((src) => ({ src, angle: lineAngle(at, src.dir) })).filter((x) => x.angle <= tolerance);
+  // A middle click can be more than half a turn from the start. Use the winding of all three points.
+  const into = circle.ccw ? at : [-at[0], -at[1]];
+  const matches = sources.filter((src) => smooth(into, src)).map((src) => ({ src, angle: lineAngle(at, src.dir) })).filter((x) => x.angle <= tolerance);
   if (!matches.length) return null;
   const best = matches.reduce((x, y) => (y.angle < x.angle ? y : x)).src;
   // The circle tangent to `best` at `s` through `m`: its centre is on the normal at `s`, as far from `m` as from `s`.
@@ -186,13 +212,29 @@ export function inferArcThrough(s, m, p, sources, { tolerance = INFER_DEGREES } 
   if (!(L > 0)) return null;
   const end = [centre[0] + toward[0] * r / L, centre[1] + toward[1] * r / L];
   if (distance(end, s) < 1e-6 || distance(end, m) < 1e-6) return null;
-  const also = exactTangents(best.dir, sources.filter((src) => src !== best));
+  const snapped = circumcircle(s, m, end);
+  if (!snapped || snapped.ccw !== circle.ccw) return null;
+  const tangent = curveTangent({ kind: 'circle', c: centre }, s);
+  if (!tangent) return null;
+  const also = exactTangents(snapped.ccw ? tangent : [-tangent[0], -tangent[1]], sources.filter((src) => src !== best), { into: true });
   return { type: 'tangent', p: end, curve: best.curve, ...(also.length ? { also } : {}) };
 }
 
-export function exactTangents(dir, sources) {
+export function exactTangents(dir, sources, { into = false } = {}) {
   const d = unit(dir ?? []);
-  return d ? (sources ?? []).filter((src) => lineAngle(d, src.dir) <= EXACT_DEGREES).map((src) => ({ type: 'tangent', curve: src.curve })) : [];
+  return d ? (sources ?? []).filter((src) => lineAngle(d, src.dir) <= EXACT_DEGREES && (!into || smooth(d, src))).map((src) => ({ type: 'tangent', curve: src.curve })) : [];
+}
+
+// At a Center Point Arc's second click the sweep is still unknown. Recheck its provisional tangencies on completion.
+export function centerArcInference(sketch, arc, infer) {
+  if (!infer || arc?.kind !== 'arc') return infer;
+  const tangent = curveTangent(arc, arc.s);
+  if (!tangent) return null;
+  const into = arc.ccw === false ? [-tangent[0], -tangent[1]] : tangent;
+  const sources = tangentSources(sketch, arc.s);
+  const matches = [infer, ...(infer.also ?? [])].filter((item) =>
+    item.type !== 'tangent' || smooth(into, sources.find((source) => source.curve === item.curve)));
+  return exactInference(arc.s, matches.map(brief));
 }
 
 export function inferredSpecs(infer, entity) {

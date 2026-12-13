@@ -9,6 +9,23 @@ export const EXTENSION_GAP = 1;       // mm between the feature and the start of
 export const EXTENSION_OVERSHOOT = 2; // mm an extension line goes past the dimension line
 export const TEXT_GAP = 1;            // mm between a dimension line and its text
 export const UNITS_SIZE = 2.5;        // mm: the sheet's "Dimensions in mm" line
+// A diameter of a partial circle or cylinder (only one side of it drawn) is a single arrow to the side drawn and a dimension line
+// carried this far past the centre (ISO 129-1: shortened, the other arrow left out), at most half the radius on paper.
+export const HALF_OVERSHOOT = 3;      // mm
+
+// Which side of a partial circle a diameter's single arrow goes to, by the label's direction `u` from the centre: 'near' (u's side is
+// drawn, the far side is not), 'far' (the opposite), or null (both or neither are drawn: two arrows across, as for a whole circle).
+// `arcs`: drawing-measure.js circleSpans, paper angles counter-clockwise; null for a whole circle.
+export function singleArrowSide(arcs, u) {
+  if (!Array.isArray(arcs) || !arcs.length) return null;
+  const angle = Math.atan2(u[1], u[0]);
+  const on = (t) => arcs.some(([start, sweep]) => {
+    const along = (((t - start) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+    return along <= sweep + 1e-6 || along >= 2 * Math.PI - 1e-6;
+  });
+  const near = on(angle), far = on(angle + Math.PI);
+  return near === far ? null : near ? 'near' : 'far';
+}
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1]];
 const add = (a, b) => [a[0] + b[0], a[1] + b[1]];
@@ -83,6 +100,28 @@ export function annotationGraphics(measured, style, view) {
   const place = measured.place, k = measured.k;
   const anchor = place(measured.anchor);
   const label = add(anchor, annotation.at);
+  if (shape.type === 'linear' && (shape.half === 'p' || shape.half === 'q')) {
+    // A diameter of a part of a cylinder that reaches one silhouette only: an extension line from that silhouette, a single arrow on
+    // it, and the dimension line carried just past the axis (and on under the text).
+    const here = place(shape.half === 'p' ? shape.p : shape.q), there = place(shape.half === 'p' ? shape.q : shape.p);
+    const axisPoint = scale(add(here, there), 0.5);
+    const dir = unit(sub(axisPoint, here)), n = perp(dir);
+    const H1 = add(here, scale(n, dot(sub(label, here), n)));
+    const reach = length(sub(H1, here));
+    if (reach > EXTENSION_GAP) {
+      const d = scale(sub(H1, here), 1 / reach);
+      stroke(line(add(here, scale(d, EXTENSION_GAP)), add(H1, scale(d, EXTENSION_OVERSHOOT))));
+    }
+    const half = length(sub(axisPoint, here));
+    const along = dot(sub(label, H1), dir);
+    const width = dimensionTextWidth(measured.text, size);
+    const past = half + Math.min(HALF_OVERSHOOT, half / 2);
+    const lo = Math.min(0, along - width / 2 - 0.5), hi = Math.max(past, along + width / 2 + 0.5);
+    stroke(line(add(H1, scale(dir, lo)), add(H1, scale(dir, hi))));
+    arrow(H1, scale(dir, -1));
+    text(measured.text, add(H1, scale(dir, along)), dir);
+    return { strokes, fills, texts, hit: { curves: strokes.map((item) => item.curve), boxes }, label };
+  }
   if (shape.type === 'linear') {
     const p = place(shape.p), q = place(shape.q), dir = unit(shape.dir), n = perp(dir);
     const P1 = add(p, scale(n, dot(sub(label, p), n))), Q1 = add(q, scale(n, dot(sub(label, q), n)));
@@ -112,6 +151,33 @@ export function annotationGraphics(measured, style, view) {
     const reach = length(annotation.at);
     const near = add(c, scale(u, R)), far = sub(c, scale(u, R));
     const width = dimensionTextWidth(measured.text, size);
+    // A diameter of a circle not drawn whole, with only one of the two sides the leader meets drawn: a single arrow to that side and
+    // the line shortened just past the centre (ISO 129-1), instead of an arrow to nothing.
+    const single = shape.diameter ? singleArrowSide(shape.arcs, u) : null;
+    const past = Math.min(HALF_OVERSHOOT, R / 2);
+    if (single === 'near') {
+      // The arrow on the drawn side, at the label's side; the line from the label (or the arrow) through the centre and a little past.
+      stroke(line(sub(c, scale(u, past)), reach > R + 0.5 ? label : near));
+      arrow(near, u);
+      if (reach > R + 0.5) {
+        const side = u[0] >= 0 ? 1 : -1;
+        stroke(line(label, add(label, [side * (width + 1), 0])));
+        text(measured.text, add(label, [side * (width / 2 + 0.5), 0]), [1, 0]);
+      } else text(measured.text, add(c, scale(u, dot(annotation.at, u))), u);
+      return { strokes, fills, texts, hit: { curves: strokes.map((item) => item.curve), boxes }, label };
+    }
+    if (single === 'far') {
+      // The drawn side is opposite the label: the arrow there, the line through the centre towards the label, shortened past the centre
+      // when the label is inside the circle.
+      stroke(line(far, reach > R + 0.5 ? label : add(c, scale(u, Math.max(past, Math.min(reach, R))))));
+      arrow(far, scale(u, -1));
+      if (reach > R + 0.5) {
+        const side = u[0] >= 0 ? 1 : -1;
+        stroke(line(label, add(label, [side * (width + 1), 0])));
+        text(measured.text, add(label, [side * (width / 2 + 0.5), 0]), [1, 0]);
+      } else text(measured.text, add(c, scale(u, dot(annotation.at, u))), u);
+      return { strokes, fills, texts, hit: { curves: strokes.map((item) => item.curve), boxes }, label };
+    }
     if (reach > R + 0.5) {
       // Outside: a leader through the centre (a diameter from the far side), a shoulder, and the text on it.
       stroke(line(shape.diameter ? far : c, label));

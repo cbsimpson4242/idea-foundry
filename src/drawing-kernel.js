@@ -441,7 +441,7 @@ function dropCovered(curves, tolerance) {
 }
 
 // ---- Centre marks and centre lines ------------------------------------------------------------------------------------------------
-function centresOf(body, source, frame, drawnEdges, drawnFaces, tolerance) {
+function centresOf(body, source, frame, drawnEdges, drawnFaces, tolerance, table = null) {
   const marks = [], lines = [];
   const parallel = (axis) => Math.abs(Math.abs(dot3(axis, frame.normal)) - 1) < 1e-9;
   const across = (axis) => Math.abs(dot3(axis, frame.normal)) < 1e-9;
@@ -461,9 +461,14 @@ function centresOf(body, source, frame, drawnEdges, drawnFaces, tolerance) {
     else groups.push({ c, r: circle.r, spans: [span], s: { b: body.id, e: record.index, ...(record.name ? { n: record.name } : {}) } });
   }
   for (const group of groups) if (turnUnion(group.spans) >= Math.PI - 1e-9) marks.push({ kind: 'mark', c: group.c, r: group.r, s: group.s });
-  // Cylinders seen from the side: the axis between the extremes of the face's boundary along it.
-  for (const face of source.faces) {
+  // Cylinders seen from the side: the axis between the extremes of the face's boundary along it. Only for a cylinder that covers at
+  // least half a turn about its axis where the face is (the model table's `t`: the body's pieces of that cylinder together, in the
+  // widest band along the axis the face is in), as for centre marks: a fillet's face (a quarter turn) seen from the side gets no
+  // centre line, which would only clutter the view with an axis no one machines to; a hole, a shaft, a boss, a slot's half-round end do.
+  for (const [position, face] of source.faces.entries()) {
     if (!face.cylinder || !across(face.cylinder.axis) || !(drawnFaces.has(face.index) || face.edges.some((index) => drawnEdges.has(index)))) continue;
+    const turn = table?.faces?.[position]?.y?.t ?? face.cylinder.sweep;
+    if (!(turn >= Math.PI - 1e-9)) continue;
     const { axis, at } = face.cylinder;
     let lo = Infinity, hi = -Infinity;
     for (const index of face.edges) {
@@ -813,7 +818,7 @@ export function projectDrawingView(bodies, request, progress = () => {}) {
             }
           } finally { free(pieces); compound?.delete(); }
         }
-        centres.push(...centresOf(body, source, frame, drawnEdges, drawnFaces, tolerance));
+        centres.push(...centresOf(body, source, frame, drawnEdges, drawnFaces, tolerance, model[body.id]));
       } finally { free(source.shapes.faces); free(source.shapes.edges); }
     });
   } finally {

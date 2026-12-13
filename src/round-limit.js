@@ -24,6 +24,8 @@ export const OVERLAP = 'would overlap';
 export const ARC_PAST_AXIS = 'its arc would cross the axis the edge turns about';
 export const REACHES_AXIS = 'would reach the axis the edge turns about';
 export const CUTS_PAST = 'would cut into the body past the end of a face beside the edge';
+// Not a ceiling: whether a fillet's arc comes back into material past a narrow face depends on where that material is.
+export const STRAY = 'would run past the face beside the edge and cut into another face of the body';
 // Does the kernel's refusal hold for every larger size as well?
 export const refusesLarger = (message) => [OVERLAP, ARC_PAST_AXIS, REACHES_AXIS, CUTS_PAST].some((phrase) => String(message ?? '').includes(phrase));
 export const MAX_LIMIT_PROBES = 24;

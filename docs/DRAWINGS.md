@@ -146,7 +146,10 @@ view's `stats.approximated` — never silently.
 2 mm beyond the circle) for every circle seen along its axis whose drawn arcs cover at least half of it (the union of their spans
 about the centre on the paper: a round's top and bottom quarter arcs, drawn one over the other, are a quarter, and get no mark); a
 centreline along the axis
-of every cylinder seen from the side, 2 mm beyond its ends. Marks and lines that coincide are merged.
+of every cylinder seen from the side that covers at least half a turn about its axis where the face is (the body's pieces of the
+cylinder together, the model table's `t`: a hole, a shaft, a boss, a hole of two half faces, a slot's half-round end), 2 mm beyond its
+ends; a fillet's face (a quarter turn) seen from the side gets none, as it gets no centre mark seen along its axis: an axis no one
+works to would only clutter the view. Marks and lines that coincide are merged.
 
 ### Links to the model
 
@@ -257,8 +260,11 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
   rescaling the view, or the model changing, carries them with what they measure.
 - **Edits** (`drawing-sheet.js` addAnnotation, updateAnnotation, deleteAnnotations, updateDimStyle) are validated with the sheet:
   a dimension on a view not on its sheet, the wrong number or kind of references, an unknown key, a name that is not a valid stored
-  name, an empty note are refused. Deleting a view deletes the dimensions and notes on it (the message says how many); Duplicate
-  Sheet copies them.
+  name, an empty note are refused. Deleting a view deletes the views projected from it and the dimensions and notes on any of them,
+  in one edit and one Undo step (`drawing-sheet.js deleteViews`); what goes is said before (Delete View's tooltip and the status line
+  while views are selected: *1 view and 2 views projected from them with 2 dimensions and 1 note on them (one Undo brings them all
+  back)*, `deleteViewsPlan` and `deleteViewsText`) and after (the message: *… deleted with … · Undo brings them all back*);
+  Duplicate Sheet copies them.
 
 ### Kinds
 
@@ -279,11 +285,18 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
   document's millimetres (or the sheet's units) at any view scale (`tests/drawing-dimensions.test.js` places one at 1:2 to 5:1).
   Dimensions are driven only: nothing on a sheet changes the model.
 - **In the view's plane.** Horizontal, Vertical and Aligned distances, distances between parallel edges and angles are measured
-  between the model points and lines projected into the view's plane: what the paper shows, at full size. In a pictorial view such a
-  distance is therefore shorter than the 3D distance; dimension true sizes in a view where they lie in its plane.
+  between the model points and lines projected into the view's plane: what the paper shows, at full size. In a pictorial or inclined
+  view (one not looking along a model axis: an isometric view, a diagonal projected view, a view of the current model orientation;
+  `drawing-measure.js isPrincipalView`) such a value is a projected size wherever its geometry is not parallel to the view's plane, and
+  it says so: it is marked **PROJ** (*24.49 PROJ*, *60° PROJ*; its tooltip on screen: *measured in this view's plane, a projected
+  size, not the model's true size*). A distance between two points at the same depth, two parallel edges at one depth, an angle
+  between edges both parallel to the view is the true size there and gets no mark, so a mark never claims a size is true. In a view
+  along a model axis nothing is marked PROJ: a principal view's distances are read as such. Dimension true sizes in a view where they
+  lie in its plane.
 - **A length is the edge's true length.** A length dimension states the size of the edge it names, so on an edge that is not parallel
   to the view's plane (drawn foreshortened, as in an isometric view) it shows the edge's true length and marks it *TL*, so the number
-  never silently disagrees with the line it is drawn along; the projected length is the Aligned distance between its two ends. (This
+  never silently disagrees with the line it is drawn along; the projected length is the Aligned distance between its two ends (marked
+  PROJ in a pictorial view). TL wins over PROJ: a length states its true size. (This
   follows drafting practice: a size is stated true and a foreshortened feature is normally dimensioned in a view that shows it true;
   where a value cannot be read off the paper the drawing says so.)
 - **Circles and cylinders.** A diameter or radius needs the circle seen along its axis (drawn as a circle) or the cylinder seen from
@@ -311,10 +324,17 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
   quarter rounds half a turn with nothing opposite (R). A face's extent is its parameter range along the axis (`drawing-kernel.js
   modelTable`, from OpenCascade's UV bounds). The rule is for diameters and radii only; centre marks keep their own (above). The kind is
   chosen when the dimension is placed (or re-attached) and stored with it (`kind`), so a dimension already on a sheet keeps the Ø or R
-  it was placed with; only a new pick, or Re-attach Dimension, takes the rule.
+  it was placed with; only a new pick, or Re-attach Dimension, takes the rule. **Diameter / Radius** (ANNOTATE menu and palette, one
+  selected diameter or radius) overrides it: it switches the stored `kind` (`drawing-annotations.js switchedRadialKind`; both kinds
+  take the same references, so nothing else changes) as one Undo step, so the user's choice is saved with the dimension and kept when
+  the file is opened again, and no new file version is needed.
 - **Formatting.** The value is rounded to the sheet's precision (two decimals by default), trailing zeros dropped (ISO 129-1: 9.9996
-  at three places is 10), with Ø, R or ° as its kind needs; *Dimensions in millimetres* (or the sheet's units) is written once just
-  above the title block. Units are a display conversion of the millimetre values, as the Measure tool's are. A tie is rounded half away
+  at three places is 10), with Ø, R or ° as its kind needs; *Dimensions in millimetres* (or the sheet's units) is written once, in small
+  text (2.5 mm, grey on screen), in the first of these places that is clear of the views' line work, the views' and the sheet's notes
+  and every dimension (with 1 mm to spare) and inside the border off the title block: just above the title block at its left, at its
+  right, left of it along the bottom border, the lower left corner, the upper right corner; where none is clear, just above the title
+  block (`drawing-plot.js unitsText`, `unitsOccupied`). The screen places it with the same function from the same boxes, so it is
+  where every export writes it. Units are a display conversion of the millimetre values, as the Measure tool's are. A tie is rounded half away
   from zero as the value is written, after the converted value is first taken to a number of significant figures (on purpose: it absorbs
   the last bits of a conversion or of the kernel's arithmetic just below a tie): 0.35 mm in centimetres is 0.04 (its binary product is
   0.034999999999999996), a kernel's 1.0049999999999997 mm is 1.01, 0.2667 mm at three places of an inch 0.011. That first rounding
@@ -376,7 +396,9 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
   edges no longer parallel, a circle now at a slant, an angle's edges now so nearly parallel that they meet more than 100 widths of
   the paper from the view, *its lines meet too far off the sheet*, where it is not drawn at all if its stored geometry does too): the dimension is kept, drawn where it was from its stored geometry, in the
   warning colour with its last value struck through (the number it measured last in this session, written with the sheet's precision
-  and units as they are now, else the value of its stored geometry), and listed in one canvas notice: *Dims: 1 dimension lost its geometry (radius R5 on the top view: its edge is gone from
+  and units as they are now, else the value of its stored geometry; its tooltip says which: *the last one it measured in this session
+  (not saved: after reopening, the value of its saved geometry is shown)* or *that of its saved geometry*; `measureSheet` gives
+  `valueFrom: 'session' | 'stored'`), and listed in one canvas notice: *Dims: 1 dimension lost its geometry (radius R5 on the top view: its edge is gone from
   the model). Select it to re-attach or delete it.* (with several, how many and the first). Its tooltip says the same. **Re-attach
   Dimension** (the selected dimension) opens the Dimension tool: the new picks replace its references (and maybe its kind and view),
   as one Undo step; Delete removes it. It is never attached to other geometry by itself, and never dropped. A lost dimension goes into
@@ -399,8 +421,8 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
 
 ### Sheet editor
 
-- **ANNOTATE** group: **Dimension**, **Note** (ribbon buttons and menu), **Edit Note**, **Re-attach Dimension**, **Delete Dimension or
-  Note**; the palette finds them all.
+- **ANNOTATE** group: **Dimension**, **Note** (ribbon buttons and menu), **Edit Note**, **Diameter / Radius**, **Re-attach
+  Dimension**, **Delete Dimension or Note**; the palette finds them all.
 - **Dimension tool**: hover highlights what a click picks (an end or a centre point within a few pixels, else the nearest drawn
   line: visible lines, silhouettes, and hidden or tangent lines where the view draws them); one or two picks, then a click places the
   dimension where the label goes, its preview following the pointer. With one pick, a click on another line or point of the same view
@@ -431,7 +453,13 @@ dimStyle:   { text: 3.5, arrow: 3, decimals: 2, units: 'mm' }   (the defaults; o
   turned outside with the dimension line carried past them; the text sits 1 mm above the dimension line along it, turned so it reads
   from the bottom or from the right (never upside down), and the dimension line runs on under text dragged outside the extension
   lines. A diameter or radius whose label is outside the circle is a leader through the centre with a short horizontal shoulder under
-  the text; inside, a line across the circle (or from its centre). An angle is an arc about the vertex at the label's distance, with
+  the text; inside, a line across the circle (or from its centre). A diameter of a circle that is not drawn whole (an arc, or arcs,
+  of it: the body's pieces of that circle together, `drawing-measure.js circleSpans`) where only one of the two sides the line meets is
+  drawn has a single arrow to the side that is there and its line carried just past the centre (3 mm, at most half the radius) instead
+  of to an arrow at nothing (ISO 129-1, `drawing-dimensions.js singleArrowSide`); with the label beyond the side that is not drawn, the
+  line runs on to the label. A diameter of a part of a cylinder seen from the side that reaches only one silhouette (a fillet's face
+  given Ø) is likewise one extension line, one arrow and a line shortened just past the axis (`shape.half`). A whole circle or
+  cylinder, and both sides drawn, keep two arrows. An angle is an arc about the vertex at the label's distance, with
   extension lines where the arc is past the drawn edges. A note's leader runs from the nearer end of its text to the target (on a
   circle, along the radius towards the text) with an arrow.
 - **The plot** gains `fills` (closed filled polygons: the arrowheads), texts with an `angle`, and the layer `dimension`; a sheet
@@ -455,6 +483,28 @@ refuses the file by its version check first (*This project was saved by a newer 
 24).*). (Inside the app, `drawingsOf` of the release would read
 such metadata as no sheets at all; the version check keeps such a file from ever reaching it.)
 
+### Drawing decisions
+
+Choices made where drafting practice leaves room, each described in full above and tested in `tests/drawing-choices.test.js` and
+`tests/drawing-choices-browser.js`:
+
+- **Projected sizes say so.** In a pictorial or inclined view a distance or an angle measured in the view's plane on geometry not
+  parallel to it is marked PROJ; a true size is never marked, and a foreshortened length keeps its true length marked TL (*Measuring
+  rules*). Views along a model axis, in first and third angle alike, are not marked.
+- **The units line is unobtrusive and never overlaps.** *Dimensions in millimetres* is small text near the title block, in the first
+  place clear of the sheet's content, the same on screen and in the PDF, SVG and DXF (*Measuring rules*, *Formatting*).
+- **Deleting a view is one step with its consequences stated.** Its projected views and every dimension and note on them go with it,
+  as one Undo step; the tooltip and the status line say beforehand what goes, the message after what went (*Data*, *Edits*). No
+  confirmation dialog: Undo brings it all back, as for every drawing edit.
+- **A lost value is the session's, never the file's.** A lost dimension shows the last value it measured in this session, struck
+  through in the lost style; nothing of it is saved, so after a reopen the value of its saved geometry is shown, and the tooltip says
+  which (*Following the model*). Storing it would put a number in the file the model no longer has.
+- **Partial arcs get one arrow.** A diameter of an arc or of a part of a cylinder drawn on one side only is a single arrow to that side
+  with its line shortened just past the centre (*On paper and in the exports*). **Diameter / Radius** overrides the Ø / R rule by
+  switching the stored kind, saved with the dimension: a reopened file keeps its R or Ø (*The Ø / R rule*); no new file version.
+- **No centre lines on fillets.** A fillet's face seen from the side gets no automatic centre line, as it gets no centre mark seen along
+  its axis (*Centre marks and centrelines*): they would only clutter the view.
+
 ### Left out (for a later stage)
 
 - True DXF DIMENSION entities and DIMSTYLE records: a DXF carries a dimension as lines, SOLID arrowheads and TEXT on DIMENSIONS.
@@ -463,13 +513,10 @@ such metadata as no sheets at all; the version check keeps such a file from ever
 - Notes are one line; no rich text, no multi-line notes, no leader with several segments or to several targets.
 - Text is placed above the dimension line and aligned with it (ISO); there is no unidirectional (ASME horizontal text) option, and
   dimensions are not arranged or kept clear of each other automatically.
-- Horizontal, Vertical and Aligned distances, distances between parallel edges and angles in a pictorial or inclined view are
-  measured in the view's plane (what the paper shows) and are not marked as such; only a length is marked (*TL*, its true length).
-  Dimension true sizes in a view where they lie in its plane.
 - PDF text is in the standard fonts' WinAnsi encoding: a character of a note outside it (most non-Latin scripts, many symbols) is
   written as `?` in the PDF (the SVG and the DXF keep it).
-- The last value a lost dimension shows survives a reopen only as the value of its stored geometry (the geometry it had when it was
-  placed, last dragged or re-attached).
+- The last value a lost dimension measured is kept for the session only, on purpose (*Drawing decisions*): after a reopen it shows
+  the value of its stored geometry (the geometry it had when it was placed, last dragged or re-attached).
 
 ## Modules
 
@@ -508,7 +555,12 @@ ends, a 200° pocket wall, a hole wall and a boss of one radius on one axis, two
 shaft milled square, a bar end rounded by two quarter rounds; a dimension already placed keeps its kind; no centre mark on a round
 seen from the top; the union of spans and what of it is opposite itself, against sampled directions; the tolerance between R and Ø on
 both sides; the grouping at 1e3, 1e6 and 1e8 mm and across radius buckets, a piece with a coordinate that is not a finite number
-grouped with nothing), `tests/drawing-frames.test.js` (records made by hand: a
+grouped with nothing), `tests/drawing-choices.test.js` (the *Drawing decisions*: PROJ in isometric and diagonal views and none in principal ones, in
+first and third angle, on paper and in the PDF, SVG and DXF; true sizes unmarked, TL kept; the units line moved clear of a view and its
+note, at the same place in every writer; a view deleted with its projected views, dimensions and notes, the words before and after, one
+Undo; a lost dimension's session value and stored value, never written into the sheet; a quarter arc and a fillet's face given Ø with one
+arrow and a shortened line, a whole hole with two; Ø switched to R and kept through the file; no centre line on a fillet's face seen
+from the side), `tests/drawing-frames.test.js` (records made by hand: a
 cylinder's or circle's pieces described with either axis direction, a left-handed frame, any X reference, any point on the axis and
 any direction of the whole, brought into one frame: opposite halves, the same half twice, a double-D's lands, bands along the axis),
 `tests/naming-marks.test.js` (no
@@ -522,5 +574,7 @@ export of eight views with room for two results, and where the messages show: a 
 refused panel change, a failed export; dimensions of every kind placed with the pointer, a note typed and edited, a dimension dragged,
 deleted and undone, the box made longer and the values following, the exports, a dimension whose edge is gone marked and re-attached,
 and 200 dimensions redrawn while one is dragged; views that draw no bodies on screen and in the exports, a click away from a note
-being typed, a note typed when another tab is shown) and `npm run test:browser:drawing-store` (save to and open from the project store, a linked part updated
+being typed, a note typed when another tab is shown; in first and third angle, a distance picked in an isometric view marked PROJ on
+screen and in the SVG, the units line on screen where the SVG writes it, Ø switched to R and back by Undo, Delete View's tooltip naming
+the dimension it takes and one Undo bringing both back: `tests/drawing-choices-browser.js`) and `npm run test:browser:drawing-store` (save to and open from the project store, a linked part updated
 by Get Latest).

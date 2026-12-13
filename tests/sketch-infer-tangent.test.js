@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  curveTangent, EXACT_DEGREES, exactInference, exactTangents, INFER_DEGREES, inferArcThrough, inferDirection, inferLineTouch,
+  centerArcInference, curveTangent, EXACT_DEGREES, exactInference, exactTangents, INFER_DEGREES, inferArcThrough, inferDirection, inferLineTouch,
   inferredSpecs, inferRoundTouch, snapSpecs, tangentSources,
 } from '../src/sketch-infer.js';
 import { createSketchDraft } from '../src/sketch-draft.js';
@@ -76,14 +76,14 @@ test('tangent sources: both ends of an arc, a reversed arc, a circle or line und
   assert.deepEqual(tangentSources(null, [0, 0]), []);
 });
 
-test('a line started on the end of an arc snaps onto its tangent within 3 degrees, either way along it', () => {
+test('a line started on the end of an arc snaps onto its tangent within 3 degrees, the way the arc left it (not back over it)', () => {
   // A slanted arc end (horizontal or vertical ones would infer H / V first): an arc about the origin ending at 30 degrees.
   const e = [10 * Math.cos(30 * RAD), 10 * Math.sin(30 * RAD)];
   const arc = { ...emptySketch({ origin: 'XY' }), points: [point('c', 0, 0), point('s', 10, 0), point('e', ...e)],
     entities: [{ id: 'a1', kind: 'arc', c: 'c', s: 's', e: 'e', ccw: true, construction: false }], constraints: [], next: 5 };
   const sources = tangentSources(arc, e, { round: true });
   const t = sources[0].dir;
-  for (const [deg, inside] of [[0, true], [2.9, true], [-2.99, true], [3.01, false], [-3.2, false], [180 + 2.5, true], [180 - 3.5, false]]) {
+  for (const [deg, inside] of [[0, true], [2.9, true], [-2.99, true], [3.01, false], [-3.2, false], [180 + 2.5, false], [180, false], [180 - 3.5, false]]) {
     const r = inferDirection(e, along(e, t, 20, deg), { tangents: sources });
     if (!inside) { assert.equal(r, null, `${deg}° is outside`); continue; }
     assert.equal(r.type, 'tangent', `${deg}°`);
@@ -93,8 +93,10 @@ test('a line started on the end of an arc snaps onto its tangent within 3 degree
   assert.equal(INFER_DEGREES, 3);
   // The tolerance is the same option as for H / V.
   assert.equal(inferDirection(e, along(e, t, 20, 4), { tangents: sources, tolerance: 5 }).type, 'tangent');
-  // Its start (10, 0) is the other end: tangent there is vertical, so a line straight up is Vertical and Tangent.
-  assert.deepEqual(inferDirection([10, 0], [10.2, 9], { tangents: tangentSources(arc, [10, 0], { round: true }) }).also, [{ type: 'tangent', curve: 'a1' }]);
+  // Its start (10, 0) is the other end: tangent there is vertical. The arc leaves it going up, so a line straight down carries
+  // on from it (Vertical and Tangent), and one straight up runs back over it (a cusp: Vertical only).
+  assert.deepEqual(inferDirection([10, 0], [10.2, -9], { tangents: tangentSources(arc, [10, 0], { round: true }) }).also, [{ type: 'tangent', curve: 'a1' }]);
+  assert.equal(inferDirection([10, 0], [10.2, 9], { tangents: tangentSources(arc, [10, 0], { round: true }) }).also, undefined);
 });
 
 test('competing inferences: the closer wins, a tie goes to H / V, and both are kept when both hold exactly', () => {
@@ -285,7 +287,8 @@ test('a line drawn off an arc end takes Tangent; nothing moves; one Undo removes
   const draft = createSketchDraft(base());
   const before = draft.sketch;
   const a = [10, 0];
-  const r = inferDirection(a, [10.3, 15], { tangents: tangentSources(before, a, { round: true }) });
+  // e1 leaves (10, 0) going up: a line down from there carries on from it.
+  const r = inferDirection(a, [10.3, -15], { tangents: tangentSources(before, a, { round: true }) });
   assert.equal(r.type, 'vertical', 'the start tangent of e1 at (10, 0) is vertical: Vertical decides');
   assert.deepEqual(r.also, [{ type: 'tangent', curve: 'e1' }]);
   const placed = drawWith(draft, 'line', [a, r.p], [r]);
@@ -418,4 +421,50 @@ test('degenerate clicks infer nothing', () => {
   assert.equal(inferLineTouch([20, -20], [5, -30], { curve: 'e3', geometry: { kind: 'circle', c: [0, -30], r: 0 } }), null, 'zero radius');
   assert.equal(inferDirection([10, 0], [10, 0], { tangents: tangentSources(s, [10, 0], { round: true }) }), null, 'no direction yet');
   assert.equal(inferArcThrough([0, 0], [0, 0], [1, 1], [{ curve: 'e4', dir: [1, 0] }]), null, 'the middle click on the start');
+});
+
+test('a cusp is never inferred: clockwise arcs, line ends, a line ending on an arc end, a 3-Point Arc and exact clicks', () => {
+  const s = base();
+  // e2 runs clockwise from (40, 10) to (50, 0): it leaves (50, 0) going down and (40, 10) going left (its start, travelled right).
+  const [end] = tangentSources(s, [50, 0], { round: true });
+  near(end.out, [0, -1]);
+  assert.equal(inferDirection([50, 0], [50.3, -12], { tangents: [end] }).also?.[0]?.type, 'tangent', 'down carries on');
+  assert.equal(inferDirection([50, 0], [50.3, 12], { tangents: [end] }).also, undefined, 'up runs back over it');
+  const [start] = tangentSources(s, [40, 10], { round: true });
+  near(start.out, [-1, 0]);
+  // A line's end (lines are tangent sources for arcs, not for lines): e4 leaves (40, -10) going right (+x).
+  const [lineEnd] = tangentSources(s, [40, -10]);
+  near(lineEnd.out, [1, 0]);
+  assert.deepEqual(exactTangents([1, 0], [lineEnd], { into: true }), [{ type: 'tangent', curve: 'e4' }]);
+  assert.deepEqual(exactTangents([-1, 0], [lineEnd], { into: true }), [], 'back over the line');
+  assert.deepEqual(exactTangents([-1, 0], [lineEnd]), [{ type: 'tangent', curve: 'e4' }], 'unoriented (a circle rim): either way');
+  // A line ending on the start (10, 0) of e1, which leaves it going up: arriving from below carries on into the arc (its direction
+  // into the line, from the joint, is down); arriving from above doubles back.
+  const ends = tangentSources(s, [10, 0], { round: true });
+  assert.deepEqual(exactTangents([0, -1], ends, { into: true }), [{ type: 'tangent', curve: 'e1' }]);
+  assert.deepEqual(exactTangents([0, 1], ends, { into: true }), []);
+  // A 3-Point Arc from e1's end (0, 10), which e1 leaves going left (-x), near the radius-50 circle tangent there (centre (0, -40)):
+  // one carrying on to the left is Tangent, its mirror image turning back over e1 (to the right) is not.
+  const R50 = (x) => -40 + Math.sqrt(2500 - x * x);
+  const from = tangentSources(s, [0, 10]);
+  near(from[0].out, [-1, 0]);
+  const on = inferArcThrough([0, 10], [-5, R50(5)], [-10, R50(10) + 0.3], from);
+  assert.equal(on?.type, 'tangent');
+  assert.ok(Math.abs(circumcircle([0, 10], [-5, R50(5)], on.p).center[0]) < 1e-9, 'its centre on the normal at the start');
+  assert.equal(inferArcThrough([0, 10], [5, R50(5)], [10, R50(10) + 0.3], from), null, 'back over e1: a cusp');
+  // On a curve's middle (an On curve snap) either way is smooth.
+  const middle = tangentSources(s, [5, -30], { snap: { kind: 'quadrant', entity: 'e3' } });
+  assert.equal(middle[0].out, undefined);
+  for (const p of [[5, -10], [5, -50]]) assert.equal(inferDirection([5, -30], [p[0] + 0.1, p[1]], { tangents: middle }).also?.[0]?.curve, 'e3');
+});
+
+test('arc tangency uses the final winding, including a middle click beyond a half turn', () => {
+  const sketch = base(), start = [0, 10], sources = tangentSources(sketch, start);
+  // Starting at the top of a circle and going left, the rightmost point comes after 270 degrees.
+  assert.equal(inferArcThrough(start, [50, -40], [30, 0], sources)?.type, 'tangent');
+  assert.equal(inferArcThrough(start, [-50, -40], [-30, 0], sources), null);
+  const arc = { kind: 'arc', c: [0, -40], s: start, e: [30, 0], ccw: true };
+  const proposal = { type: 'tangent', p: start, curve: 'e1' };
+  assert.equal(centerArcInference(sketch, arc, proposal)?.curve, 'e1');
+  assert.equal(centerArcInference(sketch, { ...arc, ccw: false }, proposal), null);
 });

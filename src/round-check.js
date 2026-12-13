@@ -156,6 +156,40 @@ export function roundCheck(before, result, { items = [], blends = null, full = f
   } finally { free(solids); }
 }
 
+// A fillet built past a face beside its edge (round-sweep.js) changes only: the two faces beside each picked edge; the faces those
+// meet along an edge (where the blend ends at the edge's ends, or where its arc leaves the body past the far edge of a narrow face:
+// the cliff edge); and faces through an end of the edge. Any other face of the body it changes is geometry the fillet was never
+// meant to reach: past a narrow face its arc carries on and comes back into material (a lower ledge beyond a step, a pocket under
+// the face). Told exactly, from the topology of the body before the round (IsSame on faces and edges, the edge's end points on a
+// face's edges), not from bounding boxes. `removed`: the faces of the body the round changed or took away (changedFaces); `items`:
+// the picked edges. -> null, or { center } of the first face it should not have changed.
+export function strayFace(removed, items) {
+  if (!removed.length) return null;
+  const near = items.flatMap((item) => item.frame.faces.filter(Boolean));
+  const isNear = (face) => near.some((other) => other.hashCode === face.hashCode && other.isSame(face));
+  const strays = removed.filter((face) => !isNear(face));
+  if (!strays.length) return null;
+  const nearEdges = near.flatMap((face) => face.edges);
+  try {
+    const ends = items.flatMap((item) => [item.a, item.b]);
+    const tolerance = 1e-7 * Math.max(1, ...ends.map((point) => length(point)));
+    for (const face of strays) {
+      const edges = face.edges;
+      try {
+        if (edges.some((edge) => nearEdges.some((other) => other.hashCode === edge.hashCode && other.isSame(edge)))) continue;
+        const through = edges.some((edge) => ['startPoint', 'endPoint'].some((key) => {
+          const vector = edge[key];
+          try { const p = vector.toTuple(); return ends.some((end) => length(sub(p, end)) <= tolerance); } finally { vector.delete(); }
+        }));
+        if (through) continue;
+        const center = face.center;
+        try { return { center: center.toTuple() }; } finally { center.delete(); }
+      } finally { free(edges); }
+    }
+    return null;
+  } finally { free(nearEdges); }
+}
+
 // ---- Before building -----------------------------------------------------------------------------------------------------------
 const close = (a, b, tolerance) => length(sub(a, b)) <= tolerance;
 const sharesEnd = (x, y, tolerance) => [x.a, x.b].some((p) => close(p, y.a, tolerance) || close(p, y.b, tolerance));

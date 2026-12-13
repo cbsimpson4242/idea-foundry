@@ -394,7 +394,7 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
    // A snapped end keeps its snap: Tangent to the circle or arc it lands on (moved to the touch point), else only what holds exactly.
    const touch=target?inferLineTouch(a,snap.p,target):null,q=touch?touch.p:snap.p,d=[q[0]-a[0],q[1]-a[1]];
    const ends=tangentSources(s,q,{snap:touch?null:snap,round:true}).filter(t=>t.curve!==touch?.curve);
-   const list=[...(touch?[touch]:[]),...exactTangents(d,starts),...exactTangents(d,ends)];
+   const list=[...(touch?[touch]:[]),...exactTangents(d,starts,{into:true}),...exactTangents([-d[0],-d[1]],ends,{into:true})];
    if(!list.length)return null;
    const axis=inferDirection(a,q,{previous,tolerance:EXACT_DEGREES});
    return {p:q,snap:touch?onCurve(snap,q):snap,infer:tag(exactInference(q,[...list,...(axis?[{type:axis.type}]:[])]))};
@@ -411,8 +411,9 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
    const starts=tangentSources(s,a,{snap:first});
    if(!snap){const r=inferArcThrough(a,positions[1],p,starts);return r?{p:r.p,snap,infer:r}:null;}
    const c=circumcircle(a,positions[1],snap.p);if(!c)return null;
-   const along=q=>[-(q[1]-c.center[1]),q[0]-c.center[0]];
-   const r=exactInference(snap.p,[...exactTangents(along(a),starts),...exactTangents(along(snap.p),tangentSources(s,snap.p,{snap}))]);
+   // The arc's direction at an end into itself: towards its middle click (never a cusp with the end it starts or ends on).
+   const m=positions[1],along=q=>{const t=[-(q[1]-c.center[1]),q[0]-c.center[0]];return t[0]*(m[0]-q[0])+t[1]*(m[1]-q[1])>=0?t:[-t[0],-t[1]];};
+   const r=exactInference(snap.p,[...exactTangents(along(a),starts,{into:true}),...exactTangents(along(snap.p),tangentSources(s,snap.p,{snap}),{into:true})]);
    return r?{p:snap.p,snap,infer:r}:null;
   }
   return null;

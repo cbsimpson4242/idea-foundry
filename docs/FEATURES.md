@@ -620,7 +620,8 @@ SOLID. The right panel contains options and properties only.
   Perpendicular. **Tangent** is inferred too, and the click is moved so the new curve is exactly tangent (nothing is left
   for the solver to move):
   - a line started on the end of an arc, or on a circle or arc (On curve or a quadrant), within 3° of the curve's tangent
-    there (either way along it) snaps onto that tangent and gets Tangent to the arc or circle;
+    there snaps onto that tangent and gets Tangent to the arc or circle: on a circle or an arc's middle either way along it,
+    on an arc's end only the way the arc left it (a smooth join);
   - a line whose end snaps On curve (or to a quadrant) on a circle or arc, within 3° of tangent to it there, ends on the
     exact touch point and gets Tangent as well as the point-on-curve it already gets; a line that merely passes near a
     circle or arc in free space, its end not on it, infers nothing;
@@ -632,6 +633,11 @@ SOLID. The right panel contains options and properties only.
     within 3° of that curve's: its end moves onto the circle tangent there through its middle click, and it gets Tangent;
   - a click that cannot move (snapped to an existing point, such as a 3-Point Arc ending on a line end or a Center Point
     Arc starting on one) gets Tangent only where it already holds exactly. The Tangent Arc tool keeps its own Tangent.
+  - a **cusp is never inferred**: a line or 3-Point Arc that leaves the end of a line or arc back along it (doubling back
+    over it, the tangent direction reversed), or a line that arrives at such an end from the way the curve went, meets it
+    in a sharp point, not a smooth join, so no Tangent is inferred there (Horizontal or Vertical still are). A Tangent added
+    there with the Tangent tool is kept and solved as before, and sketches saved with one open unchanged
+    (`src/sketch-infer.js` smooth, `tests/sketch-infer-tangent.test.js`, `tests/sketch-tangent-held.test.js`).
   When several inferences are within 3° at once, Horizontal and Vertical still beat Perpendicular; otherwise the one the
   pointer is closer to (in degrees) wins and places the point (a tie goes to Horizontal / Vertical, then Perpendicular),
   and any other is kept as well only when it holds exactly there (a line leaving the top of an arc can be both Horizontal

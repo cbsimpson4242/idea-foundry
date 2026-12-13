@@ -541,7 +541,11 @@ export function totalTurns(items, same, pointOf) {
   if (!items.length) return;
   const points = new Map(items.map((item) => [item, pointOf(item)]));
   const order = new Map(items.map((item, at) => [item, at]));
-  const size = Math.max(1e-3, 1e-6 * Math.max(...[...points.values()].flat().map(Math.abs)));
+  // The largest coordinate by a loop: a spread of every coordinate into one Math.max call overflows the call stack on a body of
+  // some tens of thousands of circles.
+  let reach = 0;
+  for (const point of points.values()) for (const value of point) reach = Math.max(reach, Math.abs(value));
+  const size = Math.max(1e-3, 1e-6 * reach);
   const cellOf = (point) => point.map((value) => Math.floor(value / size));
   const buckets = new Map();
   const keyOf = (radius, cell) => `${radius}|${cell.join(',')}`;

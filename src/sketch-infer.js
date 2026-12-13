@@ -199,8 +199,8 @@ export function inferArcThrough(s, m, p, sources, { tolerance = INFER_DEGREES } 
   const circle = circumcircle(s, m, p);
   const at = circle && curveTangent({ kind: 'circle', c: circle.center }, s);
   if (!at) return null;
-  // The arc's direction at `s` into itself: towards `m` (a chord from an end is within 90 degrees of the tangent there).
-  const into = at[0] * (m[0] - s[0]) + at[1] * (m[1] - s[1]) >= 0 ? at : [-at[0], -at[1]];
+  // A middle click can be more than half a turn from the start. Use the winding of all three points.
+  const into = circle.ccw ? at : [-at[0], -at[1]];
   const matches = sources.filter((src) => smooth(into, src)).map((src) => ({ src, angle: lineAngle(at, src.dir) })).filter((x) => x.angle <= tolerance);
   if (!matches.length) return null;
   const best = matches.reduce((x, y) => (y.angle < x.angle ? y : x)).src;
@@ -212,13 +212,29 @@ export function inferArcThrough(s, m, p, sources, { tolerance = INFER_DEGREES } 
   if (!(L > 0)) return null;
   const end = [centre[0] + toward[0] * r / L, centre[1] + toward[1] * r / L];
   if (distance(end, s) < 1e-6 || distance(end, m) < 1e-6) return null;
-  const also = exactTangents(into, sources.filter((src) => src !== best), { into: true });
+  const snapped = circumcircle(s, m, end);
+  if (!snapped || snapped.ccw !== circle.ccw) return null;
+  const tangent = curveTangent({ kind: 'circle', c: centre }, s);
+  if (!tangent) return null;
+  const also = exactTangents(snapped.ccw ? tangent : [-tangent[0], -tangent[1]], sources.filter((src) => src !== best), { into: true });
   return { type: 'tangent', p: end, curve: best.curve, ...(also.length ? { also } : {}) };
 }
 
 export function exactTangents(dir, sources, { into = false } = {}) {
   const d = unit(dir ?? []);
   return d ? (sources ?? []).filter((src) => lineAngle(d, src.dir) <= EXACT_DEGREES && (!into || smooth(d, src))).map((src) => ({ type: 'tangent', curve: src.curve })) : [];
+}
+
+// At a Center Point Arc's second click the sweep is still unknown. Recheck its provisional tangencies on completion.
+export function centerArcInference(sketch, arc, infer) {
+  if (!infer || arc?.kind !== 'arc') return infer;
+  const tangent = curveTangent(arc, arc.s);
+  if (!tangent) return null;
+  const into = arc.ccw === false ? [-tangent[0], -tangent[1]] : tangent;
+  const sources = tangentSources(sketch, arc.s);
+  const matches = [infer, ...(infer.also ?? [])].filter((item) =>
+    item.type !== 'tangent' || smooth(into, sources.find((source) => source.curve === item.curve)));
+  return exactInference(arc.s, matches.map(brief));
 }
 
 export function inferredSpecs(infer, entity) {

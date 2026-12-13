@@ -359,7 +359,8 @@ export function sweepRound(shape, entries, { faces, feature, names = null, stric
       // Past a narrow face, an outside fillet's arc may come back into material the round was never meant to reach.
       const outside = tools.filter(({ entry }) => entry.fillet && entry.item.frame.convex).map(({ entry }) => entry.item);
       if (strict && outside.length) {
-        const found = strayFace(removed, outside);
+        // The result includes the inside fillets of this selection too. Their neighbours may legitimately change.
+        const found = strayFace(removed, tools.map(({ entry }) => entry.item));
         if (found) { stray = true; return `the fillet ${STRAY} at (${found.center.map((value) => String(Math.round(value * 1000) / 1000)).join(', ')})`; }
       }
       marks = [...ours].map((face) => ({ round: feature.id, type: face.geomType, center: face.center.toTuple() }));

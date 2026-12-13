@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  curveTangent, EXACT_DEGREES, exactInference, exactTangents, INFER_DEGREES, inferArcThrough, inferDirection, inferLineTouch,
+  centerArcInference, curveTangent, EXACT_DEGREES, exactInference, exactTangents, INFER_DEGREES, inferArcThrough, inferDirection, inferLineTouch,
   inferredSpecs, inferRoundTouch, snapSpecs, tangentSources,
 } from '../src/sketch-infer.js';
 import { createSketchDraft } from '../src/sketch-draft.js';
@@ -456,4 +456,15 @@ test('a cusp is never inferred: clockwise arcs, line ends, a line ending on an a
   const middle = tangentSources(s, [5, -30], { snap: { kind: 'quadrant', entity: 'e3' } });
   assert.equal(middle[0].out, undefined);
   for (const p of [[5, -10], [5, -50]]) assert.equal(inferDirection([5, -30], [p[0] + 0.1, p[1]], { tangents: middle }).also?.[0]?.curve, 'e3');
+});
+
+test('arc tangency uses the final winding, including a middle click beyond a half turn', () => {
+  const sketch = base(), start = [0, 10], sources = tangentSources(sketch, start);
+  // Starting at the top of a circle and going left, the rightmost point comes after 270 degrees.
+  assert.equal(inferArcThrough(start, [50, -40], [30, 0], sources)?.type, 'tangent');
+  assert.equal(inferArcThrough(start, [-50, -40], [-30, 0], sources), null);
+  const arc = { kind: 'arc', c: [0, -40], s: start, e: [30, 0], ccw: true };
+  const proposal = { type: 'tangent', p: start, curve: 'e1' };
+  assert.equal(centerArcInference(sketch, arc, proposal)?.curve, 'e1');
+  assert.equal(centerArcInference(sketch, { ...arc, ccw: false }, proposal), null);
 });

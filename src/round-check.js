@@ -177,7 +177,8 @@ export function strayFace(removed, items) {
       const edges = face.edges;
       try {
         if (edges.some((edge) => nearEdges.some((other) => other.hashCode === edge.hashCode && other.isSame(edge)))) continue;
-        const through = edges.some((edge) => [edge.startPoint, edge.endPoint].some((vector) => {
+        const through = edges.some((edge) => ['startPoint', 'endPoint'].some((key) => {
+          const vector = edge[key];
           try { const p = vector.toTuple(); return ends.some((end) => length(sub(p, end)) <= tolerance); } finally { vector.delete(); }
         }));
         if (through) continue;

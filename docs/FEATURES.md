@@ -632,8 +632,8 @@ SOLID. The right panel contains options and properties only.
   - a 3-Point Arc started on the end of a line or arc, or On curve on a line, circle or arc, whose tangent at its start is
     within 3° of that curve's: its end moves onto the circle tangent there through its middle click, and it gets Tangent;
   - a click that cannot move (snapped to an existing point, such as a 3-Point Arc ending on a line end or a Center Point
-    Arc starting on one) gets Tangent only where it already holds exactly. The Tangent Arc tool keeps its own Tangent.
-  - a **cusp is never inferred**: a line or 3-Point Arc that leaves the end of a line or arc back along it (doubling back
+    Arc starting on one) gets Tangent only where it already holds exactly. For a Center Point Arc the final sweep decides whether the start is smooth. The Tangent Arc tool keeps its own Tangent.
+  - a **cusp is never inferred**: a line, 3-Point Arc or Center Point Arc that leaves the end of a line or arc back along it (doubling back
     over it, the tangent direction reversed), or a line that arrives at such an end from the way the curve went, meets it
     in a sharp point, not a smooth join, so no Tangent is inferred there (Horizontal or Vertical still are). A Tangent added
     there with the Tangent tool is kept and solved as before, and sketches saved with one open unchanged

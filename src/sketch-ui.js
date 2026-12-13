@@ -12,7 +12,7 @@ import { emptySketch, curveOf, coordinates, entityOf, entityPointIds, isDimensio
 import { curveSamples, distance, circumcircle, distanceToCurve } from './sketch-geometry.js';
 import { curveSnap, pickSnap, SNAP_LABELS, snapTargets } from './sketch-snap.js';
 import { typedConstraints, typedPlacement, typedStep, typedValues } from './sketch-typed.js';
-import { EXACT_DEGREES, exactInference, exactTangents, inferArcThrough, inferDirection, inferLineTouch, inferredSpecs, inferRoundTouch, snapSpecs, tangentSources } from './sketch-infer.js';
+import { centerArcInference, EXACT_DEGREES, exactInference, exactTangents, inferArcThrough, inferDirection, inferLineTouch, inferredSpecs, inferRoundTouch, snapSpecs, tangentSources } from './sketch-infer.js';
 import { createGizmoField, formatFieldValue } from './gizmo-field.js';
 import { CLICKS, OPEN_ENDED, polygonSides } from './sketch-create.js';
 import { constraintStatus, fixedPoints, NAMES } from './sketch-solver.js';
@@ -411,9 +411,8 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
    const starts=tangentSources(s,a,{snap:first});
    if(!snap){const r=inferArcThrough(a,positions[1],p,starts);return r?{p:r.p,snap,infer:r}:null;}
    const c=circumcircle(a,positions[1],snap.p);if(!c)return null;
-   // The arc's direction at an end into itself: towards its middle click (never a cusp with the end it starts or ends on).
-   const m=positions[1],along=q=>{const t=[-(q[1]-c.center[1]),q[0]-c.center[0]];return t[0]*(m[0]-q[0])+t[1]*(m[1]-q[1])>=0?t:[-t[0],-t[1]];};
-   const r=exactInference(snap.p,[...exactTangents(along(a),starts,{into:true}),...exactTangents(along(snap.p),tangentSources(s,snap.p,{snap}),{into:true})]);
+   const along=(q,sign)=>{const k=c.ccw?sign:-sign;return [-k*(q[1]-c.center[1]),k*(q[0]-c.center[0])];};
+   const r=exactInference(snap.p,[...exactTangents(along(a,1),starts,{into:true}),...exactTangents(along(snap.p,-1),tangentSources(s,snap.p,{snap}),{into:true})]);
    return r?{p:snap.p,snap,infer:r}:null;
   }
   return null;
@@ -496,7 +495,8 @@ export function createSketchUI({instant:instantHooks=null,editor,viewport,contai
    for(const c of clicks){
     if(!c?.infer||(DIRECTED.includes(t)&&typed.angle))continue;
     const target=DIRECTED.includes(t)?directedLine(t,s,made):made.find(id=>['circle','arc'].includes(entityOf(s,id)?.kind));
-    for(const spec of inferredSpecs(c.infer,target))list.push({spec,quiet:true});
+    const infer=t==='arcCenter'&&target?centerArcInference(s,curveOf(s,entityOf(s,target)),c.infer):c.infer;
+    for(const spec of inferredSpecs(infer,target))list.push({spec,quiet:true});
    }
    clicks.forEach((c,i)=>{if(!c?.snap)return;const id=newPointAt(s,made,points[i]);for(const spec of snapSpecs(c.snap,id))list.push({spec,quiet:true});});
    return list;

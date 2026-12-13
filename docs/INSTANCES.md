@@ -91,7 +91,71 @@ rebuild), `tests/instance.test.js` (recipe, names, Paste rules, the file version
 
 ### Known limits of A1
 
-- Fillets, chamfers, shells, threads and face edits are picked on the definition, not on an instance (A2).
+- Fillets, chamfers, shells, threads and face edits were picked on the definition only; A2 below takes them on an instance.
 - A step refused because it names an instance names the body id in its message, not the component.
 - Step reuse replays more once a document has instances (every step after the first instance reads every body).
 - The Inspect and drawing hand-overs and the merged display mesh still hold one copy per instance (C2, C3 in the proposal).
+
+## A2: edits picked on an instance
+
+Fillet, Chamfer, Shell, Thread, Offset Face and Delete Face picked on an instance are stored against the definition, so they edit
+every instance (decision 3 of the proposal). How it behaves for the user: docs/FEATURES.md, *Instances*, *Edits picked on an instance*.
+
+### Mapping a pick (`src/instance-edit.js`, pure)
+
+A pick on an instance body is replaced, before the command's session sees it, by the definition body's own record of the same face
+or edge, read from the same evaluated model (`mesh.instances` gives each instance's definition body and placement `place`, the move
+that carries the definition body as it is now onto the instance). The step is then exactly the one a pick on the definition makes:
+the definition's body id, face index, exact centre, plane, edge coordinates and persistent names (no copy prefix to strip, so a
+definition whose own faces carry copy or pattern names keeps them as they are). Nothing new is stored, so there is no file version.
+
+- **A face**: the definition's face of the same exact index (a rigid placement keeps face order, docs C1), taken only when its exact
+  centre carried by `place` is the picked face's centre and both bodies have the same face count.
+- **An edge**: the only definition edge, in the list the pick was made in (selection edges or roundable edges), whose ends and
+  midpoint carried by `place` are the picked edge's (ends in either order: a carried record sorts its ends again).
+- **A body** picked whole (Shell's closed body, a Fillet's Browser row): its definition body.
+- Anything else (no placement reported, a different face count, no edge or several at the place, a record from another evaluation)
+  is refused with *This face on Bracket:2 could not be matched to the same face of Bracket, its definition: pick it on Bracket, or
+  use Make Independent first*. The pick is never moved onto another face or edge. Within one command, the same item picked on the
+  definition and on an instance is one item.
+
+### Commands (`src/instance-edit-ui.js` and each command's UI)
+
+- Fillet and Chamfer (`round-ui.js roundTargetEdges`): the command started on a selection, the armed (auto-invoked) Fillet and its
+  idle handles, edge and face clicks in the session (the session's body and its instances are pickable) and Browser rows.
+- Shell (`shell-ui.js`): faces and the closed body, from a selection or clicked. Thread (`thread-ui.js`): selected and clicked
+  cylinders. Offset Face and Delete Face (`modify-ui.js`): selected and clicked faces.
+- Draft, Split Face, Replace Face and Move Face refuse a face of an instance (`placedFaceRefusal`): their pull direction, tool or
+  motion is in world coordinates, and moved onto the definition it would mean another direction or place. A pull direction or tool
+  face picked on an instance is refused as well (the step would name the instance). Scale, Press Pull and the other steps keep the
+  A1 refusal in the engine, with Make Independent offered.
+- The session holds the definition's references, so the selection outline and the handles stand on the definition's face or edge.
+  The exact preview, OK (one Undo step), Esc, re-edit from the timeline, replay and save / open are those of an edit of the
+  definition; the engine's `after` makes every instance again from the edited definition (A1).
+- The warning (`render.js` → `renderInstanceEditWarnings`): in the open Fillet / Chamfer (also armed), Shell, Thread or face edit
+  panel, a status line *Edits all N instances of Bracket* whenever the step changes a definition body that has instances in the
+  session's input model or the current model; N counts every placement, the definition included (Fusion counts occurrences so).
+  Several definitions are listed one after the other.
+
+### Engine change
+
+A step that keeps the definition's shape but changes what an instance carries of it (a cosmetic Thread: its thread records; marks, a
+fastener or link record) now hands those on to each instance (`instance-kernel.js after`, `CARRIED`). Before, such a step left the
+instances without the cosmetic thread.
+
+### Tests
+
+`tests/instance-edit.test.js` (real kernel: every face and edge of a turned and of a moved placement of a two-body component maps onto
+the definition's record; stale and ambiguous picks refused; Fillet and Chamfer, Shell, Offset Face, Delete Face and a cosmetic Thread
+built from mapped picks equal those picked on the definition and reach every placement; the step names no instance and saves, opens
+and replays unchanged; a step naming an instance is still refused; the warning text), `npm run test:browser:instance-edits` (real
+pointer picks on a turned placement: Offset Face, Fillet with the warning before OK, one Undo and Redo, Shell cancelled, Thread,
+Split Face refused, save and open again).
+
+### Limits of A2 as built
+
+- Draft, Split Face, Replace Face, Move Face and Press Pull are not taken on an instance (see above); pick them on the definition.
+- The selection and handles show on the definition, not where the instance was clicked (not tested with the definition hidden).
+- Re-editing a step made before the Instance step still shows the warning only when the current model reports instances of its body.
+- Nested instances (an instance of a component holding instances) remain out of scope (option B); patterns of components and the bill
+  of materials are separate parts of A2.

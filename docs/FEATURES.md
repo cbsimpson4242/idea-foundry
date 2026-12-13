@@ -325,8 +325,8 @@ Run the browser suites with `npm run test:browser:component-inspect` (set `CHROM
 ## Instances (Copy, Paste, Paste New, Make Independent)
 
 One component placed several times, where every placement follows the definition's edits (Fusion's occurrences). Stage A1 of
-[INSTANCES.md](INSTANCES.md); the component pattern, the bill of materials, edits picked on an instance, instances of linked parts and
-STEP instancing come later (A2, A3).
+[INSTANCES.md](INSTANCES.md) and, of A2, edits picked on an instance; the component pattern, the bill of materials, instances of
+linked parts and STEP instancing come later (A2, A3).
 
 - **Copy / Paste.** Select a component (its Browser row, or bodies of it) and press **Ctrl+C**, then **Ctrl+V**: an *Instance* step
   places its bodies again, as a new component named `Bracket:2` (`Bracket:3`, … the first free name) beside the original, and Move
@@ -339,9 +339,22 @@ STEP instancing come later (A2, A3).
   moves only the definition; moving an instance (Move, Align, joints, rigid groups, dragging) moves only that instance, which keeps
   following its definition. Move with Create Copy and Paste New always make independent copies, including when the source is
   itself an instance.
-- **What may not change an instance** (A1). A step that names an instance body to change it (Fillet, Chamfer, Shell, Thread, a face
-  edit, Combine, a Pattern or Mirror of bodies, an Extrude or Hole into it) is refused: *Body f7:f1 is an instance: this step cannot
-  change it. Edit the definition (every instance follows), or make the instance independent first.* A Join, Cut or Intersect never
+- **Edits picked on an instance** (A2). Fillet, Chamfer, Shell, Thread, Offset Face and Delete Face take picks on an instance (edges,
+  faces, the body or its Browser row, before or after the command starts) and store them on the definition: the pick is mapped to the
+  definition's own face or edge through the instance's placement (moved, turned, and each body of a component of several bodies onto
+  its own definition body), so every instance is changed. Before OK the panel says so: *Edits all 3 instances of Bracket* (every
+  placement counted, the definition included; shown too when the edit is picked on the definition itself). The selection and the
+  handles are then shown on the definition's face or edge; the exact preview shows every placement changed; OK is one Undo step, Esc
+  changes nothing, and the step re-edits, replays and saves as an edit of the definition (no new file version). A pick whose face or
+  edge cannot be matched exactly to the definition's is refused in the panel (*This edge on Bracket:2 could not be matched to the
+  same edge of Bracket, its definition: pick it on Bracket, or use Make Independent first*), never moved onto another one. Draft,
+  Split Face, Replace Face and Move Face read a direction, a tool or a motion in world coordinates, so they refuse faces of an
+  instance (pick them on the definition, or Make Independent first); a pull direction or a tool face picked on an instance is
+  refused the same way.
+- **What may not change an instance.** Any other step that names an instance body to change it (Combine, a Pattern or Mirror of
+  bodies, an Extrude or Hole into it, Scale, Press Pull, or a Fillet or face edit stored on the instance by hand) is refused: *Body
+  f7:f1 is an instance: this step cannot change it. Edit the definition (every instance follows), or make the instance independent
+  first.* A Join, Cut or Intersect never
   reaches an instance by itself (a cut placed only on an instance removes nothing). Sketches, construction geometry, Measure,
   Section, Interference, drawings and exports use an instance as any body.
 - **Make Independent** (component menu of an instance): from this point of the timeline on the instance is an ordinary body,

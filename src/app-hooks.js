@@ -10,14 +10,11 @@ export let confirm;
 export let current;
 export let toNumber;
 export let setInput;
-export let selectionAllowed;
 export let relativePoint;
 export let editable;
-export let clearExtraSelection;
 export let closeMenu;
 export let choosePlane;
 export let isValid;
-export let bodyName;
 export let fieldsOf;
 export let startModify;
 export let clickBody;
@@ -26,7 +23,8 @@ export let candidate;
 export let candidateFaceSafe;
 export let editExisting;
 export let focusAfterEnd;
+export let activeDocument;
 
 export function provideHooks(hooks) {
-  ({ render, messageField, confirmAndRefocus, cancelAll, confirm, current, toNumber, setInput, selectionAllowed, relativePoint, editable, clearExtraSelection, closeMenu, choosePlane, isValid, bodyName, fieldsOf, startModify, clickBody, setBodySelection, candidate, candidateFaceSafe, editExisting, focusAfterEnd } = hooks);
+  ({ render, messageField, confirmAndRefocus, cancelAll, confirm, current, toNumber, setInput, relativePoint, editable, closeMenu, choosePlane, isValid, fieldsOf, startModify, clickBody, setBodySelection, candidate, candidateFaceSafe, editExisting, focusAfterEnd, activeDocument } = hooks);
 }

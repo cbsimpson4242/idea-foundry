@@ -110,3 +110,5 @@ export let threadUI;
 export function setThreadUI(value) { threadUI = value; }
 export let activeType = 'box';
 export function setActiveType(value) { activeType = value; }
+export let edgeLayer;
+export function setEdgeLayer(value) { edgeLayer = value; }

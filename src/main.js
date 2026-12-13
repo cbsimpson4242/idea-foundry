@@ -31,10 +31,7 @@ import { draggedMesh } from './move-drag-view.js';
 import { PRIMITIVES, PRIMITIVE_TYPES, normalizePrimitive, primitiveHasHeight } from './primitives.js';
 import { coilSpan, coilStores } from './coil.js';
 import { faceKey, resolveSelection } from './face-selection.js';
-import { boxSelect, candidateStack, chooseCandidate, cycleNext, defaultSelectOptions, describeSelection, emptySelection, kindsInSelection, mergeSelection, pickId, selectionSize, vertexRecords, selectableEdges } from './selection.js';
-import { tangentChain } from './edge-chain.js';
-import { faceChainKeys } from './face-chain.js';
-import { facesOfBodies, gatherBoxItems, gatherCandidates } from './select-pick.js';
+import { chooseCandidate, describeSelection, emptySelection, kindsInSelection, selectionSize, vertexRecords, selectableEdges } from './selection.js';
 import { createSelectUI } from './select-ui.js';
 import { roundLabel } from './round.js';
 import { featureProvider, instantPreview } from './instant-preview.js';
@@ -49,8 +46,8 @@ import { methodResult } from './construction-tool.js';
 import { isConstruction } from './construction.js';
 import { isAxisOrPoint } from './construction-axes.js';
 import { constructionMarks } from './construct-scene.js';
-import { pickMark, publishMarks } from './construction-picks.js';
-import { kindEnabled, applySelectMode, selectModeActive, selectModeForKey, toggleSelectMode } from './selection.js';
+import { publishMarks } from './construction-picks.js';
+import { applySelectMode, selectModeActive, selectModeForKey, toggleSelectMode } from './selection.js';
 import { isDisplayFeature } from './display-features.js';
 import { createInsertUI } from './insert-ui.js';
 import './insert.css';
@@ -134,13 +131,13 @@ import { createCanvasNotice, failedSteps, fieldOf, routeMessages, showPanelMessa
 import { createBrowserPanel } from './browser-panel-ui.js';
 import './panels.css';
 import { analysisStore, installBrowserFolders, renderAnalysis } from './browser-folders.js';
-import { setSolidAnalysisUI, solidAnalysisUI, drag, editor, extrudeSession, faceSession, kernelState, moveSession, planeSession, positionDrag, roundSession, setDrag, setEditor, setExtrudeSession, setFaceSession, setKernelState, setMoveSession, setPlaneSession, setPositionDrag, setRoundSession, setShellSession, shellSession, assetUI, combineSession, gizmoField, highlighted, inspectUI, lastPointer, libraryUI, modifyUI, notice, pressPullArmed, setAssetUI, setCombineSession, setGizmoField, setHighlighted, setInspectUI, setLibraryUI, setModifyUI, setNotice, setPressPullArmed, setSketchUI, setSplitUI, setViewport, setViewportError, sketchUI, splitUI, viewportError, viewport, createUI, displayedMesh, formUI, insertUI, patternUI, setCreateUI, setDisplayedMesh, setFormUI, setInsertUI, setPatternUI, faceGizmo, faceGizmoCentre, setFaceGizmo, gizmo, setGizmo, alignUI, assembleUI, positionable, setAlignUI, setAssembleUI, setPositionable, setSupportPlane, supportPlane, historicalEdit, positionTexts, setHistoricalEdit, setPositionTexts, kernelDetail, kernelError, patternSpeedupUI, projectUI, recoveryUI, setKernelDetail, setKernelError, setPatternSpeedupUI, setProjectUI, setRecoveryUI, setStoreUI, storeUI, appearanceUI, drawingUI, materialUI, setAppearanceUI, setDrawingUI, setMaterialUI, setThreadUI, threadUI, activeType, setActiveType } from './app-state.js';
+import { setSolidAnalysisUI, solidAnalysisUI, drag, editor, extrudeSession, faceSession, kernelState, moveSession, planeSession, positionDrag, roundSession, setDrag, setEditor, setExtrudeSession, setFaceSession, setKernelState, setMoveSession, setPlaneSession, setPositionDrag, setRoundSession, setShellSession, shellSession, assetUI, combineSession, gizmoField, highlighted, inspectUI, lastPointer, libraryUI, modifyUI, notice, pressPullArmed, setAssetUI, setCombineSession, setGizmoField, setHighlighted, setInspectUI, setLibraryUI, setModifyUI, setNotice, setPressPullArmed, setSketchUI, setSplitUI, setViewport, setViewportError, sketchUI, splitUI, viewportError, viewport, createUI, displayedMesh, formUI, insertUI, patternUI, setCreateUI, setDisplayedMesh, setFormUI, setInsertUI, setPatternUI, faceGizmo, faceGizmoCentre, setFaceGizmo, gizmo, setGizmo, alignUI, assembleUI, positionable, setAlignUI, setAssembleUI, setPositionable, setSupportPlane, supportPlane, historicalEdit, positionTexts, setHistoricalEdit, setPositionTexts, kernelDetail, kernelError, patternSpeedupUI, projectUI, recoveryUI, setKernelDetail, setKernelError, setPatternSpeedupUI, setProjectUI, setRecoveryUI, setStoreUI, storeUI, appearanceUI, drawingUI, materialUI, setAppearanceUI, setDrawingUI, setMaterialUI, setThreadUI, threadUI, activeType, setActiveType, edgeLayer, setEdgeLayer } from './app-state.js';
 import { provideHooks } from './app-hooks.js';
 import { DRAG_SETTLE_MS, renderedShape, scheduleDragRender, setDragPreviewTimer, setFullRendered, setProfileDragging, stopDragPreviewTimer } from './drag-frames.js';
 import { positive, rememberedText, viewPreferences } from './remembered-values.js';
 import { container, status, SLOTS, cornerHandles, heightHandle, labelInputs, labels, overlay, POSITION, positionInputs, assembleTools, canvasButton, measureButton, modifyAppearanceItem, pressPullButton, validateItem } from './app-elements.js';
-import { assignPickableSelection, assignSelection, preselectEdgeKey, preselectKey, selectedComponentIds, selectedEdgeKeys, selectedKeys, selectedPlaneId, selectedSketchKeys, selectedVertexKeys, selection, setPreselectEdgeKey, setPreselectKey, setSelectedComponentIds, setSelectedEdgeKeys, setSelectedKeys, setSelectedPlaneId, setSelectedSketchKeys, setSelectedVertexKeys, setSelectionList, cycleMemory, selectionSignature, setCycleMemory, setSelectionSignature } from './selection-state.js';
-import { armedEdges, armedFillet, autoFillet, beginRound, candidateRound, clickedPlace, dismissArmedFillet, edgeClickAt, editRound, frameOfRecord, installRoundUI, isRoundValid, renderRound, roundAngle, roundButton, roundDragStart, roundEnd, roundFromEdges, roundGizmo, roundGizmoState, roundHeldNote, roundInstant, roundKey, roundLimitKey, roundPacer, roundPairShown, roundPickAt, roundPickBody, roundProxyMemo, roundRightClick, roundSetsOf, roundSize, roundSize2, selectedEdgeRecords, setArmedEdges, setAutoFillet, setAutoFilletDismissed, setLastEdgeClick, setRoundGizmo, setRoundSize, startAutoRound, startRound, switchRoundKind } from './round-ui.js';
+import { assignPickableSelection, preselectEdgeKey, preselectKey, selectedComponentIds, selectedEdgeKeys, selectedKeys, selectedPlaneId, selectedSketchKeys, selectedVertexKeys, selection, setPreselectEdgeKey, setPreselectKey, setSelectedComponentIds, setSelectedEdgeKeys, setSelectedKeys, setSelectedPlaneId, setSelectedSketchKeys, setSelectedVertexKeys, setSelectionList, selectionSignature, setCycleMemory, setSelectionSignature } from './selection-state.js';
+import { armedEdges, armedFillet, autoFillet, beginRound, candidateRound, clickedPlace, dismissArmedFillet, editRound, frameOfRecord, installRoundUI, isRoundValid, renderRound, roundAngle, roundButton, roundDragStart, roundEnd, roundFromEdges, roundGizmo, roundGizmoState, roundHeldNote, roundInstant, roundKey, roundLimitKey, roundPacer, roundPairShown, roundPickAt, roundPickBody, roundProxyMemo, roundRightClick, roundSetsOf, roundSize, roundSize2, selectedEdgeRecords, setArmedEdges, setAutoFillet, setAutoFilletDismissed, setRoundGizmo, setRoundSize, startAutoRound, startRound, switchRoundKind } from './round-ui.js';
 import { committedStep, instantCommand, lastStep } from './instant-command.js';
 import { afterShellChange, candidateShell, editShell, installShellPanel, installShellUI, isShellValid, modifyShellItem, renderShell, setShellGizmo, shellBusy, shellButton, shellCommand, shellFaceRecords, shellGizmo, shellGizmoHost, shellGizmoState, shellHoverRecord, shellInside, shellInstant, shellInvalidReason, shellOutside, shellPickAt, shellPickBodyId } from './shell-ui.js';
 import { applyPlanePick, candidatePlane, constructionScene, editPlane, hiddenPlanes, hoverPlaneId, installConstructionUI, placePlaneLabels, planeButton, planeCandidate, planeEffects, planeGizmo, planeGizmoHost, planeGizmoState, planeToolState, planeValue, renameBrowserRow, renderConstruction, renderPlane, resolvedDocument, resolvedPreview, setHiddenPlanes, setHoverPlaneId, setLastLivePlane, setPlaneGizmo } from './construction-ui.js';
@@ -153,18 +150,18 @@ import { activeDoc, createDocument, createHiddenDocument, documentList, homePose
 import { commandNote, dismissNotice, fileFailures, flowNoteOf, installMessageListeners, installSafetyNet, lastingCommands, moduleNotify, noticeDismissed, panelLineText, previewName, refusal, refuse, repairStep, setCommandNote, setRefusal, setShownFileFailure, setStatusWritten, setUnexpectedError, shownFileFailure, unexpectedError } from './message-routing.js';
 import { drawProgress, drawingStatusChanged, installEngineStatus, loadingText, pendingText, runProgress, runTimer, setRunBegan, setRunProgress, setRunTimer, stopOperation, syncEngineActions, trackPending } from './engine-status.js';
 import { FLOW_NEEDS, canStartCommand, clearFlowNotice, commandKey, flowBlock, flowBusyText, flowCommandButton, flowEngine, flowNotice, flowSwitchable, installCommandFlow, leaveOpenCommand, openCommand, openWork, pressCommand, radialFixedItems, renderCommandFlow, repeatButton, runningCommands, sayBlocked, setFlowNotice } from './command-flow-ui.js';
+import { RIGHT_CLICK_PX, applyPicks, atEvent, bodyName, chooseAt, clearAllSelection, clearExtraSelection, commitSelection, currentSelection, describeFace, edgeLayerState, hoverEntity, onSelectBox, onSelectClick, pickingAllowed, preselectOther, referenceAt, renderHover, selectOptions, selectUI, selectView, selectionAllowed, selectionCandidates, selectionText, setHoverContext, setPreselectOther, setSelectUI, setSelectView, shownBodyIds, updateHover } from './canvas-selection.js';
 
 provideHooks({
   render, messageField, confirmAndRefocus, cancelAll, confirm, choosePlane, startModify, clickBody, setBodySelection, editExisting, focusAfterEnd,
   // Arrow functions declared further down: called through, so a call reaches them once they exist, as it did before.
   current: (...args) => current(...args), toNumber: (...args) => toNumber(...args), setInput: (...args) => setInput(...args),
-  selectionAllowed: (...args) => selectionAllowed(...args),
   relativePoint: (...args) => relativePoint(...args), editable: (...args) => editable(...args),
-  clearExtraSelection: (...args) => clearExtraSelection(...args), closeMenu: (...args) => closeMenu(...args),
+  closeMenu: (...args) => closeMenu(...args),
   isValid: (...args) => isValid(...args),
-  bodyName: (...args) => bodyName(...args),
   fieldsOf: (...args) => fieldsOf(...args),
   candidate: (...args) => candidate(...args), candidateFaceSafe: (...args) => candidateFaceSafe(...args),
+  activeDocument: (...args) => activeDocument(...args),
 });
 const $ = (selector) => document.querySelector(selector);
 
@@ -331,28 +328,6 @@ let pointer = null;
 let pressed = null;
 let bodiesSignature = '';
 let timelineUI;
-// Idle face selection: keys of selected faces, the face under the pointer, and the left
-// press that may become a selection click (a drag past a few pixels is not a click).
-// The other selectable kinds (selectedKeys are faces, selectedEdgeKeys edges, `selection` bodies): vertices by key, components by
-// id (their bodies are also in `selection`), sketch curves by `sketch|entity`. `preselectOther` is the vertex, body, component or
-// sketch curve under the pointer or a Browser row; `cycleMemory` remembers a select-through step; `selectView` is what picks read.
-let preselectOther = null;
-// What the last render worked out that hover does not change (see renderHover), or null before the first render.
-let hoverContext = null;
-let edgeHoverShown = null;
-// The last plain or Shift click that took an edge or a face ({ id, x, y, time, mesh }): a second click on that entity soon after, at
-// the same spot, is a double-click and selects its tangent chain (edge-chain.js for edges; the kernel's smooth face adjacency, through
-// face-chain.js, for faces). `faceChainAsk` is the face chain the kernel is working out ({ mesh, before }), so a newer click, a model
-// change or a selection change drops a late answer; `faceChainCount` numbers the answers for the `data-face-chain` hook.
-let lastChainClick = null;
-let faceChainAsk = null;
-let faceChainCount = 0;
-const DOUBLE_CLICK_MS = 400;
-const DOUBLE_CLICK_PX = 4;
-// How far a right press may move and still be a click (Fillet accepts on a right click).
-const RIGHT_CLICK_PX = 5;
-let selectUI;
-let selectView = { mesh: null, assembly: null };
 // The support face's centre marker, its latest state, and what the pointer snaps to before the first click (anchorSnap in
 // centre-snap.js: the support face's centre or a circle centre, or null).
 let centerMarker;
@@ -405,7 +380,6 @@ function profileInstant(state) {
   return instantPreview({ provider: featureProvider({ kind: 'profile-extrude', candidate: isValid(feature) ? feature : null, base: lastStep(state) ? extrusion.base ?? null : null,
     committed: committedStep(state), equal: profileEqual, build: (mesh, f) => buildProfileExtrudeProxy(mesh, f, { plane, profiles, infer: !explicit }) }), state, memo: profileCommand.memo });
 }
-let edgeLayer;
 // Split Body (Modify > Split Body): see split-ui.js. Its session lives there; main.js hands it the viewport, the editor and a few callbacks.
 // Offset Face, Draft, Scale, Split Face, Delete and Remove (modify-ui.js); Press Pull routes to it, to Fillet or to Extrude.
 // Create > Hole (create-ui.js, hole-preview.js): while the exact preview of the hole's current values is not on screen (a drag of the
@@ -432,7 +406,6 @@ let partsUI;
 let libraryOpenPending = new URLSearchParams(window.location.search).has('library');
 let libraryEnsured = false;
 let meshGroupsOn = false;
-let edgeLayerState = { selected: [], preselect: [] };
 // Resolved feature lists, newest first (resolvedOrNull), and the `features` test hook of the last document rendered (render): the
 // editor's feature lists are immutable (editor.js), so both are remembered by identity.
 let featuresHook = { features: null, text: null };
@@ -510,260 +483,6 @@ function supportFromPick(pick) {
   return { plane: face.plane, placement: { frame: face.plane, ...(name ? { name } : {}) }, face };
 }
 
-// ---- Face selection ------------------------------------------------------------
-const bodyName = (state, id) => {
-  const index = (state.mesh?.bodies ?? []).findIndex((body) => body.id === id);
-  return index < 0 ? 'Body' : `Body${index + 1}`;
-};
-// Read-only hook text, e.g. "Body2 +z" or "Body1 curved".
-const describeFace = (face, state) => `${bodyName(state, face.body)} ${face.kind === 'mesh' ? `mesh group ${face.meshGroup}` : face.normal || (face.plane ? 'flat' : 'curved')}`;
-function selectionText(faces, state) {
-  if (faces.length > 1) return `${faces.length} faces selected · Ctrl/Shift+click adds or removes · Esc clears`;
-  const [face] = faces;
-  if (face.kind === 'mesh') return `1 face selected · Mesh face group ${face.meshGroup} · ${bodyName(state, face.body)} · Esc clears`;
-  const name = FACE_NAMES[face.normal];
-  const what = name ? `${name[0].toUpperCase()}${name.slice(1)} face` : face.plane ? 'Flat face' : 'Curved face';
-  const owner = face.ref ? ` of ${displayName(state.features, face.ref.feature)}` : '';
-  return `1 face selected · ${what}${owner} · ${bodyName(state, face.body)} · Esc clears`;
-}
-// Faces are selectable whenever no command or edit session is running.
-const pickingAllowed = (state) => !sketchUI?.active && current().state.phase === 'idle' && !state.draft && !state.pending && !moveSession && !faceSession && !extrudeSession && !extrudeEmpty && !roundSession && !combineSession && !shellSession && !splitUI?.active && !modifyUI?.active && !formUI?.active && !createUI?.active && !planeSession && !inspectUI?.active && !solidAnalysisUI?.active && !assetUI?.active && !libraryUI?.active && !patternUI?.active && !alignUI?.active && !assembleUI?.active && !appearanceUI?.armed && !materialUI?.armed && !insertUI?.active && !drawingUI?.active;
-const selectionAllowed = (state) => pickingAllowed(state) && Boolean(state.mesh);
-const clearExtraSelection = () => { setSelectedVertexKeys([]); setSelectedComponentIds([]); setSelectedSketchKeys([]); preselectOther = null; };
-function setSelection(keys) {
-  sketchUI?.clearProfileSelection();
-  setSelectedKeys(keys);
-  setNotice('');
-  if (keys.length) { setSelectionList([]); setSelectedEdgeKeys([]); setSelectedPlaneId(null); clearExtraSelection(); }
-  render(editor.state);
-}
-
-// ---- Unified selection: click, step through overlapping items, rubber-band box ----------------
-// One selection spans bodies, components, faces, edges, vertices and sketch curves, filtered by the select bar. A plain click or box
-// replaces it; Ctrl/Shift+click toggles one entity; Shift+box adds and Ctrl+box toggles; Alt+click (or the Through filter's repeated
-// click at one spot) walks the overlapping entities front to back; an empty click or Esc clears.
-const currentSelection = () => ({ body: selection, component: selectedComponentIds, face: selectedKeys, edge: selectedEdgeKeys, vertex: selectedVertexKeys, sketch: selectedSketchKeys });
-const shownBodyIds = () => (selectView.mesh?.bodies ?? []).map(({ id }) => id);
-const bodiesOfComponent = (id) => (selectView.assembly ? componentRows(selectView.assembly, shownBodyIds()).find((row) => row.id === id)?.bodies ?? [] : []);
-function commitSelection(next) {
-  sketchUI?.clearProfileSelection();
-  assignSelection(next);
-  setSelectedPlaneId(null);
-  setNotice('');
-  render(editor.state);
-}
-function clearAllSelection() {
-  setPressPullArmed(false);
-  sketchUI?.clearProfileSelection();
-  setSelectedKeys([]);
-  setSelectedEdgeKeys([]);
-  setSelectionList([]);
-  setSelectedPlaneId(null);
-  insertUI?.select(null);
-  clearExtraSelection();
-  setCycleMemory(null);
-  setNotice('');
-  render(editor.state);
-}
-// A component pick selects the component and, with it, all of its bodies; the other kinds merge as they are.
-function applyPicks(picks, mode) {
-  const before = currentSelection();
-  const next = mergeSelection(before, picks.filter((pick) => pick.kind !== 'component'), mode);
-  for (const { key } of picks.filter((pick) => pick.kind === 'component')) {
-    const bodies = bodiesOfComponent(key);
-    const on = mode === 'toggle' ? !before.component.includes(key) : true;
-    if (on) {
-      if (!next.component.includes(key)) next.component = [...next.component, key];
-      next.body = [...new Set([...next.body, ...bodies])];
-    } else {
-      next.component = next.component.filter((id) => id !== key);
-      next.body = next.body.filter((body) => !bodies.includes(body));
-    }
-  }
-  return next;
-}
-const atEvent = (event) => ({ clientX: event.clientX, clientY: event.clientY, ...relativePoint(event) });
-const selectOptions = () => selectUI?.options ?? defaultSelectOptions();
-const selectionCandidates = (at, { stack = false } = {}) => gatherCandidates({ viewport, mesh: selectView.mesh, assembly: selectView.assembly, sketch: sketchUI?.idleGeometry() ?? [], options: selectOptions(), at, stack });
-const chooseAt = (event) => chooseCandidate(selectionCandidates(atEvent(event)), selectOptions());
-// The reference item the Select tool takes when nothing else is under the pointer: a construction axis or point, a Selectable canvas,
-// then a construction plane (each behind its filter). -> feature id or null.
-function referenceAt(clientX, clientY) {
-  const options = selectOptions();
-  if (kindEnabled(options, 'construction')) { const mark = pickMark(clientX, clientY); if (mark) return mark.id; }
-  if (kindEnabled(options, 'canvas')) { const canvas = insertUI?.pickCanvas(clientX, clientY); if (canvas) return canvas; }
-  if (!kindEnabled(options, 'construction')) return null;
-  const support = viewport.pickSupport(clientX, clientY, {}); // nearest only: Shift here adds to the selection, it does not pick through bodies
-  return support?.kind === 'construction' ? support.id : null;
-}
-function onSelectClick(info) {
-  const state = editor.state;
-  if (!pickingAllowed(state)) return;
-  const options = selectOptions();
-  const at = { clientX: info.clientX, clientY: info.clientY, x: info.x, y: info.y };
-  const previousClick = lastChainClick;
-  lastChainClick = null;
-  faceChainAsk = null;
-  let choice;
-  if (info.alt || options.through) {
-    const stack = candidateStack(selectionCandidates(at, { stack: true }), options);
-    const near = cycleMemory && Math.hypot(cycleMemory.x - at.x, cycleMemory.y - at.y) <= 4 ? cycleMemory : null;
-    const step = cycleNext(stack, near, info.alt ? currentSelection() : emptySelection());
-    choice = step.candidate;
-    setCycleMemory(step.memory ? { ...step.memory, x: at.x, y: at.y } : null);
-  } else {
-    setCycleMemory(null);
-    choice = chooseCandidate(selectionCandidates(at), options);
-  }
-  if (!choice) {
-    // Nothing enabled is under the pointer: a construction plane, axis or point, or a Selectable canvas may be, otherwise it is an empty click.
-    const reference = referenceAt(info.clientX, info.clientY);
-    const isImage = reference && isDisplayFeature(geometryFeatures(state).find((feature) => feature.id === reference));
-    if (isImage) { insertUI?.select(reference); setSelectedPlaneId(null); setSelectedKeys([]); setSelectedEdgeKeys([]); setSelectionList([]); clearExtraSelection(); render(editor.state); return; }
-    if (reference) {
-      setSelectedPlaneId(info.additive || selectedPlaneId !== reference ? reference : null);
-      setSelectedKeys([]);
-      setSelectedEdgeKeys([]);
-      setSelectionList([]);
-      clearExtraSelection();
-      render(editor.state);
-    } else if (!info.additive) clearAllSelection();
-    return;
-  }
-  if (choice.kind === 'face' && choice.face.round && !info.additive && !info.alt && !options.through) {
-    // A face a fillet or chamfer made reopens that round, handle and all.
-    const owner = state.features.findIndex((feature) => feature.id === choice.face.round && isRound(feature));
-    if (owner >= 0) { editRound(owner); return; }
-  }
-  const pick = { kind: choice.kind, key: choice.key };
-  // Where an edge was clicked: a Fillet of it puts its handle there, as Plasticity does (round-handle.js nearestOnEdge).
-  if (choice.kind === 'edge') setLastEdgeClick(edgeClickAt(selectableEdges(selectView.mesh).find((edge) => edge.key === choice.key), at));
-  // Double-click on an edge or a face: the first click took it as usual, the second takes its tangent chain on the same body (Shift
-  // adds it to the selection). Alt and Through steps and Ctrl toggles never chain: a repeated click there keeps its own meaning.
-  if ((choice.kind === 'edge' || choice.kind === 'face') && !info.alt && !options.through && !info.toggle) {
-    const now = performance.now();
-    const again = previousClick && previousClick.id === pickId(pick) && previousClick.mesh === selectView.mesh && now - previousClick.time <= DOUBLE_CLICK_MS
-      && Math.hypot(previousClick.x - at.x, previousClick.y - at.y) <= DOUBLE_CLICK_PX;
-    const mode = info.additive ? 'add' : 'replace';
-    if (again && choice.kind === 'face') { void selectFaceChain(choice.face, pick, mode); return; } // a third click is a plain click again
-    if (again) {
-      const chain = tangentChain(selectableEdges(selectView.mesh), choice.key).map((key) => ({ kind: 'edge', key }));
-      commitSelection(applyPicks(chain.length ? chain : [pick], mode));
-      return;
-    }
-    lastChainClick = { id: pickId(pick), x: at.x, y: at.y, time: now, mesh: selectView.mesh };
-  }
-  if (!info.additive) { commitSelection(applyPicks([pick], 'replace')); return; }
-  commitSelection(applyPicks([pick], 'toggle'));
-}
-// The second click of a face double-click: the faces of the same body joined to `face` through smooth edges, transitively, which only
-// the kernel knows exactly (inspect-kernel.js faceChain), so this waits for it. The first click has already taken the face. A late
-// answer is dropped when the model shown, the selection or the command state changed meanwhile, or another click or box came after;
-// a face the kernel cannot be asked about (a mesh face group, a record without an exact index) or a refused question gives the face.
-async function selectFaceChain(face, pick, mode) {
-  const ask = faceChainAsk = { mesh: selectView.mesh, before: JSON.stringify(currentSelection()) };
-  const report = (outcome, faces = 0) => { container.dataset.faceChain = JSON.stringify({ count: ++faceChainCount, outcome, faces }); };
-  container.dataset.faceChain = JSON.stringify({ count: faceChainCount, outcome: 'pending', faces: 0 });
-  let keys = [];
-  let outcome = 'chain';
-  if (Number.isInteger(face?.index) && Array.isArray(face.center) && face.kind !== 'mesh') {
-    try {
-      const answer = await kernel.inspect(activeDocument(), { op: 'face-chain', face: { body: face.body, index: face.index, center: face.center } });
-      keys = answer?.body === face.body ? faceChainKeys(ask.mesh?.faces, face.body, answer.faces) : [];
-    } catch (error) { outcome = error?.stale ? 'stale' : 'failed'; }
-  }
-  const current = faceChainAsk === ask && selectView.mesh === ask.mesh && pickingAllowed(editor.state) && JSON.stringify(currentSelection()) === ask.before;
-  if (faceChainAsk === ask) faceChainAsk = null;
-  if (!current || outcome === 'stale') { report('dropped'); return; }
-  // The answer starts with the double-clicked face; anything else means it was about other geometry, so the face alone is taken.
-  if (keys[0] !== pick.key) keys = [pick.key];
-  commitSelection(applyPicks(keys.map((key) => ({ kind: 'face', key })), mode));
-  report(outcome, keys.length);
-}
-function onSelectBox(rect, info) {
-  if (!pickingAllowed(editor.state)) return;
-  setLastEdgeClick(null);
-  const options = selectOptions();
-  // Whole bodies (or components); with both of those filters off, the enabled faces, edges, vertices and sketch curves.
-  const items = gatherBoxItems({ viewport, mesh: selectView.mesh, assembly: selectView.assembly, sketch: sketchUI?.idleGeometry() ?? [], options });
-  const picks = boxSelect(items, rect, options);
-  container.dataset.selectBox = JSON.stringify({ mode: rect.crossing ? 'crossing' : 'window', hits: picks.length });
-  setCycleMemory(null);
-  lastChainClick = null;
-  faceChainAsk = null;
-  if (!picks.length) return; // a box that takes nothing leaves the selection as it is
-  commitSelection(applyPicks(picks, info.toggle ? 'toggle' : info.additive ? 'add' : 'replace'));
-}
-// Pointing at a Browser row previews that entity in the viewport, and the other way round.
-function hoverEntity(entity) {
-  if (!pickingAllowed(editor.state) || (preselectOther?.kind === entity?.kind && preselectOther?.key === entity?.key)) return;
-  preselectOther = entity;
-  updateHover();
-}
-
-// ---- Hover: what follows the pointer in idle selection -------------------------------------------------------------------
-// The face, edge, vertex, body, component or sketch curve under the pointer (preselectKey, preselectEdgeKey, preselectOther) changes
-// only the pre-selection tint, the edge layer's pre-selected line and dot, the sketch layer's pre-selected curve, the Browser rows'
-// hover and four #viewport hooks. renderHover draws exactly those from what the last render worked out (hoverContext); render()
-// calls it too, so there is one implementation. A hovered construction plane, axis or point (hoverPlaneId) also restyles the
-// construction scene, its labels and marks, so that change still goes through render().
-function renderHover({ fromRender = true } = {}) {
-  const context = hoverContext;
-  if (!context) return;
-  if (!fromRender) tally('hoverUpdates');
-  const { state, selecting, picking, meshFaces, acceptedView, componentBodyMap, fx, tintShown, edgeByKey, vertexByKey, edgeBase, extrudeWaiting } = context;
-  const preselectFace = (selecting || extrudeWaiting) && preselectKey ? resolveSelection([preselectKey], meshFaces)[0] ?? null : null;
-  const preBodies = selecting && preselectOther ? (preselectOther.kind === 'body' ? [preselectOther.key] : preselectOther.kind === 'component' ? componentBodyMap.get(preselectOther.key) ?? [] : []) : [];
-  const preShown = fx ? fx.hoverFace : preBodies.length ? facesOfBodies(acceptedView, preBodies) : preselectFace;
-  if (context.idleTint) {
-    const signature = JSON.stringify([tintShown.map(faceKey), Array.isArray(preShown) ? preShown.map(faceKey) : faceKey(preShown)]);
-    if (viewport && signature !== selectionSignature) {
-      setSelectionSignature(signature);
-      viewport.setFaceSelection(tintShown, preShown);
-    }
-  }
-  const preselectEdge = selecting && preselectEdgeKey && !selectedEdgeKeys.includes(preselectEdgeKey) ? edgeByKey.get(preselectEdgeKey) ?? null : null;
-  const preVertex = selecting && preselectOther?.kind === 'vertex' && !selectedVertexKeys.includes(preselectOther.key) ? vertexByKey.get(preselectOther.key) ?? null : null;
-  edgeLayerState = {
-    selected: edgeBase.selected,
-    preselect: edgeBase.idleEdge ? (preselectEdge ? [preselectEdge.points] : []) : edgeBase.preselect,
-    vertices: edgeBase.vertices,
-    preVertex: edgeBase.idleVertex ? preVertex?.point ?? null : edgeBase.preVertex,
-  };
-  // render() repositions every overlay after this (positionOverlay draws the edge layer); on its own, only the edge layer is redrawn,
-  // and only when its pre-selection changed.
-  if (!fromRender && (edgeHoverShown?.edge !== preselectEdge || edgeHoverShown?.vertex !== preVertex)) edgeLayer?.update(edgeLayerState);
-  edgeHoverShown = { edge: preselectEdge, vertex: preVertex };
-  container.dataset.preselectEdge = preselectEdge ? preselectEdge.key : '';
-  container.dataset.preselect = preselectFace ? describeFace(preselectFace, state) : '';
-  container.dataset.preselectEntity = preselectOther ? `${preselectOther.kind}:${preselectOther.key}` : preselectFace ? `face:${faceKey(preselectFace)}` : preselectEdge ? `edge:${preselectEdge.key}` : '';
-  renderRowHover();
-  sketchUI?.setIdleSelection({
-    selected: picking ? selectedSketchKeys : [], pre: picking && preselectOther?.kind === 'sketch' ? preselectOther.key : null,
-    enabled: selectOptions().filters.sketch,
-  });
-}
-// Browser body rows under a hovered body or component (or the row the pointer is on).
-function renderRowHover() {
-  const bodies = preselectOther?.kind === 'body' ? [preselectOther.key] : preselectOther?.kind === 'component' ? bodiesOfComponent(preselectOther.key) : [];
-  document.querySelectorAll('.body-row').forEach((row) => {
-    const hover = String(bodies.includes(row.dataset.body));
-    if (row.dataset.hover !== hover) row.dataset.hover = hover;
-  });
-}
-// The hover path is valid while nothing render() reads has changed since it last ran: the same editor state and displayed mesh,
-// the same selection lists (they are replaced, never changed in place) and the same picking mode. Otherwise render() runs.
-const hoverContextCurrent = () => {
-  const context = hoverContext;
-  return Boolean(context) && context.state === editor.state && context.mesh === displayedMesh && context.picking === pickingAllowed(editor.state)
-    && context.selection === selection && context.selectedKeys === selectedKeys && context.selectedEdgeKeys === selectedEdgeKeys
-    && context.selectedVertexKeys === selectedVertexKeys && context.selectedComponentIds === selectedComponentIds && context.selectedSketchKeys === selectedSketchKeys;
-};
-// After a change of preselectKey, preselectEdgeKey or preselectOther alone.
-function updateHover() {
-  if (hoverContextCurrent()) renderHover({ fromRender: false });
-  else render(editor.state);
-}
 
 
 // The option rows of the primitive panel (a Torus's Position; a Coil's type, revolutions, pitch, angle, rotation and section), built
@@ -1067,7 +786,7 @@ try {
       previewFaceExtrude();
     },
   }));
-  edgeLayer = createEdgeLayer(edgeLayerHost, viewport);
+  setEdgeLayer(createEdgeLayer(edgeLayerHost, viewport));
   // Dragging a jointed component moves it along its joint's free motion (assemble-ui.js); this press listener runs before the
   // selection gesture, and a press that does not move is handed back as a normal selection click.
   container.addEventListener('pointerdown', (event) => {
@@ -1077,11 +796,11 @@ try {
   window.addEventListener('pointermove', (event) => { if (assembleUI?.dragMove(event)) event.stopPropagation(); }, true);
   window.addEventListener('pointerup', (event) => { void assembleUI?.dragEnd(event); }, true);
   window.addEventListener('pointercancel', () => { assembleUI?.dragCancel(); }, true);
-  selectUI = createSelectUI({
+  setSelectUI(createSelectUI({
     container, canvas: viewport.canvas, bar: selectMenu, trigger: selectMenuButton, box: $('#select-box'),
     allowed: () => pickingAllowed(editor.state),
     onClick: onSelectClick, onBox: onSelectBox, onOptions: () => { setCycleMemory(null); render(editor.state); }, onClear: () => clearAllSelection(),
-  });
+  }));
   setRoundGizmo(createRoundGizmo(roundGizmoHost, viewport, {
     onStart(id) {
       if (!roundSession && armedEdges) startAutoRound();
@@ -1426,7 +1145,7 @@ function render(state, { drag: dragging = false } = {}) {
   const acceptedHidden = hiddenBodySet(assembly, acceptedIds);
   const acceptedView = filterMeshBodies(state.mesh, acceptedHidden);
   const viewOfState = state.mesh && acceptedView !== state.mesh ? { ...state, mesh: acceptedView } : state;
-  selectView = { mesh: acceptedView, assembly };
+  setSelectView({ mesh: acceptedView, assembly });
   if (!dragging) {
     solidAnalysisUI?.sync(kernelState !== 'ready' || Boolean(viewportError));
     assetUI?.sync(state, { unavailable: kernelState !== 'ready' || Boolean(viewportError) });
@@ -1671,7 +1390,7 @@ function render(state, { drag: dragging = false } = {}) {
   // one that no longer exists, or a component whose bodies are no longer all selected, drops out.
   const vertexByKey = new Map(vertexRecords(acceptedView).map((vertex) => [vertex.key, vertex]));
   if (Boolean(sketchUI?.active) || phase !== 'idle' || state.draft || moveSession || faceSession || extrudeSession || extrudeEmpty || roundSession || combineSession || shellSession || splitUI?.active || modifyUI?.active || formUI?.active || createUI?.active || planeSession) {
-    setSelectedVertexKeys([]); setSelectedComponentIds([]); setSelectedSketchKeys([]); preselectOther = null;
+    setSelectedVertexKeys([]); setSelectedComponentIds([]); setSelectedSketchKeys([]); setPreselectOther(null);
   } else {
     if (selectedVertexKeys.some((key) => !vertexByKey.has(key))) setSelectedVertexKeys(selectedVertexKeys.filter((key) => vertexByKey.has(key)));
     setSelectedComponentIds(selectedComponentIds.filter((id) => (componentBodyMap.get(id) ?? []).length && componentBodyMap.get(id).every((body) => selection.includes(body))));
@@ -2158,13 +1877,13 @@ function render(state, { drag: dragging = false } = {}) {
     if (selectedSketchKeys.some((key) => !curveKeys.has(key))) setSelectedSketchKeys(selectedSketchKeys.filter((key) => curveKeys.has(key)));
   }
   // Everything above that the pointer's hover does not change, for renderHover (here and on its own from the hover handlers).
-  hoverContext = {
+  setHoverContext({
     state, mesh: displayedMesh, picking, selecting, meshFaces, acceptedView, componentBodyMap, fx, tintShown, edgeByKey, vertexByKey, edgeBase,
     idleTint: !(extrudeTinting || modifying || splitting || panelUI || pattering || shelling),
     // The empty Extrude pre-selects the flat face a click would extrude, through the same narrow hover path.
     extrudeWaiting,
     selection, selectedKeys, selectedEdgeKeys, selectedVertexKeys, selectedComponentIds, selectedSketchKeys,
-  };
+  });
   renderHover();
   positionOverlay();
   // A handle drag changes no selection: the select bar, the quick commands and the command-flow state wait for the full render.
@@ -3841,7 +3560,7 @@ if (viewport) {
       const planeId = !navigating && !choice && !overProfile ? referenceAt(event.clientX, event.clientY) : null;
       if (key !== preselectKey || edgeKey !== preselectEdgeKey || planeId !== hoverPlaneId || other?.kind !== preselectOther?.kind || other?.key !== preselectOther?.key) {
         const planeChanged = planeId !== hoverPlaneId;
-        setPreselectKey(key); setPreselectEdgeKey(edgeKey); setHoverPlaneId(planeId); preselectOther = other;
+        setPreselectKey(key); setPreselectEdgeKey(edgeKey); setHoverPlaneId(planeId); setPreselectOther(other);
         if (planeChanged) render(editor.state);
         else updateHover();
       }
@@ -3876,7 +3595,7 @@ if (viewport) {
     if (planeSession?.hover) { planeSession.hover = null; render(editor.state); }
     if (preselectKey || preselectEdgeKey || hoverPlaneId || (preselectOther && !selectUI?.boxing)) {
       const planeChanged = Boolean(hoverPlaneId);
-      setPreselectKey(null); setPreselectEdgeKey(null); setHoverPlaneId(null); preselectOther = null;
+      setPreselectKey(null); setPreselectEdgeKey(null); setHoverPlaneId(null); setPreselectOther(null);
       if (planeChanged) render(editor.state);
       else updateHover();
     }

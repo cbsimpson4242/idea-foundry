@@ -7,6 +7,7 @@ import { exerciseDrawingDocuments, exerciseDrawingTiming } from './drawing-docum
 import { exerciseDrawingExportBound, exerciseDrawingNotes } from './drawing-notes-browser.js';
 import { exerciseDrawingMessages } from './drawing-messages-browser.js';
 import { exerciseDrawingDimensions, exerciseDrawingEmptyViews, exerciseDrawingKeyway } from './drawing-dimensions-browser.js';
+import { exerciseDrawingChoices } from './drawing-choices-browser.js';
 import { browserModes } from './browser-modes.js';
 
 // The Drawing workspace (docs/DRAWINGS.md): a sheet, a base view and two projected views placed with the pointer, the views following
@@ -14,7 +15,8 @@ import { browserModes } from './browser-modes.js';
 // document tabs, recovery after a reload, and the timing of ten views of a 40-body assembly with Stop; notes of what a sheet leaves out
 // (a body gone, a failed step, the timeline rolled back) on screen and in every export; and an export of more views than the result
 // cache keeps; and where the workspace's messages show (docs/MESSAGES.md); dimensions and notes placed, dragged, edited and following
-// the model. In the development server and the production build. The timing numbers are printed (TIMING lines).
+// the model; the drawing decisions (PROJ in a pictorial view, the units line, Ø / R switched, Delete View) in first and third angle.
+// In the development server and the production build. The timing numbers are printed (TIMING lines).
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium', chromiumSandbox: true, headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 await mkdir('.cache', { recursive: true });
 try {
@@ -58,6 +60,14 @@ try {
       await exerciseDrawingEmptyViews(page, directory);
       if (errors.length) throw new Error(errors.join('\n'));
       console.log(`PASS ${mode}: views that draw no bodies (a body gone, only a mesh, the timeline at its start): their dimensions and leaders lost, drawn and exported, found again with the bodies; a click away from a note being typed keeps it and starts no other; a note typed when another tab is shown is kept in its own document`);
+      // The drawing decisions in a fresh page: the exercises above leave many document tabs open, each with its own engines.
+      await page.goto(`http://127.0.0.1:${server.httpServer.address().port}`);
+      await page.waitForSelector('#status[data-state="ready"]', { timeout: 60000 });
+      for (const projection of ['first', 'third']) {
+        await exerciseDrawingChoices(page, directory, { projection });
+        if (errors.length) throw new Error(errors.join('\n'));
+        console.log(`PASS ${mode}: drawing decisions in ${projection} angle: a distance in an isometric view marked PROJ on screen and in the SVG; the units line where the export writes it; Ø switched to R and back by Undo; Delete View saying it takes its dimension, one Undo bringing both back`);
+      }
       // A page that keeps only two view results: an export of eight views still finds every one.
       await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?drawing-results=2`);
       await page.waitForSelector('#status[data-state="ready"]', { timeout: 60000 });

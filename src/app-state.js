@@ -31,3 +31,32 @@ export let drag = null;
 export function setDrag(value) { drag = value; }
 export let positionDrag = null;
 export function setPositionDrag(value) { positionDrag = value; }
+export let sketchUI;
+export function setSketchUI(value) { sketchUI = value; }
+export let viewport;
+export function setViewport(value) { viewport = value; }
+export let viewportError = '';
+export function setViewportError(value) { viewportError = value; }
+export let gizmoField;
+export function setGizmoField(value) { gizmoField = value; }
+export let combineSession = null;
+export function setCombineSession(value) { combineSession = value; }
+export let notice = '';
+export function setNotice(value) { notice = value; }
+export let splitUI;
+export function setSplitUI(value) { splitUI = value; }
+export let modifyUI;
+export function setModifyUI(value) { modifyUI = value; }
+export let pressPullArmed = false;
+export function setPressPullArmed(value) { pressPullArmed = value; }
+export let inspectUI;
+export function setInspectUI(value) { inspectUI = value; }
+export let assetUI;
+export function setAssetUI(value) { assetUI = value; }
+export let libraryUI;
+export function setLibraryUI(value) { libraryUI = value; }
+export let highlighted;
+export function setHighlighted(value) { highlighted = value; }
+
+// ---- Where the pointer last was over the canvas (main.js's canvas listeners keep it up to date) ----
+export const lastPointer = { x: 0, y: 0, inside: false, shift: false };

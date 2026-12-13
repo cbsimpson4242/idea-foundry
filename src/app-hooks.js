@@ -4,7 +4,21 @@
 
 export let canStartCommand;
 export let render;
+export let messageField;
+export let refuse;
+export let noteInPanel;
+export let renderGizmoField;
+export let confirmAndRefocus;
+export let cancelAll;
+export let confirm;
+export let current;
+export let toNumber;
+export let setInput;
+export let selectionAllowed;
+export let roundLineText;
+export let relativePoint;
+export let editable;
 
 export function provideHooks(hooks) {
-  ({ canStartCommand, render } = hooks);
+  ({ canStartCommand, render, messageField, refuse, noteInPanel, renderGizmoField, confirmAndRefocus, cancelAll, confirm, current, toNumber, setInput, selectionAllowed, roundLineText, relativePoint, editable } = hooks);
 }

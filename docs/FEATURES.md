@@ -325,8 +325,8 @@ Run the browser suites with `npm run test:browser:component-inspect` (set `CHROM
 ## Instances (Copy, Paste, Paste New, Make Independent)
 
 One component placed several times, where every placement follows the definition's edits (Fusion's occurrences). Stage A1 of
-[INSTANCES.md](INSTANCES.md); the component pattern, the bill of materials, edits picked on an instance, instances of linked parts and
-STEP instancing come later (A2, A3).
+[INSTANCES.md](INSTANCES.md) and, from A2, Pattern ▸ Components (below and *Pattern tools*); the bill of materials, edits picked on an
+instance, instances of linked parts and STEP instancing come later (A2, A3).
 
 - **Copy / Paste.** Select a component (its Browser row, or bodies of it) and press **Ctrl+C**, then **Ctrl+V**: an *Instance* step
   places its bodies again, as a new component named `Bracket:2` (`Bracket:3`, … the first free name) beside the original, and Move
@@ -354,8 +354,11 @@ STEP instancing come later (A2, A3).
   definition or the instances are made independent.
 - **The Browser** marks an instance component (⧉, *Instance of Bracket*) and a definition (⧉ with the count, *Definition of 2
   instances*). Visibility, colour, name and grounding are each instance's own (ordinary component metadata).
-- **Files.** A project with an Instance, Make Independent or Make Definition step is file version 25; any other project is written as
-  before. Copies, patterns and insertions in older files stay what they were: nothing is converted.
+- **Pattern ▸ Components** (A2). Pattern's Object Type **Components** repeats components as instances: each instance of the layout
+  places the picked components' bodies again, as new components `Bracket:2`, `Bracket:3`, … that follow every edit of `Bracket`,
+  exactly as pasted instances do (marks, moves, Make Independent, Make Definition, Paste New, Delete Component). See *Pattern tools*.
+- **Files.** A project with an Instance, Make Independent or Make Definition step is file version 25, one with a Components pattern
+  version 26; any other project is written as before. Copies, patterns and insertions in older files stay what they were: nothing is converted.
 - **The engine.** An instance body is a real body: its definition's shape under the instance's placement (shared geometry when the
   placement only translates), with face names under the Instance step's prefix (`f7:copy#f1:end`) and its own id `f7:f1`. Step
   reuse treats every step after the first instance as reading every body, so it replays what a definition edit may reach.
@@ -1192,6 +1195,18 @@ repeat operations rather than their resulting stock. Removable object chips
 retain selected identities. A face with unique provenance can choose its feature;
 ambiguous faces ask for a timeline tile instead of substituting the owning body.
 
+- **Components** (Object Type, docs/INSTANCES.md A2): click a body of a component, or its Browser row, to pick the component
+  (again to drop it). Each instance of the pattern is an *instance* of each picked component, not a copy: a new component named
+  `Bracket:2`, `Bracket:3`, … (the first free names) owning bodies `<pattern>:<instance>:<body>`, which follow every later edit of
+  the definition (`Bracket`), as pasted instances do; the panel says so (*Makes 3 instances of Bracket that follow every edit of the
+  definition*). Rectangular, Circular and Path layouts, both distributions and modes, suppression and expressions all apply. The
+  step and the instances' components are one Undo step. Editing the step (quantity, spacing, suppression) keeps the components of the
+  instances that remain, with their names, colours, visibility and grounding, adds components for new instances and removes those of
+  instances that are gone (a component of the pattern that the user has since given other bodies stays). Refused with the reason: a
+  body in no component (the root), a component with sub-components, a component holding a mesh body, the pattern's own instances,
+  and more than 1000 instance bodies. A picked instance (`Bracket:2`) places its definition again from where that instance is.
+  Bodies and Features patterns are unchanged: they still make independent copies (and a Bodies pattern of an instance is refused).
+  A file with a Components pattern is version 26.
 - Rectangular: one/two independent references, quantities, signed distances,
   Spacing/Extent and One Direction/Symmetric. Choose origin axes, straight body
   edges, construction axes or finished sketch lines (the same picker as the circular

@@ -1,11 +1,11 @@
 # Instances
 
 One component placed several times, each placement following the definition's edits (Fusion's occurrences). This document
-describes what is built: stage C1 (shared geometry for rigid motions) and stage A1 (instance steps, Copy / Paste, Make Independent,
-Make Definition). How it behaves for the user: docs/FEATURES.md, *Instances*. Later stages, not built yet:
+describes what is built: stage C1 (shared geometry for rigid motions), stage A1 (instance steps, Copy / Paste, Make Independent,
+Make Definition) and, of stage A2, Pattern > Components. How it behaves for the user: docs/FEATURES.md, *Instances* and *Pattern
+tools*. Later stages, not built yet:
 
-- **A2**: edits picked on an instance go to the definition ("edits all N instances"), Pattern > Components (a pattern that makes
-  instances), Inspect > Bill of Materials.
+- **A2** (the rest): edits picked on an instance go to the definition ("edits all N instances"), Inspect > Bill of Materials.
 - **A3**: inserting a linked part that is already in the document as an instance of the first insertion; STEP export writing one part
   placed several times; 3MF build items.
 - Not planned now: nested instances (an instance of a component holding instances), Edit In Place, mirrored instances, converting
@@ -88,6 +88,62 @@ the Browser marks (`component-ui.js` hooks `instanceOf`, `instanceMenu`, `before
 split of a definition, Make Independent, Make Definition, step reuse, previews, checkpoints and the geometry cache against a cold
 rebuild), `tests/instance.test.js` (recipe, names, Paste rules, the file version and round trip), `npm run test:browser:instances`
 (Copy, Paste, Paste New, Make Independent, Undo and Delete Component of a definition in the app).
+
+## A2: Pattern > Components
+
+### Step (`src/pattern.js`, `src/component-pattern.js`)
+
+A Solid Pattern with `objectType: 'components'`: `objects` are the picked component ids, `bodies` the bodies they own at the step (as
+Move stores `components` beside `bodies`). Every other field is the pattern recipe (docs/PATTERN_CONTRACT.md): rectangular, circular
+and path layouts, distributions, modes, suppression, expressions. `objects` are metadata: the timeline's reference graph reads the
+step's sources from `bodies` (`timeline.js featureReferences`), and the step changes none of the bodies it places again, so a later
+step on the definition does not depend on it (`dependencyGraph`), as for an Instance step. Project version 26 is written only when a
+document has one (`project.js`); every other document keeps its version.
+
+### Engine (`src/instance-kernel.js` `patternInstances`)
+
+The step is handled by `guard` before any other rule, as an instance step for each instance of its layout (`kit.patternLayout`:
+`patternTransforms` with the step's references resolved, as a Bodies pattern resolves them). For each non-seed, unsuppressed
+instance `k` and each body `b`:
+
+- an instance body `<pattern>:<k>:<b>` (the id a Bodies pattern gives its copy), `instance: { of, prefix: <pattern>, key: k, place }`;
+- `place` is the instance transform as `{ R, t }` (`patternPlacement`), composed with `b`'s own placement when `b` is itself an
+  instance (its definition is placed again from where `b` is, as Paste does);
+- its faces carry the definition's names under the instance, `<pattern>#<k>:<name>` (`topology-names.js instanceNames`, the names
+  a Bodies pattern's copy gets), so a quantity or suppression change renames no instance that remains;
+- every body carries the layout (`patterns`), so `mesh.patterns` drives the panel's handles and suppression as for any pattern.
+
+From then on the instance is an A1 instance: it follows its definition after every step, moves on its own, is refused by steps that
+would change it, becomes independent with Make Independent, Move with Create Copy or Paste New, and may become the definition.
+`mesh.instances` entries carry `key`. Refused at the step: a missing body, a mesh body, more than 1000 instance bodies, a generated id
+that exists; at a later step, as in A1, removing or splitting the definition. Step reuse replays the step and every step after it
+(`stepReach` gives a Components pattern no narrower reach).
+
+### Metadata (`component-pattern.js`, `pattern-ui.js`)
+
+Each instance of each picked component has its own component, id `<pattern>:<k>:<component>` (stable through quantity and
+suppression edits), named as Paste names an instance (`Bracket:2`, the first free name), under the picked component's parent. The
+panel commits them with the step (`editor.apply(feature, { metadata })`, one Undo step): `componentPatternAssembly` keeps the
+components of instances that remain (name, colour, visibility, grounding), adds components for new instances and removes those of
+instances that are gone, unless the user has since given one other bodies or child components. Picking (`componentPatternSources`)
+refuses the root, a component with sub-components, one with a mesh body or no bodies at the step, and the pattern's own results. An
+existing step keeps the bodies it stored while its components are unchanged.
+
+### Tests
+
+`tests/component-pattern.test.js` (recipe, placement against `transformPatternPoint`, picking rules, components through quantity and
+suppression edits, the reference graph, version 26 and the round trip), `tests/component-pattern-kernel.test.js` (placement and names,
+circular against a Bodies pattern, edits before and after, quantity and suppression, moves, Move copies, Make Independent and Make
+Definition, a pattern of an instance, refusals, deletion impact, step reuse, previews, checkpoints and the geometry cache against a
+cold rebuild, Bodies and Features patterns unchanged), `npm run test:browser:component-pattern` (the panel in the app: refusal,
+Browser pick, preview, OK, Undo/Redo, quantity edit, Esc, suppression, an edit of the definition).
+
+### Known limits of Pattern > Components
+
+- Components with sub-components (nested instances) are refused, as in A1.
+- Deleting or suppressing the step in the timeline does not change the metadata: its components stay in the Browser, without bodies.
+- A component the step made keeps its id when unsuppressed again, but a new component (fresh name and colour) when it was removed.
+- Rotated placements copy geometry (C1: only translations share it).
 
 ### Known limits of A1
 

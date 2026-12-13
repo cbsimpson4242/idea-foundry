@@ -25,8 +25,11 @@ const requiredSlots = (method) => slotsOf(method).filter(({ optional }) => !opti
 export function createConstructionTool() {
   let method = 'offset';
   let refs = {};
-  // The persistent names of faces picked for plane slots (face-names.js), by slot; and of the edges, vertices and curved faces picked
-  // for fixed snapshots ({ body, name, meets? }: the step's `refNames`), by slot.
+  // The persistent names of faces picked for plane slots (face-names.js), by slot: the step's `faceNames`, which a construction plane's
+  // kernel reads and an axis's or point's does not (written for those as the version before their names wrote them, never read); and
+  // the names a step follows that a plane's `faceNames` does not hold ({ body, name, meets? }: the step's `refNames`), by slot: of the
+  // edges, vertices and curved faces picked for fixed snapshots, and on an axis or a point of the face picked for a plane slot or of a
+  // point on a face ({ body, name }, the face's name without its body).
   let names = {};
   let items = {};
   let active = 0;
@@ -131,8 +134,10 @@ export function createConstructionTool() {
       delete names[key];
       delete items[key];
       if (name && kind === 'plane' && (ref.face || ref.frame)) names[key] = structuredClone(name);
-      else if (name && kind === 'facepoint' && ref.plane?.frame) names[key] = structuredClone(name);
-      else if (name?.name && snapshotOf(ref)) items[key] = structuredClone(name);
+      if (spec().result !== 'plane' && name?.faces && name.body && ((kind === 'plane' && ref.frame) || (kind === 'facepoint' && ref.plane?.frame))) {
+        const { body, ...face } = structuredClone(name);
+        items[key] = { body, name: face };
+      } else if (name?.name && snapshotOf(ref)) items[key] = structuredClone(name);
       const open = slots.findIndex((slot, position) => position > at && refs[slot.key] === undefined && !slot.optional);
       active = open >= 0 ? open : complete() ? -1 : firstEmpty();
       return true;

@@ -33,7 +33,9 @@
 //   - a Move's and an Align's references picked on a body (move-refs.js): `name` beside the guarded index, count and `at` (an edge
 //     name on an edge, a vertex with `meets`, an edge's midpoint or a circle's centre; a face name without `body` on a face);
 //   - a construction plane's, axis's or point's fixed snapshots of a body's edge, vertex or curved face: `refNames: { [slot]: { body,
-//     name, meets? } }` beside the strict slot references; an axis's or point's plane slots picked on a face: `faceNames`, as a plane's.
+//     name, meets? } }` beside the strict slot references; an axis's or point's plane slots picked on a face (and the face of a point
+//     on a face): `refNames: { [slot]: { body, name } }` (an axis's or point's `faceNames`, written as the version before wrote it, is
+//     not read).
 //
 // The kernel finds the named face on the bodies the step sees (face-names-kernel.js). When it is found and it is no longer where the
 // reference's stored values say (its plane, or its index and centre), the step's stored values are brought up to date with the face
@@ -364,17 +366,18 @@ export function namedReferences(feature) {
         patch: (step, found) => setPath(step, path, found.value) });
     }
   }
-  // A construction axis's or point's plane slots picked on a face (`faceNames`, as a plane's: Axis Through Two Planes, Axis
-  // Perpendicular to Face at Point, Point Through Three Planes, Point at Edge and Plane) and the face of Axis Perpendicular at Point
-  // (`support: { plane, at }`, whose name is `faceNames.support`): plane references, found and brought up to date as a plane's are.
-  if ((feature.type === 'axis' || feature.type === 'point') && feature.faceNames && typeof feature.faceNames === 'object') {
-    for (const [slot, name] of Object.entries(feature.faceNames)) {
+  // A construction axis's or point's plane slots picked on a face (Axis Through Two Planes, Axis Perpendicular to Face at Point, Point
+  // Through Three Planes, Point at Edge and Plane) and the face of Axis Perpendicular at Point (`support: { plane, at }`): the face's
+  // name is a `refNames` entry of the slot ({ body, name }), and the slot's plane is found and brought up to date as a plane's is. An
+  // axis's or point's `faceNames` is never read: the version before these names wrote it for those slots without reading it (nor
+  // bringing the planes up to date), so a file it saved keeps its planes where it stored them, as there.
+  if ((feature.type === 'axis' || feature.type === 'point') && feature.refNames && typeof feature.refNames === 'object') {
+    for (const [slot, entry] of Object.entries(feature.refNames)) {
       const held = feature[slot];
-      const nested = Boolean(held?.plane) && Array.isArray(held.at);
-      const ref = nested ? held.plane : held;
-      if (!ref || typeof ref !== 'object' || !name?.body || !(ref.face || ref.frame)) continue;
-      out.push({ kind: 'plane', body: name.body, name, ref, slot,
-        patch: (step, found) => (nested ? { ...step, [slot]: { ...step[slot], plane: { frame: found.plane } } } : { ...step, [slot]: { frame: found.plane } }) });
+      const face = faceSlotOf(held);
+      if (!face || !entry?.name || typeof entry.body !== 'string') continue;
+      out.push({ kind: 'plane', body: entry.body, name: { ...entry.name, body: entry.body }, ref: face.plane, slot,
+        patch: (step, found) => (face.nested ? { ...step, [slot]: { ...step[slot], plane: { frame: found.plane } } } : { ...step, [slot]: { frame: found.plane } }) });
     }
   }
   const placement = feature.placement;
@@ -498,6 +501,14 @@ const MOVE_ENTITIES = { vertex: 'vertex', midpoint: 'edge', center: 'edge', edge
 const CONSTRUCTION_TYPES = new Set(['plane', 'axis', 'point']);
 // Where a construction step keeps the reference of a slot: Plane Through Three Points' points are `p0`..`p2` of `points`.
 export const slotPath = (slot) => (/^p[0-2]$/.test(slot) ? ['points', Number(slot.slice(1))] : [slot]);
+// A construction axis's or point's plane slot picked on a face: { plane: the slot's `{ frame }`, nested } for a plane slot's `{ frame }`
+// and a point on a face's `{ plane: { frame }, at }` (`nested`); null for every other reference.
+export function faceSlotOf(ref) {
+  if (!ref || typeof ref !== 'object' || Array.isArray(ref)) return null;
+  if (Object.keys(ref).length === 1 && ref.frame) return { plane: ref, nested: false };
+  if (Object.keys(ref).length === 2 && ref.plane && typeof ref.plane === 'object' && Object.keys(ref.plane).length === 1 && ref.plane.frame && Array.isArray(ref.at)) return { plane: ref.plane, nested: true };
+  return null;
+}
 // The body item a construction snapshot stands on: { entity, want } for a straight edge's `segment`, a circular edge's `curve`, a
 // vertex's `xyz` and a curved face's `surface`; null for every other reference.
 export function snapshotOf(ref) {
@@ -509,13 +520,17 @@ export function snapshotOf(ref) {
   return null;
 }
 // A construction step's `refNames` (see namedReferences), checked: each slot holds a snapshot reference, and its entry names that
-// snapshot's item on one body (an edge name for an edge or a vertex, with `meets` for a vertex; a face name without `body` for a face).
-export function validRefNames(feature, slots) {
+// snapshot's item on one body (an edge name for an edge or a vertex, with `meets` for a vertex; a face name without `body` for a face);
+// or (`faceSlots`: an axis's or point's plane and point-on-a-face slots) a plane picked on a face (faceSlotOf), and its entry names
+// that face ({ body, name }, a face name without `body`).
+export function validRefNames(feature, slots, faceSlots = new Set()) {
   const names = feature.refNames;
   if (!names || typeof names !== 'object' || Array.isArray(names) || !Object.keys(names).length) return false;
   return Object.entries(names).every(([slot, entry]) => {
     if (!slots.has(slot) || !entry || typeof entry !== 'object' || Array.isArray(entry) || !isId(entry.body)) return false;
-    const shape = snapshotOf(slotPath(slot).reduce((value, key) => value?.[key], feature));
+    const ref = slotPath(slot).reduce((value, key) => value?.[key], feature);
+    if (faceSlots.has(slot)) return Boolean(faceSlotOf(ref)) && Object.keys(entry).every((key) => ['body', 'name'].includes(key)) && validFaceName(entry.name, { body: false });
+    const shape = snapshotOf(ref);
     if (!shape) return false;
     if (!Object.keys(entry).every((key) => ['body', 'name', ...(shape.entity === 'vertex' ? ['meets'] : [])].includes(key))) return false;
     if (shape.entity === 'face') return validFaceName(entry.name, { body: false });

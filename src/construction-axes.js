@@ -3,7 +3,7 @@ import {
   isCenterRef, isLineRef, isPathRef, isPlaneRef, isPointRef, isRevolvedRef, resolveCenter, resolveLine, resolvePath, resolvePoint,
   resolveRevolved, resolveSupport,
 } from './construction.js';
-import { validFaceName, validRefNames } from './face-names.js';
+import { validRefNames } from './face-names.js';
 
 // Construction axes and points (Fusion's Construct menu): reference geometry that is a timeline feature but never a body.
 //   { id, type: 'axis',  method, ...references }            resolves to `line: { point, dir }` (and `extent: { a, b }` to draw)
@@ -111,14 +111,11 @@ export function validateAxisPoint(feature) {
     }
     default:
   }
-  // The persistent names of the faces picked for plane slots (and the face of a point on a face: `support`), and of the edges,
-  // vertices and curved faces picked for fixed snapshots (face-names.js validRefNames).
-  if (feature.faceNames !== undefined) {
-    const slots = new Set(AXIS_POINT_SPECS[feature.method].slots.filter(({ kind }) => kind === 'plane' || kind === 'facepoint').map(({ key }) => key));
-    need(Boolean(feature.faceNames) && typeof feature.faceNames === 'object' && !Array.isArray(feature.faceNames) && Object.keys(feature.faceNames).length > 0
-      && Object.entries(feature.faceNames).every(([slot, name]) => slots.has(slot) && feature[slot] !== undefined && validFaceName(name, { body: true })), `The face names of this ${isAxis(feature) ? 'axis' : 'point'} are not valid.`);
-  }
-  if (feature.refNames !== undefined) need(validRefNames(feature, new Set(axisPointReferences(feature).map(([slot]) => slot))), `The reference names of this ${isAxis(feature) ? 'axis' : 'point'} are not valid.`);
+  // An axis's or point's `faceNames` (the names of the faces picked for its plane slots, which the version before these names wrote
+  // and neither read nor checked) is not read, and not checked either: any file that version opened opens. The names it follows are
+  // in `refNames`: of the edges, vertices and curved faces picked for fixed snapshots, and of the faces picked for its plane slots
+  // and for a point on a face (face-names.js validRefNames).
+  if (feature.refNames !== undefined) need(validRefNames(feature, new Set(axisPointReferences(feature).map(([slot]) => slot)), new Set(AXIS_POINT_SPECS[feature.method].slots.filter(({ kind }) => kind === 'plane' || kind === 'facepoint').map(({ key }) => key))), `The reference names of this ${isAxis(feature) ? 'axis' : 'point'} are not valid.`);
 }
 
 // The references a feature holds, as [slot, ref] pairs in the panel's order.

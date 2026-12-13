@@ -12,7 +12,7 @@ import { storedFaceName } from './face-names.js';
 //   model shown: its edge records name a picked vertex).
 // -> { kind, ref, hover, name? } with `hover` what to highlight: { construction } | { edge } | { face } | { point } | { ref } |
 // { samples }, and `name` the persistent name stored beside a snapshot of a named item (move-pick.js snapshotName) or, for a point on
-// a face, the face's name.
+// a face, the face's name (with its body, as a plane slot's; construction-tool.js keeps it in the slot's `refNames` entry).
 export function constructCandidate(kind, event, env) {
   const found = candidateOf(kind, event, env);
   if (!found || found.name) return found;
@@ -92,7 +92,10 @@ function candidateOf(kind, event, env) {
     const at = plane && viewport.pointOnPlane(x, y, plane);
     if (!at) return null;
     const round = (value) => Math.round(value * 1e6) / 1e6 + 0;
-    // A point on a named face stores the face's name (the step's `faceNames`), so the point rides along when the face moves.
+    // A point on a named face stores the face's name (the slot's `refNames` entry). The kernel then brings the stored plane up to date
+    // with the face's plane and keeps the stored point (`at`, in the plane's own coordinates): the axis follows the face along its
+    // normal and turns with it, but does not follow the face sliding within its plane (a face moved or resized sideways leaves the
+    // axis where it was, which may then be off the face).
     const name = support.kind === 'face' && !support.face.ref && ref.frame ? storedFaceName(support.face.name, support.face.body) : null;
     return { kind, ref: { plane: ref, at: at.map(round) }, hover: support.kind === 'face' ? { face: support.face } : support.kind === 'origin' ? { origin: support.name } : { construction: support.id }, ...(name ? { name } : {}) };
   }

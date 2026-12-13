@@ -4,8 +4,9 @@
 // and after upstream edits (a resize, a hole inserted, a chamfer adding edges so the indices shift, a direction reversed). Each
 // unnamed reference must give here what it gave there: the moved block's box, the resolved line, point or plane, nothing brought up
 // to date, or the same refusal. A construction plane's face names were stored and followed then too, and still are, the same way.
-// A construction axis's or point's face names were stored then but not read (only a plane's were): with nothing edited upstream they
-// give what they gave; after an edit that moves the face they now follow it (tests/move-names.test.js).
+// A construction axis's or point's face names were stored then but not read (only a plane's were), and still are not: the planes stay
+// where that version stored them after every edit, as there (this version follows the names it stores in `refNames` instead:
+// tests/move-names.test.js, tests/construction-face-names.test.js).
 import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
 import { readFile } from 'node:fs/promises';
@@ -24,8 +25,7 @@ for (const [id, item] of Object.entries(recorded.cases)) {
   });
   const faceNamed = Boolean(item.picked.step.faceNames);
   if (!faceNamed) continue;
-  test(`${id}: as that version picked it (with its face names), it resolves as there${item.kind === 'plane' ? '' : ' while nothing upstream moves the face'}`, () => {
-    if (item.kind === 'plane') assert.deepEqual(runs(item.picked.step, item.kind), item.picked.results);
-    else assert.deepEqual(runs(item.picked.step, item.kind, ['model']), { model: item.picked.results.model });
+  test(`${id}: as that version picked it (with its face names), it resolves as there, before and after each upstream edit`, () => {
+    assert.deepEqual(runs(item.picked.step, item.kind), item.picked.results);
   });
 }

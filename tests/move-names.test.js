@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { evaluateDocument, initializeKernel } from '../src/kernel.js';
 import { resolveFeatures, validateFeature } from '../src/document.js';
 import { centerRef, edgeLineRef, faceAxisRef, faceCenterRef, faceRefOf, midpointRef, namedRef, otherEdgeAt, snapshotName, vertexRef } from '../src/move-pick.js';
-import { applyFaceRefresh, fullNamesVersion, namedReferences, slotPath, storedFaceName } from '../src/face-names.js';
+import { applyFaceRefresh, faceSlotOf, fullNamesVersion, namedReferences, slotPath, storedFaceName } from '../src/face-names.js';
 import { curveFromSamples, edgeReference, surfaceReference } from '../src/construction.js';
 import { createConstructionTool } from '../src/construction-tool.js';
 import { parseProject, projectVersionFor, serializeProject } from '../src/project.js';
@@ -38,24 +38,25 @@ const namedMove = (mesh, step) => MOVE_PATHS.reduce((out, path) => (at(out, path
 const edgeRecord = (mesh, ref) => (ref.segment
   ? mesh.edges.find((edge) => (near(edge.a, ref.segment.a) && near(edge.b, ref.segment.b)) || (near(edge.a, ref.segment.b) && near(edge.b, ref.segment.a)))
   : mesh.edges.find((edge) => edge.curve === 'CIRCLE' && edge.body === ref.curve.body && near(curveFromSamples(edge.points, edge.body).curve.center, ref.curve.center)));
-// A construction step with the names its pickers store (construct-scene.js / main.js: snapshotName beside each snapshot, and a
-// point on a face's face name).
+// A construction step with the names its pickers store (construct-scene.js / main.js: snapshotName beside each snapshot; on an axis or
+// a point, a plane slot's face and a point on a face's face in `refNames` too, its `faceNames` as the version before wrote them).
 function namedConstruction(mesh, step) {
   const slots = step.method === 'threePoints' ? ['p0', 'p1', 'p2'] : Object.keys(step).filter((key) => !['id', 'type', 'method', 'faceNames', 'distance', 'angle', 'position', 'along'].includes(key));
-  const refNames = {}, faceNames = { ...(step.faceNames ?? {}) };
+  const refNames = {};
+  const faceOf = (frame) => mesh.faces.find((item) => item.plane && sameJSON(item.plane, frame));
   for (const slot of slots) {
     const ref = at(step, slotPath(slot));
     let name = null;
     if (ref?.segment || ref?.curve) name = snapshotName(mesh, ref, { edge: edgeRecord(mesh, ref) });
     else if (ref?.xyz) name = snapshotName(mesh, ref, { body: mesh.edges.find((edge) => near(edge.a, ref.xyz) || near(edge.b, ref.xyz))?.body });
     else if (ref?.surface) name = snapshotName(mesh, ref, { face: mesh.faces.find((face) => face.body === ref.surface.body && face.axis?.kind === ref.surface.kind) });
-    else if (ref?.plane?.frame && Array.isArray(ref.at)) {
-      const face = mesh.faces.find((item) => item.plane && sameJSON(item.plane, ref.plane.frame));
-      if (face?.name) faceNames[slot] = storedFaceName(face.name, face.body);
+    else if (step.type !== 'plane' && faceSlotOf(ref)) {
+      const face = faceOf(faceSlotOf(ref).plane.frame);
+      if (face?.name) name = { body: face.body, name: storedFaceName(face.name) };
     }
     if (name) refNames[slot] = name;
   }
-  return { ...step, ...(Object.keys(faceNames).length ? { faceNames } : {}), ...(Object.keys(refNames).length ? { refNames } : {}) };
+  return { ...step, ...(Object.keys(refNames).length ? { refNames } : {}) };
 }
 const named = (mesh, { kind, step }) => (kind === 'move' ? namedMove(mesh, step) : namedConstruction(mesh, step));
 
@@ -85,7 +86,8 @@ test('every reference shape picked on a named item stores the item\'s name besid
     } else {
       const snapshots = (step.method === 'threePoints' ? ['p0', 'p1', 'p2'] : Object.keys(step)).filter((slot) => ['segment', 'curve', 'xyz', 'surface'].some((key) => at(step, slotPath(slot))?.[key]));
       for (const slot of snapshots) assert.ok(picked.refNames?.[slot]?.name && picked.refNames[slot].body, `${id} ${slot}: named`);
-      if (step.method === 'axisNormalAt') assert.deepEqual(picked.faceNames.support, { faces: ['b1:+n'], body: 'b1' }, 'a point on a face names the face');
+      if (step.method === 'axisNormalAt') assert.deepEqual(picked.refNames.support, { body: 'b1', name: { faces: ['b1:+n'] } }, 'a point on a face names the face');
+      if (step.type !== 'plane') assert.deepEqual(picked.faceNames, step.faceNames, `${id}: an axis's or a point's face names as the version before wrote them`);
     }
     assert.ok(namedReferences(picked).length > 0, `${id}: the kernel looks for it by name`);
   }
@@ -132,6 +134,12 @@ function freshPick(now, picked, kind) {
   for (const [slot, entry] of Object.entries(picked.refNames ?? {})) {
     const path = slotPath(slot), ref = at(picked, path);
     let fresh = null;
+    if (faceSlotOf(ref)) {
+      const [face] = faceNamed(entry.body, entry.name);
+      if (!face?.plane) return null;
+      out = put(out, path, faceSlotOf(ref).nested ? { ...ref, plane: { frame: face.plane } } : { frame: face.plane });
+      continue;
+    }
     if (ref.xyz) fresh = (() => { const found = vertexPoint(entry.body, entry.name, entry.meets); return found && { xyz: found.point }; })();
     else if (ref.segment) {
       const [edge] = edgeNamed(entry.body, entry.name);
@@ -164,7 +172,8 @@ function freshPick(now, picked, kind) {
     if (!fresh) return null;
     out = put(out, path, fresh);
   }
-  for (const [slot, name] of Object.entries(picked.faceNames ?? {})) {
+  // (A construction plane's face names; an axis's or a point's are not read.)
+  for (const [slot, name] of Object.entries(picked.type === 'plane' ? picked.faceNames ?? {} : {})) {
     const [face] = faceNamed(name.body, withoutBody(name));
     if (!face?.plane) return null;
     const held = picked[slot];
@@ -400,8 +409,9 @@ test('the Construct tool keeps a snapshot\'s name with its slot, through a re-ed
   const facepoint = createConstructionTool();
   facepoint.start('axisNormalAt');
   const named = cases.find((entry) => entry.id === 'axNormalAt').named;
-  facepoint.pick('facepoint', named.support, named.faceNames.support);
-  assert.deepEqual(facepoint.toFeature('ax').faceNames, named.faceNames);
+  facepoint.pick('facepoint', named.support, { ...named.refNames.support.name, body: named.refNames.support.body });
+  assert.deepEqual(facepoint.toFeature('ax').refNames, named.refNames, 'a point on a face: its face\'s name in the slot\'s refNames entry');
+  assert.equal(facepoint.toFeature('ax').faceNames, undefined, 'and no face names (the version before wrote none for it)');
 });
 
 test('the pickers name a vertex by the other named edge ending there, and store no name where none does', () => {

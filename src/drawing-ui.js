@@ -19,10 +19,10 @@
 import { displayName, geometryFeatures, geometryToken, timelinePositionOf } from './timeline-view.js';
 import {
   SHEET_SIZES, SHEET_SIZE_NAMES, TITLE_FIELDS, TITLE_LABELS, addAnnotation, addSheet, addView, defaultProjection, deleteAnnotations, deleteSheet,
-  deleteViews, drawingsOf, duplicateSheet, moveView, nextId, paperSize, renameSheet, updateAnnotation, updateDimStyle, updateSheet, updateView,
+  deleteViews, deleteViewsPlan, deleteViewsText, drawingsOf, duplicateSheet, moveView, nextId, paperSize, renameSheet, updateAnnotation, updateDimStyle, updateSheet, updateView,
   withDrawings,
 } from './drawing-sheet.js';
-import { DIM_UNITS, KIND_LABELS, NOTE_LIMIT, STYLE_LIMITS, annotationsOf, styleOf } from './drawing-annotations.js';
+import { DIM_UNITS, KIND_LABELS, NOTE_LIMIT, STYLE_LIMITS, annotationsOf, styleOf, switchedRadialKind } from './drawing-annotations.js';
 import { angleSector, measureSheet, refreshedRef } from './drawing-measure.js';
 import { annotationGraphics, graphicsOf } from './drawing-dimensions.js';
 import { dimensionFor, leaderFor, pickAt } from './drawing-dimension-tool.js';
@@ -31,7 +31,7 @@ import {
   ISO_ORIENTATIONS, ORIENTATION_LABELS, STANDARD_ORIENTATIONS, STANDARD_SCALES, constrainedAt, fittingScale, formatScale, frameFromPose,
   parseScale, sheetFrames, stepToward, viewBodies, viewRequest,
 } from './drawing-views.js';
-import { MARGIN, TITLE_SIZE, plotSheet, sheetScale, unitsText, viewBox, viewStrokes } from './drawing-plot.js';
+import { MARGIN, TITLE_SIZE, plotSheet, sheetNoteTexts, sheetScale, unitsOccupied, unitsText, viewBox, viewNoteTexts, viewStrokes } from './drawing-plot.js';
 import { svgPath, writeSvg } from './drawing-svg.js';
 import { writePdf } from './drawing-pdf.js';
 import { writeDxf } from './drawing-dxf.js';
@@ -360,12 +360,13 @@ export function createDrawingUI({
     dimension: { id: 'dimension', label: 'Dimension', icon: 'dimension', title: 'Dimension a view: pick an edge, a circle, an arc or a point (or two), then click where the dimension goes; measured on the exact model' },
     note: { id: 'note', label: 'Note', icon: 'note', title: 'A note: click a line or a point for its leader arrow (or the paper for none), then where the text goes' },
     editNote: { id: 'edit-note', label: 'Edit Note', title: 'Change the text of the selected note (double-click it, or Enter)' },
+    switchRadial: { id: 'switch-radial', label: 'Diameter / Radius', title: 'Show the selected diameter as a radius, or the selected radius as a diameter (Ø or R is chosen by the rule when the dimension is placed; this overrides it and is saved with it)' },
     reattach: { id: 'reattach', label: 'Re-attach Dimension', title: 'Pick the geometry of the selected dimension again (one whose geometry is gone from the model)' },
     removeAnnotation: { id: 'delete-annotation', label: 'Delete Dimension or Note', title: 'Delete the selected dimensions and notes (Delete)' },
   };
   group('Sheet', [T.newSheet, T.settings], [T.newSheet, T.settings, T.rename, T.duplicate, T.remove, '-', T.finish]);
   group('Views', [T.base, T.projected], [T.base, T.projected, T.iso, '-', T.edit, T.removeView, '-', T.update, T.stop]);
-  group('Annotate', [T.dimension, T.note], [T.dimension, T.note, '-', T.editNote, T.reattach, T.removeAnnotation]);
+  group('Annotate', [T.dimension, T.note], [T.dimension, T.note, '-', T.editNote, T.switchRadial, T.reattach, T.removeAnnotation]);
   group('Export', [T.pdf], [T.pdf, T.svgExport, T.dxf, '-', T.print]);
   group('Finish', [T.finish], [T.finish]);
   ribbon.querySelector('.ribbon-body')?.append(nav);
@@ -421,9 +422,11 @@ export function createDrawingUI({
   const frameGroup = svg('g', { class: 'dw-frame-lines' });
   const viewsGroup = svg('g', { class: 'dw-views' });
   const annotationsGroup = svg('g', { class: 'dw-annotations' });
+  // The sheet's "Dimensions in millimetres" line: placed clear of the views, notes and dimensions, as the plot places it.
+  const unitsGroup = svg('g', { class: 'dw-units-line' });
   const toolGroup = svg('g', { class: 'dw-tool' });
   const ghost = svg('rect', { class: 'dw-ghost', visibility: 'hidden' });
-  flip.append(paper, frameGroup, viewsGroup, annotationsGroup, toolGroup, ghost);
+  flip.append(paper, frameGroup, viewsGroup, annotationsGroup, unitsGroup, toolGroup, ghost);
   cameraGroup.append(flip);
   canvas.append(cameraGroup);
   const empty = html('div', { class: 'drawing-empty', hidden: true });
@@ -660,7 +663,7 @@ export function createDrawingUI({
   // and nothing here ever asks for a view to be computed.
   const annotationsDrawn = new Map();  // annotation id -> { signature, group }
   const resolveMemo = new WeakMap();   // result -> refs -> resolutions: a model edit resolves each view's references once
-  const lastValues = new Map();        // '<document>/<sheet>' -> Map(annotation id -> { value, trueLength } it measured while found)
+  const lastValues = new Map();        // '<document>/<sheet>' -> Map(annotation id -> { kind, value, trueLength, projected } it measured while found)
   let lastMeasured = new Map();        // annotation id -> measureSheet entry, for the sheet on screen
   const memoryOf = (sheet) => {
     const key = `${docKey()}/${sheet.id}`;
@@ -685,7 +688,11 @@ export function createDrawingUI({
       node.textContent = text.text;
       g.append(node);
     }
-    if (item.state === 'lost') { const title = svg('title'); title.textContent = `Its geometry is gone: ${item.reason}. Select it, then Re-attach Dimension or Delete.`; g.append(title); }
+    // Its tooltip: why it is lost and where the value struck through comes from, or that a value is a projected size.
+    const tip = item.state === 'lost'
+      ? `Lost: its geometry is gone (${item.reason}). ${item.valueFrom === 'session' ? 'The value struck through is the last one it measured in this session (not saved: after reopening, the value of its saved geometry is shown).' : item.valueFrom === 'stored' ? 'The value struck through is that of its saved geometry.' : ''} Select it, then Re-attach Dimension or Delete.`.replace(/\s+/g, ' ')
+      : item.projected ? `PROJ: measured in this view's plane, a projected size, not the model's true size. Dimension it in a view where it lies in the view's plane for its true size.` : '';
+    if (tip) { const title = svg('title'); title.textContent = tip; g.append(title); }
     return g;
   }
   function drawAnnotations(sheet, entries) {
@@ -694,14 +701,16 @@ export function createDrawingUI({
     lastMeasured = measured;
     const style = styleOf(sheet);
     const keep = new Set(), order = [];
+    const laid = { strokes: [], fills: [], texts: [] };
     for (const item of measured.values()) {
       const id = item.annotation.id;
       // The number it measured, formatted when it is drawn (so a lost dimension follows a later change of precision or units).
-      if (item.state === 'ok' && item.annotation.kind !== 'note') memory.set(id, { value: item.value, trueLength: item.trueLength });
+      if (item.state === 'ok' && item.annotation.kind !== 'note') memory.set(id, { kind: item.annotation.kind, value: item.value, trueLength: item.trueLength, projected: item.projected });
       // Faded while its view is not current (a view that draws no bodies is current: its annotations are lost, not out of date).
       const faded = !['current', 'empty'].includes(entries.get(item.view)?.state);
       const view = sheet.views.find((other) => other.id === item.view);
       const graphics = item.state === 'waiting' || !view ? null : graphicsOf(item, style, view);
+      if (graphics) { laid.strokes.push(...graphics.strokes); laid.fills.push(...graphics.fills); laid.texts.push(...graphics.texts); }
       const signature = JSON.stringify([graphics, item.state, item.reason ?? '', item.text, faded, marked.has(id)]);
       let drawnItem = annotationsDrawn.get(id);
       if (!drawnItem || drawnItem.signature !== signature) {
@@ -715,7 +724,30 @@ export function createDrawingUI({
     }
     for (const [id, item] of annotationsDrawn) if (!keep.has(id)) { item.group.remove(); annotationsDrawn.delete(id); }
     order.forEach((node, index) => { if (annotationsGroup.children[index] !== node) annotationsGroup.insertBefore(node, annotationsGroup.children[index] ?? null); });
-    canvas.dataset.annotations = JSON.stringify([...measured.values()].map((item) => ({ id: item.annotation.id, kind: item.annotation.kind, view: item.view, state: item.state, text: item.text, ...(item.reason ? { reason: item.reason } : {}) })));
+    canvas.dataset.annotations = JSON.stringify([...measured.values()].map((item) => ({ id: item.annotation.id, kind: item.annotation.kind, view: item.view, state: item.state, text: item.text, ...(item.reason ? { reason: item.reason } : {}), ...(item.valueFrom ? { valueFrom: item.valueFrom } : {}), ...(item.projected ? { projected: true } : {}) })));
+    return laid;
+  }
+  // The units line, where the plot puts it: clear of the views' line work, the views' and the sheet's notes and the dimensions.
+  let unitsSignature = '';
+  function drawUnits(sheet, entries, laid, ctx) {
+    const viewBoxes = [], texts = [];
+    for (const view of sheet.views) {
+      const entry = entries.get(view.id);
+      const box = entry?.result ? viewBox(sheet, view, entry.result) : null;
+      if (box) viewBoxes.push(box);
+      texts.push(...viewNoteTexts(sheet, view, box, entry ? sheetNoteOf(entry, ctx) : ''));
+    }
+    texts.push(...sheetNoteTexts(sheet, modelNotes(editor.state)));
+    const units = unitsText(sheet, unitsOccupied({ views: viewBoxes, strokes: laid.strokes, fills: laid.fills, texts: [...texts, ...laid.texts] }));
+    const signature = JSON.stringify(units);
+    if (signature === unitsSignature) return;
+    unitsSignature = signature;
+    if (!units) { unitsGroup.replaceChildren(); delete canvas.dataset.units; return; }
+    const node = svg('text', { class: 'dw-text dw-units', transform: `matrix(1 0 0 -1 ${round(units.at[0])} ${round(units.at[1])})`, 'font-size': units.size });
+    node.textContent = units.text;
+    unitsGroup.replaceChildren(node);
+    // Read-only hook for tests: where the units line is (sheet mm) and what it says.
+    canvas.dataset.units = JSON.stringify({ at: units.at.map(round), text: units.text });
   }
   // A dragged angle stores the sector its label is in now (drawing-measure.js angleSector): { sector } or nothing. Where the drag
   // also brings its references up to date, a sector kept for a label on the vertex is turned with any edge stored the other way round.
@@ -1010,8 +1042,7 @@ export function createDrawingUI({
     const auto = autoTitle(sheet, ctx);
     const notes = modelNotes(editor.state);
     canvas.dataset.sheetNotes = JSON.stringify(notes);
-    const units = unitsText(sheet);
-    const signature = JSON.stringify([sheet.size, sheet.orientation, sheet.projection, sheet.title, index, count, auto, notes, units]);
+    const signature = JSON.stringify([sheet.size, sheet.orientation, sheet.projection, sheet.title, index, count, auto, notes]);
     if (signature === frameSignature) return;
     frameSignature = signature;
     const [w, h] = paperSize(sheet);
@@ -1019,7 +1050,6 @@ export function createDrawingUI({
     paper.setAttribute('height', h);
     flip.setAttribute('transform', `matrix(1 0 0 -1 0 ${h})`);
     const plot = plotSheet({ ...sheet, views: [], annotations: [] }, new Map(), { index, count, auto, notes });
-    if (units) plot.texts.push(units);
     const parts = [];
     const byClass = new Map();
     for (const stroke of plot.strokes) {
@@ -1127,7 +1157,8 @@ export function createDrawingUI({
     // Keep the document order of the groups as the sheet's, without moving nodes that are already in place.
     order.forEach((node, index) => { if (viewsGroup.children[index] !== node) viewsGroup.insertBefore(node, viewsGroup.children[index] ?? null); });
     if (session?.kind !== 'projected') ghost.setAttribute('visibility', 'hidden');
-    drawAnnotations(sheet, entries);
+    const laid = drawAnnotations(sheet, entries);
+    drawUnits(sheet, entries, laid, ctx);
     drawTool();
     canvas.dataset.views = String(sheet.views.length);
     canvas.dataset.current = String([...entries.values()].filter((entry) => entry.state === 'current').length);
@@ -1544,13 +1575,14 @@ export function createDrawingUI({
     if (id === 'open') return drawings.sheets.length ? (canEnter() || active ? '' : 'Finish the open command first.') : 'This design has no drawing sheets yet; New Drawing makes one.';
     if (!active) return 'Open a drawing first.';
     if (id === 'finish') return '';
-    if (editor.state.pending && ['new-sheet', 'sheet-settings', 'rename-sheet', 'duplicate-sheet', 'delete-sheet', 'base-view', 'projected-view', 'iso-view', 'edit-view', 'delete-view', 'dimension', 'note', 'edit-note', 'reattach', 'delete-annotation'].includes(id)) return 'The model is updating; wait for it to finish.';
+    if (editor.state.pending && ['new-sheet', 'sheet-settings', 'rename-sheet', 'duplicate-sheet', 'delete-sheet', 'base-view', 'projected-view', 'iso-view', 'edit-view', 'delete-view', 'dimension', 'note', 'edit-note', 'switch-radial', 'reattach', 'delete-annotation'].includes(id)) return 'The model is updating; wait for it to finish.';
     if (!sheet && id !== 'new-sheet') return 'There is no open sheet.';
     if (id === 'projected-view' && !sheet.views.length) return 'Place a base view first.';
     if (['dimension', 'note'].includes(id) && !sheet.views.length) return 'Place a view first: dimensions and notes belong to a view.';
     const markedOnes = [...marked].map((item) => annotationById(item, sheet)).filter(Boolean);
     if (id === 'edit-note' && !(markedOnes.length === 1 && markedOnes[0].kind === 'note')) return 'Select one note first.';
     if (id === 'reattach' && !(markedOnes.length === 1 && markedOnes[0].kind !== 'note')) return 'Select one dimension first.';
+    if (id === 'switch-radial' && !(markedOnes.length === 1 && switchedRadialKind(markedOnes[0]))) return 'Select one diameter or radius dimension first.';
     if (id === 'delete-annotation' && !markedOnes.length) return 'Select dimensions or notes first.';
     if ((id === 'edit-view') && selected.size !== 1) return 'Select one view first.';
     if (id === 'delete-view' && !selected.size) return 'Select views first.';
@@ -1568,6 +1600,10 @@ export function createDrawingUI({
         if (reason) button.dataset.reason = reason; else delete button.dataset.reason;
       }
     }
+    // Delete View says what it takes with it: the views projected from the selected ones and the dimensions and notes on them.
+    const sheet = active ? sheetOf(committed()) : null;
+    const plan = sheet && selected.size ? deleteViewsPlan(sheet, [...selected]) : null;
+    for (const button of commands['delete-view']?.items ?? []) button.title = plan ? `Delete ${deleteViewsText(plan)}` : T.removeView.title;
     designItem.setAttribute('aria-checked', String(!active));
     drawingItem.setAttribute('aria-checked', String(active));
     drawingItem.disabled = !active && Boolean(blocked('open'));
@@ -1613,6 +1649,7 @@ export function createDrawingUI({
       case 'dimension': startTool('dimension'); break;
       case 'note': startTool('note'); break;
       case 'reattach': startTool('dimension', [...marked][0]); break;
+      case 'switch-radial': switchRadial([...marked][0]); break;
       case 'edit-note': editNote([...marked][0]); break;
       case 'delete-annotation': removeMarked(); break;
       case 'update-views': pausedHash = null; compute.retry(lastJobs().map((job) => job.key)); refresh(); break;
@@ -1630,8 +1667,17 @@ export function createDrawingUI({
     const sheet = sheetOf(committed());
     if (!sheet || !selected.size) return;
     const result = attempt(() => deleteViews(committed(), sheet.id, [...selected]));
-    const withThem = result?.annotations.length ? ` with ${result.annotations.length === 1 ? 'its dimension or note' : `${result.annotations.length} dimensions and notes`}` : '';
-    if (result && commit(result.drawings, `${result.removed.length === 1 ? '1 view' : `${result.removed.length} views`} deleted${withThem}`)) selected = new Set();
+    // The views, the views projected from them and every dimension and note on them go in one step, one Undo brings them all back.
+    if (result && commit(result.drawings, deleteViewsText(result.plan, { done: true }))) selected = new Set();
+  }
+  // The selected diameter shown as a radius, or radius as a diameter: the dimension's stored kind, one Undo step.
+  function switchRadial(id) {
+    const sheet = sheetOf(committed());
+    const annotation = sheet ? annotationById(id, sheet) : null;
+    const kind = switchedRadialKind(annotation);
+    if (!kind) return;
+    const next = attempt(() => updateAnnotation(committed(), sheet.id, id, { kind }));
+    if (next) commit(next, `Shown as a ${kind === 'diameter' ? 'diameter (Ø)' : 'radius (R)'} · saved with the dimension`);
   }
   function stopComputing() {
     pausedHash = modelHash(editor.state);
@@ -1935,7 +1981,7 @@ export function createDrawingUI({
     if (marked.size) {
       const notes = [...marked].every((id) => annotationById(id, sheet)?.kind === 'note');
       parts.push(`${marked.size === 1 ? (notes ? '1 note' : '1 dimension') : `${marked.size} selected`} · drag to move · Delete removes${notes && marked.size === 1 ? ' · double-click or Enter edits its text' : ''}`);
-    } else if (selected.size) parts.push(`${selected.size === 1 ? '1 view' : `${selected.size} views`} selected · drag to move · double-click to edit · Delete removes`);
+    } else if (selected.size) parts.push(`${selected.size === 1 ? '1 view' : `${selected.size} views`} selected · drag to move · double-click to edit · Delete removes ${deleteViewsText(deleteViewsPlan(sheet, [...selected]))}`);
     else if (sheet.views.length) parts.push('drag a view to move it · double-click to edit it · drag the paper to pan · wheel zooms');
     else parts.push('Base View places the first view');
     return parts.join(' · ');

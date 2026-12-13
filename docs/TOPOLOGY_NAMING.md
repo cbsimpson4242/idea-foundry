@@ -958,7 +958,10 @@ reference at all (the transform only), so there is nothing to name; an edge's di
 edge's axis) is the edge's own, as today's resolver reads it, so an upstream edit that rebuilds the edge reversed (a reversed
 extrusion) turns a Rotate about it the other way, as it does without names (a face's axis keeps its picked sense, as before);
 a full circle brought up to date starts at its seam as a pick on it does, so a Point Along Path or Plane Along Path on it measures
-from where the seam now is; the timeline does not count a construction step's named body as a dependency (its snapshot never did).
+from where the seam now is; Axis Perpendicular at Point keeps its stored point in its face's plane coordinates, so it follows the face
+along its normal and its tilt but not a slide of the face within its plane (a face moved or resized sideways leaves the axis where it
+was, which may then be off the face); the timeline does not count a construction step's named body as a dependency (its snapshot
+never did).
 
 Left for Shell and Thread: a Shell picked on a body whose faces have no names (a step not converted yet made it last) resolves as
 before; Shell names are given only where a face lies on a kept face, a removed face's surface or at the thickness from the kept faces

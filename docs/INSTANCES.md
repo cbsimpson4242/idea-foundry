@@ -2,11 +2,11 @@
 
 One component placed several times, each placement following the definition's edits (Fusion's occurrences). This document
 describes what is built: stage C1 (shared geometry for rigid motions), stage A1 (instance steps, Copy / Paste, Make Independent,
-Make Definition) and stage A2 (edits through placements, Pattern > Components and [Inspect > Bill of Materials](BOM.md)).
-See [FEATURES.md](FEATURES.md) for how to use them. Remaining work includes the following.
+Make Definition), stage A2 (edits through placements, Pattern > Components and [Inspect > Bill of Materials](BOM.md)) and the export
+part of stage A3 (STEP parts and 3MF objects placed several times). See [FEATURES.md](FEATURES.md) for how to use them. Remaining
+work includes the following.
 
-- **A3**: inserting a linked part that is already in the document as an instance of the first insertion; STEP export writing one part
-  placed several times; 3MF build items.
+- **A3**: inserting a linked part that is already in the document as an instance of the first insertion.
 - Not planned now: nested instances (an instance of a component holding instances), Edit In Place, mirrored instances, converting
   existing copies into instances.
 
@@ -149,7 +149,71 @@ Browser pick, preview, OK, Undo/Redo, quantity edit, Esc, suppression, an edit o
 - Fillets, chamfers, shells, threads and face edits were picked on the definition only; A2 below takes them on an instance.
 - A step refused because it names an instance names the body id in its message, not the component.
 - Step reuse replays more once a document has instances (every step after the first instance reads every body).
-- The Inspect and drawing hand-overs and the merged display mesh still hold one copy per instance (C2, C3 in the proposal).
+- The Inspect and drawing hand-overs and the merged display mesh still hold one copy per instance (C2, C3 in the proposal). The STEP
+  and 3MF files write one part per definition (A3 above).
+
+## A3: exports that place one part several times
+
+STEP and 3MF write a definition and its instances as one part (one mesh object) placed several times, as Fusion writes a component's
+occurrences. STL still writes each body with its own triangles.
+
+### Which bodies share (`src/export-placements.js`, pure)
+
+- **Identity, never geometry.** Bodies are grouped by the engine's instance records only (`body.instance` in the worker,
+  `mesh.instances` in a model): a definition and the instance bodies placed from it (Paste, Pattern > Components, an instance moved,
+  a definition edited after the instance step: the instance is made again from it and still shares). Two bodies that merely look
+  alike are never merged, and a Make Independent or Move copy has no record, so it stays independent.
+- **Appearance.** Within a definition's family, bodies with the same body colour and the same face colours (by face index: a rigid
+  placement keeps face order) form one group; another colour makes another group, so every colour is kept. A group of one body is
+  written as before.
+- **Placement.** The group's first body written (its leader: the definition when it is written, else the first instance) holds the
+  geometry; every other member is placed by `applied(member) · applied(leader)⁻¹`, where `applied(place)` is the placement the
+  engine actually applied (`transformOfMove(moveOf(place))`, kernel.js places an instance through `moveOf`). A placement that is not
+  a finite rotation with determinant +1 is not grouped.
+- **What is exported decides the leader.** With hidden bodies left out (visible bodies only) or a selection, only the written bodies
+  are grouped: instances of a hidden definition still share among themselves.
+
+### STEP (`src/step-export-kernel.js`)
+
+The leader is written as before (an unlocated copy, its location built in, so a located source shape keeps its name and colours);
+each other member is one more `AddComponent` of the same XCAF part label, in its own component (the Browser tree is kept), named after
+its body, with a `TopLoc_Location` of its relative placement (`CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` with an
+`ITEM_DEFINED_TRANSFORMATION` in the file). Once shared, the part is named after the definition (`partName`, from
+`step-export.js stepRequest`). Body and face colours stay on the part. Before a member is added it is checked, vertex by vertex, to be
+the leader carried by that placement (1e-6 mm plus 1e-9 of the coordinate, same face and vertex counts); one that is not is written
+as a part of its own and reported (`separate`, and in the message). The report adds `parts`, `shared` (bodies written as occurrences
+of shared parts, the leaders included) and `sharedParts`; `products` still counts bodies.
+
+### 3MF (`src/threemf.js` `sharedObjects`)
+
+Every body is still meshed and welded on its own (`export-mesh.js`), so the watertight checks, the check before saving and the
+warnings are exactly those of before. A member shares its leader's `<object>` when its own welded mesh has the same watertight
+findings, volume (to 1e-5 relative), extent (to twice the chord tolerance), and matching exact face centres by index
+(within 0.00001 mm after placement). Missing centres or different material names, even for the same colour, also prevent
+sharing. Each shared placement is a `<build>` `<item>` of the leader's object with `transform` (3MF's row-vector 3×4 matrix, `m00 … m32`), and
+keeps its body id as `partnumber`. Otherwise it keeps its own object (`separate`). Object colours and per-triangle face colours are the
+leader's, which are the member's by construction. The result adds `meshes`, `shared` and `separate`; `objects` and `triangles` still
+count bodies and their triangles.
+
+### Tests
+
+`tests/step-export-editor.test.js` checks that exporting selected instances while the marker is rolled back preserves the
+displayed model and its marker, both before and after the complete model has been built.
+
+`tests/export-placements.test.js` (real kernel): the pure grouping, relative placements, rigid checks and the 3MF matrix; STEP with
+translated, turned (one axis and three axes) and edited instances read back through OCCT's `STEPControl_Reader` (every solid exactly
+where its body is, to 1e-7 mm vertex by vertex; one shared geometry; `PRODUCT`, `MANIFOLD_SOLID_BREP` and
+`NEXT_ASSEMBLY_USAGE_OCCURRENCE` counts; the component tree with its names); a Components pattern beside an independent copy and an
+instance of another colour; visible instances of a hidden definition; located source shapes and a placement record that does not hold
+(written separately); 3MF objects, items, transforms (each item's transformed mesh against the body's own mesh), body and face
+colours, visible only and the fallback; STL byte for byte with and without instance records. `npm run test:browser:instances` exports
+STEP and 3MF after a Paste in the app and reads both files.
+
+### Limits
+
+- Only instances share. Bodies of a Bodies pattern or Move copies are independent bodies and stay separate parts and objects.
+- A body with a colour other than its definition's (a component colour picked for one instance) is its own part or object.
+- Nested instances are not supported (A1), so each shared part sits directly under the components of its placements.
 
 ## A2: edits picked on an instance
 

@@ -2778,7 +2778,14 @@ function stepBodyList(bodies) {
   return {
     bodies: bodies.map((body) => ({ id: body.id, volume: body.display?.volume ?? null, ...(body.kind ? { kind: body.kind } : {}), ...(body.name ? { name: body.name } : {}), ...(body.source ? { source: body.source } : {}), ...(body.link ? { link: body.link } : {}) })),
     faces: structuredClone(faces),
+    ...instancePlaces(bodies),
   };
+}
+// Each instance body's definition and placement ({ R, t }, as the engine holds it), for the exports that write one part or mesh
+// placed several times (export-placements.js); absent without instances.
+function instancePlaces(bodies) {
+  const list = bodies.filter(instances.isInstance).map((body) => ({ body: body.id, of: body.instance.of, place: structuredClone(body.instance.place) }));
+  return list.length ? { instances: list } : {};
 }
 
 // ---- Export tessellation ---------------------------------------------------------------------------------------------
@@ -2861,7 +2868,7 @@ function exportBodies(bodies, quality) {
     }
   }
   return {
-    vertices, normals, triangles, faces, bodies: summary,
+    vertices, normals, triangles, faces, bodies: summary, ...instancePlaces(bodies),
     export: { tolerance, angularTolerance, triangles: triangleCount, meshed: parts.length, reused, finer, ms: now() - started },
   };
 }

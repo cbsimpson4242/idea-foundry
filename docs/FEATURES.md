@@ -135,12 +135,16 @@ local files exactly as follows:
 - **Export 3MF…** writes every solid body in millimetres; **Export STL…** writes a binary STL
   of the selected bodies or the whole model, in a chosen unit. Both export the complete model
   (every step, whatever the timeline marker shows), reached from the File menu or the command
-  palette (the ribbon can be hidden).
+  palette (the ribbon can be hidden). In 3MF, a component's instances (Paste, Pattern ▸ Components)
+  with the same colours as their definition share its mesh object, each placed by a build item's
+  transform; an instance whose own mesh does not match that placement, or with another colour,
+  keeps its own object, and the message counts both. STL writes every body's own triangles.
 - **Export STEP…** writes the selected bodies or the whole model as a STEP file for other CAD programs and manufacturers: STEP
   AP242 in millimetres, written by OCCT from the exact solids in the geometry engine (never from a mesh, so there is no quality
   or unit to choose), on copies so nothing drawn or cached changes. Scope, hidden bodies, failed steps, the rolled-back timeline
   and the store's Exports work exactly as for Export STL, with the same check before saving; the status line shows the export
-  and **Stop** ends it. **Kept:** one part (product) per body with its Browser name, components as assemblies with their names
+  and **Stop** ends it. **Kept:** one part (product) per body with its Browser name (a component's instances with the same colours
+  are one part, named after the definition, placed once per instance in its own component), components as assemblies with their names
   (nested as in the Browser, empty ones left out) under a top product named after the project, body colours (the Appearance, or
   the component colour, as 3MF writes them) and face appearances as face colours. Joints and moves are already in the geometry,
   so every body is where the model has it. Surface bodies are written as the exact open surfaces they are. Names in any script
@@ -326,7 +330,8 @@ Run the browser suites with `npm run test:browser:component-inspect` (set `CHROM
 
 Each placement follows edits to the original component. See [INSTANCES.md](INSTANCES.md) for the implementation,
 *Pattern tools* for Pattern ▸ Components and *Inspect > Bill of Materials* for how placements are counted.
-You can also pick a placement to edit its definition. Reusing linked parts and exporting STEP instances are planned.
+You can also pick a placement to edit its definition. STEP and 3MF export write each definition once, placed at every instance
+(see *Export STEP…* and *Export 3MF…*). Reusing linked parts is planned.
 
 - **Copy / Paste.** Select a component (its Browser row, or bodies of it) and press **Ctrl+C**, then **Ctrl+V**: an *Instance* step
   places its bodies again, as a new component named `Bracket:2` (`Bracket:3`, … the first free name) beside the original, and Move

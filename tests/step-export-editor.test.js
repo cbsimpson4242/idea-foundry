@@ -95,3 +95,31 @@ test('with the marker rolled back and no retained complete model, the list is nu
   const again = await editor.exportModel({ list: true, label: 'Exporting STEP' });
   assert.deepEqual(again.mesh.bodies.map((body) => body.id), ['f1', 'f2', 'f3'], 'now listed from the retained build');
 });
+
+test('rolled-back STEP export keeps shared placements and the displayed model with or without a retained build', async (t) => {
+  const instance = (id, t) => ({ id, type: 'instance', of: 'component-1', bodies: ['f1'], transform: { t, r: [0, 0, 0], pivot: [0, 0, 0] } });
+  const features = [{ ...box(), id: 'f1' }, instance('f2', [60, 0, 0]), instance('f3', [0, 80, 0])];
+  for (const retained of [true, false]) {
+    const { editor } = setup(t);
+    const opened = await editor.load({ features, timelinePosition: retained ? 3 : 1 });
+    assert.ok(opened.ok, opened.error);
+    if (retained) assert.ok(await editor.setTimelinePosition(1));
+    const before = editor.state;
+    const listed = await editor.exportModel({ list: true });
+    assert.equal(Boolean(listed.mesh), retained);
+    const complete = listed.mesh ?? (await editor.exportModel()).mesh;
+    assert.deepEqual(complete.instances.map(({ body, of }) => [body, of]), [['f2:f1', 'f1'], ['f3:f1', 'f1']]);
+    const { request } = stepRequest(complete, { title: 'Assembly', bodyIds: ['f2:f1', 'f3:f1'] });
+    assert.deepEqual(request.bodies.map((entry) => entry.partName), ['Body1', 'Body1']);
+    const written = await editor.exportModel({ step: request });
+    assert.deepEqual(written.failed, []);
+    const { step } = written.mesh;
+    assert.deepEqual(step.written, ['f2:f1', 'f3:f1']);
+    assert.equal(step.parts, 1);
+    assert.equal(step.shared, 2);
+    assert.deepEqual(readStepStructure(step.bytes).tree, { name: 'Assembly', children: [{ name: 'Body1' }, { name: 'Body1' }] });
+    assert.equal(editor.state.timelinePosition, 1);
+    assert.equal(editor.state.mesh, before.mesh);
+    assert.equal(editor.state.canUndo, before.canUndo);
+  }
+});

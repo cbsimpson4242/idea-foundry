@@ -4,12 +4,17 @@
 // tessellation of the COMPLETE document at the chosen quality (see editor.exportModel), never the viewport's filtered copy. Welding
 // and the watertight check are shared with STL (export-mesh.js). Each solid body becomes
 // one <object> with its own welded, consistently wound triangle mesh and one <build> item. Bodies are already in world
-// coordinates (moves, patterns and placements are baked into the geometry), so every item uses the identity transform and the
-// arrangement is exactly the one on screen. Units are millimetres; Z is up, as in the modeller. Construction geometry (planes,
+// coordinates (moves, patterns and placements are baked into the geometry), so an item of its own uses the identity transform and
+// the arrangement is exactly the one on screen. Instances (docs/INSTANCES.md, A3): bodies the engine reports as one definition placed
+// again (`mesh.instances`, never found by comparing geometry) with the same colours share ONE object, the mesh of the group's first
+// body, and each other body of the group is a build item of that object with its placement as the item's transform
+// (sharedObjects). A body whose own mesh is not that mesh carried there (different face centres, watertight findings, volume or extent) keeps an
+// object of its own. Units are millimetres; Z is up, as in the modeller. Construction geometry (planes,
 // sketches) never produces a body and so never reaches the mesh. Open surfaces are not solids and are skipped (and reported).
 import { createZip } from './zip.js';
 import { collectExportBodies, droppedTriangles, watertightWarnings, weldBody } from './export-mesh.js';
 import { describeQuality } from './export-quality.js';
+import { instanceMap, placementGroups } from './export-placements.js';
 
 export { weldBody };
 
@@ -35,9 +40,101 @@ const colorHex = (value) => (/^#[0-9a-f]{6}$/i.test(value ?? '') ? value.toUpper
 
 const isoSeconds = (date) => date.toISOString().replace(/\.\d+Z$/, 'Z');
 
+// 3MF's item transform for a rigid placement { R, t } (x' = R x + t): the 3x4 matrix of row vectors, m00 m01 m02 m10 … m32, with
+// x' = x m00 + y m10 + z m20 + m30 (3MF core specification, 3.3.1).
+const matrixNumber = (value) => { const rounded = Math.abs(value) < 1e-15 ? 0 : Number(value.toPrecision(15)); return String(rounded + 0); };
+export const threeMFTransform = ({ R, t }) => [R[0][0], R[1][0], R[2][0], R[0][1], R[1][1], R[2][1], R[0][2], R[1][2], R[2][2], t[0], t[1], t[2]].map(matrixNumber).join(' ');
+
+const carried = ({ R, t }, x, y, z) => [R[0][0] * x + R[0][1] * y + R[0][2] * z + t[0], R[1][0] * x + R[1][1] * y + R[1][2] * z + t[1], R[2][0] * x + R[2][1] * y + R[2][2] * z + t[2]];
+function extent(positions, place = null) {
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  for (let v = 0; v < positions.length; v += 3) {
+    const point = place ? carried(place, positions[v], positions[v + 1], positions[v + 2]) : [positions[v], positions[v + 1], positions[v + 2]];
+    for (let axis = 0; axis < 3; axis++) { min[axis] = Math.min(min[axis], point[axis]); max[axis] = Math.max(max[axis], point[axis]); }
+  }
+  return [...min, ...max];
+}
+// Volume and overall bounds alone cannot tell which end of a plate holds a hole.
+// Compare exact face centres by their stable indices, independent of triangle ordering.
+function faceCentres(faces) {
+  const bodies = new Map();
+  for (const { body, index, center } of faces) {
+    if (!bodies.has(body)) bodies.set(body, new Map());
+    if (!Number.isInteger(index) || !Array.isArray(center) || center.length !== 3 || !center.every(Number.isFinite)) {
+      bodies.set(body, null);
+    } else bodies.get(body)?.set(index, center);
+  }
+  return bodies;
+}
+
+function centresMatch(source, target, relative) {
+  if (!source?.size || source.size !== target?.size) return false;
+  for (const [index, point] of source) {
+    const expected = target.get(index);
+    if (!expected || !carried(relative, ...point).every((value, axis) => Math.abs(value - expected[axis]) <= 1e-5)) return false;
+  }
+  return true;
+}
+
+// 3MF stores the material name as well as its colour. A shared object has just one set of materials.
+function materialKey(entry) {
+  const color = colorHex(entry?.color);
+  return color ? [entry.name || color, color] : null;
+}
+
+// Which objects can be written as another object's mesh placed by a build item's transform: Map member id -> { leader, relative }.
+// `instances` is the export mesh's instance list (kernel.js), `colors` / `faceColors` the export colours, `tolerance` the export
+// chord (mm). A member shares its leader's mesh only when its own welded mesh has the same watertight findings, the same volume (to
+// 1e-5 relative), matching face centres and the same extent under the placement (to twice the chord).
+// Returns { shares, separate: [ids] }.
+export function sharedObjects(objects, { instances = null, faces = [], colors = new Map(), faceColors = new Map(), tolerance = 0.1 } = {}) {
+  const placed = instanceMap(instances);
+  const shares = new Map(), separate = [];
+  if (!placed.size) return { shares, separate };
+  const byId = new Map(objects.map((object) => [object.id, object]));
+  const centres = faceCentres(faces);
+  const appearance = (object) => {
+    const painted = [];
+    if (faceColors.size) {
+      for (const key of new Set(object.faceKeys ?? [])) {
+        if (!key) continue;
+        const index = Number(key.slice(key.lastIndexOf('|') + 1));
+        const material = materialKey(faceColors.get(key));
+        if (Number.isInteger(index) && material) painted.push([index, material]);
+      }
+      painted.sort((a, b) => a[0] - b[0]);
+    }
+    return JSON.stringify([materialKey(colors.get(object.id)), painted]);
+  };
+  const groups = placementGroups(objects.map((object) => {
+    const instance = placed.get(object.id);
+    return { id: object.id, of: instance?.of ?? null, place: instance?.place ?? null, appearance: appearance(object) };
+  }));
+  const allowed = 2 * Math.max(Number(tolerance) || 0, 1e-6) + 1e-6;
+  for (const group of groups) {
+    const leader = byId.get(group.leader);
+    let reach = null;
+    for (const member of group.members) {
+      if (member.id === group.leader) continue;
+      const own = byId.get(member.id);
+      reach ??= extent(leader.positions);
+      const same = centresMatch(centres.get(leader.id), centres.get(own.id), member.relative)
+        && own.watertight === leader.watertight && own.openEdges === leader.openEdges && own.nonManifoldEdges === leader.nonManifoldEdges
+        && (own.volume === null ? leader.volume === null : leader.volume !== null && Math.abs(own.volume - leader.volume) <= 1e-5 * Math.max(1, leader.volume));
+      const span = Math.max(1, ...reach.map(Math.abs));
+      const target = same ? extent(own.positions) : null;
+      const fits = same && extent(leader.positions, member.relative).every((value, index) => Math.abs(value - target[index]) <= allowed + 1e-9 * span);
+      if (fits) shares.set(member.id, { leader: group.leader, relative: member.relative });
+      else separate.push(member.id);
+    }
+  }
+  return { shares, separate };
+}
+
 // The colour of a body with face colours but no colour of its own (the viewport's default body grey): 3MF needs an object default.
 export const DEFAULT_BODY_COLOR = '#A4A9B0';
-export function buildModelXml(objects, { title = 'Untitled', application = 'Idea Foundry 3.0', now = new Date(), description = '', colors = new Map(), faceColors = new Map() } = {}) {
+// `shares` (sharedObjects): bodies written as a build item of another body's object, with that item's transform.
+export function buildModelXml(objects, { title = 'Untitled', application = 'Idea Foundry 3.0', now = new Date(), description = '', colors = new Map(), faceColors = new Map(), shares = new Map() } = {}) {
   // Colours: one <basematerials> group (resource id 1); objects start at id 2. A face colour (an appearance on one face) is written
   // per triangle (p1); the object keeps its own colour as the default for the rest, as the core specification requires.
   const materials = [];
@@ -52,7 +149,8 @@ export function buildModelXml(objects, { title = 'Untitled', application = 'Idea
     return materialIndex.get(key);
   };
   const triangleMaterials = new Map();
-  for (const object of objects) {
+  const meshes = objects.filter((object) => !shares.has(object.id));
+  for (const object of meshes) {
     const faces = (object.faceKeys ?? []).map((key) => (key && faceColors.has(key) ? indexOf(faceColors.get(key)) : null));
     const own = indexOf(colors.get(object.id));
     if (faces.some((index) => index !== null)) {
@@ -75,7 +173,8 @@ export function buildModelXml(objects, { title = 'Untitled', application = 'Idea
     for (const material of materials) parts.push(`   <base name="${xmlEscape(material.name)}" displaycolor="${material.color}"/>\n`);
     parts.push('  </basematerials>\n');
   }
-  objects.forEach((object, n) => {
+  const objectId = new Map(meshes.map((object, n) => [object.id, firstObject + n]));
+  meshes.forEach((object, n) => {
     const material = materialOf.has(object.id) ? ` pid="1" pindex="${materialOf.get(object.id)}"` : '';
     parts.push(`  <object id="${firstObject + n}" name="${xmlEscape(object.name)}" type="model"${material}>\n   <mesh>\n    <vertices>\n`);
     const lines = [];
@@ -93,7 +192,11 @@ export function buildModelXml(objects, { title = 'Untitled', application = 'Idea
     parts.push('    </triangles>\n   </mesh>\n  </object>\n');
   });
   parts.push(' </resources>\n <build>\n');
-  objects.forEach((object, n) => parts.push(`  <item objectid="${firstObject + n}" partnumber="${xmlEscape(object.id)}"/>\n`));
+  for (const object of objects) {
+    const share = shares.get(object.id);
+    const transform = share ? ` transform="${threeMFTransform(share.relative)}"` : '';
+    parts.push(`  <item objectid="${objectId.get(share ? share.leader : object.id)}"${transform} partnumber="${xmlEscape(object.id)}"/>\n`);
+  }
   parts.push(' </build>\n</model>\n');
   return parts.join('');
 }
@@ -131,8 +234,9 @@ export async function buildThreeMF(mesh, options = {}) {
     }
   }
   const now = options.now ?? new Date();
+  const { shares, separate } = sharedObjects(objects, { instances: mesh.instances, faces: mesh.faces, colors: options.colors, faceColors: options.faceColors, tolerance: options.quality?.tolerance });
   const model = buildModelXml(objects, {
-    title: options.title || 'Untitled', application: options.application, now, colors: options.colors, faceColors: options.faceColors,
+    title: options.title || 'Untitled', application: options.application, now, colors: options.colors, faceColors: options.faceColors, shares,
     description: `${objects.length} ${objects.length === 1 ? 'body' : 'bodies'} exported from Idea Foundry in millimetres`,
   });
   const bytes = await createZip([
@@ -141,7 +245,7 @@ export async function buildThreeMF(mesh, options = {}) {
     { name: MODEL_PATH, data: model },
   ], { date: now });
   return {
-    bytes, objects: objects.length, triangles: triangleCount, vertices: vertexCount, bounds, skipped, warnings,
+    bytes, objects: objects.length, meshes: objects.length - shares.size, shared: shares.size, separate, triangles: triangleCount, vertices: vertexCount, bounds, skipped, warnings,
     names: objects.map((object) => object.name), dropped: droppedTriangles(objects, skipped), quality: options.quality ?? null,
   };
 }
@@ -150,6 +254,8 @@ export async function buildThreeMF(mesh, options = {}) {
 export function describeExport(result, fileName) {
   const parts = [`Exported ${fileName}: ${result.objects} ${result.objects === 1 ? 'body' : 'bodies'}, ${result.triangles.toLocaleString('en-US')} triangles, millimetres`];
   if (result.quality) parts.push(`${describeQuality(result.quality)} mesh`);
+  if (result.shared) parts.push(`${result.shared} ${result.shared === 1 ? 'instance' : 'instances'} placed from shared meshes`);
+  if (result.separate?.length) parts.push(`${result.separate.length} ${result.separate.length === 1 ? 'instance' : 'instances'} written as separate meshes`);
   if (result.visibleOnly) parts.push('visible bodies only');
   if (result.dropped) parts.push(`${result.dropped.toLocaleString('en-US')} degenerate ${result.dropped === 1 ? 'triangle' : 'triangles'} dropped`);
   if (result.skipped.length) parts.push(`skipped ${result.skipped.map((item) => `${item.name} (${item.reason.replace(/\.$/, '').toLowerCase()})`).join(', ')}`);

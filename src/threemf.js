@@ -8,13 +8,13 @@
 // the arrangement is exactly the one on screen. Instances (docs/INSTANCES.md, A3): bodies the engine reports as one definition placed
 // again (`mesh.instances`, never found by comparing geometry) with the same colours share ONE object, the mesh of the group's first
 // body, and each other body of the group is a build item of that object with its placement as the item's transform
-// (sharedObjects). A body whose own mesh is not that mesh carried there (a different watertight finding, volume or extent) keeps an
+// (sharedObjects). A body whose own mesh is not that mesh carried there (different face centres, watertight findings, volume or extent) keeps an
 // object of its own. Units are millimetres; Z is up, as in the modeller. Construction geometry (planes,
 // sketches) never produces a body and so never reaches the mesh. Open surfaces are not solids and are skipped (and reported).
 import { createZip } from './zip.js';
 import { collectExportBodies, droppedTriangles, watertightWarnings, weldBody } from './export-mesh.js';
 import { describeQuality } from './export-quality.js';
-import { appearanceKey, instanceMap, placementGroups } from './export-placements.js';
+import { instanceMap, placementGroups } from './export-placements.js';
 
 export { weldBody };
 
@@ -54,25 +54,57 @@ function extent(positions, place = null) {
   }
   return [...min, ...max];
 }
+// Volume and overall bounds alone cannot tell which end of a plate holds a hole.
+// Compare exact face centres by their stable indices, independent of triangle ordering.
+function faceCentres(faces) {
+  const bodies = new Map();
+  for (const { body, index, center } of faces) {
+    if (!bodies.has(body)) bodies.set(body, new Map());
+    if (!Number.isInteger(index) || !Array.isArray(center) || center.length !== 3 || !center.every(Number.isFinite)) {
+      bodies.set(body, null);
+    } else bodies.get(body)?.set(index, center);
+  }
+  return bodies;
+}
+
+function centresMatch(source, target, relative) {
+  if (!source?.size || source.size !== target?.size) return false;
+  for (const [index, point] of source) {
+    const expected = target.get(index);
+    if (!expected || !carried(relative, ...point).every((value, axis) => Math.abs(value - expected[axis]) <= 1e-5)) return false;
+  }
+  return true;
+}
+
+// 3MF stores the material name as well as its colour. A shared object has just one set of materials.
+function materialKey(entry) {
+  const color = colorHex(entry?.color);
+  return color ? [entry.name || color, color] : null;
+}
+
 // Which objects can be written as another object's mesh placed by a build item's transform: Map member id -> { leader, relative }.
 // `instances` is the export mesh's instance list (kernel.js), `colors` / `faceColors` the export colours, `tolerance` the export
 // chord (mm). A member shares its leader's mesh only when its own welded mesh has the same watertight findings, the same volume (to
-// 1e-5 relative) and the same extent as the leader's carried by the placement (to twice the chord); otherwise it keeps its own.
+// 1e-5 relative), matching face centres and the same extent under the placement (to twice the chord).
 // Returns { shares, separate: [ids] }.
-export function sharedObjects(objects, { instances = null, colors = new Map(), faceColors = new Map(), tolerance = 0.1 } = {}) {
+export function sharedObjects(objects, { instances = null, faces = [], colors = new Map(), faceColors = new Map(), tolerance = 0.1 } = {}) {
   const placed = instanceMap(instances);
   const shares = new Map(), separate = [];
   if (!placed.size) return { shares, separate };
   const byId = new Map(objects.map((object) => [object.id, object]));
+  const centres = faceCentres(faces);
   const appearance = (object) => {
-    const faces = new Map();
-    for (const key of object.faceKeys ?? []) {
-      if (!key || faces.has(key)) continue;
-      const index = Number(key.slice(key.lastIndexOf('|') + 1));
-      const color = colorHex(faceColors.get(key)?.color);
-      if (Number.isInteger(index) && color) faces.set(key, [index, color]);
+    const painted = [];
+    if (faceColors.size) {
+      for (const key of new Set(object.faceKeys ?? [])) {
+        if (!key) continue;
+        const index = Number(key.slice(key.lastIndexOf('|') + 1));
+        const material = materialKey(faceColors.get(key));
+        if (Number.isInteger(index) && material) painted.push([index, material]);
+      }
+      painted.sort((a, b) => a[0] - b[0]);
     }
-    return appearanceKey(colorHex(colors.get(object.id)?.color), [...faces.values()]);
+    return JSON.stringify([materialKey(colors.get(object.id)), painted]);
   };
   const groups = placementGroups(objects.map((object) => {
     const instance = placed.get(object.id);
@@ -86,7 +118,8 @@ export function sharedObjects(objects, { instances = null, colors = new Map(), f
       if (member.id === group.leader) continue;
       const own = byId.get(member.id);
       reach ??= extent(leader.positions);
-      const same = own.watertight === leader.watertight && own.openEdges === leader.openEdges && own.nonManifoldEdges === leader.nonManifoldEdges
+      const same = centresMatch(centres.get(leader.id), centres.get(own.id), member.relative)
+        && own.watertight === leader.watertight && own.openEdges === leader.openEdges && own.nonManifoldEdges === leader.nonManifoldEdges
         && (own.volume === null ? leader.volume === null : leader.volume !== null && Math.abs(own.volume - leader.volume) <= 1e-5 * Math.max(1, leader.volume));
       const span = Math.max(1, ...reach.map(Math.abs));
       const target = same ? extent(own.positions) : null;
@@ -201,7 +234,7 @@ export async function buildThreeMF(mesh, options = {}) {
     }
   }
   const now = options.now ?? new Date();
-  const { shares, separate } = sharedObjects(objects, { instances: mesh.instances, colors: options.colors, faceColors: options.faceColors, tolerance: options.quality?.tolerance });
+  const { shares, separate } = sharedObjects(objects, { instances: mesh.instances, faces: mesh.faces, colors: options.colors, faceColors: options.faceColors, tolerance: options.quality?.tolerance });
   const model = buildModelXml(objects, {
     title: options.title || 'Untitled', application: options.application, now, colors: options.colors, faceColors: options.faceColors, shares,
     description: `${objects.length} ${objects.length === 1 ? 'body' : 'bodies'} exported from Idea Foundry in millimetres`,

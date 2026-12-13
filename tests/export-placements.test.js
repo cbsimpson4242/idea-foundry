@@ -297,3 +297,27 @@ test('STL is unchanged: every body written with its own triangles, whatever the 
   assert.deepEqual([...withInstances.bytes], [...without.bytes]);
   assert.equal(withInstances.bodies.length, 3);
 });
+
+test('3MF keeps an off-centre hole in place when an incorrect half-turn preserves the bounding box and volume', async () => {
+  const scene = await threeMFScene([box(), place('f2', [50, 0, 0]), hole('f3')], {
+    tamper: (mesh) => {
+      // A half-turn around the box centre sends the hole from (8, 6) to (22, 14).
+      mesh.instances[0].place = { R: [[-1, 0, 0], [0, -1, 0], [0, 0, 1]], t: [80, 20, 0] };
+    },
+  });
+  assert.deepEqual(scene.built.separate, ['f2:f1']);
+  assert.equal(scene.pack.objects.length, 2);
+  assert.equal(scene.items[1].transform, undefined);
+  itemsInPlace(scene, 'half-turn fallback');
+});
+
+test('3MF preserves different material names even when their colours match', async () => {
+  const features = [box(), place('f2', [50, 0, 0]), place('f3', [100, 0, 0])];
+  const blue = (name) => ({ name, color: '#3366CC' });
+  const colors = new Map([['f1', blue('Paint')], ['f2:f1', blue('Paint')], ['f3:f1', blue('Enamel')]]);
+  const scene = await threeMFScene(features, { colors });
+  assert.equal(scene.pack.objects.length, 2);
+  assert.equal(scene.items[0].objectid, scene.items[1].objectid);
+  assert.notEqual(scene.items[0].objectid, scene.items[2].objectid);
+  assert.deepEqual(scene.pack.materials.map((item) => item.name).sort(), ['Enamel', 'Paint']);
+});

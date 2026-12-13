@@ -155,7 +155,7 @@ Browser pick, preview, OK, Undo/Redo, quantity edit, Esc, suppression, an edit o
 ## A3: exports that place one part several times
 
 STEP and 3MF write a definition and its instances as one part (one mesh object) placed several times, as Fusion writes a component's
-occurrences. STL is unchanged: it has no placements, so every body is written with its own triangles.
+occurrences. STL still writes each body with its own triangles.
 
 ### Which bodies share (`src/export-placements.js`, pure)
 
@@ -188,13 +188,17 @@ of shared parts, the leaders included) and `sharedParts`; `products` still count
 
 Every body is still meshed and welded on its own (`export-mesh.js`), so the watertight checks, the check before saving and the
 warnings are exactly those of before. A member shares its leader's `<object>` when its own welded mesh has the same watertight
-findings, the same volume (to 1e-5 relative) and the same extent as the leader's carried by the placement (to twice the chord
-tolerance); it is then a `<build>` `<item>` of the leader's object with `transform` (3MF's row-vector 3×4 matrix, `m00 … m32`), and
+findings, volume (to 1e-5 relative), extent (to twice the chord tolerance), and matching exact face centres by index
+(within 0.00001 mm after placement). Missing centres or different material names, even for the same colour, also prevent
+sharing. Each shared placement is a `<build>` `<item>` of the leader's object with `transform` (3MF's row-vector 3×4 matrix, `m00 … m32`), and
 keeps its body id as `partnumber`. Otherwise it keeps its own object (`separate`). Object colours and per-triangle face colours are the
 leader's, which are the member's by construction. The result adds `meshes`, `shared` and `separate`; `objects` and `triangles` still
 count bodies and their triangles.
 
 ### Tests
+
+`tests/step-export-editor.test.js` checks that exporting selected instances while the marker is rolled back preserves the
+displayed model and its marker, both before and after the complete model has been built.
 
 `tests/export-placements.test.js` (real kernel): the pure grouping, relative placements, rigid checks and the 3MF matrix; STEP with
 translated, turned (one axis and three axes) and edited instances read back through OCCT's `STEPControl_Reader` (every solid exactly

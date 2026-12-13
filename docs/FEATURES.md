@@ -2331,10 +2331,12 @@ Design choices, line work rules and file formats are in [DRAWINGS.md](DRAWINGS.m
   from a view: beside, above or below gives an aligned orthographic view in the sheet's projection angle, a corner an isometric
   view; several in one command), Isometric View. Drag to move (projected views stay aligned and move with their parent),
   double-click or Edit View to change orientation, scale, bodies, hidden lines (dashed or off), tangent edges (off, thin or full)
-  and centre marks; Delete removes a view and the views projected from it. Each command with a panel is an edit session: OK applies
+  and centre marks; Delete removes a view, the views projected from it and the dimensions and notes on them, as one Undo step
+  (Delete View's tooltip and the status line say beforehand what goes, the message after it what went). Each command with a panel is an edit session: OK applies
   only what the panel changed, as one Undo step; Undo and Redo wait until the panel is closed.
 - **Line work** is OpenCascade's exact hidden-line removal on the exact bodies, in a separate worker: visible and hidden edges,
-  tangent edges and silhouettes, ISO 128 line widths, automatic centre marks and centrelines. Views are computed one at a time with
+  tangent edges and silhouettes, ISO 128 line widths, automatic centre marks and centrelines (for circles and cylinders covering at
+  least half a turn: none on a fillet's face, seen along its axis or from the side). Views are computed one at a time with
   progress in the status line (Esc or Stop Updating stops; Update Views resumes or retries) and cached per document and model state
   (each document tab keeps its own results; they are let go when the tab closes); a view the model has changed under is shown faded
   and marked *Out of date* until it is recomputed, automatically while its sheet is open. Mesh bodies are left out with a note under
@@ -2366,12 +2368,15 @@ Design choices, line work rules and file formats are in [DRAWINGS.md](DRAWINGS.m
   double-D shaft or a shaft milled square Ø; a fillet's face, a slot's half-round end, a bar end rounded by two quarter rounds R; a half
   round whose ends are off by up to 1e-6 rad, as imports can give, stays R; the directions are the union of the body's pieces of the
   circle or cylinder, so a hole made of two half faces, as some STEP files give, is Ø from either half, and two half holes at different
-  heights on one axis are R; a dimension keeps the Ø or R it was placed with), two points (edge ends, the centres of circles and arcs) a horizontal, vertical or aligned distance by
+  heights on one axis are R; a dimension keeps the Ø or R it was placed with; **Diameter / Radius** switches a selected one, one Undo
+  step, saved with it and kept on reopening; a diameter of an arc or of a part of a cylinder drawn on one side only is a single arrow to
+  that side with its line shortened just past the centre), two points (edge ends, the centres of circles and arcs) a horizontal, vertical or aligned distance by
   where the label is, two parallel edges their distance, two other edges the angle between them in the sector of the two lines the label is in
   (stored with it, so a label dragged onto the vertex keeps it; edges so nearly parallel that they meet over 100 paper widths away are
   refused). Values are
-  measured on the exact model, never the drawing: the true size at any view scale; distances and angles in the view's plane; an edge
-  seen at a slant gives its true length marked *TL*. Drawing dimensions never change the model. **Note** places free text, with an
+  measured on the exact model, never the drawing: the true size at any view scale; distances and angles in the view's plane; in a pictorial or
+  inclined view (not along a model axis) such a distance or angle whose geometry is not parallel to the view is marked *PROJ* (a
+  projected size; a true size there has no mark); an edge seen at a slant gives its true length marked *TL*. Drawing dimensions never change the model. **Note** places free text, with an
   optional leader arrow to a picked line or point (Enter or a click elsewhere keeps the text, and that click starts no other note;
   text being typed when another tab is shown is kept in its own document); double-click or Enter edits its text. Dimensions and notes are selected by a
   click, dragged to move (the dimension line and text), deleted with Delete; every step is one Undo step, and the tool stays open
@@ -2382,7 +2387,8 @@ Design choices, line work rules and file formats are in [DRAWINGS.md](DRAWINGS.m
   its stored geometry, on the same curve or surface), and shows the new value where the edge is now. An edge found only as the nearer
   piece of an edge split since is not taken, nor another face at the same centre (a tube's bore for its outer wall made flat); on a
   body without names any edit that moves the edge loses the dimension. One whose geometry is gone (or whose view draws no bodies now,
-  or failed and has nothing to show) is kept where it was, in orange with its last value struck through, and the canvas
+  or failed and has nothing to show) is kept where it was, in orange with its last value struck through (the last value it measured in this session, kept in
+  memory only; after reopening, the value of its saved geometry; its tooltip says which), and the canvas
   notice says how many (the first by name, with why); **Re-attach Dimension** picks its geometry again, or Delete removes it.
-  They are in every export (DXF layer DIMENSIONS: lines, SOLID arrowheads and TEXT), with *Dimensions in millimetres* above the
-  title block. A project whose sheets have dimensions, notes or a dimension style is file version 24; others keep their version. A dimension or a leader picked on a pattern's copy, a Mirror's image or a nested copy stores the copy's names (marked `full: 23`, as every pick on a copy) and follows that copy through the pattern's count, spacing and direction and upstream edits; where the copy is gone it is lost, never moved to another instance.
+  They are in every export (DXF layer DIMENSIONS: lines, SOLID arrowheads and TEXT), with *Dimensions in millimetres* (or the sheet's units) once in
+  small text near the title block, in the first of a few places clear of the views, notes and dimensions, on screen and in every export. A project whose sheets have dimensions, notes or a dimension style is file version 24; others keep their version. A dimension or a leader picked on a pattern's copy, a Mirror's image or a nested copy stores the copy's names (marked `full: 23`, as every pick on a copy) and follows that copy through the pattern's count, spacing and direction and upstream edits; where the copy is gone it is lost, never moved to another instance.

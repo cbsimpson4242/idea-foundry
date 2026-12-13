@@ -5,8 +5,6 @@
 export let canStartCommand;
 export let render;
 export let messageField;
-export let refuse;
-export let noteInPanel;
 export let confirmAndRefocus;
 export let cancelAll;
 export let confirm;
@@ -14,27 +12,24 @@ export let current;
 export let toNumber;
 export let setInput;
 export let selectionAllowed;
-export let roundLineText;
 export let relativePoint;
 export let editable;
 export let clearExtraSelection;
-export let shellLineText;
 export let closeMenu;
 export let choosePlane;
-export let planeLineText;
-export let combineLineText;
 export let isValid;
 export let bodyName;
-export let extrudeLineText;
 export let fieldsOf;
 export let startModify;
 export let clickBody;
 export let setBodySelection;
 export let candidate;
-export let moveLineText;
 export let candidateFaceSafe;
 export let noteProgress;
+export let runningCommands;
+export let openCommand;
+export let editExisting;
 
 export function provideHooks(hooks) {
-  ({ canStartCommand, render, messageField, refuse, noteInPanel, confirmAndRefocus, cancelAll, confirm, current, toNumber, setInput, selectionAllowed, roundLineText, relativePoint, editable, clearExtraSelection, shellLineText, closeMenu, choosePlane, planeLineText, combineLineText, isValid, bodyName, extrudeLineText, fieldsOf, startModify, clickBody, setBodySelection, candidate, moveLineText, candidateFaceSafe, noteProgress } = hooks);
+  ({ canStartCommand, render, messageField, confirmAndRefocus, cancelAll, confirm, current, toNumber, setInput, selectionAllowed, relativePoint, editable, clearExtraSelection, closeMenu, choosePlane, isValid, bodyName, fieldsOf, startModify, clickBody, setBodySelection, candidate, candidateFaceSafe, noteProgress, runningCommands, openCommand, editExisting } = hooks);
 }

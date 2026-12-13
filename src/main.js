@@ -133,11 +133,10 @@ import { axialFacesJson, bodyBounds, bodyBoundsJson, bodyVolumesJson, modelFocus
 import { plainFailure } from './kernel-failure.js';
 import { createBarLayout } from './bar-layout.js';
 import { createCanvasNotice, failedSteps, fieldOf, routeMessages, showPanelMessage } from './messages.js';
-import { createFileFailures } from './file-failures.js';
 import { createBrowserPanel } from './browser-panel-ui.js';
 import './panels.css';
 import { analysisStore, installBrowserFolders, renderAnalysis } from './browser-folders.js';
-import { setSolidAnalysisUI, solidAnalysisUI, drag, editor, extrudeSession, faceSession, kernelState, moveSession, planeSession, positionDrag, roundSession, setDrag, setEditor, setExtrudeSession, setFaceSession, setKernelState, setMoveSession, setPlaneSession, setPositionDrag, setRoundSession, setShellSession, shellSession, assetUI, combineSession, gizmoField, highlighted, inspectUI, lastPointer, libraryUI, modifyUI, notice, pressPullArmed, setAssetUI, setCombineSession, setGizmoField, setHighlighted, setInspectUI, setLibraryUI, setModifyUI, setNotice, setPressPullArmed, setSketchUI, setSplitUI, setViewport, setViewportError, sketchUI, splitUI, viewportError, viewport, createUI, displayedMesh, formUI, insertUI, patternUI, setCreateUI, setDisplayedMesh, setFormUI, setInsertUI, setPatternUI, faceGizmo, faceGizmoCentre, setFaceGizmo, gizmo, setGizmo, alignUI, assembleUI, positionable, setAlignUI, setAssembleUI, setPositionable, setSupportPlane, supportPlane, historicalEdit, positionTexts, setHistoricalEdit, setPositionTexts, kernelDetail, kernelError, patternSpeedupUI, projectUI, recoveryUI, setKernelDetail, setKernelError, setPatternSpeedupUI, setProjectUI, setRecoveryUI, setStoreUI, storeUI } from './app-state.js';
+import { setSolidAnalysisUI, solidAnalysisUI, drag, editor, extrudeSession, faceSession, kernelState, moveSession, planeSession, positionDrag, roundSession, setDrag, setEditor, setExtrudeSession, setFaceSession, setKernelState, setMoveSession, setPlaneSession, setPositionDrag, setRoundSession, setShellSession, shellSession, assetUI, combineSession, gizmoField, highlighted, inspectUI, lastPointer, libraryUI, modifyUI, notice, pressPullArmed, setAssetUI, setCombineSession, setGizmoField, setHighlighted, setInspectUI, setLibraryUI, setModifyUI, setNotice, setPressPullArmed, setSketchUI, setSplitUI, setViewport, setViewportError, sketchUI, splitUI, viewportError, viewport, createUI, displayedMesh, formUI, insertUI, patternUI, setCreateUI, setDisplayedMesh, setFormUI, setInsertUI, setPatternUI, faceGizmo, faceGizmoCentre, setFaceGizmo, gizmo, setGizmo, alignUI, assembleUI, positionable, setAlignUI, setAssembleUI, setPositionable, setSupportPlane, supportPlane, historicalEdit, positionTexts, setHistoricalEdit, setPositionTexts, kernelDetail, kernelError, patternSpeedupUI, projectUI, recoveryUI, setKernelDetail, setKernelError, setPatternSpeedupUI, setProjectUI, setRecoveryUI, setStoreUI, storeUI, appearanceUI, drawingUI, materialUI, setAppearanceUI, setDrawingUI, setMaterialUI, setThreadUI, threadUI } from './app-state.js';
 import { provideHooks } from './app-hooks.js';
 import { DRAG_SETTLE_MS, renderedShape, scheduleDragRender, setDragPreviewTimer, setFullRendered, setProfileDragging, stopDragPreviewTimer } from './drag-frames.js';
 import { positive, rememberedText, viewPreferences } from './remembered-values.js';
@@ -153,19 +152,19 @@ import { LAYOUTS } from './dimension-layouts.js';
 import { candidateFace, candidateMove, editFaceEdit, editMove, faceCommand, faceGizmoHost, faceInstant, facePickFace, gizmoCentre, gizmoHost, installMoveUI, isFaceValid, moveBase, moveButton, moveCanvasClick, moveCopyMetadata, moveDragTarget, moveMarkers, newComponentMetadata, pickableSketches, renderMove, selectionCentre, setMoveMarkers, startMove, syncMoveSelection, toggleMoveComponent, toggleMoveSketch } from './move-ui.js';
 import { letGoGizmoField, renderGizmoField, setGizmoFieldLater, setPositionFieldHandle, setTurnedFieldEdit, tabGizmoField, typedGizmoField } from './typed-handles.js';
 import { activeDoc, createDocument, createHiddenDocument, documentList, hiddenDocuments, homePose, kernel, setActiveDoc, setHomePose, setSwitching, switching, whenReady } from './open-documents.js';
+import { commandNote, dismissNotice, fileFailures, flowNoteOf, installMessageListeners, installSafetyNet, lastingCommands, moduleNotify, noticeDismissed, panelLineText, previewName, refusal, refuse, repairStep, setCommandNote, setRefusal, setShownFileFailure, setStatusWritten, setUnexpectedError, shownFileFailure, statusWritten, unexpectedError } from './message-routing.js';
 
 provideHooks({
-  canStartCommand, render, messageField, refuse, noteInPanel, confirmAndRefocus, cancelAll, confirm, choosePlane, startModify, clickBody, setBodySelection, noteProgress,
+  canStartCommand, render, messageField, confirmAndRefocus, cancelAll, confirm, choosePlane, startModify, clickBody, setBodySelection, noteProgress, runningCommands, openCommand, editExisting,
   // Arrow functions declared further down: called through, so a call reaches them once they exist, as it did before.
   current: (...args) => current(...args), toNumber: (...args) => toNumber(...args), setInput: (...args) => setInput(...args),
-  selectionAllowed: (...args) => selectionAllowed(...args), roundLineText: (...args) => roundLineText(...args),
+  selectionAllowed: (...args) => selectionAllowed(...args),
   relativePoint: (...args) => relativePoint(...args), editable: (...args) => editable(...args),
-  clearExtraSelection: (...args) => clearExtraSelection(...args), shellLineText: (...args) => shellLineText(...args), closeMenu: (...args) => closeMenu(...args),
-  planeLineText: (...args) => planeLineText(...args),
-  combineLineText: (...args) => combineLineText(...args), isValid: (...args) => isValid(...args),
-  bodyName: (...args) => bodyName(...args), extrudeLineText: (...args) => extrudeLineText(...args),
+  clearExtraSelection: (...args) => clearExtraSelection(...args), closeMenu: (...args) => closeMenu(...args),
+  isValid: (...args) => isValid(...args),
+  bodyName: (...args) => bodyName(...args),
   fieldsOf: (...args) => fieldsOf(...args),
-  candidate: (...args) => candidate(...args), moveLineText: (...args) => moveLineText(...args), candidateFaceSafe: (...args) => candidateFaceSafe(...args),
+  candidate: (...args) => candidate(...args), candidateFaceSafe: (...args) => candidateFaceSafe(...args),
 });
 const $ = (selector) => document.querySelector(selector);
 
@@ -201,8 +200,6 @@ const selectMenuButton = $('#select-menu-button');
 const selectMenu = $('#select-bar');
 // Assemble (assemble-ui.js): New Component, Joint, As-built Joint, Joint Origin, Rigid Group, Drive Joints, Joint Limits, Motion Link.
 let assembleBrowser;
-let appearanceUI;
-let materialUI;
 // Modify > Change Parameters (parameters-ui.js): a docked, non-modal dialog; it changes the document only through editor.changeParameters.
 let parametersUI;
 const modifyAlignItem = $('#modify-menu-align');
@@ -295,7 +292,6 @@ function openWork() {
   return draft.type === 'sketch' && sketchUI?.active ? 'sketch' : 'command';
 }
 // The Drawing workspace (drawing-ui.js): sheets of views of the model; while it is shown no modeling command starts.
-let drawingUI;
 function canStartCommand({ skip = [], bodies = 0 } = {}) {
   const state = editor.state;
   return kernelState === 'ready' && !state.pending && !state.draft && (state.mesh?.bodies.length ?? 0) >= bodies && !runningCommands(skip).length && !drawingUI?.active;
@@ -414,7 +410,7 @@ function sayBlocked(text) {
 // Ends the notice; the status line catches up after the event (a render inside it would undo what the event's own handlers do next,
 // such as the value just typed into a field).
 function clearFlowNotice() {
-  if (commandNote) { commandNote = null; if (!flowNotice) setTimeout(() => render(editor.state), 0); }
+  if (commandNote) { setCommandNote(null); if (!flowNotice) setTimeout(() => render(editor.state), 0); }
   if (!flowNotice) return false;
   flowNotice = null;
   setTimeout(() => { if (!flowNotice) render(editor.state); }, 0);
@@ -648,8 +644,6 @@ const visibleSketchContent = (state) => geometryFeatures(state).some((feature) =
 const sketchName = (state, id) => (state.features.some((feature) => feature.id === id && feature.type === 'sketch') ? displayName(state.features, id) : 'Sketch');
 let viewCube;
 // The kernel client's last report (kernel-client.js onState): download progress, single-threaded mode, whether Restart helps.
-// An error nothing else handled (the window's error and unhandledrejection listeners below).
-let unexpectedError = '';
 let overlayMode = null;
 let shown = null; // resolved feature drawn by the edit overlay (carries its concrete `plane`)
 let texts = {};
@@ -692,18 +686,6 @@ let cornerSnap = null;
 // Circle centre markers while a primitive is placed (centre-markers.js), and the ones the pointer brought up before the first click.
 let centreMarkers;
 let anchorCentres = [];
-// An action outside any command that was refused or failed (a Fillet start on a selection it cannot round, a component change, a
-// joint drag): the canvas notice says it (docs/MESSAGES.md), not the status line. It lasts until the user acts next (userActed: a
-// press or a key, not navigation, the wheel, Tab or one inside the notice), the open commands change, another message replaces
-// it, or Dismiss. { text, commands }: `commands` is lastingCommands() when it was raised.
-let refusal = null;
-// A transient note of the open command's own panel (a refused pick inside Fillet): { kind, text }, cleared by the next click or typing.
-let commandNote = null;
-// Failed file operations (Save, Open, Export, recovery, the store, linked parts), one entry per document (file-failures.js): the
-// canvas notice shows the shown document's own; another document's is named over the shown tab only when it happened there, until
-// the next tab switch. A tab switch or an edit does not clear them, the tab closing does. `shownFileFailure`: the key of the one the notice shows now (Dismiss removes that one).
-const fileFailures = createFileFailures();
-let shownFileFailure = null;
 // A project note the status line shows even while a command owns it (a Save that leaves an open sketch out, recovery copies off),
 // and the source that said it; cleared by that source's next message or any change of the shown document.
 let projectNote = '';
@@ -749,7 +731,6 @@ function profileInstant(state) {
     committed: committedStep(state), equal: profileEqual, build: (mesh, f) => buildProfileExtrudeProxy(mesh, f, { plane, profiles, infer: !explicit }) }), state, memo: profileCommand.memo });
 }
 let edgeLayer;
-let threadUI;
 // Split Body (Modify > Split Body): see split-ui.js. Its session lives there; main.js hands it the viewport, the editor and a few callbacks.
 // Offset Face, Draft, Scale, Split Face, Delete and Remove (modify-ui.js); Press Pull routes to it, to Fillet or to Extrude.
 // Create > Hole (create-ui.js, hole-preview.js): while the exact preview of the hole's current values is not on screen (a drag of the
@@ -1618,7 +1599,7 @@ function drawProgress() {
   const shown = hint === null || hint === undefined ? null : pendingText(state) + hint;
   if (shown !== null && status.textContent !== shown) {
     status.textContent = shown; status.title = shown;
-    statusWritten = { ...statusWritten, text: shown.trim() };
+    setStatusWritten({ ...statusWritten, text: shown.trim() });
   }
   runDrawn = performance.now();
   const next = nextDetailChange(runProgress, { now: runDrawn, began: runBegan });
@@ -1630,7 +1611,7 @@ function drawingStatusChanged() {
   const hint = statusWritten.drawingHint;
   if (!drawingUI?.active || hint === null || hint === undefined) { render(editor.state); return; }
   const text = drawingUI.statusText() + hint;
-  if (status.textContent !== text) { status.textContent = text; status.title = text; statusWritten = { ...statusWritten, text: text.trim() }; }
+  if (status.textContent !== text) { status.textContent = text; status.title = text; setStatusWritten({ ...statusWritten, text: text.trim() }); }
 }
 function noteProgress(update) {
   if (!runBegan) return;
@@ -1648,21 +1629,9 @@ function loadingText() {
   const amount = !loaded ? '' : total >= loaded ? ` ${Math.round((loaded / total) * 100)}%` : ` ${(loaded / 1048576).toFixed(1)} MB`;
   return `${kernelDetail.restarting ? 'Restarting' : 'Loading'} geometry engine…${amount}`;
 }
-// ---- Messages (messages.js, docs/MESSAGES.md) ------------------------------------
-// Every message has one place: the open command's panel (its own lines, drawn by the panels), the canvas notice (failures no
-// panel owns, and steps that fail when the timeline is rebuilt) or the status line (information and progress only). render()
-// routes them after the panels have drawn themselves; nothing else writes an error into the status line.
-let statusWritten = { text: '', state: '' }; // what render() last put in the status line
 const canvasNotice = createCanvasNotice($('#canvas-notice'), { above: ['store-notice', 'parts-notice', 'pattern-speedup-note'], avoid: ['drawing-panel'] }); // stacked above their bars, clear of a drawing panel
 // The store's and the linked parts' bars keep clear of an open drawing panel too (bar-layout.js); the notice then stacks above them.
 createBarLayout(container, { bars: ['store-notice', 'parts-notice'], avoid: ['drawing-panel'], after: () => canvasNotice.place?.() });
-// Keys of the notices the user dismissed, per document tab: a dismissal lasts while that failure lasts unchanged (routeMessages
-// keys), through commands, edits and tab switches.
-const dismissedNotices = new WeakMap();
-function noticeDismissed() {
-  if (!dismissedNotices.has(activeDoc ?? dismissedNotices)) dismissedNotices.set(activeDoc ?? dismissedNotices, new Set());
-  return dismissedNotices.get(activeDoc ?? dismissedNotices);
-}
 // The input a failure of `command` concerns, when its text tells it (messages.js fieldOf) and the field is on screen.
 const MESSAGE_FIELDS = { round: { size: roundSize, size2: roundSize2, end: roundEnd, angle: roundAngle }, shell: { inside: shellInside, outside: shellOutside, thickness: () => (shellInside.closest('[hidden]') ? shellOutside : shellInside) }, extrude: { distance: extrudeDistance, taper: () => $('#extrude-taper') } };
 function messageField(command, text) {
@@ -1670,98 +1639,7 @@ function messageField(command, text) {
   const element = typeof field === 'function' ? field() : field;
   return element && !element.closest('[hidden]') ? element : null;
 }
-// What each open command's panel line shows for a state, computed from the state by the same functions the panels draw with (never
-// read back from the page), so where a message goes does not depend on which panel happens to draw first.
-const roundLineText = (state) => (roundSession ? (commandNote?.kind === 'round' ? commandNote.text : '') || (state.draft?.type === 'round' ? state.error : '') : '');
-const shellLineText = (state) => (shellSession ? shellSession.notice || (state.draft?.type === 'shell' && isShell(state.draft) ? state.error : '') : '');
-const extrudeLineText = (state) => (extrudeEmpty ? extrudeEmpty.notice ?? '' : extrudeSession ? extrudeOptions.notice || extrudeSession.notice || (state.draft?.type === 'extrude' ? state.error : '') : '');
-const moveLineText = (state) => (faceSession ? faceSession.notice || (state.draft?.type === 'face' ? state.error : '') || ''
-  : moveSession?.notice || (moveSession && state.draft?.type === 'move' && !alignUI?.owns(state.draft) ? state.error : '') || '');
-const combineLineText = (state) => (combineSession ? combineSession.notice || (state.draft?.type === 'combine' && isCombine(state.draft) ? state.error : '') : '');
-const planeLineText = (state) => (planeSession && isConstruction(state.draft) ? state.error : '');
-const MODULE_LINES = { sketch: () => sketchUI, 'profile-extrude': () => sketchUI, split: () => splitUI, modify: () => modifyUI, form: () => formUI, create: () => createUI,
-  align: () => alignUI, assemble: () => assembleUI, pattern: () => patternUI, thread: () => threadUI, insert: () => insertUI,
-  asset: () => assetUI, appearance: () => appearanceUI, material: () => materialUI };
-function panelLineText(open, state, { editing = false } = {}) {
-  switch (open?.kind) {
-    case 'tool': case 'edit': return editing ? state.error : '';
-    case 'round': return roundLineText(state);
-    case 'shell': return shellLineText(state);
-    case 'extrude': return extrudeLineText(state);
-    case 'move': case 'face': return moveLineText(state);
-    case 'combine': return combineLineText(state);
-    case 'plane': return planeLineText(state);
-    default: return MODULE_LINES[open?.kind]?.()?.panelMessage?.(state) ?? '';
-  }
-}
-// The panel line a blocked start's reason takes over while it shows, for each open command that has one (the line its own messages
-// use). Commands without one (Section Analysis, Measure, a sketch, Appearance) leave the reason to the status line.
-const FLOW_LINES = { tool: 'box-error', edit: 'box-error', move: 'move-note', face: 'move-note', extrude: 'extrude-error', 'profile-extrude': 'extrude-error',
-  round: 'round-error', combine: 'combine-note', shell: 'shell-note', split: 'split-note', modify: 'modify-note', form: 'form-note', create: 'create-note',
-  plane: 'plane-error', pattern: 'pattern-note', thread: 'thread-note', align: 'align-note', assemble: 'assemble-note' };
-const flowNoteOf = (open) => (open?.panel && FLOW_LINES[open.kind] ? open.panel.querySelector(`#${FLOW_LINES[open.kind]}`) : null);
-// The notice's repair: Edit Feature of the failed step it names.
-function repairStep(step) {
-  const index = editor.state.features.findIndex((feature) => feature.id === step.id);
-  if (index < 0 || editor.state.pending || openCommand() || drawingUI?.panelOpen) return;
-  if (drawingUI?.active) drawingUI.leave(); // the step is edited in the Design workspace
-  editExisting(index);
-}
-// Dismiss: a failure that belongs to something the user can clear goes; one that lasts (a failed step, the engine) hides until it
-// changes.
-function dismissNotice(item) {
-  if (item.kind === 'editor') editor.dismissError?.();
-  else if (item.kind === 'project') fileFailures.dismiss(shownFileFailure);
-  else if (item.kind === 'unexpected') unexpectedError = '';
-  else if (item.kind === 'refused') refusal = null;
-  else noticeDismissed().add(item.key);
-  render(editor.state);
-}
-// The modules' notify(text, failed): information for the status line, or (failed) a refusal for the canvas notice.
-function moduleNotify(text, failed = false) {
-  if (failed) { refuse(text); return; }
-  setNotice(text); refusal = null;
-  render(editor.state);
-}
-// A refusal (a command's start or an action refused outside any panel) stays until the user does something next: a pointer press
-// or a key, or a change of the commands that are open. Looking is not acting: a navigation press (the middle button orbits and pans,
-// the view cube, the navigation bar) and the wheel leave it. Neither do presses and keys in the notice itself (its Dismiss and Edit
-// act on what they show), Tab and Shift+Tab (the way a keyboard user reaches Dismiss), or a modifier key alone. An interaction that
-// ends by itself (a joint drag ends on release) is not a command for this: a refusal raised inside one outlives it, as the user has
-// not done anything yet.
-function refuse(text) {
-  refusal = text ? { text, commands: lastingCommands() } : null;
-  if (text) setNotice('');
-  render(editor.state);
-}
-const TRANSIENT_COMMANDS = ['jointDrag'];
-const lastingCommands = () => runningCommands(TRANSIENT_COMMANDS).join(',');
-const LOOKING = '#canvas-notice, #view-cube, #nav-bar';
-function userActed(event) {
-  if (!refusal) return;
-  if (event.type === 'keydown') {
-    if (['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Tab'].includes(event.key)) return;
-    if (document.activeElement instanceof Element && document.activeElement.closest('#canvas-notice')) return;
-  }
-  if (event.type === 'pointerdown') {
-    if (event.button === 1) return;
-    if (event.target instanceof Element && event.target.closest(LOOKING)) return;
-  }
-  refusal = null;
-  render(editor.state);
-}
-// Capture phase: seen before the press or key does anything, so a refusal it raises is the next one, not cleared by it.
-window.addEventListener('pointerdown', userActed, true);
-window.addEventListener('keydown', userActed, true);
-function noteInPanel(kind, text) {
-  commandNote = text ? { kind, text } : null;
-  render(editor.state);
-}
-// The command a preview is computed for, in the status line ("Fillet · Updating preview…").
-function previewName(state) {
-  const open = openCommand(state);
-  return open?.name && open.kind !== 'sketch' ? `${open.name} · ` : '';
-}
+installMessageListeners();
 
 // ---- Busy -----------------------------------------------------------------------
 // The engine is working: the status line's text says what runs from the start; once it has run for BUSY_DELAY_MS (a preview that
@@ -1806,7 +1684,7 @@ function restartKernel() {
   kernel.restart();
   editor.abort();
   setNotice('');
-  unexpectedError = '';
+  setUnexpectedError('');
   render(editor.state);
 }
 // Rebuild from scratch: every step built again on a fresh engine, reading neither the shapes kept on this computer nor shapes shared
@@ -1830,36 +1708,13 @@ showStepReuse();
 stepReuseToggle.addEventListener('click', () => {
   restartEngines(!stepReuseEnabled(), [...documentList.docs.map((doc) => ({ kernel: doc.kernel, abort: () => doc.editor.abort() })), ...[...hiddenDocuments].map((hidden) => ({ kernel: hidden.kernel, abort: () => hidden.stop() }))]);
   showStepReuse();
-  unexpectedError = '';
+  setUnexpectedError('');
   setNotice(stepReuseEnabled() ? 'Rebuild Only What Changed is on.' : 'Rebuild Only What Changed is off: every change now rebuilds every step.');
   render(editor.state);
 });
 $('#rebuild-from-scratch').addEventListener('click', rebuildFromScratch);
 
-// The last safety net: an error that nothing else handled shows one plain message (the app's own messages keep priority) and is
-// logged with its details. Rejections of cancelled or superseded requests are expected and stay quiet; a repeat of the message
-// shown is only logged, a few times, so a failure inside a loop cannot flood the page.
-const unexpectedSeen = new Map();
-const expectedRejection = (reason) => Boolean(reason?.cancelled || reason?.crashed) || /cancelled|superseded/i.test(reason?.message ?? '');
-function showUnexpected(reason) {
-  const text = (reason instanceof Error ? reason.message : String(reason ?? '')).trim() || 'an unknown error';
-  const seen = (unexpectedSeen.get(text) ?? 0) + 1;
-  unexpectedSeen.set(text, seen);
-  if (seen <= 3) console.error('Idea Foundry: unexpected error', reason);
-  const message = `Something went wrong: ${text.replace(/[.\s]+$/, '')}. Your work is unchanged; save it now to be safe.`;
-  if (message === unexpectedError) return;
-  unexpectedError = message;
-  try { if (editor) render(editor.state); } catch (error) { console.error('Idea Foundry: the status line could not be redrawn', error); }
-}
-window.addEventListener('error', (event) => {
-  // Browser noise that is no failure of the app: a ResizeObserver loop notice, and opaque errors of cross-origin scripts.
-  if (!event.error && /^(ResizeObserver loop|Script error\.?$)/.test(event.message ?? '')) return;
-  showUnexpected(event.error ?? event.message);
-});
-window.addEventListener('unhandledrejection', (event) => {
-  if (expectedRejection(event.reason)) { event.preventDefault(); return; }
-  showUnexpected(event.reason);
-});
+installSafetyNet();
 
 // The timeline strip (tiles, marker, menu, dialogs) is timeline-ui.js. Browser body rows are rebuilt
 // only when their content changes, so pointer movement while sizing never replaces a button under the cursor.
@@ -2034,7 +1889,7 @@ function render(state, { drag: dragging = false } = {}) {
     assetUI?.sync(state, { unavailable: kernelState !== 'ready' || Boolean(viewportError) });
     libraryUI?.sync(state, { unavailable: kernelState !== 'ready' || Boolean(viewportError) });
     partsUI?.sync();
-    if (state.documentId !== lastDocumentId) { lastDocumentId = state.documentId; projectNote = ''; unexpectedError = ''; refusal = null; }
+    if (state.documentId !== lastDocumentId) { lastDocumentId = state.documentId; projectNote = ''; setUnexpectedError(''); setRefusal(null); }
     projectUI?.sync(state, { unavailable: kernelState !== 'ready' || Boolean(viewportError) });
     recoveryUI?.observe(activeDoc, state);
     storeUI?.observe(activeDoc, state);
@@ -2549,8 +2404,8 @@ function render(state, { drag: dragging = false } = {}) {
   // Kernel and editor failures in plain words (kernel-failure.js); the raw text stays in data-raw-error and the tooltip.
   // After an update the advice depends on whether Ctrl+R would bring the unsaved work back (reload.js).
   // A refusal lasts until the next press or key (userActed) or until the open commands change; a panel note while its command is open.
-  if (refusal && refusal.commands !== lastingCommands()) refusal = null;
-  if (commandNote?.kind === 'round' && !roundSession) commandNote = null;
+  if (refusal && refusal.commands !== lastingCommands()) setRefusal(null);
+  if (commandNote?.kind === 'round' && !roundSession) setCommandNote(null);
   // Each message has one place (messages.js): the failures of the app, most important first, go to the canvas notice.
   const appFailures = [
     { kind: 'view', text: viewportError },
@@ -2647,7 +2502,7 @@ function render(state, { drag: dragging = false } = {}) {
   const pendingShown = routed.status === infoText && !state.exporting && state.pending && !state.draft;
   // Whether the line shows the Drawing workspace's own words (drawingStatusChanged rewrites them in place between renders).
   const drawingWords = drawingUI?.active ? drawingUI.statusText() + hint : null;
-  statusWritten = { text: status.textContent.trim(), state: status.dataset.state, pendingHint: pendingShown ? hint : null, drawingHint: drawingWords !== null && status.textContent === drawingWords ? hint : null };
+  setStatusWritten({ text: status.textContent.trim(), state: status.dataset.state, pendingHint: pendingShown ? hint : null, drawingHint: drawingWords !== null && status.textContent === drawingWords ? hint : null });
   // The line is one ellipsised line: its tooltip holds the whole text, and the raw text of a translated failure is kept.
   if (status.title !== status.textContent) status.title = status.textContent;
   // Read-only hooks for browser tests: accepted and previewed features and volumes.
@@ -3094,7 +2949,7 @@ installExpressionFields(document);
 // Every kernel query (Measure, analyses, library capture and search, STEP import, validation) is about the model on screen: the
 // features before the marker that are unsuppressed and built. Future, suppressed and broken steps are never part of it.
 const activeDocument = () => resolveFeatures(geometryFeatures(editor.state));
-if (viewport) threadUI = createThreadUI({editor,viewport,changed:()=>render(editor.state)});
+if (viewport) setThreadUI(createThreadUI({editor,viewport,changed:()=>render(editor.state)}));
 if (viewport) { setPatternUI(createPatternUI({editor, viewport, container, kernel, changed: () => render(editor.state)})); patternUI.attachListeners(); }
 if (viewport) {
   const splitContext = (state) => ({ before: resolvedDocument(featuresBefore(state, state.draftIndex ?? Infinity)), ids: new Set(state.features.map(({ id }) => id)) });
@@ -3138,7 +2993,7 @@ if (viewport) {
     rename: (id) => { const row = document.querySelector(`.joint-row[data-joint="${id}"]`); const button = row?.querySelector('.joint-name'); if (row && button) renameBrowserRow(row, button, id, displayName(editor.state.features, id)); },
     remove: (id) => timelineUI?.requestDelete(id), changed: () => render(editor.state),
   });
-  appearanceUI = createAppearanceUI({
+  setAppearanceUI(createAppearanceUI({
     editor, viewport, container, changed: () => render(editor.state), canStart: () => canStartCommand(),
     getSelection: () => {
       const faces = resolveSelection(selectedKeys, editor.state.mesh?.faces ?? []);
@@ -3146,14 +3001,14 @@ if (viewport) {
       return { bodies: [...selection], faces: unique, components: selectedComponentIds.filter((id) => id !== 'root') };
     },
     clearSelection: () => clearAllSelection(), ownerOf: ownerComponentOf,
-  });
+  }));
   appearanceUI.attachListeners();
-  materialUI = createMaterialUI({
+  setMaterialUI(createMaterialUI({
     editor, viewport, container, changed: () => render(editor.state), canStart: () => canStartCommand(),
     getSelection: () => ({ bodies: [...selection], components: selectedComponentIds.filter((id) => id !== 'root') }),
     clearSelection: () => clearAllSelection(), ownerOf: ownerComponentOf,
     densityOf: (id) => densityOfBody(editor.state, id), volumeOf: (id) => exactVolumeOf(editor.state, id), bodyName: (id) => bodyName(editor.state, id),
-  });
+  }));
   materialUI.attachListeners();
   parametersUI = createParametersUI({ editor, changed: () => render(editor.state), selectFeature: (id) => timelineUI?.select(id) });
   parametersUI.attachListeners();
@@ -3210,7 +3065,7 @@ if (viewport) setSolidAnalysisUI(createSolidAnalysisUI({
   // One density per body (materials.js): its physical material; a body with none has no density.
   physicalDensity:(body)=>{const found=bodyMaterial(materialsOf(editor.state.metadata),body,ownerChainOf(assemblyOf(editor.state.metadata)));return found?{density:found.material.density,material:found.material}:null;},
 }));
-if (viewport) drawingUI = createDrawingUI({
+if (viewport) setDrawingUI(createDrawingUI({
   editor, kernel, viewport: container, ribbon: $('#ribbon'), browserList: $('#browser .tree'), workspaceButton: $('#ribbon .workspace-button'),
   resolveFeatures: activeDocument, context: (state) => drawingContext(state, { bodyName }),
   canEnter: () => canStartCommand() || (kernelState !== 'ready' && !editor.state.draft && !runningCommands().length), ready: () => kernelState === 'ready',
@@ -3221,7 +3076,7 @@ if (viewport) drawingUI = createDrawingUI({
   resultLimit: Math.max(0, Math.floor(Number(new URLSearchParams(window.location.search).get('drawing-results')) || 0)),
   // Its messages by docs/MESSAGES.md: refusals to the canvas notice, blocked starts to the status line, exports as file failures.
   refuse: (text) => refuse(text), sayBlocked: (text) => sayBlocked(text), fileNotify: fileNotify('drawing'), currentDocument: () => activeDoc,
-});
+}));
 if (viewport) setAssetUI(createAssetUI({
   editor, container, kernel, viewport, resolveDocument: activeDocument,
   getSelection: () => selection, canStart: () => canStartCommand(), notify: moduleNotify, changed: () => render(editor.state),
@@ -3361,7 +3216,7 @@ function fileNotify(owner) {
 // The file failure for the notice: the shown document's own as it is; another document's named with it.
 function fileErrorText() {
   const item = fileFailures.current(activeDoc?.id ?? null);
-  shownFileFailure = item?.key ?? null;
+  setShownFileFailure(item?.key ?? null);
   if (!item) return '';
   if (item.docId === null || item.docId === activeDoc?.id) return item.text;
   const doc = documentList.docs.find((candidate) => candidate.id === item.docId);
@@ -3399,7 +3254,7 @@ function showDocument(doc) {
   setKernelError(doc.kernelError);
   setKernelDetail(doc.kernelDetail);
   flowNotice = null;
-  unexpectedError = '';
+  setUnexpectedError('');
   // The progress shown was the other document's: this one's operation (an Open still running) shows its own, as far as it is.
   runBegan = 0; runProgress = null; clearTimeout(runTimer); runTimer = null;
   if (doc.progress && editor.state.pending) { runBegan = doc.progressSince; runProgress = doc.progress; }

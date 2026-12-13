@@ -100,3 +100,11 @@ export let recoveryUI;
 export function setRecoveryUI(value) { recoveryUI = value; }
 export let storeUI;
 export function setStoreUI(value) { storeUI = value; }
+export let appearanceUI;
+export function setAppearanceUI(value) { appearanceUI = value; }
+export let materialUI;
+export function setMaterialUI(value) { materialUI = value; }
+export let drawingUI;
+export function setDrawingUI(value) { drawingUI = value; }
+export let threadUI;
+export function setThreadUI(value) { threadUI = value; }

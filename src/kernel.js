@@ -62,6 +62,7 @@ import { builderNames, faceEditNaming, finishedNames, solidNames as namesOfSolid
 import { copyNames, edgeNamesWithPrior, edgeRecordNames, instanceMarked, instanceNames, resolveEdge, timelineRank } from './topology-names.js';
 import { faceRecordNames, mergeFaceRefresh } from './face-names.js';
 import { findNamedFace, nameFaceExtrudeSides, refreshStep, reresolveFrom } from './face-names-kernel.js';
+import { namedItem } from './reference-names-kernel.js';
 import { checkPatternSpeedup } from './pattern-speedup-kernel.js';
 import { writeStepFile } from './step-export-kernel.js';
 import { carryFactToken, carryToken, createStepReuse } from './step-reuse.js';
@@ -980,7 +981,7 @@ function refreshNamedFaces(features, index, bodies, onChange = null) {
 function refreshNamedStep(features, index, bodies, onChange) {
   const feature = features[index];
   if (refreshFailures.has(feature.id)) throw failure(feature, refreshFailures.get(feature.id));
-  const refreshed = refreshStep(feature, bodies, historyBefore(features, index), { namedLine });
+  const refreshed = refreshStep(feature, bodies, historyBefore(features, index), { namedLine, namedItem: (list, ref) => namedItem(list, ref, (body) => edgeTableOf(body.shape, body.display ?? null)) });
   if (!refreshed) return;
   if (refreshed.refused) throw failure(feature, refreshed.refused);
   const { list, failures } = reresolveFrom(features, index, refreshed.raw, historyBefore(features, index));

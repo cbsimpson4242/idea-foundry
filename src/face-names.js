@@ -38,7 +38,7 @@
 // plane, the primitive face, the index and centre) then decides as it always did, and a face that was really removed still gives the
 // repairable error.
 import { frameOf, isValidPlane, planeFromNormal, samePlane } from './frames.js';
-import { INSTANCE_VIEW, earlierNames, hasMarks, mainSets, onlyInstances, priorSets, publicNames } from './topology-names.js';
+import { INSTANCE_VIEW, earlierNames, hasMarks, mainSets, onlyInstances, priorSets, publicNames, validEdgeName } from './topology-names.js';
 
 const isId = (value) => typeof value === 'string' && value.length > 0;
 const FACE_OPS_WITH_FACES = new Set(['offset-face', 'delete-face', 'draft', 'replace-face', 'move-face', 'split-face']);
@@ -299,6 +299,15 @@ const closeTo = (p, q) => isVector(p) && isVector(q) && p.every((value, axis) =>
 //                                                         kernel finds the face (a face reference's rules) or the edge (a round's
 //                                                         rules) and the line it gives now, `found`: { body, index, n, at, center? |
 //                                                         a?, m?, b? }
+//   { kind: 'item', form: 'move' | 'snapshot', entity: 'edge' | 'vertex' | 'face', body, name, meets?, stored }
+//                                                         a Move's or an Align's reference on a body (`form: 'move'`, `stored`: the
+//                                                         move-refs.js reference) or a construction step's fixed snapshot of a body's
+//                                                         edge, vertex or curved face (`form: 'snapshot'`, `stored`: the slot
+//                                                         reference): the kernel finds the edge (a round's rules, by name alone), the
+//                                                         vertex (the end of the named edge that the `meets` edge shares) or the face
+//                                                         (a face reference's rules) on the reference's own body, `found`: { fields }
+//                                                         (the reference's index, count, `at` and end now) or { value } (the snapshot
+//                                                         now)
 export function namedReferences(feature) {
   if (!feature || typeof feature !== 'object') return [];
   const out = [];
@@ -322,6 +331,46 @@ export function namedReferences(feature) {
             ...(entity === 'face' ? { center: [...found.center] } : { a: [...found.a], m: [...found.m], b: [...found.b] }) };
           return setPath(step, path, { ...current, body: found.body, [entity]: moved });
         } });
+    }
+  }
+  // A Move's and an Align's references picked on a body (move-refs.js: Rotate's axis, Point to Point's and Point to Position's points,
+  // Align's From and To): the edge (an edge, a vertex with the other edge that ends there, an edge's midpoint, a circle's centre) or
+  // the face (a face's plane, centre or axis) is found by its name on the reference's own body, and the reference's index, count and
+  // geometry `at` (and a vertex's end) brought up to date with it, so today's resolver (move-kernel.js resolveRefGeometry) finds it.
+  if (feature.type === 'move') {
+    for (const path of [['axis'], ['from'], ['to'], ['align', 'from'], ['align', 'to']]) {
+      const ref = path.reduce((value, key) => value?.[key], feature);
+      const entity = MOVE_ENTITIES[ref?.kind];
+      if (!entity || !ref.name || typeof ref.body !== 'string' || !Number.isInteger(ref[entity === 'face' ? 'face' : 'edge']) || (entity === 'vertex' && !ref.meets)) continue;
+      out.push({ kind: 'item', form: 'move', entity, body: ref.body, name: ref.name, ...(ref.meets ? { meets: ref.meets } : {}), stored: ref,
+        patch: (step, found) => setPath(step, path, { ...path.reduce((value, key) => value[key], step), ...found.fields }) });
+    }
+  }
+  // A construction plane's, axis's or point's references picked on a body that no primitive owns are fixed snapshots (construction.js:
+  // a straight edge's `segment`, a vertex's `xyz`, a circular edge's `curve`, a curved face's `surface`); a pick on a named edge,
+  // vertex or face stores its name beside them in `refNames: { [slot]: { body, name, meets? } }` (the slot references keep their
+  // strict one-key shapes). Found by its name on that body, the snapshot is brought up to date with the item as it is now.
+  if (CONSTRUCTION_TYPES.has(feature.type) && feature.refNames && typeof feature.refNames === 'object') {
+    for (const [slot, entry] of Object.entries(feature.refNames)) {
+      const path = slotPath(slot);
+      const ref = path.reduce((value, key) => value?.[key], feature);
+      const shape = snapshotOf(ref);
+      if (!shape || !entry?.name || typeof entry.body !== 'string' || (shape.entity === 'vertex' && !entry.meets)) continue;
+      out.push({ kind: 'item', form: 'snapshot', entity: shape.entity, body: entry.body, name: entry.name, ...(entry.meets ? { meets: entry.meets } : {}), stored: ref,
+        patch: (step, found) => setPath(step, path, found.value) });
+    }
+  }
+  // A construction axis's or point's plane slots picked on a face (`faceNames`, as a plane's: Axis Through Two Planes, Axis
+  // Perpendicular to Face at Point, Point Through Three Planes, Point at Edge and Plane) and the face of Axis Perpendicular at Point
+  // (`support: { plane, at }`, whose name is `faceNames.support`): plane references, found and brought up to date as a plane's are.
+  if ((feature.type === 'axis' || feature.type === 'point') && feature.faceNames && typeof feature.faceNames === 'object') {
+    for (const [slot, name] of Object.entries(feature.faceNames)) {
+      const held = feature[slot];
+      const nested = Boolean(held?.plane) && Array.isArray(held.at);
+      const ref = nested ? held.plane : held;
+      if (!ref || typeof ref !== 'object' || !name?.body || !(ref.face || ref.frame)) continue;
+      out.push({ kind: 'plane', body: name.body, name, ref, slot,
+        patch: (step, found) => (nested ? { ...step, [slot]: { ...step[slot], plane: { frame: found.plane } } } : { ...step, [slot]: { frame: found.plane } }) });
     }
   }
   const placement = feature.placement;
@@ -439,6 +488,35 @@ export function namedReferences(feature) {
       patch: (step, found) => setPath(step, path, { ...path.reduce((value, key) => value[key], step), body: found.body, index: found.index, center: [...found.center] }) });
   }
   return out;
+}
+// The item a Move's reference kind stands on (move-refs.js EDGE_KINDS, FACE_KINDS).
+const MOVE_ENTITIES = { vertex: 'vertex', midpoint: 'edge', center: 'edge', edge: 'edge', 'face-center': 'face', 'face-axis': 'face', face: 'face' };
+const CONSTRUCTION_TYPES = new Set(['plane', 'axis', 'point']);
+// Where a construction step keeps the reference of a slot: Plane Through Three Points' points are `p0`..`p2` of `points`.
+export const slotPath = (slot) => (/^p[0-2]$/.test(slot) ? ['points', Number(slot.slice(1))] : [slot]);
+// The body item a construction snapshot stands on: { entity, want } for a straight edge's `segment`, a circular edge's `curve`, a
+// vertex's `xyz` and a curved face's `surface`; null for every other reference.
+export function snapshotOf(ref) {
+  if (!ref || typeof ref !== 'object' || Array.isArray(ref) || Object.keys(ref).length !== 1) return null;
+  if (ref.segment) return { entity: 'edge', want: 'line' };
+  if (ref.curve) return { entity: 'edge', want: 'circle' };
+  if (ref.xyz) return { entity: 'vertex', want: 'point' };
+  if (ref.surface) return { entity: 'face', want: ref.surface.kind };
+  return null;
+}
+// A construction step's `refNames` (see namedReferences), checked: each slot holds a snapshot reference, and its entry names that
+// snapshot's item on one body (an edge name for an edge or a vertex, with `meets` for a vertex; a face name without `body` for a face).
+export function validRefNames(feature, slots) {
+  const names = feature.refNames;
+  if (!names || typeof names !== 'object' || Array.isArray(names) || !Object.keys(names).length) return false;
+  return Object.entries(names).every(([slot, entry]) => {
+    if (!slots.has(slot) || !entry || typeof entry !== 'object' || Array.isArray(entry) || !isId(entry.body)) return false;
+    const shape = snapshotOf(slotPath(slot).reduce((value, key) => value?.[key], feature));
+    if (!shape) return false;
+    if (!Object.keys(entry).every((key) => ['body', 'name', ...(shape.entity === 'vertex' ? ['meets'] : [])].includes(key))) return false;
+    if (shape.entity === 'face') return validFaceName(entry.name, { body: false });
+    return validEdgeName(entry.name) && (shape.entity !== 'vertex' || validEdgeName(entry.meets));
+  });
 }
 // Is a Shell face reference's name to be looked for? A reference whose stored values contradict each other is treated as corrupt
 // and resolved by today's guard only. Its name, index, exact centre and (for a flat face) plane are all read from one face when it

@@ -136,7 +136,7 @@ import { TAB_HANDLES, componentKey, handleComponents, hasObjects, missingReferen
 import { createGizmoField, formatFieldValue, parseFieldText } from './gizmo-field.js';
 import { focusSoon, ringOrder, takesTyping } from './typed-focus.js';
 import { isWorldAxes, pivotSnap, refGeometry, refLabel, rotateAboutVector, WORLD_AXES } from './move-refs.js';
-import { pickPivotEntity, pickReference } from './move-pick.js';
+import { pickPivotEntity, pickReference, snapshotName } from './move-pick.js';
 import { createMoveMarkers, markersOf } from './move-markers.js';
 import { createAlignUI } from './align-ui.js';
 import { createAssembleUI } from './assemble-ui.js';
@@ -5439,7 +5439,7 @@ function planeCandidateFor(kind, event, state) {
   const y = event.clientY;
   // Construction axes and points, sketch geometry, curved faces, circles of any body and points on faces (construct-scene.js).
   const extra = viewport && constructCandidate(kind, event, {
-    viewport, before, editing: planeToolState.state.id, pickEdge: (px, py) => viewport.pickEdge(px, py, EDGE_PICK_PX),
+    viewport, before, editing: planeToolState.state.id, pickEdge: (px, py) => viewport.pickEdge(px, py, EDGE_PICK_PX), mesh: displayedMesh ?? state.mesh,
     resolvePlane: (ref) => { try { return resolveFeatures([...before, { id: '__probe', type: 'plane', method: 'offset', support: ref, distance: 0 }]).at(-1).plane; } catch { return null; } },
   });
   if (extra) return extra;
@@ -5451,20 +5451,23 @@ function planeCandidateFor(kind, event, state) {
     if (pick.kind === 'construction') return { kind, ref: { construction: pick.id }, hover: { construction: pick.id } };
     return { kind, ref: pick.face.ref ? { face: pick.face.ref } : { frame: pick.face.plane }, name: pick.face.ref ? null : storedFaceName(pick.face.name, pick.face.body), hover: { face: pick.face } };
   }
+  // A snapshot of a named edge or vertex stores its persistent name beside it (move-pick.js snapshotName; the step's `refNames`).
+  const mesh = displayedMesh ?? state.mesh;
+  const named = (candidate, where) => { const name = snapshotName(mesh, candidate.ref, where); return name ? { ...candidate, name } : candidate; };
   if (kind === 'line') {
     const edge = viewport.pickEdge(x, y, EDGE_PICK_PX);
-    if (edge && edge.points.length === 6) return { kind, ref: edgeReference(edge.a, edge.b, before, { moved: edge.moved }), hover: { edge } };
+    if (edge && edge.points.length === 6) return named({ kind, ref: edgeReference(edge.a, edge.b, before, { moved: edge.moved }), hover: { edge } }, { edge });
     const axis = viewport.pickAxis(x, y);
     return axis ? { kind, ref: { axis }, hover: { ref: { axis } } } : null;
   }
   if (kind === 'point') {
     const vertex = viewport.pickVertex(x, y);
-    return vertex ? { kind, ref: vertexReference(vertex.point, before, { moved: vertex.moved }), hover: { point: vertex.point } } : null;
+    return vertex ? named({ kind, ref: vertexReference(vertex.point, before, { moved: vertex.moved }), hover: { point: vertex.point } }, { body: vertex.body }) : null;
   }
   if (kind === 'path') {
     const edge = viewport.pickEdge(x, y, EDGE_PICK_PX);
     if (!edge) return null;
-    if (edge.points.length === 6) return { kind, ref: edgeReference(edge.a, edge.b, before, { moved: edge.moved }), hover: { edge } };
+    if (edge.points.length === 6) return named({ kind, ref: edgeReference(edge.a, edge.b, before, { moved: edge.moved }), hover: { edge } }, { edge });
     const circle = edge.moved ? null : circleReference(edge.points, before);
     return circle ? { kind, ref: circle, hover: { edge } } : null;
   }
@@ -5592,7 +5595,8 @@ function prefillPlane(state) {
   const edge = selectedEdgeRecords(state.mesh)[0];
   if (edge && edge.points.length === 6) {
     const ref = edgeReference(edge.a, edge.b, resolvedDocument(geometryFeatures(state)), { moved: edge.moved });
-    if (!planeToolState.pick('line', ref)) planeToolState.pick('path', ref);
+    const name = snapshotName(state.mesh, ref, { edge });
+    if (!planeToolState.pick('line', ref, name)) planeToolState.pick('path', ref, name);
   }
   if (selectedPlaneId) {
     const type = geometryFeatures(state).find((feature) => feature.id === selectedPlaneId)?.type;
@@ -7273,7 +7277,7 @@ function moveCanvasClick(event) {
   if (moveSession.phase === 'edit' && moveSession.field) {
     if (state.pending) return;
     const want = moveSession.field === 'axis' ? 'line' : 'point';
-    const found = pickReference(viewport, mesh, event, want, { sketches: pickableSketches(state) });
+    const found = pickReference(viewport, mesh, event, want, { sketches: pickableSketches(state), named: true });
     if (!found) { moveSession.notice = want === 'line' ? 'Pick a straight or circular edge, or an origin axis.' : 'Pick a vertex, an edge midpoint, a circle centre, a sketch point or the origin.'; render(state); return; }
     const ref = found.ref;
     const moving = new Set(moveBase.bodies);

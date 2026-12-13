@@ -4,7 +4,7 @@
 import { getOC, makeVertex } from 'replicad';
 import { shapeFaces } from './edge-table-kernel.js';
 import { namesOf } from './topology-names-kernel.js';
-import { besideNames } from './topology-names.js';
+import { INSTANCE_VIEW, besideNames } from './topology-names.js';
 import { extrudeOnFaces, faceCandidates, faceNameIndex, facePlane, faceStillStored, insideExtent, namedReferences, pickCandidate, planesAgree, refreshFields, withinSize } from './face-names.js';
 import { resolveFeatureStep, resolvePlacement, stepReplacesResolved } from './document.js';
 import { resolveSupport } from './construction.js';
@@ -101,6 +101,17 @@ function bodiesFor(bodies, bodyId) {
   const own = bodies.find((body) => body.id === bodyId && body.shape);
   if (own) return { own, others: [] };
   return { own: null, others: bodies.filter((body) => body.shape && successorOf(body, bodyId)).map((body) => ({ body, sibling: siblingOf(body, bodyId) })) };
+}
+
+// Does `body` have face names in the view a stored face name is read against (faceCandidates: `full: 23` all of the names, `full: true`
+// version 22's, none the release's)? Where it has none, a name that is not found says nothing about the face (a step not named yet
+// made the body last, or the release leaves it unnamed): today's guard decides as it always did (reference-names-kernel.js).
+export function faceNamesInView(body, name) {
+  const facts = factsOf(body);
+  if (!facts) return false;
+  const built = facts.index;
+  const view = name.full === INSTANCE_VIEW ? built : name.full ? built.main ?? built : built.prior ?? built;
+  return view.sets.some(Boolean) || Boolean(view.earlier?.some(Boolean));
 }
 
 // The face of `bodies` a stored name means, or null (today's guard then decides, and gives the repairable error where the face is
@@ -224,7 +235,9 @@ function namedFaces(bodies, bodyId, name, point) {
 // named axis or direction (a `line` reference, face-names.js namedReferences): -> { body, index, n, at, center? | a?, m?, b?, still }
 // (`still`: the reference is where it was stored), or null (today's guard decides), or { refused: message } (found by its name, but it
 // gives no line of the kind picked). -> also { refused: message } then: the kernel refuses the step with it.
-export function refreshStep(feature, bodies, history, { namedLine = null } = {}) {
+// `namedItem(bodies, ref)`: the kernel's finding of a Move's, an Align's or a construction snapshot's named reference (`kind: 'item'`,
+// reference-names-kernel.js): -> { fields | value, still }, null or { refused: message }, as `namedLine`.
+export function refreshStep(feature, bodies, history, { namedLine = null, namedItem = null } = {}) {
   let raw = feature;
   while (raw?.movedBy) raw = raw.before;
   const refs = namedReferences(raw);
@@ -283,14 +296,18 @@ export function refreshStep(feature, bodies, history, { namedLine = null } = {})
   for (const ref of refs) {
     if (ref.position !== undefined && ref.name.of === undefined) continue;
     let found = null;
-    try { found = ref.kind === 'line' ? namedLine?.(bodies, ref) ?? null : findNamedFace(bodies, ref.body, ref.name, ref.kind, ref.stored); } catch { found = null; }
+    try {
+      found = ref.kind === 'line' ? namedLine?.(bodies, ref) ?? null : ref.kind === 'item' ? namedItem?.(bodies, ref) ?? null
+        : findNamedFace(bodies, ref.body, ref.name, ref.kind, ref.stored);
+    } catch { found = null; }
     if (found) resolved.set(ref, found);
   }
-  // A pattern's axis or direction whose name finds its face or edge, which no longer gives a line of the kind picked: refused (the
-  // kernel's namedLine), never left to the index guard.
+  // A pattern's axis or direction whose name finds its face or edge, which no longer gives a line of the kind picked, or a Move's,
+  // an Align's or a construction snapshot's reference whose item is gone or no longer gives what it needs: refused (the kernel's
+  // namedLine, namedItem), never left to the index guard.
   for (const found of resolved.values()) if (found.refused) return { refused: found.refused };
   for (let [ref, found] of resolved) {
-    if (ref.kind === 'line') {
+    if (ref.kind === 'line' || ref.kind === 'item') {
       if (found.still) continue;
     } else if (ref.kind === 'plane') {
       let current = null;

@@ -5,6 +5,7 @@
 import { frameOf, planePoint } from './frames.js';
 import { constructionPickCandidates } from './move-construction-adapter.js';
 import { pickMark, screenDistance } from './construction-picks.js';
+import { storedFaceName } from './face-names.js';
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const same = (a, b) => a.every((value, axis) => Math.abs(value - b[axis]) <= 1e-9 * Math.max(1, Math.abs(value)));
@@ -67,12 +68,68 @@ export function pointCandidates(mesh, sketches = []) {
   return found;
 }
 
+// ---- Persistent names --------------------------------------------------------------------------------------------
+// A reference with the persistent name of the edge or face it was picked on (move-refs.js; docs/TOPOLOGY_NAMING.md), as Move and
+// Align store it: an edge's (an edge's line, with whether it is straight; an edge's midpoint; a circle's centre) or a face's (a flat
+// face, a face's centre or axis), copied from the kernel's record (its `name`, marked as every pick stores it). A vertex is the end of
+// its edge that another edge ending there shares: it stores both edges' names (`name`, `meets`), the other edge being the first
+// named edge of the same body that shares exactly that one end with it. A reference on an item without a name, or a vertex where no
+// other named edge ends, stores none (today's guard then decides, as before names).
+export function namedRef(mesh, ref) {
+  if (!ref || typeof ref.body !== 'string') return ref;
+  if (['vertex', 'midpoint', 'center', 'edge'].includes(ref.kind)) {
+    const edges = edgesOf(mesh).filter((edge) => edge.body === ref.body);
+    const edge = edges.find((item) => item.index === ref.edge);
+    if (!edge?.name) return ref;
+    if (ref.kind === 'vertex') {
+      const meets = otherEdgeAt(edges, edge, ref.at);
+      return meets ? { ...ref, name: structuredClone(edge.name), meets: structuredClone(meets.name) } : ref;
+    }
+    return { ...ref, name: structuredClone(edge.name), ...(ref.kind === 'edge' ? { straight: !edge.circle } : {}) };
+  }
+  if (['face', 'face-center', 'face-axis'].includes(ref.kind)) {
+    const face = (mesh?.faces ?? []).find((item) => item.body === ref.body && item.index === ref.face);
+    return face?.name ? { ...ref, name: storedFaceName(face.name) } : ref;
+  }
+  return ref;
+}
+// The first named edge of `edges` (one body's records) other than `edge` with an end at `point`, sharing exactly that end with `edge`.
+export function otherEdgeAt(edges, edge, point) {
+  const ends = (item) => (closed(item) ? [item.a] : [item.a, item.b]);
+  const own = ends(edge);
+  return edges.find((item) => item !== edge && (edge.index === undefined || item.index !== edge.index) && item.name && ends(item).some((end) => same(end, point))
+    && own.filter((end) => ends(item).some((other) => same(other, end))).length === 1) ?? null;
+}
+
+// The name a construction pick stores beside a fixed snapshot of a body's item (construction.js; the step's `refNames`): { body,
+// name, meets? } for a straight edge's `segment` or a circular edge's `curve` (the picked edge record `edge`), a vertex's `xyz` (the
+// first named edge of `body` ending at the point, and another named edge sharing that end with it: as a Move's vertex) and a curved
+// face's `surface` (the picked face record `face`); null for any other reference, or an item without a name.
+export function snapshotName(mesh, ref, { edge = null, face = null, body = null } = {}) {
+  if (!ref || typeof ref !== 'object') return null;
+  if ((ref.segment || ref.curve) && edge?.name && edge.body) return { body: edge.body, name: structuredClone(edge.name) };
+  if (ref.surface && face?.name && face.body) return { body: face.body, name: storedFaceName(face.name) };
+  if (ref.xyz && body) {
+    const edges = (mesh?.edges ?? []).filter((item) => item.body === body && item.name);
+    for (const first of edges.filter((item) => same(item.a, ref.xyz) || same(item.b, ref.xyz))) {
+      const meets = otherEdgeAt(edges, first, ref.xyz);
+      if (meets) return { body, name: structuredClone(first.name), meets: structuredClone(meets.name) };
+    }
+  }
+  return null;
+}
+
 // ---- Picking ----------------------------------------------------------------------------------------------------
 // `want`: 'point' | 'line' | 'plane' | 'any'. Returns { ref, hover: { point } | { edge } | { face } | { origin } } or null.
 // For 'line', a cylindrical, conical or toroidal face under the pointer gives its axis when no edge or axis is nearer; `pickFace`
 // (default: the face shown under the pointer) lets a command pick faces on the model before its own step. For 'any' with
 // `curvedFaces` (Align), such a face in front gives its axis too, after points and edges near the pointer.
-export function pickReference(viewport, mesh, event, want = 'any', { sketches = [], allowOrigin = true, pickFace = null, curvedFaces = false } = {}) {
+// `named` (Move, Align): the reference carries the persistent name of the edge or face it is on (namedRef).
+export function pickReference(viewport, mesh, event, want = 'any', { named = false, ...options } = {}) {
+  const found = pickRaw(viewport, mesh, event, want, options);
+  return named && found ? { ...found, ref: namedRef(mesh, found.ref) } : found;
+}
+function pickRaw(viewport, mesh, event, want, { sketches = [], allowOrigin = true, pickFace = null, curvedFaces = false } = {}) {
   const { clientX: x, clientY: y } = event;
   if (want === 'point' || want === 'any') {
     const candidates = pointCandidates(mesh, sketches);

@@ -1,6 +1,7 @@
 import { CONSTRUCTION_METHODS, METHOD_SPECS, REFERENCE_CHECKS, referencesOf } from './construction.js';
 import { AXIS_METHODS, AXIS_POINT_CHECKS, AXIS_POINT_SPECS, POINT_METHODS, axisPointReferences, valueSpecFor } from './construction-axes.js';
 import { readField } from './expression-field.js';
+import { snapshotOf } from './face-names.js';
 
 // The Construct command as a pure state machine: choose a method, pick each reference in turn
 // (tool-first), then edit the number. It owns no DOM, kernel or history. `toFeature()` is null
@@ -24,8 +25,10 @@ const requiredSlots = (method) => slotsOf(method).filter(({ optional }) => !opti
 export function createConstructionTool() {
   let method = 'offset';
   let refs = {};
-  // The persistent names of faces picked for plane slots (face-names.js), by slot.
+  // The persistent names of faces picked for plane slots (face-names.js), by slot; and of the edges, vertices and curved faces picked
+  // for fixed snapshots ({ body, name, meets? }: the step's `refNames`), by slot.
   let names = {};
+  let items = {};
   let active = 0;
   let value = '';
   let option = null; // Point Along Path: 'fraction' | 'distance'
@@ -38,6 +41,7 @@ export function createConstructionTool() {
     method = next;
     refs = {};
     names = {};
+    items = {};
     active = 0;
     option = spec().option?.initial ?? null;
     value = valueSpec() ? String(valueSpec().initial) : '';
@@ -76,6 +80,7 @@ export function createConstructionTool() {
       const pairs = spec().result === 'plane' ? referencesOf(feature) : axisPointReferences(feature);
       for (const [key, ref] of pairs) refs[key] = structuredClone(ref);
       for (const [key, name] of Object.entries(feature.faceNames ?? {})) if (refs[key] !== undefined) names[key] = structuredClone(name);
+      for (const [key, name] of Object.entries(feature.refNames ?? {})) if (refs[key] !== undefined) items[key] = structuredClone(name);
       if (spec().option) option = feature[spec().option.key] ?? spec().option.initial;
       const key = valueSpec()?.key;
       value = key ? feature.expressions?.[key] ?? String(feature[key]) : '';
@@ -113,7 +118,8 @@ export function createConstructionTool() {
       if (slotIndex >= 0 && slotIndex < slotsOf(method).length) { active = slotIndex; return true; }
       return false;
     },
-    // `name`: the picked face's persistent name ({ body, faces, ... }), for a plane slot filled from a face.
+    // `name`: the picked face's persistent name ({ body, faces, ... }), for a plane slot filled from a face (or the face of a point on a
+    // face); or the picked edge's, vertex's or curved face's ({ body, name, meets? }), for a snapshot of it (face-names.js snapshotOf).
     pick(kind, ref, name = null) {
       if (!CHECKS[kind]?.(ref)) return false;
       const slots = slotsOf(method);
@@ -121,8 +127,12 @@ export function createConstructionTool() {
       if (at < 0) at = slots.findIndex((slot) => slot.kind === kind);
       if (at < 0) return false;
       refs[slots[at].key] = structuredClone(ref);
-      if (name && kind === 'plane' && (ref.face || ref.frame)) names[slots[at].key] = structuredClone(name);
-      else delete names[slots[at].key];
+      const key = slots[at].key;
+      delete names[key];
+      delete items[key];
+      if (name && kind === 'plane' && (ref.face || ref.frame)) names[key] = structuredClone(name);
+      else if (name && kind === 'facepoint' && ref.plane?.frame) names[key] = structuredClone(name);
+      else if (name?.name && snapshotOf(ref)) items[key] = structuredClone(name);
       const open = slots.findIndex((slot, position) => position > at && refs[slot.key] === undefined && !slot.optional);
       active = open >= 0 ? open : complete() ? -1 : firstEmpty();
       return true;
@@ -132,6 +142,7 @@ export function createConstructionTool() {
       if (!slot) return false;
       delete refs[slot.key];
       delete names[slot.key];
+      delete items[slot.key];
       active = slotIndex;
       return true;
     },
@@ -144,6 +155,8 @@ export function createConstructionTool() {
       else for (const { key } of slotsOf(method)) if (refs[key] !== undefined) feature[key] = refs[key];
       const named = Object.entries(names).filter(([key]) => feature[key] !== undefined);
       if (named.length) feature.faceNames = Object.fromEntries(named.map(([key, name]) => [key, structuredClone(name)]));
+      const itemNames = Object.entries(items).filter(([key]) => refs[key] !== undefined);
+      if (itemNames.length) feature.refNames = Object.fromEntries(itemNames.map(([key, name]) => [key, structuredClone(name)]));
       if (spec().option) feature[spec().option.key] = option;
       const key = valueSpec()?.key;
       if (key) {

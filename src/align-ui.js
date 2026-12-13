@@ -145,7 +145,8 @@ export function createAlignUI({ editor, viewport, changed, canStart, canEdit = c
     }
     setObjects(session.bodies.includes(id) ? session.bodies.filter((item) => item !== id) : [...session.bodies, id]);
   }
-  const pickHere = (event) => pickReference(viewport, meshOf(), event, 'any', { sketches: sketches(), allowOrigin: session.field === 'to', curvedFaces: true });
+  // A pick on a named edge or face stores its persistent name (move-pick.js namedRef), so the Align follows it through upstream edits.
+  const pickHere = (event) => pickReference(viewport, meshOf(), event, 'any', { sketches: sketches(), allowOrigin: session.field === 'to', curvedFaces: true, named: true });
   function pickAt(event) {
     if (!session || busy()) return false;
     if (session.field === 'objects') { toggleBody(viewport.pickBody(event.clientX, event.clientY)); return true; }

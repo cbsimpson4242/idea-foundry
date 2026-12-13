@@ -25,11 +25,10 @@ export let clickBody;
 export let setBodySelection;
 export let candidate;
 export let candidateFaceSafe;
-export let noteProgress;
 export let runningCommands;
 export let openCommand;
 export let editExisting;
 
 export function provideHooks(hooks) {
-  ({ canStartCommand, render, messageField, confirmAndRefocus, cancelAll, confirm, current, toNumber, setInput, selectionAllowed, relativePoint, editable, clearExtraSelection, closeMenu, choosePlane, isValid, bodyName, fieldsOf, startModify, clickBody, setBodySelection, candidate, candidateFaceSafe, noteProgress, runningCommands, openCommand, editExisting } = hooks);
+  ({ canStartCommand, render, messageField, confirmAndRefocus, cancelAll, confirm, current, toNumber, setInput, selectionAllowed, relativePoint, editable, clearExtraSelection, closeMenu, choosePlane, isValid, bodyName, fieldsOf, startModify, clickBody, setBodySelection, candidate, candidateFaceSafe, runningCommands, openCommand, editExisting } = hooks);
 }

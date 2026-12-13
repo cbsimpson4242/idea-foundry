@@ -5,8 +5,9 @@ import { dragFrameFits, scheduleDragRender } from './drag-frames.js';
 import { createEditor } from './editor.js';
 import { CRASHED, createKernelClient } from './kernel-client.js';
 import { rememberCommitted } from './remembered-values.js';
-import { noteProgress, render } from './app-hooks.js';
+import { render } from './app-hooks.js';
 import { editor, notice, patternSpeedupUI, projectUI, recoveryUI, setKernelDetail, setKernelError, setKernelState, setNotice, storeUI } from './app-state.js';
+import { noteProgress } from './engine-status.js';
 // What the geometry engine's lifecycle tells the user (kernel-client.js): a restart after a crash, single-threaded mode (once).
 const SINGLE_THREAD_TEXT = {
   isolation: 'The geometry engine is running single-threaded, so it is slower: this page is not cross-origin isolated, which the multi-threaded engine needs.',

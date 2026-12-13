@@ -7,7 +7,7 @@
 // faces. Pure: no kernel.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { EARLIER_ONLY, INSTANCE_ONLY, JOINED_ONLY, NEW_ONLY, edgeByName, edgeNamesWithPrior, facesNamed, nameSet, namedInView, resolveEdge, storedEdgeNames, viewOf } from '../src/topology-names.js';
+import { EARLIER_ONLY, INSTANCE_ONLY, JOINED_ONLY, NEW_ONLY, edgeByName, edgeNamesWithPrior, exactlyNamed, facesNamed, nameSet, namedInView, resolveEdge, storedEdgeNames, viewOf } from '../src/topology-names.js';
 
 // A small deterministic generator (the same bodies on every run).
 function random(seed) {
@@ -70,8 +70,13 @@ const byParts = (name, edges, sets, also = []) => {
   }, also);
   return found && found.named !== false ? found.part.items[found.at].index : found;
 };
+// What the lookup over all of the edges gives: resolveEdge by name, except that a name stored with its order among `of` edges where
+// another count of edges carries exactly that name now is not found (edgeByName's guard, here without a stored place to tell by).
 const wholeIndex = (whole, name, names, prior, main) => {
-  if (!viewOf(name, names, prior, main).some(Boolean)) return 'no names';
+  const list = viewOf(name, names, prior, main);
+  if (!list.some(Boolean)) return 'no names';
+  const exact = list.filter((item) => exactlyNamed(name, item)).length;
+  if (name.of !== undefined && exact && exact !== name.of) return null;
   return whole?.by === 'name' ? whole.index : null;
 };
 
@@ -107,9 +112,9 @@ test('a stored edge name finds the same edge from the parts edgeByName reads as 
         if (want === 'no names') assert.ok(got === null || got?.named === false, `seed ${seed}: ${JSON.stringify(name)}: ${JSON.stringify(got)}`);
         else assert.equal(got, want, `seed ${seed}: ${JSON.stringify(name)}${also.length ? ' with another name' : ''}`);
       }
-      // The faces of the names alone, as one part, find the same edge too.
+      // The faces of the names alone, as one part, find the same edge as all of the edges too (resolveEdge by name, unguarded).
       const among = resolveAmong(name, edges, sets, facesNamed(sets, [name]));
-      if (want !== 'no names') assert.equal(among?.by === 'name' ? among.index : null, want);
+      if (want !== 'no names') assert.equal(among?.by === 'name' ? among.index : null, whole?.by === 'name' ? whole.index : null);
       compared++;
       if (whole?.by === 'name') foundByName++;
       if (whole?.by === 'name' && name.of) ordered++;
@@ -126,4 +131,21 @@ test('facesNamed: a face counts when one of its names, marks off, is a stored fa
   assert.deepEqual([...facesNamed(sets, [{ faces: [['f1:+n'], ['f9:+n']] }])].sort(), [0, 1, 5]);
   assert.deepEqual([...facesNamed(sets, [{ faces: [['m1:copy#f1:+n'], ['f9:+n']] }])].sort(), [0, 1, 5], 'a copy\'s name: also the faces of the name it was copied from');
   assert.deepEqual([...facesNamed(sets, [{ faces: [['x1:beside:f1:+n'], ['f2:+n']] }])].sort(), [2, 3]);
+});
+
+test('edgeByName: a name stored with its order, where another count of edges carries it now, is taken only where exactly as stored', () => {
+  // Faces 0 (top) and 1 (front); three edges between them when the name was stored, two now (x 2.5 and x 17.5).
+  const sets = [['b1:+n'], ['b1:-v'], ['b1:+u']];
+  const now = [{ m: [2.5, 0, 0], faces: [0, 1] }, { m: [17.5, 0, 0], faces: [0, 1] }, { m: [20, 5, 0], faces: [0, 2] }];
+  const partOf = (only) => { const items = now.filter(takes(only)); return { items, ...edgeNamesWithPrior(items, sets) }; };
+  const stored = { faces: [['b1:+n'], ['b1:-v']], index: 2, of: 3, axis: 0 };
+  const at = (m) => (part, index) => part.items[index].m[0] === m;
+  const found = edgeByName(stored, sets, partOf, [], at(17.5));
+  assert.deepEqual(found.part.items[found.at].m, [17.5, 0, 0], 'its own edge, still where it was stored');
+  assert.equal(edgeByName(stored, sets, partOf, [], at(10)), null, 'its own edge gone: none, never the one the order now gives');
+  assert.equal(edgeByName(stored, sets, partOf), null, 'nothing to tell it by: none');
+  // The same count as stored: the order decides, as resolveEdge's.
+  const three = [...now.slice(0, 1), { m: [10, 0, 0], faces: [0, 1] }, ...now.slice(1)];
+  const byOrder = edgeByName(stored, sets, (only) => { const items = three.filter(takes(only)); return { items, ...edgeNamesWithPrior(items, sets) }; });
+  assert.deepEqual(byOrder.part.items[byOrder.at].m, [17.5, 0, 0]);
 });

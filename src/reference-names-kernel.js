@@ -69,13 +69,15 @@ function partOf(body, edgeTable, sets, only, rows = []) {
   if (table.partial) held.parts.set(key, entry); else held.whole = entry;
   return entry;
 }
-// The edge a stored edge name means on `body` (edgeByName; `also`: the reference's other stored names): -> { index (in the body's
-// edge list), edge (its row), count }, null (not found), or { named: false } where the body's faces have no name in the view the
-// stored name is read against.
-function namedEdge(body, edgeTable, name, also = []) {
+// The edge a stored edge name means on `body` (edgeByName; `also`: the reference's other stored names; `exactly(row)`: whether an
+// edge's row is exactly where the reference stored it, which alone decides among the edges of a name stored with an order that no
+// longer tells them apart): -> { index (in the body's edge list), edge (its row), count }, null (not found), or { named: false } where
+// the body's faces have no name in the view the stored name is read against.
+function namedEdge(body, edgeTable, name, also = [], exactly = null) {
   const sets = namesOf(body);
   if (!sets) return { named: false };
-  const found = edgeByName(name, sets, (only) => partOf(body, edgeTable, sets, only), also);
+  const rowExactly = exactly && ((part, at) => { const row = part.table.edges[part.items[at].edge]; return Boolean(row) && exactly(row); });
+  const found = edgeByName(name, sets, (only) => partOf(body, edgeTable, sets, only), also, rowExactly);
   if (!found || found.named === false) return found;
   const { table } = found.part;
   const index = found.part.items[found.at].edge;
@@ -86,10 +88,12 @@ const endsOf = ({ a, b, sa }) => ({ start: sa ? a : b, end: sa ? b : a });
 // The vertex a stored edge name and the name of another edge that ends there mean: the one end of the first edge that the other
 // shares. -> { index, end, point, edge (the first edge's row), count }, null (either edge not found), { named: false }, or { refused }
 // where both are found but no longer meet at exactly one end.
-function namedVertex(body, edgeTable, name, meets, storedEnd) {
-  const first = namedEdge(body, edgeTable, name, [meets]);
+// `at`: the stored point (an edge of either name ending there is exactly as stored).
+function namedVertex(body, edgeTable, name, meets, storedEnd, at) {
+  const endsAt = (row) => close(row.a, at) || close(row.b, at);
+  const first = namedEdge(body, edgeTable, name, [meets], endsAt);
   if (!first || first.named === false) return first;
-  const other = namedEdge(body, edgeTable, meets, [name]);
+  const other = namedEdge(body, edgeTable, meets, [name], endsAt);
   if (!other || other.named === false) return null;
   if (other.index === first.index) return { refused: true };
   const ends = endsOf(first.edge);
@@ -177,8 +181,8 @@ function namedMoveRef(bodies, ref, edgeTable) {
       const face = findNamedFace(bodies, ref.body, ref.name, 'face', { index: stored.face, ...(center ? { center } : {}) });
       found = face && face.body === ref.body ? { index: face.index } : null;
     }
-  } else if (ref.entity === 'vertex') found = namedVertex(body, edgeTable, ref.name, ref.meets, stored.end);
-  else found = namedEdge(body, edgeTable, ref.name);
+  } else if (ref.entity === 'vertex') found = namedVertex(body, edgeTable, ref.name, ref.meets, stored.end, stored.at);
+  else found = namedEdge(body, edgeTable, ref.name, [], (row) => { const there = edgeAt(stored.kind, row, stored.end); return Boolean(there?.at) && sameAt(stored, there.at); });
   if (found?.named === false) return null; // no names to tell by: today's guard, unchanged
   if (found?.refused) return { refused: gone(what, ref.body) };
   if (!found) return stillStored(body, ref, edgeTable); // not found on a body that has names: the item is gone, unless it is still exactly as stored
@@ -198,14 +202,19 @@ function namedSnapshot(bodies, ref, edgeTable) {
   const body = bodies.find((item) => item.id === ref.body && item.shape);
   if (!body) return null;
   if (stored.xyz) {
-    const found = namedVertex(body, edgeTable, ref.name, ref.meets, 'start');
+    const found = namedVertex(body, edgeTable, ref.name, ref.meets, 'start', stored.xyz);
     if (found?.named === false) return null;
     if (!found || found.refused) return { refused: gone('vertex', ref.body) };
     return { value: { xyz: [...found.point] }, still: close(found.point, stored.xyz) };
   }
   if (stored.segment || stored.curve) {
     const what = stored.segment ? 'straight edge' : 'circular edge';
-    const found = namedEdge(body, edgeTable, ref.name);
+    // Exactly as stored: a straight edge with the stored ends (either way round), a circular edge on the stored circle.
+    const exactly = stored.segment
+      ? (row) => (close(row.a, stored.segment.a) && close(row.b, stored.segment.b)) || (close(row.a, stored.segment.b) && close(row.b, stored.segment.a))
+      : (row) => Boolean(row.circle) && close(row.circle.center, stored.curve.center) && Math.abs(row.circle.radius - stored.curve.radius) <= 1e-6 * Math.max(1, stored.curve.radius)
+        && Math.abs(Math.abs(dot(unitOf(row.circle.axis), unitOf(stored.curve.normal))) - 1) <= 1e-9;
+    const found = namedEdge(body, edgeTable, ref.name, [], exactly);
     if (found?.named === false) return null;
     if (!found) return { refused: gone(what, ref.body) };
     if (stored.segment) {

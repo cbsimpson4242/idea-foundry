@@ -314,14 +314,27 @@ export function exactlyNamed(name, candidate) {
 // the faces of a name's two face sets: facePairsNamed), then, where that finds no edge of exactly the name, { faces: Set } (every
 // edge of the faces of the names: facesNamed). Each part holds every edge the lookup by name depends on, so the edge found is the
 // one a lookup over all of the body's edges finds (tests/reference-names-subset.test.js).
+// A name stored with its order among `of` edges of the same names, where another count of edges carries those names now (one of them
+// gone, or one more split off), is guarded as a face's is (face-names.js faceCandidates): of the edges of exactly the name, only the
+// one `exactly(part, at)` says is still exactly where the reference stored it is taken, never whichever the order now gives (without
+// `exactly`, none).
 // -> { part, at (the edge's position in part.items) }, null (not found), or { named: false } where the body's faces have no name in
 // the view the stored name is read against (namedInView).
-export function edgeByName(name, sets, partOf, also = []) {
+export function edgeByName(name, sets, partOf, also = [], exactly = null) {
   if (!namedInView(sets, name)) return { named: false };
   const names = [name, ...also.filter(Boolean)];
   const stages = [{ pairs: names.map((item) => facePairsNamed(sets, item)) }, { faces: facesNamed(sets, names) }];
   for (const only of stages) {
     const part = partOf(only);
+    if (only.pairs && name.of !== undefined) {
+      // (Every edge of exactly the name is in the first part.)
+      const list = viewOf(name, part.names, part.prior, part.main);
+      const exact = part.items.map((_, at) => at).filter((at) => exactlyNamed(name, list[at]));
+      if (exact.length && exact.length !== name.of) {
+        const kept = exactly ? exact.filter((at) => exactly(part, at)) : [];
+        return kept.length === 1 ? { part, at: kept[0] } : null;
+      }
+    }
     const match = resolveEdge({ a: NOWHERE, m: NOWHERE, b: NOWHERE, name }, part.items, part.names, () => false, { prior: part.prior, main: part.main, resolver: part.resolver ?? null });
     const byName = match?.by === 'name';
     // The first part settles it only where it finds the edge by its exact name (or its order among those): the edges whose names only

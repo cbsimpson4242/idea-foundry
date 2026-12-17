@@ -52,7 +52,7 @@ While a **Box, Cylinder, Sphere, Torus or Coil** is being created (its size type
     while that preview is the result of the current values: built, not superseded, without an error and with no field holding text that
     is not a valid value. The worker uses the preview's own active steps and parameter values. Measure refuses it (*could not be
     rebuilt exactly*) rather than measure a model whose bodies differ from the ones on screen.
-  - **Committed**: the accepted model the edit started from (*Measuring the committed model: Cylinder 1 is not included.*, plus why the
+  - **Committed**: the accepted model the edit started from (*Measuring the committed model before edits to Cylinder 1.*, plus why the
     preview is not available). Not offered when the committed model has nothing to measure (the first body of a document).
   - Switching models clears the measurement: a pick of one model never carries over to the other. Measure opens on the preview when it is
     valid, else on the committed model; a new primitive whose preview is still being built and whose document is otherwise empty has

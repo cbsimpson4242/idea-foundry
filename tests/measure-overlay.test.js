@@ -52,7 +52,7 @@ test('the preview is measured only while it is the exact result of the current d
   assert.deepEqual(chooseSource('preview', { valid: false, reason: 'The preview is still being built.' }), { source: 'committed', reason: 'The preview is still being built.' });
   assert.deepEqual(chooseSource('committed', { valid: true }, { committed: false }), { source: 'preview', reason: '' }, 'an empty committed model leaves the preview');
   assert.match(sourceText({ source: 'preview', name: 'Cylinder 2' }), /preview of Cylinder 2 \(not applied yet\)/);
-  assert.match(sourceText({ source: 'committed', name: 'Cylinder 2', reason: 'The preview is still being built.' }), /committed model: Cylinder 2 is not included\. The preview is still being built\./);
+  assert.match(sourceText({ source: 'committed', name: 'Cylinder 2', reason: 'The preview is still being built.' }), /committed model before edits to Cylinder 2\. The preview is still being built\./);
   assert.equal(committedMeasurable({ mesh: null }, []), false);
   assert.equal(committedMeasurable({ mesh: null }, [{ type: 'sketch' }]), true);
   assert.equal(committedMeasurable({ mesh: { bodies: [{ id: 'f1' }] } }, []), true);

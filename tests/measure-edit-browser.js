@@ -99,6 +99,7 @@ export async function exerciseMeasureOverEdit(page) {
   await measureButton.click();
   await waitMeasuring(page, true);
   await page.waitForFunction(() => document.querySelector('input[name="measure-source"]:checked')?.value === 'preview', null, { timeout: 30000 });
+  assert.doesNotMatch(await status(page).innerText(), /Enter: OK|Esc: Cancel/, 'the underlying edit is paused');
   let shownSource = await source(page);
   assert.equal(shownSource.shown, true, 'the panel says which model is measured');
   assert.equal(shownSource.overlay, 'preview');
@@ -116,7 +117,7 @@ export async function exerciseMeasureOverEdit(page) {
   await page.locator('input[name="measure-source"][value="committed"]').check();
   await page.waitForFunction(() => document.querySelector('#viewport').dataset.measureOverlay === 'committed', null, { timeout: 10000 });
   shownSource = await source(page);
-  assert.match(shownSource.text, /committed model: Cylinder 1 is not included/);
+  assert.match(shownSource.text, /committed model before edits to Cylinder 1/);
   await waitTopology(page);
   assert.deepEqual((await measureState(page)).selection, [], 'a measurement of the preview never carries over to the committed model');
   await clickAt(page, [10, 10, height]);

@@ -666,7 +666,7 @@ export function render(state, { drag: dragging = false } = {}) {
   status.dataset.editing = String(editing);
   status.dataset.tool = phase;
   const timelinePosition = timelinePositionOf(state);
-  const hint = (editing || movingEdit || facingEdit || extrudingEdit || rounding || combining || shelling || splitting || modifying || forming || creating || planing ? `${historical ? ' · later steps move this body: edit the values in the panel' : ''} · Enter: OK · Esc: Cancel` : '')
+  const hint = (!measuring && (editing || movingEdit || facingEdit || extrudingEdit || rounding || combining || shelling || splitting || modifying || forming || creating || planing) ? `${historical ? ' · later steps move this body: edit the values in the panel' : ''} · Enter: OK · Esc: Cancel` : '')
     + (timelinePosition < state.features.length ? ` · rolled back to step ${timelinePosition} of ${state.features.length}` : '');
   const planeCount = geometryFeatures(state).filter(isPlane).length;
   const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;

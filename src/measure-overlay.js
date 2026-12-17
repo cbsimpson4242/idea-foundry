@@ -66,7 +66,7 @@ export function topologyMismatch(topologyBodies, mesh) {
 // One line for the panel: which model is measured, and why not the other.
 export function sourceText({ source, reason = '', name = 'the edit' }) {
   if (source === 'preview') return `Measuring the preview of ${name} (not applied yet).`;
-  return `Measuring the committed model: ${name} is not included.${reason ? ` ${reason}` : ''}`;
+  return `Measuring the committed model before edits to ${name}.${reason ? ` ${reason}` : ''}`;
 }
 
 // The state Measure follows while it is open over an edit: the measured model as if no edit were open (Measure ends itself on a

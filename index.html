@@ -130,7 +130,7 @@
         <button id="redo" class="icon-button" disabled title="Redo (Ctrl/Cmd+Shift+Z)" aria-label="Redo"><svg class="icon" aria-hidden="true"><use href="#i-redo" /></svg></button>
       </div>
       <div class="view-actions">
-        <button id="command-search" class="icon-button" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="command-palette" title="Search commands (Space or Ctrl+K) · Shift+Space lists what is available now" aria-label="Search commands"><svg class="icon" aria-hidden="true"><use href="#i-search" /></svg></button>
+        <button id="command-search" class="icon-button" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="command-palette" title="Search commands and this model (Space or Ctrl+K) · Shift+Space lists what is available now" aria-label="Search commands and this model"><svg class="icon" aria-hidden="true"><use href="#i-search" /></svg></button>
         <button id="ribbon-toggle" class="icon-button" type="button" aria-pressed="true" title="Hide the ribbon (Ctrl+F1)" aria-label="Hide the ribbon"><svg class="icon" aria-hidden="true"><use href="#i-ribbon" /></svg></button>
       </div>
       <!-- One tab per open document (project-ui.js, document-tabs.js); + opens a new Untitled design in a new tab. -->
@@ -456,6 +456,8 @@
           <button type="button" data-select-mode="all" aria-pressed="true" title="Select anything (5)" aria-label="Select anything"><span class="select-mode-all">All</span><kbd>5</kbd></button>
         </div>
         <div id="doc-banner" hidden></div>
+        <div id="edit-context" role="status" aria-live="polite" hidden><strong class="edit-context-name"></strong><span class="edit-context-detail"></span></div>
+        <p id="model-reveal-note" role="status" aria-live="polite" hidden></p>
         <div id="dimensions" role="group" aria-label="Dimensions in millimetres" hidden>
           <svg id="dimension-leaders" aria-hidden="true">
             <line class="leader" /><line class="leader" /><line class="leader" /><line class="leader" />
@@ -1224,8 +1226,8 @@
       <div id="radial-centre" role="status"></div>
     </div>
     <div id="command-palette" role="dialog" aria-label="Search commands" hidden>
-      <input id="command-palette-input" type="text" role="combobox" aria-expanded="true" aria-controls="command-palette-list" aria-autocomplete="list" aria-label="Search commands" placeholder="Search commands…" autocomplete="off" spellcheck="false">
-      <ul id="command-palette-list" role="listbox" aria-label="Commands"></ul>
+      <input id="command-palette-input" type="text" role="combobox" aria-expanded="true" aria-controls="command-palette-list" aria-autocomplete="list" aria-label="Search commands and this model" placeholder="Search commands…" autocomplete="off" spellcheck="false">
+      <ul id="command-palette-list" role="listbox" aria-label="Commands and model results"></ul>
       <p id="command-palette-hint" role="status"></p>
     </div>
     <div id="timeline-menu" role="menu" aria-label="Timeline step" hidden>

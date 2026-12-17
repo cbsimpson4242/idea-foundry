@@ -233,7 +233,8 @@ export function onSelectBox(rect, info) {
   if (!picks.length) return; // a box that takes nothing leaves the selection as it is
   commitSelection(applyPicks(picks, info.toggle ? 'toggle' : info.additive ? 'add' : 'replace'));
 }
-// Pointing at a Browser row previews that entity in the viewport, and the other way round.
+// Pointing at a Browser row previews that entity in the viewport, and the other way round. Search ▸ This model (model-reveal-ui.js)
+// uses the same tint for what it reveals: { kind: 'bodies', key: ids joined by ',', keys: ids } tints several bodies at once.
 export function hoverEntity(entity) {
   if (!pickingAllowed(editor.state) || (preselectOther?.kind === entity?.kind && preselectOther?.key === entity?.key)) return;
   preselectOther = entity;
@@ -252,7 +253,7 @@ export function renderHover({ fromRender = true } = {}) {
   if (!fromRender) tally('hoverUpdates');
   const { state, selecting, picking, meshFaces, acceptedView, componentBodyMap, fx, tintShown, edgeByKey, vertexByKey, edgeBase, extrudeWaiting } = context;
   const preselectFace = (selecting || extrudeWaiting) && preselectKey ? resolveSelection([preselectKey], meshFaces)[0] ?? null : null;
-  const preBodies = selecting && preselectOther ? (preselectOther.kind === 'body' ? [preselectOther.key] : preselectOther.kind === 'component' ? componentBodyMap.get(preselectOther.key) ?? [] : []) : [];
+  const preBodies = selecting && preselectOther ? (preselectOther.kind === 'body' ? [preselectOther.key] : preselectOther.kind === 'bodies' ? preselectOther.keys ?? [] : preselectOther.kind === 'component' ? componentBodyMap.get(preselectOther.key) ?? [] : []) : [];
   const preShown = fx ? fx.hoverFace : preBodies.length ? facesOfBodies(acceptedView, preBodies) : preselectFace;
   if (context.idleTint) {
     const signature = JSON.stringify([tintShown.map(faceKey), Array.isArray(preShown) ? preShown.map(faceKey) : faceKey(preShown)]);
@@ -284,7 +285,7 @@ export function renderHover({ fromRender = true } = {}) {
 }
 // Browser body rows under a hovered body or component (or the row the pointer is on).
 function renderRowHover() {
-  const bodies = preselectOther?.kind === 'body' ? [preselectOther.key] : preselectOther?.kind === 'component' ? bodiesOfComponent(preselectOther.key) : [];
+  const bodies = preselectOther?.kind === 'body' ? [preselectOther.key] : preselectOther?.kind === 'bodies' ? preselectOther.keys ?? [] : preselectOther?.kind === 'component' ? bodiesOfComponent(preselectOther.key) : [];
   document.querySelectorAll('.body-row').forEach((row) => {
     const hover = String(bodies.includes(row.dataset.body));
     if (row.dataset.hover !== hover) row.dataset.hover = hover;

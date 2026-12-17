@@ -1672,6 +1672,18 @@ rolled back. The strip stays usable, and these interactions are defined:
 Creating a new feature, and editing a sketch (which has its own Finish and Cancel Sketch),
 still lock the timeline as before. Pattern > Features still turns the steps into pick targets.
 
+**Edit context.** While an existing step is open for editing, a label at the top of the canvas names it by its
+custom name and step number ("Editing Bracket · Step 12 · Extrude 3"; "Editing Extrude 3 · Step 12" without a
+custom name), so two steps with the same name are told apart. It follows renames and Undo, and goes when the
+edit ends (`src/edit-context.js`).
+
+**Long timelines.** The strip updates tile by tile, keyed by step: a change rebuilds only the tiles whose look
+or text changed and moves only tiles that are out of order. Renaming one step of a 79-step assembly (where about
+30 tiles are in view at 1280 px) replaces that one tile; every other tile keeps its element, the keyboard focus
+stays on the renamed step (also after Undo) and the strip keeps its scroll position. Suppressing, failing,
+rolling the marker or changing a step's component colours rebuilds just the tiles affected
+(`src/timeline-reconcile.js`, `npm run test:browser:timeline`).
+
 Deletion lists transitive dependents and requires an explicit choice to delete them together
 or keep their recipes for repair. Independent features stay. Suppression retains the recipe
 and temporarily omits its geometry; unsuppressing replays it. Failed downstream steps have
@@ -1735,6 +1747,24 @@ while a text field has focus or a size is being typed (`src/keymap.js`).
 
 **Available now.** **Shift+Space** opens the palette listing only the commands that would run right now with
 the current selection, without the File, Edit and View entries.
+
+**This model.** While something is typed, the palette also lists the matching parts of the open model in a
+separate **This model** group under the commands (the commands keep their ranking, recents, pins and keys).
+It finds timeline steps by their custom name, default name ("Box 2"), feature type, description, step number
+(`12`, `#12`, `step 12`) and status (`failed` / `error`, `suppressed`, `future` / `rolled back`); bodies by
+their Browser name (`Body3`), their own name and their component; and components by name. Each row says where
+the result is and its status ("Step 12 · Extrude · Failed"); two steps with the same name are counted ("(2 named
+so)") and told apart by their step numbers. **Enter** on such a row reveals it: a step's tile is scrolled into
+the middle of the strip, marked for a moment, selected and focused (so Enter there edits it); a body's or
+component's Browser row is scrolled to and marked; and its geometry on screen is tinted as when its Browser row
+is pointed at. Revealing is view only: it never moves the marker, shows or hides anything, adds to history or
+moves the camera, and never opens an edit. What it cannot show is said in a note at the bottom of the canvas: a
+step after the marker, suppressed or failed has no geometry on screen; a hidden body is not tinted; a collapsed
+Browser folder, a hidden Browser, or a running command that owns the canvas. **Alt+Enter** (or the row's
+**Edit** mark) is the separate Edit action: it opens the step, or the step that made the body, as the tile's
+Edit Feature does; for a suppressed step or a component it says why not and the palette stays open. Model rows
+are never recent commands, cannot be pinned (Ctrl+Enter) and cannot be given a key (Tab): the hint says so
+(`src/model-search.js`, `src/model-reveal-ui.js`, `npm run test:browser:command-palette`).
 
 **Moving between commands (Fusion's way).** Starting a Solid command while another is open, by its key, the
 ribbon, a menu, the palette, the radial menu or Repeat, does what **OK** would do to the open command and then

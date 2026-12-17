@@ -2,6 +2,7 @@ import { featureEqual } from './document.js';
 import { timelineIcon } from './timeline-icons.js';
 import { clickSelection, EMPTY_SELECTION, extendSelection, pruneSelection, targetsFor } from './timeline-selection.js';
 import { deleteDialog, discardDialog, positionText, selectionActions, timelineModel } from './timeline-view.js';
+import { reconcileTiles, tileSignature, tilesToMove } from './timeline-reconcile.js';
 import { scrollSideways } from './wheel-scroll.js';
 
 // The modeling timeline strip: transport buttons, one tile per step, a draggable and
@@ -47,8 +48,10 @@ export function createTimelineUI({ editor, onEdit, stepActions = {} }) {
   marker.tabIndex = 0;
 
   let selection = EMPTY_SELECTION;
-  let signature = '';
   let nodes = [];
+  // Each tile's content signature (timeline-reconcile.js): a render rebuilds only the tiles whose signature changed.
+  const signatures = new WeakMap();
+  let revealTimer = 0;
   let model = timelineModel({ features: [] });
   let lastState = editor.state;
   let options = { locked: false, picker: null, owners: [], editing: null, endEdit: null };
@@ -74,12 +77,19 @@ export function createTimelineUI({ editor, onEdit, stepActions = {} }) {
   // The open edit differs from the accepted step: ending it would lose that, so the user is asked first.
   const dirty = () => { const state = editor.state; return reEditing() && !featureEqual(state.draft, state.features[options.editing]); };
 
-  // Runs one asynchronous command; nothing else starts until it answers.
+  // Runs one asynchronous command; nothing else starts until it answers. The tiles are disabled meanwhile, which takes the
+  // keyboard focus off a focused one: it goes back to that step (its tile, even if rebuilt) unless the focus has moved on since.
   async function run(action) {
     if (busy) return false;
+    const focusedId = document.activeElement?.closest?.('.timeline-feature')?.dataset.id ?? null;
     busy = true;
     refresh();
-    try { return await action(); } finally { busy = false; refresh(); }
+    try { return await action(); } finally {
+      busy = false;
+      refresh();
+      const node = focusedId ? nodeOf(focusedId) : null;
+      if (node && !node.disabled && (!document.activeElement || document.activeElement === document.body)) node.focus({ preventScroll: true });
+    }
   }
   const goTo = (position) => (navigable() ? run(() => editor.setTimelinePosition(position)) : Promise.resolve(false));
   const stepBy = (delta) => (navigable() ? run(() => editor.stepTimeline(delta)) : Promise.resolve(false));
@@ -127,6 +137,22 @@ export function createTimelineUI({ editor, onEdit, stepActions = {} }) {
   function focusStep(id) {
     const node = nodeOf(id);
     if (node && !node.disabled) { node.focus({ preventScroll: true }); reveal(node); }
+  }
+  // Search ▸ This model (model-reveal-ui.js): the step's tile is scrolled to the middle of the strip, marked for `duration` ms,
+  // selected and focused, so Enter (or Alt+Enter) edits it from there. View only: the marker, suppression, history and the camera
+  // stay as they are and nothing opens for editing. While a command holds the strip the tile is only scrolled to and marked.
+  function revealStep(id, { duration = 2600 } = {}) {
+    const node = nodeOf(id);
+    if (!node) return false;
+    if (!locked() && !options.picker) setSelection(clickSelection(EMPTY_SELECTION, id, order()));
+    nodes.forEach((other) => { if (other !== node) delete other.dataset.revealed; });
+    node.dataset.revealed = 'true';
+    const centred = node.offsetLeft - (strip.clientWidth - node.offsetWidth) / 2;
+    strip.scrollLeft = Math.max(0, Math.min(strip.scrollWidth - strip.clientWidth, centred));
+    if (!node.disabled) node.focus({ preventScroll: true });
+    clearTimeout(revealTimer);
+    revealTimer = setTimeout(() => { delete node.dataset.revealed; }, duration);
+    return true;
   }
 
   // ---- Ending an open re-edit ---------------------------------------------------------
@@ -495,6 +521,43 @@ export function createTimelineUI({ editor, onEdit, stepActions = {} }) {
   // ---- Rendering --------------------------------------------------------------------
   function refresh() { render(editor.state, options); }
 
+  // Brings the tiles in line with the model, keyed by step id: a tile whose content is unchanged keeps its node (and so its focus,
+  // hover and any mark), a changed one is rebuilt in place, and only out-of-order tiles move. The strip keeps its scroll position;
+  // the focused step keeps the focus even when its own tile was rebuilt or moved. `data-tiles-built` (on #timeline) counts the
+  // tiles the last change built.
+  function syncTiles() {
+    const next = model.steps.map((step) => ({ id: step.id, signature: tileSignature(step, options.owners[step.index] ?? []) }));
+    const previous = nodes.map((node) => ({ id: node.dataset.id, signature: signatures.get(node) }));
+    const plan = reconcileTiles(previous, next);
+    const sameOrder = previous.length === next.length && previous.every((item, index) => item.id === next[index].id);
+    if (!plan.build.length && sameOrder) return;
+    const focusedId = document.activeElement?.closest?.('.timeline-feature')?.dataset.id ?? null;
+    const scroll = strip.scrollLeft;
+    const old = new Map(nodes.map((node) => [node.dataset.id, node]));
+    const rebuild = new Set(plan.build);
+    nodes = model.steps.map((step, index) => {
+      let node = old.get(step.id);
+      if (!node || rebuild.has(step.id)) {
+        const fresh = buildStep(step);
+        signatures.set(fresh, next[index].signature);
+        if (node?.parentNode === strip) node.replaceWith(fresh);
+        node = fresh;
+      }
+      node.dataset.index = String(step.index);
+      return node;
+    });
+    for (const id of plan.remove) old.get(id)?.remove();
+    const present = [...strip.children].filter((child) => child.classList.contains('timeline-feature')).map((child) => child.dataset.id);
+    const moving = new Set(tilesToMove(present, nodes.map((node) => node.dataset.id)));
+    for (let index = nodes.length - 1; index >= 0; index--) {
+      const node = nodes[index];
+      if (moving.has(node.dataset.id) || node.parentNode !== strip) strip.insertBefore(node, nodes[index + 1] ?? null);
+    }
+    root.dataset.tilesBuilt = String(plan.build.length);
+    if (focusedId) { const node = nodeOf(focusedId); if (node && document.activeElement !== node) node.focus({ preventScroll: true }); }
+    if (strip.scrollLeft !== scroll) strip.scrollLeft = scroll;
+  }
+
   // `locked` is true while a new-feature tool, a session the timeline cannot end, or a rebuild runs. `editing` is the index of the
   // step an open re-edit session edits, when `endEdit(how)` ('cancel' as Esc, 'apply' as OK; resolves once done) can end it:
   // the step is marked and the strip stays usable (see the top of this file). `picker` ({ canPick, pick }) turns the tiles into
@@ -506,14 +569,7 @@ export function createTimelineUI({ editor, onEdit, stepActions = {} }) {
     model = timelineModel(state);
     selection = pruneSelection(selection, order());
     const markerFocused = document.activeElement === marker;
-    const nextSignature = JSON.stringify([model.steps.map((step) => [step.id, step.title, step.status, step.glyph, step.description, step.suppressed]), options.owners.map((list) => list.map(({ id, color, name }) => [id, color, name]))]);
-    if (nextSignature !== signature) {
-      signature = nextSignature;
-      const focused = document.activeElement?.closest?.('.timeline-feature')?.dataset.id;
-      nodes = model.steps.map(buildStep);
-      strip.replaceChildren(...nodes);
-      if (focused) nodes.find((node) => node.dataset.id === focused)?.focus({ preventScroll: true });
-    }
+    syncTiles();
     nodes.forEach((node, index) => {
       node.disabled = options.picker ? !options.picker.canPick(index) : hardLocked();
     });
@@ -550,6 +606,10 @@ export function createTimelineUI({ editor, onEdit, stepActions = {} }) {
     requestDelete: (id) => openDelete([id]),
     // The Browser's Edit Feature on a body: the step that made it, opened as activating its tile does.
     edit: (id) => edit(id),
+    // Search ▸ This model: show a step's tile without moving the marker or opening it.
+    reveal: (id, settings) => revealStep(id, settings),
+    // True while Edit Feature would wait: a command, a rebuild or a picker holds the strip.
+    get locked() { return hardLocked() || Boolean(options.picker); },
     // The last step clicked (the one single-step commands use) and every selected step, in timeline order.
     get selectedId() { return selection.primary; },
     get selectedIds() { return [...selection.ids]; },

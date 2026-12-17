@@ -199,15 +199,24 @@ export function collectCommands(doc) {
 
 // `keymap` (keymap.js) lets a row be given a key: Tab or a right-click on the row, then the key.
 // `pins` (radial-menu.js) lets a row be pinned to the radial menu: Ctrl+Enter or the row's pin.
-export function createCommandPalette({ doc = document, root, input, list, hint, button, storage, keymap = null, pins = null, comboOf = () => '', collect = () => collectCommands(doc) }) {
-  let open = false, rows = [], active = 0, recents = readRecentCommands(storage);
+// `model` (model-reveal-ui.js) adds a second group, "This model", under the commands while something is typed: the steps, bodies
+// and components that match ({ search(query) → entries, detail(entry), icon(entry), editState(entry) → { available, reason },
+// reveal(entry), edit(entry) }). Enter on such a row reveals it (view only); Alt+Enter or its Edit mark edits it. These rows are
+// never recent commands, pinned or given a key.
+export function createCommandPalette({ doc = document, root, input, list, hint, button, storage, keymap = null, pins = null, comboOf = () => '', collect = () => collectCommands(doc), model = null }) {
+  let open = false, rows = [], nodes = [], active = 0, recents = readRecentCommands(storage);
   let availableOnly = false; // the "what can I do now" view: only commands that would run
   let capture = null;        // the command waiting for its new key
   let note = '';             // one-off message that replaces the description until the highlight moves
 
   const HELP = ['Enter runs it', keymap ? 'Tab sets its key' : '', pins ? 'Ctrl+Enter pins it to the radial menu' : '', 'Esc closes'].filter(Boolean).join(' · ');
+  const describeModel = (entry) => {
+    const edit = model.editState(entry);
+    return [model.detail(entry), 'Enter reveals it', edit.available ? 'Alt+Enter edits it' : edit.reason ? `Edit: ${edit.reason}` : '', 'Esc closes'].filter(Boolean).join(' · ');
+  };
   const describe = (command) => {
-    if (!command) return availableOnly ? 'Nothing matching is available right now' : 'No matching command';
+    if (!command) return availableOnly ? 'Nothing matching is available right now' : model ? 'No matching command or part of this model' : 'No matching command';
+    if (command.entry) return describeModel(command.entry);
     if (command.disabled) return ['Not available now', command.reason || command.description].filter(Boolean).join(' · ');
     return command.description || HELP;
   };
@@ -233,17 +242,61 @@ export function createCommandPalette({ doc = document, root, input, list, hint, 
   };
   const setActive = (index, scroll = true) => {
     active = rows.length ? Math.max(0, Math.min(rows.length - 1, index)) : 0;
-    [...list.children].forEach((node, i) => node.setAttribute('aria-selected', String(i === active)));
-    const node = list.children[active];
+    nodes.forEach((node, i) => node.setAttribute('aria-selected', String(i === active)));
+    const node = nodes[active];
     if (node) { input.setAttribute('aria-activedescendant', node.id); if (scroll) node.scrollIntoView?.({ block: 'nearest' }); }
     else input.removeAttribute('aria-activedescendant');
     showHint();
+  };
+  // A "This model" row: the entry's icon, name (with how many share it), where it is and an Edit mark when it can be edited.
+  const modelRow = (item, index) => {
+    const { entry } = item;
+    const row = doc.createElement('li');
+    row.id = `command-palette-row-${index}`;
+    row.setAttribute('role', 'option');
+    row.className = 'cp-model';
+    row.dataset.command = item.key;
+    row.dataset.kind = entry.kind;
+    row.dataset.status = entry.status;
+    const icon = doc.createElement('span');
+    icon.className = 'cp-icon';
+    const glyph = model.icon?.(entry);
+    if (glyph) icon.append(glyph);
+    const label = doc.createElement('span');
+    label.className = 'cp-label';
+    label.textContent = entry.label;
+    if (entry.duplicate) { const same = doc.createElement('span'); same.className = 'cp-same'; same.textContent = ` (${entry.duplicate} named so)`; label.append(same); }
+    const detail = doc.createElement('span');
+    detail.className = 'cp-group cp-detail';
+    detail.textContent = model.detail(entry);
+    row.append(icon, label, detail);
+    const edit = model.editState(entry);
+    const mark = doc.createElement('span');
+    mark.className = 'cp-edit';
+    mark.dataset.available = String(edit.available);
+    mark.textContent = edit.available ? 'Edit' : '';
+    mark.title = edit.available ? 'Edit (Alt+Enter)' : edit.reason;
+    row.append(mark);
+    return row;
+  };
+  const heading = (text) => {
+    const node = doc.createElement('li');
+    node.className = 'cp-heading';
+    node.setAttribute('role', 'presentation');
+    node.textContent = text;
+    return node;
   };
   const render = ({ keep = null } = {}) => {
     const all = collect();
     rows = rankCommands(availableOnly ? all.filter((command) => !command.disabled && !command.secondary) : all, input.value, recents);
     const recentSet = new Set(input.value.trim() ? [] : recents);
-    list.replaceChildren(...rows.map((command, index) => {
+    // The model group: only while something is typed, never in the "available now" view.
+    const found = model && !availableOnly && input.value.trim() ? model.search(input.value) : [];
+    const modelItems = found.map((entry) => ({ key: `model:${entry.key}`, label: entry.label, group: 'This model', entry, disabled: false }));
+    const commandCount = rows.length;
+    rows = [...rows, ...modelItems];
+    nodes = rows.map((command, index) => {
+      if (command.entry) return modelRow(command, index);
       const row = doc.createElement('li');
       row.id = `command-palette-row-${index}`;
       row.setAttribute('role', 'option');
@@ -270,7 +323,14 @@ export function createCommandPalette({ doc = document, root, input, list, hint, 
         row.append(pin);
       }
       return row;
-    }));
+    });
+    const children = [...nodes];
+    if (modelItems.length) {
+      children.splice(commandCount, 0, heading('This model'));
+      if (commandCount) children.unshift(heading('Commands'));
+    }
+    list.replaceChildren(...children);
+    root.dataset.modelResults = String(modelItems.length);
     list.hidden = !rows.length;
     const kept = keep ? rows.findIndex((command) => command.key === keep) : -1;
     setActive(kept >= 0 ? kept : 0);
@@ -278,6 +338,7 @@ export function createCommandPalette({ doc = document, root, input, list, hint, 
   const close = ({ restoreFocus = true } = {}) => {
     if (!open) return;
     open = false;
+    rows = []; // A model result may refer to a large mesh from a document that will close.
     capture = null;
     note = '';
     root.hidden = true;
@@ -298,11 +359,25 @@ export function createCommandPalette({ doc = document, root, input, list, hint, 
     root.dataset.view = availableOnly ? 'available' : 'all';
     button?.setAttribute('aria-expanded', 'true');
     input.value = '';
-    input.placeholder = availableOnly ? 'Available now…' : 'Search commands…';
+    input.placeholder = availableOnly ? 'Available now…' : model ? 'Search commands and this model…' : 'Search commands…';
     render();
     input.focus({ preventScroll: true });
   };
+  // Enter on a model row: close (focus goes where the reveal puts it), then reveal. Never a recent command.
+  const reveal = (item) => {
+    close({ restoreFocus: false });
+    model.reveal(item.entry);
+    return true;
+  };
+  const editEntry = (item) => {
+    const state = model.editState(item.entry);
+    if (!state.available) { say(state.reason || 'This cannot be edited.', item.key); return false; }
+    close({ restoreFocus: false });
+    model.edit(item.entry);
+    return true;
+  };
   const run = (command) => {
+    if (command?.entry) return reveal(command);
     if (!command || command.disabled || command.button.disabled) { note = ''; hint.textContent = describe(command); return false; }
     recents = rememberCommand(storage, recents, command.key);
     // Close first: the command decides where focus goes next.
@@ -312,6 +387,7 @@ export function createCommandPalette({ doc = document, root, input, list, hint, 
   };
   const say = (message, keep) => { note = message; render({ keep }); };
   const beginCapture = (command) => {
+    if (command?.entry) { say('Only commands can be given a key', command.key); return; }
     if (!keymap || !command) return;
     capture = command;
     note = '';
@@ -339,13 +415,14 @@ export function createCommandPalette({ doc = document, root, input, list, hint, 
     say([`${combo} now runs ${command.label}`, lost ? `it no longer runs ${lost}` : '', !lost && builtin ? `instead of ${builtin.label}` : ''].filter(Boolean).join(' · '), command.key);
   };
   const togglePin = (command) => {
+    if (command?.entry) { say('Only commands can be pinned to the radial menu', command.key); return; }
     if (!pins || !command) return;
     const result = pins.toggle(command.key);
     say(result.pinned ? `${command.label} is pinned to the radial menu` : `${command.label} is no longer on the radial menu`, command.key);
   };
   const rowAt = (event) => {
     const row = event.target.closest?.('[role="option"]');
-    return row ? [...list.children].indexOf(row) : -1;
+    return row ? nodes.indexOf(row) : -1;
   };
 
   input.addEventListener('input', () => { note = ''; capture = null; render(); });
@@ -361,6 +438,7 @@ export function createCommandPalette({ doc = document, root, input, list, hint, 
     else if (event.key === 'Home' && event.ctrlKey) { event.preventDefault(); moved(); setActive(0); }
     else if (event.key === 'End' && event.ctrlKey) { event.preventDefault(); moved(); setActive(rows.length - 1); }
     else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); if (!event.repeat) togglePin(rows[active]); }
+    else if (event.key === 'Enter' && event.altKey && rows[active]?.entry) { event.preventDefault(); if (!event.repeat) editEntry(rows[active]); }
     else if (event.key === 'Enter') { event.preventDefault(); if (!event.repeat) run(rows[active]); }
     else if (event.key === 'Escape') { event.preventDefault(); close(); }
     else if (event.key === 'Tab') { event.preventDefault(); if (!event.repeat && !event.shiftKey) beginCapture(rows[active]); }
@@ -375,6 +453,7 @@ export function createCommandPalette({ doc = document, root, input, list, hint, 
     capture = null;
     setActive(index, false);
     if (event.target.closest?.('.cp-pin')) { togglePin(rows[index]); input.focus({ preventScroll: true }); return; }
+    if (event.target.closest?.('.cp-edit[data-available="true"]') && rows[index]?.entry) { editEntry(rows[index]); return; }
     if (!run(rows[index])) input.focus({ preventScroll: true });
   });
   // A right-click on a row asks for its key.

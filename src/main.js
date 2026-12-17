@@ -50,6 +50,8 @@ import { createLibraryUI } from './library-ui.js';
 import { installRibbon } from './ribbon.js';
 import { installRibbonToggle } from './ribbon-toggle.js';
 import { createCommandPalette, trackKeyboardFocus } from './command-palette.js';
+import { createModelReveal } from './model-reveal-ui.js';
+import './model-navigation.css';
 import { collectCommands } from './command-palette.js';
 import { comboOf, createKeymap } from './keymap.js';
 import { readDisplayStyle, writeDisplayStyle } from './display-style.js';
@@ -1054,6 +1056,8 @@ const radialMenu = createRadialMenu({ root: $('#radial-menu'), ring: $('#radial-
 const commandPalette = createCommandPalette({
   root: $('#command-palette'), input: $('#command-palette-input'), list: $('#command-palette-list'), hint: $('#command-palette-hint'),
   button: $('#command-search'), storage: window.localStorage, keymap, pins: radialPins, comboOf,
+  // Search ▸ This model: steps, bodies and components, revealed without changing the model or the view.
+  model: createModelReveal({ note: $('#model-reveal-note'), browser: $('#browser') }),
 });
 // A right press on the canvas opens the radial menu there; panels, the ViewCube and other controls keep their own right-click.
 // Press, move, release runs a command in one gesture, so it is offered only where a stray drag cannot lose work: with nothing

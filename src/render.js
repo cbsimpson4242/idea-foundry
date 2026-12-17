@@ -58,7 +58,9 @@ import { assignPickableSelection, preselectEdgeKey, preselectKey, selectedCompon
 import { fileErrorText } from './document-switching.js';
 import { partTargetComponent, startPressPull } from './command-starters.js';
 import { renderInstanceEditWarnings } from './instance-edit-ui.js';
+import { renderEditContext } from './edit-context-ui.js';
 const $ = (selector) => document.querySelector(selector);
+const editContextElement = $('#edit-context');
 export const idleForInsert = (state) => kernelState === 'ready' && !viewportError && !state.pending && (!state.draft || (sketchUI?.active && Boolean(sketchUI.drawingPlane))) && !insertUI?.active
   && !runningCommands(['sketch']).length;
 // A finished sketch that is shown and has something in it can be measured even when the document has no solid yet.
@@ -582,6 +584,8 @@ export function render(state, { drag: dragging = false } = {}) {
       // One swatch per owning component, from the accepted bodies (view only, never part of history).
       owners: state.features.map((feature) => featureOwners(feature, assembly, acceptedIds)),
     });
+    // Which step an open re-edit edits, by its custom name and step number (edit-context.js).
+    renderEditContext(state, editContextElement);
     renderBodies(state, modifying ? (modifyUI.pickMesh() ?? state.mesh)?.bodies : splitting ? (splitUI.pickMesh() ?? state.mesh)?.bodies : panelUI ? (panelUI.pickMesh() ?? state.mesh)?.bodies : shelling ? (shellSession.inputMesh ?? state.mesh)?.bodies : combining ? (combineSession.inputMesh ?? state.mesh)?.bodies : pattering ? patternUI.session.inputMesh?.bodies??[] : null);
     renderSelectedRows(subCounts);
     renderCombine(state, { unavailable, combining });

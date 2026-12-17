@@ -3,7 +3,8 @@ import { isRound, sameRoundStep } from './round.js';
 import { dropOverriddenExpressions, evaluateParameters, modelNames, prepareParameters, settleNames } from './parameters.js';
 import { isIdentityFaceEdit } from './face-edit.js';
 import { isIdentityMove } from './move-math.js';
-import { assetNameRequired } from './asset-features.js';
+import { shareLabelToken } from './geometry-token.js';
+import { assetNameRequired, isAssetFeature } from './asset-features.js';
 import { deletionImpact, timelinePlan } from './timeline.js';
 import { deepFreeze, jsonEqual, stateFreezing } from './immutable.js';
 import { nameBodies } from './body-mention.js';
@@ -114,17 +115,39 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
     const text = JSON.stringify(value); if (text.length > 10000000) throw new Error('Document metadata exceeds its byte budget.');
     return JSON.parse(text);
   };
+  // Only pairs created by renameFeature can share their accepted geometry. Keep the exact arrays as
+  // witnesses, so a face refresh, an unrelated edit or a different marker falls back to evaluation.
+  const labels = new WeakMap();
+  const relabel = (document, index) => {
+    const feature = document[index];
+    const at = activeFeatures.findIndex((step) => step.id === feature.id);
+    if (at < 0) return; // suppressed or after the marker
+    const next = activeFeatures.with(at, feature);
+    shareLabelToken(activeFeatures, next);
+    activeFeatures = next;
+  };
+  const canRelabel = () => !featureStates.some((state) => state.status === 'error');
+  const commitEntry = (document, metadata) => {
+    positions[cursor] = timelinePosition;
+    history = [...history.slice(0, cursor + 1), deepFreeze(document)];
+    positions = [...positions.slice(0, cursor + 1), timelinePosition];
+    metadataHistory = [...metadataHistory.slice(0, cursor + 1), metadata];
+    entryIds = [...entryIds.slice(0, cursor + 1), ++entrySerial];
+    cursor++;
+    supersede(); error = ''; publish();
+  };
   const commitMetadata = value => {
     const next = deepFreeze(metadataCopy(value));
     if (JSON.stringify(next) === JSON.stringify(metadataHistory[cursor])) return false;
-    positions[cursor]=timelinePosition;
-    history = [...history.slice(0,cursor+1),features()];
-    positions = [...positions.slice(0,cursor+1),timelinePosition];
-    metadataHistory = [...metadataHistory.slice(0,cursor+1),next]; entryIds = [...entryIds.slice(0,cursor+1),++entrySerial]; cursor++;
-    supersede(); error=''; publish(); return true;
+    commitEntry(features(), next);
+    return true;
   };
   const moveHistory = nextCursor => {
-    if (!jsonEqual(history[nextCursor], history[cursor]) || positions[nextCursor] !== timelinePosition) return evaluate(history[nextCursor], nextCursor, positions[nextCursor], null, metadataHistory[nextCursor], { operation: nextCursor < cursor ? 'undo' : 'redo' });
+    const [before, after] = nextCursor < cursor ? [history[nextCursor], features()] : [features(), history[nextCursor]];
+    const label = labels.get(after);
+    if (label?.before === before && positions[nextCursor] === timelinePosition && canRelabel()) {
+      relabel(history[nextCursor], label.index);
+    } else if (positions[nextCursor] !== timelinePosition || !jsonEqual(history[nextCursor], history[cursor])) return evaluate(history[nextCursor], nextCursor, positions[nextCursor], null, metadataHistory[nextCursor], { operation: nextCursor < cursor ? 'undo' : 'redo' });
     positions[cursor]=timelinePosition;
     cursor=nextCursor; supersede(); error=''; publish(); return Promise.resolve(true);
   };
@@ -701,6 +724,13 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
       const renamed = { ...features()[index] };
       if (normalized) renamed.name = normalized; else delete renamed.name;
       const document = features().with(index, renamed);
+      // Asset names can feed body names. Failed steps may include labels in diagnostics.
+      if (!isAssetFeature(renamed) && canRelabel()) {
+        labels.set(document, { before: features(), index });
+        relabel(document, index);
+        commitEntry(document, metadataHistory[cursor]);
+        return Promise.resolve(true);
+      }
       return evaluate(document, null, timelinePosition, null, metadataHistory[cursor], { operation: 'rename' });
     },
     setFeatureSuppressed(index, suppressed) { return this.setFeaturesSuppressed([index], suppressed); },

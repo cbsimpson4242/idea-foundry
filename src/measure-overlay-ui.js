@@ -85,7 +85,7 @@ export function createMeasureOverlay({ container, getState, canvasState, resolve
     let { source, reason } = chooseSource(session.requested, preview, { committed: committedMeasurable(state, features) });
     let mesh = state.mesh;
     if (source === 'preview') {
-      const drafted = previewFeatures(features, state.draft, state.draftIndex);
+      const drafted = previewFeatures(state);
       if (drafted) { features = drafted; mesh = state.previewMesh; }
       else { source = 'committed'; reason = 'The preview of a step that is not in the model on screen cannot be measured.'; }
     }

@@ -61,11 +61,11 @@ test('the preview is measured only while it is the exact result of the current d
 test('the previewed model is the active list with the draft in its place, and Measure follows only its own edit', () => {
   const a = { id: 'f1', type: 'box' }, b = { id: 'f2', type: 'cylinder', diameter: 10 }, c = { id: 'f3', type: 'box' };
   const edited = { ...b, diameter: 20 };
-  assert.deepEqual(previewFeatures([a, b, c], edited, 1), [a, edited, c]);
-  assert.deepEqual(previewFeatures([a, b], { id: 'f4', type: 'box' }, null), [a, b, { id: 'f4', type: 'box' }], 'a new step goes at the marker, after the active steps');
-  assert.equal(previewFeatures([a, c], edited, 1), null, 'a step that is not active cannot be previewed from the active list');
-  assert.equal(previewFeatures([a, b], b, null), null);
-  assert.equal(previewFeatures([a], null, null), null);
+  const active = [a, edited];
+  assert.equal(previewFeatures({ draft: edited, previewActiveFeatures: active, activeFeatures: [a, b, c] }), active);
+  assert.equal(previewFeatures({ draft: edited, previewActiveFeatures: [a, c] }), null);
+  assert.equal(previewFeatures({ draft: edited }), null);
+  assert.equal(previewFeatures({ draft: null, previewActiveFeatures: active }), null);
 
   assert.equal(topologyMismatch(['f1', 'f2'], { bodies: [{ id: 'f2' }, { id: 'f1' }] }), '');
   assert.match(topologyMismatch(['f1'], { bodies: [{ id: 'f1' }, { id: 'f2' }] }), /could not be rebuilt exactly/);
@@ -104,7 +104,7 @@ test('real kernel: the edit preview and the committed model are each measured ex
   const status = previewStatus(state);
   assert.equal(status.valid, true, status.reason);
 
-  const drafted = previewFeatures(geometryFeatures(state), state.draft, state.draftIndex);
+  const drafted = previewFeatures(state);
   const previewDoc = resolveFeatures(drafted);
   const topology = session.inspect(previewDoc, { op: 'topology' });
   assert.equal(topologyMismatch(topology.bodies, state.previewMesh), '');
@@ -129,7 +129,7 @@ test('real kernel: the edit preview and the committed model are each measured ex
   assert.equal(await editor.preview(editor.state.draft), true);
   const fresh = editor.state;
   assert.equal(previewStatus(fresh).valid, true);
-  const freshDoc = resolveFeatures(previewFeatures(geometryFeatures(fresh), fresh.draft, fresh.draftIndex));
+  const freshDoc = resolveFeatures(previewFeatures(fresh));
   assert.equal(topologyMismatch(session.inspect(freshDoc, { op: 'topology' }).bodies, fresh.previewMesh), '');
   near(session.inspect(freshDoc, { op: 'measure', entities: [bodyEntity(fresh.draft.id)] }).details[0].volume, 120);
   editor.cancel();

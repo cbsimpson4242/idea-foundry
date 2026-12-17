@@ -190,11 +190,12 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
       mesh, draft: draft?.feature ?? null, draftIndex: draft ? draft.index : null,
       draftResolved: draft?.resolved ?? null, pending, exporting, operation: pending ? operation : '', error,
       previewMesh, previewFeature, previewPending, previewStates: namedStates(previewStates),
+      previewActiveFeatures: shownKey?.active ?? null,
       canUndo: cursor > 0 && !pending && !draft,
       canRedo: cursor < history.length - 1 && !pending && !draft,
     };
     if (shown && Object.keys(next).every((key) => next[key] === shown[key])) return shown;
-    for (const key of ['features', 'metadata', 'activeFeatures', 'featureStates', 'draft', 'draftResolved', 'previewFeature', 'previewStates']) deepFreeze(next[key]);
+    for (const key of ['features', 'metadata', 'activeFeatures', 'featureStates', 'draft', 'draftResolved', 'previewFeature', 'previewStates', 'previewActiveFeatures']) deepFreeze(next[key]);
     shown = stateFreezing() ? Object.freeze(next) : next;
     return shown;
   };
@@ -287,7 +288,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         previewFeature = !job.options?.inferProfileOperation ? job.shown
           : built.result.targets ? withTargets({ ...job.shown, operation: built.result.operation }, built.result.targets) : { ...job.shown, operation: built.result.operation };
         shownRevision = job.revision;
-        shownKey = { request: job.request, resolved: job.shown };
+        shownKey = { request: job.request, resolved: job.shown, active: built.active };
         success = true;
       }
     } catch (cause) {

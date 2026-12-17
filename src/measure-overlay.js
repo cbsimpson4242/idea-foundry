@@ -48,17 +48,10 @@ export function chooseSource(requested, status, { committed = true } = {}) {
 // Whether the committed model has anything Measure can measure: a body or a sketch.
 export const committedMeasurable = (state, features) => Boolean(state?.mesh?.bodies?.length) || features.some((feature) => feature.type === 'sketch');
 
-// The feature list of the previewed model, before resolution: the active features with the draft in place of the step it edits, or
-// after them for a new step (a new step is inserted at the timeline marker, the end of the active list). Null when the edited step is
-// not among the active features (suppressed, rolled back or broken): its preview cannot be rebuilt from this list.
-export function previewFeatures(features, draft, draftIndex) {
-  if (!draft) return null;
-  if (draftIndex === null || draftIndex === undefined) return features.some((feature) => feature.id === draft.id) ? null : [...features, draft];
-  const at = features.findIndex((feature) => feature.id === draft.id);
-  if (at < 0) return null;
-  const next = [...features];
-  next[at] = draft;
-  return next;
+// Use the active steps of the actual evaluation, including updated expressions and failed-step
+// omissions. Splicing the draft into the committed list can give the same body ids at different sizes.
+export function previewFeatures({ draft, previewActiveFeatures }) {
+  return draft && previewActiveFeatures?.some((step) => step.id === draft.id) ? previewActiveFeatures : null;
 }
 
 // The worker rebuilt the previewed model from previewFeatures: it is the model on screen only when it has the same solids. ''

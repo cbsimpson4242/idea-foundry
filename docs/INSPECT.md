@@ -50,7 +50,7 @@ While a **Box, Cylinder, Sphere, Torus or Coil** is being created (its size type
   worker's answer and the picture always agree:
   - **Edit preview**: the exact OCCT preview of the edit (*Measuring the preview of Cylinder 1 (not applied yet).*). It can be chosen only
     while that preview is the result of the current values: built, not superseded, without an error and with no field holding text that
-    is not a valid value. The worker rebuilds it from the active steps with the draft in place, and Measure refuses it (*could not be
+    is not a valid value. The worker uses the preview's own active steps and parameter values. Measure refuses it (*could not be
     rebuilt exactly*) rather than measure a model whose bodies differ from the ones on screen.
   - **Committed**: the accepted model the edit started from (*Measuring the committed model: Cylinder 1 is not included.*, plus why the
     preview is not available). Not offered when the committed model has nothing to measure (the first body of a document).

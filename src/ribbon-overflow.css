@@ -1,0 +1,18 @@
+/* The SOLID ribbon's More button and menu (ribbon-overflow-ui.js). Hidden while every group fits, so the wide ribbon is unchanged;
+   shown, it sits at the right end of the tab strip (SOLID / SKETCH), which has room to spare, so it takes no width from the groups. */
+#ribbon { position: relative; }
+#ribbon .ribbon-more { position: absolute; z-index: 1; top: 3px; right: 6px; display: flex; }
+#ribbon .ribbon-more[hidden] { display: none; }
+#ribbon-more { height: 20px; padding: 0 8px; border: 1px solid var(--line-soft); border-radius: 3px; background: var(--ribbon); color: var(--text); white-space: nowrap; }
+#ribbon-more[aria-expanded="true"] { background: var(--accent-soft); border-color: var(--accent); }
+#ribbon-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#ribbon-more-menu { position: fixed; z-index: 60; top: 0; left: 0; min-width: 200px; overflow-y: auto; overscroll-behavior: contain; padding: 4px 0; background: #17181a; border: 1px solid var(--line-soft); border-radius: 3px; box-shadow: 0 6px 18px #0008; }
+#ribbon-more-menu[hidden] { display: none; }
+#ribbon-more-menu .ribbon-more-group + .ribbon-more-group { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line-soft); }
+#ribbon-more-menu .ribbon-more-heading { padding: 2px 14px; color: var(--muted); font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; }
+#ribbon-more-menu button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 14px; border: 0; border-radius: 0; background: transparent; text-align: left; white-space: nowrap; }
+#ribbon-more-menu button[hidden] { display: none; }
+#ribbon-more-menu button:disabled { opacity: 0.4; }
+#ribbon-more-menu button:hover:not(:disabled), #ribbon-more-menu button:focus-visible { background: var(--accent-soft); outline: none; }
+#ribbon-more-menu button[aria-checked="true"] { box-shadow: inset 3px 0 0 var(--accent); }
+#ribbon-more-menu svg { flex: none; width: 18px; height: 18px; }

@@ -1,6 +1,6 @@
 import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
-import { exerciseRibbonNarrow, exerciseRibbonShort, exerciseRibbonWide } from './ribbon-browser.js';
+import { exerciseRibbonMore, exerciseRibbonNarrow, exerciseRibbonShort, exerciseRibbonWide } from './ribbon-browser.js';
 import { browserModes } from './browser-modes.js';
 
 // Ribbon popups and wheel scrolling, in the development server and (unless RIBBON_DEV_ONLY is set) the production build.
@@ -23,8 +23,9 @@ try {
       await exerciseRibbonWide(page);
       await exerciseRibbonShort(page);
       await exerciseRibbonNarrow(page);
+      await exerciseRibbonMore(page);
       if (errors.length) throw new Error(errors.join('\n'));
-      console.log(`PASS ${mode}: ribbon popups float over the workspace; wheel scrolls the ribbon sideways`);
+      console.log(`PASS ${mode}: ribbon popups float over the workspace; wheel scrolls the ribbon sideways; MORE lists off-screen groups by keyboard and follows resize and zoom`);
     } catch (error) {
       await page.screenshot({ path: `.cache/ribbon-${mode}-failure.png` }).catch(() => {});
       throw error;

@@ -1,3 +1,4 @@
+import { createDisplayExchange } from './preview-display.js';
 import { createAnalysisClient } from './analysis-client.js';
 import { dropGeometryCache } from './geometry-cache.js';
 import { stepReuseEnabled, withStepReuse } from './step-reuse-setting.js';
@@ -77,6 +78,7 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
   let fontWaits = 0;
   // An abandoned request outlived the grace period while nothing was waiting: the worker goes when the next request needs it.
   let overdue = false;
+  const exchange = createDisplayExchange();
   let nextId = 0;
   let generation = 0;
   // The step reuse switch as this engine started with it (step-reuse-setting.js): it changes only with restart().
@@ -228,6 +230,7 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
       crashRestarts = 0;
       if (data.error) request.reject(Object.assign(new Error(data.error), { featureId:data.featureId,...(data.stale?{stale:true}:{}) }));
       else {
+        if (request.display) data.mesh = request.display.finish(data.mesh);
         const timing = (data.mesh?.mesh ?? data.mesh)?.timing;
         if (timing?.postedAt) { timing.transferMs = performance.timeOrigin + performance.now() - timing.postedAt; (globalThis.__kernelTimings ??= []).push(timing); }
         // `?timing` (benchmarks): the last model the engine sent, so runs can be compared body by body.
@@ -299,7 +302,7 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
     // evaluator as they are: `preview`, `session`, `inferProfileOperation` (with `inferTargets` and `keepOperation`), `export`, and `accepted` (the editor's accepted document,
     // whose result the worker keeps for Inspect and Export until the next accepted one; kernel.js createDocumentEvaluator).
     // `onProgress(update)` (never for a preview) hears how far the evaluation is while it runs (evaluation-progress.js).
-    evaluate(features, options, { onProgress = null } = {}) {
+    evaluate(features, options, { onProgress = null, shown = null } = {}) {
       // `?timing` in the page address (benchmarks only) asks the kernel where each evaluation's time went (kernel.js timing).
       if (timed && (ready || queueing)) { options = { ...options, timing: true }; globalThis.__kernelRequests = (globalThis.__kernelRequests ?? 0) + 1; (globalThis.__kernelRequestLog ??= []).push({ at: performance.now(), stack: new Error().stack }); }
       if (onProgress) options = { ...options, progress: true };
@@ -307,7 +310,8 @@ export function createKernelClient(onState, { graceMs = GRACE_MS, cacheWrites = 
       options = withStepReuse(options, Boolean(import.meta.env?.DEV), reuse);
       if (scratch && options?.accepted && options.preview !== true && !options.inferProfileOperation && !options.export) { options = { ...options, fromScratch: true }; scratch = false; }
       tellShare();
-      return send({ features, options }, onProgress ? { onProgress } : {});
+      const display = exchange(options, shown);
+      return send({ features, options: display?.options ?? options }, { onProgress, display });
     },
     // Inspect > Measure: an exact query about `features` (the resolved accepted document). It shares the worker with
     // evaluate but has its own reply path: a late or cancelled answer can never be mistaken for a mesh.

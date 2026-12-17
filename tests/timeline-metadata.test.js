@@ -34,7 +34,9 @@ test('an imported asset can be renamed but its name can never be cleared',async(
  editor.begin({type:'fastener',name:'Custom washer',spec:{kind:'washer',diameter:6,height:1,outerDiameter:12,boreDiameter:6.4}});
  assert.equal(await editor.apply(editor.state.draft),true);
  assert.equal(await editor.renameFeature(0,''),false);assert.equal(editor.state.features[0].name,'Custom washer');assert.match(editor.state.error,/needs a name/);assert.equal(editor.state.featureStates[0].status,'active');
+ const before=fake.calls;
  assert.equal(await editor.renameFeature(0,'  Shim '),true);assert.equal(editor.state.features[0].name,'Shim');assert.equal(editor.state.featureStates[0].status,'active');
+ assert.equal(fake.calls,before+1,'asset names also name the bodies');
  await editor.undo();assert.equal(editor.state.features[0].name,'Custom washer');
  await add(editor);assert.equal(await editor.renameFeature(1,'Base'),true);assert.equal(await editor.renameFeature(1,''),true);assert.equal('name' in editor.state.features[1],false,'primitive names stay optional');
 });

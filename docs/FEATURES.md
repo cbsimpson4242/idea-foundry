@@ -313,6 +313,15 @@ centre and maximum distances where supported. Hover a result to highlight it, or
 The panel remembers precision and secondary display units. Measure never adds a modeling-history
 step, and closing it restores the editor selection.
 
+**During a primitive edit.** While a Box, Cylinder, Sphere, Torus or Coil is being created or a step of one is
+reopened, the Measure button, Inspect > Measure and **I** (outside a field) open Measure on top of the edit. The edit
+is paused, never applied or cancelled: its panel is inert, its handles are put away, Enter does nothing and no other
+command starts. The panel's **Model** row says which model is measured, the edit's valid **preview** or the
+**committed** model, and that model is the one drawn and picked; the preview can be chosen only while it is the
+exact result of the current values (no error, no invalid text in a field, not still building). Esc, Close or the
+Measure button return to the edit with its draft, typed text (valid or not), selection and focused field as they
+were. Other commands keep Measure unavailable. Details and limits: [INSPECT.md](INSPECT.md).
+
 The Inspect menu also provides **Section Analysis**, **Interference**, **Center of Mass**, **Curvature Comb**, **Curvature Map**, **Environment Map**, **Isocurve**, **Zebra**, **Draft Analysis**, **Accessibility Analysis**, **Minimum Radius Analysis** and **Design Advice**. Section, Center of Mass, surface analyses and manufacturing maps retain Browser items with visibility, Edit and Delete; Interference and Design Advice are transient. Design Advice takes its thresholds (wall thickness, variation, draft, knife-edge gap) from fields in its panel, prefilled with editable starting values and then with the last values used in this browser. A finished Design Advice review stays open during modeling and requires explicit Reanalyze after changes. Center of Mass is volume-weighted (uniform density, no mass) or, when chosen, mass-weighted by each body's physical-material density (a body with none is named and refused). These analyses run in their own worker, which takes the modeling engine's exact bodies instead of rebuilding the model. Opening a panel starts that preparation. While it waits, the panel says which of three steps it is on (start the engine, prepare the exact model, compute) and how far it has got. Offset, Angle, Flip and OK reuse the prepared model, and Cancel computation stops the work. Section cuts only the bodies that are shown. Each exact section cap is checked against the body's section curves; a body whose cap fails (a body that is not one sound solid) is never shown partly capped: its cut is filled from the displayed mesh, it is named in the panel and the status bar, and it is left out of the area (SOLID_ANALYSIS.md). See [INSPECT.md](INSPECT.md), [SURFACE_ANALYSIS.md](SURFACE_ANALYSIS.md) and [MANUFACTURING_ANALYSIS.md](MANUFACTURING_ANALYSIS.md) for controls, geometry contracts, display composition and limits.
 
 ## Components, imports, hardware and the local library
@@ -391,8 +400,15 @@ physical material, the exact unit volume, the unit and total mass, the placement
 sub-components are their own rows, never also counted in their parent's. Mass is the exact OCCT volume times the density of the
 material Center of Mass uses; a body without a material, a surface or a mesh body gives its row no mass (the note says why), and the
 total then says it is incomplete. The panel follows edits, Undo, Redo and the timeline marker while it is open, opens beside a
-running command, and changes nothing in the document. **Copy CSV** copies it (every cell quoted and escaped, formula-like text
-neutralised). Rules and limits: [BOM.md](BOM.md). Browser runner: `npm run test:browser:bom`.
+running command, and changes nothing in the document. It opens **docked** at the left of the canvas (a sheet along its bottom on a
+narrow screen) with a compact list of quantity, name and mass; a row's name expands its details (type, material, volume, unit mass,
+placements, notes). Drag its right edge, or focus it and use the arrow keys, Home and End, to resize it; **Full table** shows every
+column over the canvas instead. Both are remembered in this browser. A redraw keeps the row at the top of the list and the focused
+row by their identity, moving to the nearest row when one disappears. Pointing at or focusing a row highlights its visible bodies on
+the canvas (hidden ones stay hidden). Missing physical materials are said once above the list, with **Assign material to N bodies…**
+(and one per row), which selects the shown bodies without a material and opens **Modify ▸ Physical Material**, where choosing a
+material assigns it as usual. **Copy CSV** copies it (every cell quoted and escaped, formula-like text neutralised). Rules and
+limits: [BOM.md](BOM.md). Browser runner: `npm run test:browser:bom`.
 
 ## Linked parts (Insert Part, Get Latest, Save as Part)
 
@@ -1601,6 +1617,16 @@ the target's body id. Changed target faces use fixed placement planes.
 
 ## Modeling timeline
 
+Renaming a regular step keeps the accepted geometry, including on Undo and Redo at the same marker.
+Assets that name their bodies and documents with failed steps are re-evaluated to update names and messages.
+Large imported meshes still undergo validation on open. Their coordinate and index buffers are skipped when
+looking for named dependencies.
+
+OK validates the final inputs and keeps the resulting exact bodies available for inspection and export.
+When the engine confirms that the complete result matches the displayed preview, it can reuse the display
+buffers. An unfinished preview, a different operation or a provisional display carried through a Move
+cannot substitute for the final result.
+
 Click a tile to select it. Double-click or right-click **Edit Feature** to open its editor.
 Use the beginning/back/forward/end controls, drag the amber marker, or focus the marker and
 press the arrow keys or Home/End to view earlier model stages. Future tiles remain dimmed;
@@ -1662,6 +1688,18 @@ rolled back. The strip stays usable, and these interactions are defined:
 Creating a new feature, and editing a sketch (which has its own Finish and Cancel Sketch),
 still lock the timeline as before. Pattern > Features still turns the steps into pick targets.
 
+**Edit context.** While an existing step is open for editing, a label at the top of the canvas names it by its
+custom name and step number ("Editing Bracket · Step 12 · Extrude 3"; "Editing Extrude 3 · Step 12" without a
+custom name), so two steps with the same name are told apart. It follows renames and Undo, and goes when the
+edit ends (`src/edit-context.js`).
+
+**Long timelines.** The strip updates tile by tile, keyed by step: a change rebuilds only the tiles whose look
+or text changed and moves only tiles that are out of order. Renaming one step of a 79-step assembly (where about
+30 tiles are in view at 1280 px) replaces that one tile; every other tile keeps its element, the keyboard focus
+stays on the renamed step (also after Undo) and the strip keeps its scroll position. Suppressing, failing,
+rolling the marker or changing a step's component colours rebuilds just the tiles affected
+(`src/timeline-reconcile.js`, `npm run test:browser:timeline`).
+
 Deletion lists transitive dependents and requires an explicit choice to delete them together
 or keep their recipes for repair. Independent features stay. Suppression retains the recipe
 and temporarily omits its geometry; unsuppressing replays it. Failed downstream steps have
@@ -1704,6 +1742,15 @@ choice is remembered on this computer. The Timeline and Browser always stay. Whi
 commands are reached through the command palette or their keys, and the sketch palette shows its own
 **Finish Sketch** / **Cancel Sketch** (`src/ribbon-toggle.js`, `npm run test:browser:ribbon-toggle`).
 
+When the window is too narrow for every SOLID ribbon group (at 1024 px, say, or the same width reached by browser zoom),
+a **MORE** button appears at the right end of the ribbon's tab strip. Its menu (*More ribbon tools*) lists the groups that are off
+screen at either end of the ribbon, each with its tools and its own menu (*Inspect menu…*, *Insert menu…*, *Select menu…*). Every
+entry runs the real ribbon control: a tool entry clicks the ribbon button, with its enabled and pressed state copied (also while the
+menu is open), and a menu entry opens the group's real menu under its button, which the ribbon scrolls back into view. Down / Up on
+**MORE** open the menu; in it Down / Up (wrapping), Home / End and Enter work, Esc closes it and returns focus to **MORE**, and Tab
+closes it. While everything fits the button is not shown and the ribbon is laid out as before; it follows window resizes and zoom,
+and is not shown for the SKETCH tab (`src/ribbon-overflow.js`, `src/ribbon-overflow-ui.js`, `npm run test:browser:ribbon`).
+
 **Command palette.** **Space**, **Ctrl+K**, **S** outside a sketch (inside one S is the Select tool), or the
 magnifier in the app bar opens a search box over the workspace. Space keeps its usual meaning in a text field
 and on a control reached with the keyboard (Tab), where it presses that control. It lists every command in the ribbon menus of the tab that
@@ -1726,6 +1773,24 @@ while a text field has focus or a size is being typed (`src/keymap.js`).
 **Available now.** **Shift+Space** opens the palette listing only the commands that would run right now with
 the current selection, without the File, Edit and View entries.
 
+**This model.** While something is typed, the palette also lists the matching parts of the open model in a
+separate **This model** group under the commands (the commands keep their ranking, recents, pins and keys).
+It finds timeline steps by their custom name, default name ("Box 2"), feature type, description, step number
+(`12`, `#12`, `step 12`) and status (`failed` / `error`, `suppressed`, `future` / `rolled back`); bodies by
+their Browser name (`Body3`), their own name and their component; and components by name. Each row says where
+the result is and its status ("Step 12 · Extrude · Failed"); two steps with the same name are counted ("(2 named
+so)") and told apart by their step numbers. **Enter** on such a row reveals it: a step's tile is scrolled into
+the middle of the strip, marked for a moment, selected and focused (so Enter there edits it); a body's or
+component's Browser row is scrolled to and marked; and its geometry on screen is tinted as when its Browser row
+is pointed at. Revealing is view only: it never moves the marker, shows or hides anything, adds to history or
+moves the camera, and never opens an edit. What it cannot show is said in a note at the bottom of the canvas: a
+step after the marker, suppressed or failed has no geometry on screen; a hidden body is not tinted; a collapsed
+Browser folder, a hidden Browser, or a running command that owns the canvas. **Alt+Enter** (or the row's
+**Edit** mark) is the separate Edit action: it opens the step, or the step that made the body, as the tile's
+Edit Feature does; for a suppressed step or a component it says why not and the palette stays open. Model rows
+are never recent commands, cannot be pinned (Ctrl+Enter) and cannot be given a key (Tab): the hint says so
+(`src/model-search.js`, `src/model-reveal-ui.js`, `npm run test:browser:command-palette`).
+
 **Moving between commands (Fusion's way).** Starting a Solid command while another is open, by its key, the
 ribbon, a menu, the palette, the radial menu or Repeat, does what **OK** would do to the open command and then
 starts the new one, in one action: Fillet open with a valid size, **M** puts the fillet in the timeline (its own
@@ -1736,8 +1801,9 @@ that fails in the geometry engine puts "Fillet can't be applied: <reason>. Fix i
 line (and in the panel's note line where it has one). Starting the open command itself again changes nothing
 (Measure's button still closes Measure, a joint tool still toggles its command). Read-only and metadata commands
 (Measure, an Inspect analysis, Appearance, Physical Material) are closed, keeping an analysis whose OK is
-available. Measure itself never ends an open command: Fusion runs Measure inside the command, which this app cannot,
-so Measure stays unavailable (and says so) until the open command ends. Not ended this way: a sketch (finish or cancel it; its profile Extrude does take part), a joint being
+available. Measure itself never ends an open command: Fusion runs Measure inside the command. Here it runs on top of
+the parameter edit of a primitive (Box, Cylinder, Sphere, Torus, Coil), which it pauses until it closes (Inspect >
+Measure); during any other command it stays unavailable (and says so) until that command ends. Not ended this way: a sketch (finish or cancel it; its profile Extrude does take part), a joint being
 dragged, the Component Library and anything while the engine is busy (an Undo, a timeline marker move, an Open, an
 Apply: "Wait for Undo to finish (Esc stops it)"). The Insert menu keeps its old rule (its file pickers need the
 click itself), and view, file and selection commands are never affected. A command that cannot start says why
@@ -1804,7 +1870,7 @@ timeline step and one Undo. Edges, vertices and sketch curves have no Delete of 
 so; a component is deleted from its Browser row. A focused timeline tile, Browser row or field keeps its own Delete.
 
 **Browser body menu.** Right-click a body row: **Properties**, **Physical Material…**, **Appearance…**, **Hide
-Body**, **Show All Bodies**, **Isolate** (hides every other body, one Undo step; Show All Bodies brings them back),
+Body**, **Show All Bodies**, **Isolate** (shows only these bodies for now, see *Temporary Isolate* below),
 **Edit Feature** (opens the timeline step that made the body, as activating its tile does; a pattern or mirror copy
 opens its pattern or mirror) and **Remove** (Modify ▸ Remove of that body, or of the whole body selection when the
 row is part of it). Each acts on the selected bodies when the clicked row is one of them.
@@ -1858,10 +1924,23 @@ applies to all of them. The style is remembered on this computer
 each can be given a key like any other: **Front / Back / Right / Left / Top / Bottom View** (numpad **1**, **3**
 and **7**, with **Ctrl** for the opposite side; these are the ViewCube's face views) and **Home View** (numpad
 **0**); **Select All Bodies**, **Invert Selection** and **Deselect All**; **Hide Selected** (the V key's command),
-**Isolate Selected** (hides every other body, one Undo step) and **Show All Bodies**. The selection and
+**Isolate Selected** (**Shift+I**; shows only the selected bodies for now) and **Show All Bodies**. The selection and
 visibility commands are available while clicking selects, when there is something to act on.
 
-**Hidden bodies are not pickable.** A body hidden by its Browser eye, **V**, the body menu, Isolate or a hidden
+**Temporary Isolate.** Isolate and Isolate Selected show only the chosen bodies without changing the document: the
+other bodies shown at that moment are hidden from the canvas (drawn, hovered, picked and snapped to, as a hidden body
+is) and dimmed in the Browser, whose eyes keep showing the document's own visibility. Nothing is written to the
+project, there is no Undo step and no unsaved change. A banner at the top of the canvas names what is isolated and has
+**Exit Isolate**; **Shift+I** again, or **Esc** once nothing else is left to close or clear (a first Esc clears the
+selection), also ends it. Ending it shows exactly what was shown before: a body the document hid stays hidden, a body
+added meanwhile was never hidden. Isolate ends by itself, saying why in the status line, when every isolated body is
+deleted or hidden, or another document tab is shown; Undo of such a change does not bring it back. **Show All Bodies**
+ends Isolate and, as before, shows every body the document hides (one Undo step when it hides any). Isolate is a view
+of the canvas only: exports, the Bill of Materials and the Inspect analyses (Section Analysis caps included) follow the
+document's visibility, so a Section shown during Isolate can still cap a body Isolate hides (`src/isolation.js`,
+`src/isolation-ui.js`).
+
+**Hidden bodies are not pickable.** A body hidden by its Browser eye, **V**, the body menu, temporary Isolate or a hidden
 component is treated as if it were not in the viewport by every pick: click, hover, window and crossing boxes,
 double-click, the canvas menu, Measure, Section Analysis and the picks of every command (Extrude / Press Pull,
 Fillet / Chamfer, Shell, Combine, Pattern, Split, the Modify commands, Move, Thread, Hole, joints, sketch on face).

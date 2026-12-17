@@ -130,7 +130,7 @@
         <button id="redo" class="icon-button" disabled title="Redo (Ctrl/Cmd+Shift+Z)" aria-label="Redo"><svg class="icon" aria-hidden="true"><use href="#i-redo" /></svg></button>
       </div>
       <div class="view-actions">
-        <button id="command-search" class="icon-button" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="command-palette" title="Search commands (Space or Ctrl+K) · Shift+Space lists what is available now" aria-label="Search commands"><svg class="icon" aria-hidden="true"><use href="#i-search" /></svg></button>
+        <button id="command-search" class="icon-button" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="command-palette" title="Search commands and this model (Space or Ctrl+K) · Shift+Space lists what is available now" aria-label="Search commands and this model"><svg class="icon" aria-hidden="true"><use href="#i-search" /></svg></button>
         <button id="ribbon-toggle" class="icon-button" type="button" aria-pressed="true" title="Hide the ribbon (Ctrl+F1)" aria-label="Hide the ribbon"><svg class="icon" aria-hidden="true"><use href="#i-ribbon" /></svg></button>
       </div>
       <!-- One tab per open document (project-ui.js, document-tabs.js); + opens a new Untitled design in a new tab. -->
@@ -456,6 +456,8 @@
           <button type="button" data-select-mode="all" aria-pressed="true" title="Select anything (5)" aria-label="Select anything"><span class="select-mode-all">All</span><kbd>5</kbd></button>
         </div>
         <div id="doc-banner" hidden></div>
+        <div id="edit-context" role="status" aria-live="polite" hidden><strong class="edit-context-name"></strong><span class="edit-context-detail"></span></div>
+        <p id="model-reveal-note" role="status" aria-live="polite" hidden></p>
         <div id="dimensions" role="group" aria-label="Dimensions in millimetres" hidden>
           <svg id="dimension-leaders" aria-hidden="true">
             <line class="leader" /><line class="leader" /><line class="leader" /><line class="leader" />
@@ -777,7 +779,7 @@
           <li><button type="button" role="menuitem" data-body-action="appearance">Appearance…</button></li>
           <li><button type="button" role="menuitem" data-body-action="visibility" title="Hide or show this body (V hides the selected bodies)">Hide Body</button></li>
           <li><button type="button" role="menuitem" data-body-action="show-all">Show All Bodies</button></li>
-          <li><button type="button" role="menuitem" data-body-action="isolate" title="Hide every other body; Show All Bodies brings them back">Isolate</button></li>
+          <li><button type="button" role="menuitem" data-body-action="isolate" title="Show only these bodies for now (Shift+I); Exit Isolate, Shift+I or Esc shows the others again. The document is not changed">Isolate</button></li>
           <li><button type="button" role="menuitem" data-body-action="edit-feature" title="Edit the timeline step that made this body, as opening its tile does">Edit Feature</button></li>
           <li><button type="button" role="menuitem" data-body-action="remove" title="Remove the body (a Remove step in the timeline; Delete does the same for the selected bodies)">Remove</button></li>
         </ul>
@@ -1137,6 +1139,14 @@
         <section id="measure-panel" role="group" aria-label="Measure" aria-describedby="measure-hint" tabindex="-1" hidden>
           <header><span id="measure-title">MEASURE</span><button id="measure-close" type="button" aria-label="Close Measure" title="Close (Esc)">×</button></header>
           <div class="measure-body">
+            <div id="measure-source" class="measure-source" role="group" aria-labelledby="measure-source-label" aria-describedby="measure-source-text" hidden>
+              <span id="measure-source-label" class="row-label">Model</span>
+              <span class="measure-source-choices">
+                <label><input type="radio" name="measure-source" value="preview">Edit preview</label>
+                <label><input type="radio" name="measure-source" value="committed">Committed</label>
+              </span>
+              <p id="measure-source-text" class="measure-source-text" role="status"></p>
+            </div>
             <div class="panel-row"><label class="row-label" for="measure-mode">Selection Filter</label>
               <select id="measure-mode" aria-label="Selection filter">
                 <option value="geometry">Faces, Edges and Vertices</option>
@@ -1210,7 +1220,7 @@
       <button id="select-invert" type="button" role="menuitem" disabled title="Select the visible bodies that are not selected and deselect the ones that are">Invert Selection</button>
       <button id="select-none" type="button" role="menuitem" disabled title="Clear the selection">Deselect All</button>
       <button id="hide-selected" type="button" role="menuitem" disabled title="Hide the selected bodies (V)">Hide Selected</button>
-      <button id="isolate-selected" type="button" role="menuitem" disabled title="Hide every body except the selected ones">Isolate Selected</button>
+      <button id="isolate-selected" type="button" role="menuitem" disabled title="Show only the selected bodies for now (Shift+I); Exit Isolate, Shift+I or Esc shows the others again. The document is not changed">Isolate Selected</button>
       <button id="show-all-bodies" type="button" role="menuitem" disabled title="Show every hidden body">Show All Bodies</button>
     </div>
     <!-- Repeat, and OK / Cancel of the open command: the palette lists Repeat (so it can be given a key), the radial menu has fixed slots for all three. -->
@@ -1224,8 +1234,8 @@
       <div id="radial-centre" role="status"></div>
     </div>
     <div id="command-palette" role="dialog" aria-label="Search commands" hidden>
-      <input id="command-palette-input" type="text" role="combobox" aria-expanded="true" aria-controls="command-palette-list" aria-autocomplete="list" aria-label="Search commands" placeholder="Search commands…" autocomplete="off" spellcheck="false">
-      <ul id="command-palette-list" role="listbox" aria-label="Commands"></ul>
+      <input id="command-palette-input" type="text" role="combobox" aria-expanded="true" aria-controls="command-palette-list" aria-autocomplete="list" aria-label="Search commands and this model" placeholder="Search commands…" autocomplete="off" spellcheck="false">
+      <ul id="command-palette-list" role="listbox" aria-label="Commands and model results"></ul>
       <p id="command-palette-hint" role="status"></p>
     </div>
     <div id="timeline-menu" role="menu" aria-label="Timeline step" hidden>

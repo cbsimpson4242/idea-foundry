@@ -31,6 +31,8 @@ async function leaveForSwitch() {
   if (open.kind === 'library') { libraryUI?.closeSimilar({ restoreFocus: false }); libraryUI?.closeDialog(); return { ok: true }; }
   if (open.kind === 'sketch' || open.kind === 'profile-extrude') return leaveSketch();
   if (open.close) {
+    // Measure over an edit closes back to that edit, which then leaves as any open command does.
+    if (open.kind === 'measure' && inspectUI?.temporary) { inspectUI.close(); return openCommand(editor.state)?.kind === 'measure' ? { ok: false, reason: 'Close Measure first' } : leaveForSwitch(); }
     if (open.kind === 'measure') inspectUI?.close();
     else if (open.kind === 'analysis') solidAnalysisUI?.close();
     else if (open.kind === 'appearance') appearanceUI?.close();

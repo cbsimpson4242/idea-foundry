@@ -44,7 +44,7 @@ export function validateAssetFeature(feature){
   validateBodyNames(feature.bodyNames,feature.geometry.length);
   validatePartLooks(feature.partLooks,feature.geometry.length);
  }else if(feature.type==='mesh'){
-  validateTriangleMesh(feature);
+  validateTriangleMesh(feature,{checkOnly:true});
   if(feature.groupAngle!==undefined&&(!Number.isFinite(feature.groupAngle)||feature.groupAngle<0||feature.groupAngle>180))throw new Error('Choose a face-group angle from0 to180 degrees.');
  }else if(feature.type==='mesh-groups'){
   if(!bodyId(feature.body)||!Number.isFinite(feature.angle)||feature.angle<0||feature.angle>180||!Number.isFinite(feature.connectivityTolerance??0)||(feature.connectivityTolerance??0)<0)throw new Error('Choose a mesh body and valid grouping settings.');

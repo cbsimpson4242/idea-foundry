@@ -65,6 +65,11 @@ const kernelCount = (page) => page.evaluate(() => (globalThis.__kernelTimings ??
 const settle = async (page, before, timeout = 900000) => {
   await page.waitForFunction((n) => (globalThis.__kernelTimings ?? []).length > n && !['working', 'loading'].includes(document.querySelector('#status').dataset.state), before, { timeout });
 };
+// Label changes can now finish without a kernel reply. Observe the actual timeline label, including on Undo.
+const settleLabel = async (page, index, name) => {
+  await page.waitForFunction(([i, text]) => document.querySelectorAll('.timeline-feature')[i]?.title.startsWith(text) &&
+    document.querySelector('#status').dataset.state === 'ready', [index, name]);
+};
 // Zeroes the frame counters; `readCounters` waits for two animation frames first, so frames already asked for are drawn and counted.
 const resetCounters = (page) => page.evaluate(() => { const c = globalThis.__frameCounters; if (c) for (const key of Object.keys(c)) c[key] = 0; });
 const readCounters = (page) => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -158,6 +163,7 @@ try {
 
       // Rename step 2 (changes no geometry), then Undo, then marker back three times.
       const tile = page.locator('.timeline-feature').nth(1);
+      const originalTitle = await tile.getAttribute('title');
       await tile.click({ timeout: 600000 });
       before = await kernelCount(page);
       await page.keyboard.press('F2');
@@ -165,16 +171,16 @@ try {
       await page.locator('#timeline-rename-input').fill('Renamed hole');
       started = Date.now();
       await page.locator('#timeline-rename-ok').click({ timeout: 600000 });
-      await settle(page, before);
+      await settleLabel(page, 1, 'Renamed hole');
       record.renameStep2Ms = Date.now() - started;
-      record.renameKernel = await lastTiming(page);
+      record.renameKernel = await kernelCount(page) > before ? await lastTiming(page) : null;
 
       before = await kernelCount(page);
       started = Date.now();
       await page.keyboard.press('Control+z');
-      await settle(page, before);
+      await settleLabel(page, 1, originalTitle);
       record.undoMs = Date.now() - started;
-      record.undoKernel = await lastTiming(page);
+      record.undoKernel = await kernelCount(page) > before ? await lastTiming(page) : null;
 
       record.markerBack = [];
       for (let i = 0; i < 3; i++) {
@@ -195,12 +201,11 @@ try {
       const heapBefore = await heap(page);
       for (let i = 0; i < 8; i++) {
         await page.locator('.timeline-feature').nth(2).click({ timeout: 600000 });
-        before = await kernelCount(page);
         await page.keyboard.press('F2');
         await page.locator('#timeline-rename').waitFor({ state: 'visible', timeout: 600000 });
         await page.locator('#timeline-rename-input').fill(`Name ${i}`);
         await page.locator('#timeline-rename-ok').click({ timeout: 600000 });
-        await settle(page, before);
+        await settleLabel(page, 2, `Name ${i}`);
       }
       record.heapBeforeRenamesMb = heapBefore;
       record.heapAfter8RenamesMb = await heap(page);

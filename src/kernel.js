@@ -3279,6 +3279,9 @@ export function createDocumentEvaluator(limits = {}) {
   const reuse = limits.stepReuse === false ? null : createStepReuse(stepReuseAccess, { stepCount: limits.stepCount, internedKeys: limits.internedKeys, bytesOf: (body) => bodyBytes(body) });
   let entries = []; // every retained checkpoint except the session's
   let last = { prefix: null, complete: null };
+  // The last exact preview may still be displayed by the client. Keep only a receipt, never
+  // the transferred arrays. It expires on the very next evaluation, including a failed one.
+  let previewDisplay = null;
   let recent = null;
   let accepted = null;
   let session = null;
@@ -3422,6 +3425,8 @@ export function createDocumentEvaluator(limits = {}) {
   return {
     // `onProgress` (evaluation-progress.js) hears of each replayed step as it starts and of the meshing after the last one.
     evaluate(input, options = {}, onProgress = null) {
+      const offered = previewDisplay;
+      previewDisplay = null;
       if (options.export) return this.exportMesh(input, options.export);
       input.forEach(validateFeature);
       // The evaluation's own list: steps whose named face references this replay brings up to date are replaced in it, and their keys
@@ -3533,19 +3538,30 @@ export function createDocumentEvaluator(limits = {}) {
         }
         const meshStarted = timing ? now() : 0;
         if (bodies.length) onProgress?.({ phase: 'display' });
-        const mesh = bodies.length ? meshBodies(bodies, features) : null;
+        // resumable has already compared the complete ordered keys, pattern facts and strict
+        // checks for edited rounds. Never use an earlier prefix or a provisional Move display.
+        const reuseDisplay = offered && options.reuseDisplay === offered.id && options.accepted === true &&
+          origin === 'model' && !inference && !options.fromScratch && sessionId === offered.sessionId &&
+          cached === last.complete && cached === offered.checkpoint && start === keys.length;
+        const mesh = reuseDisplay ? { reusedDisplay: offered.id } : bodies.length ? meshBodies(bodies, features) : null;
         if (timing) timing.phases.mesh = now() - meshStarted;
         if (mesh && faceRefresh.size) mesh.faceRefresh = refreshReport();
-        if (mesh && projectedSketches.size) mesh.sketchProjections = projectionReport();
-        if (mesh && boundaryReports.size) mesh.boundaryCells = Object.fromEntries(boundaryReports);
+        if (!reuseDisplay && mesh && projectedSketches.size) mesh.sketchProjections = projectionReport();
+        if (!reuseDisplay && mesh && boundaryReports.size) mesh.boundaryCells = Object.fromEntries(boundaryReports);
         // A preview's own Features patterns (the Pattern panel's default follows it, pattern-ui.js); a step resumed from a checkpoint has none.
         if (mesh && options.preview === true && combinedLog.size) mesh.patternBooleans = Object.fromEntries(combinedLog);
-        withAssembly(mesh, bodies, features);
+        if (!reuseDisplay) withAssembly(mesh, bodies, features);
         complete = inference ? null : timed('checkpoint', () => snapshot(keys, bodies, { isResult: true }));
         // Publish cache state only after the entire replay and mesh succeed.
         published = true;
         publish({ made, prefix, complete, sessionPrefix, origin, accept: options.accepted === true, succeeded: true });
-        if (timing && mesh) mesh.timing = { ...timing, totalMs: now() - evaluateStarted, triangles: mesh.triangles.length / 3, ...(records ? { records: records.report() } : {}) };
+        if (origin === 'preview' && mesh && !inference && !mesh.faceRefresh && Number.isSafeInteger(options.displayId) &&
+            !bodies.some((body) => body.display?.carried)) {
+          previewDisplay = { id: options.displayId, sessionId, checkpoint: last.complete, triangles: mesh.triangles.length / 3 };
+        }
+        if (timing && mesh) mesh.timing = { ...timing, totalMs: now() - evaluateStarted,
+          ...(reuseDisplay ? { triangles: offered.triangles, reusedDisplay: true } : { triangles: mesh.triangles.length / 3 }),
+          ...(records ? { records: records.report() } : {}) };
         return inference ? { mesh, operation: inference.operation, ...(Array.isArray(inference.targets) ? { targets: inference.targets } : {}) } : mesh;
       } catch (error) {
         // A failure publishes only exact prefixes (rungs, the session input, the end-prefix and the failed step's input), never a result.
@@ -3590,6 +3606,7 @@ export function createDocumentEvaluator(limits = {}) {
     lastStepReuse() { return lastReused; },
     // The editor ends its edit session (Apply, Cancel): the session's input checkpoint is released.
     endSession(id) {
+      if (previewDisplay?.sessionId === id) previewDisplay = null;
       if (session && session.id === id) { release(session); session = null; }
       // So are the step recordings its previews made that no evaluation since has used.
       reuse?.endSession(id);
@@ -3750,6 +3767,7 @@ export function createDocumentEvaluator(limits = {}) {
       reuse?.dispose();
       entries.forEach(release);
       entries = [];
+      previewDisplay = null;
       last = { prefix: null, complete: null };
       recent = null;
       accepted = null;

@@ -135,9 +135,9 @@ test('entries with equal but separately made features skip the rebuild on Undo/R
   assert.equal(editor.state.features, copied);
   assert.equal(kernel.received.length, calls, 'equal features at the same marker: nothing to rebuild');
   assert.ok(await editor.renameFeature(0, 'First'));
-  const renamed = kernel.received.length;
+  assert.equal(kernel.received.length, calls, 'label only');
   assert.ok(await editor.undo());
-  assert.equal(kernel.received.length, renamed + 1, 'different features rebuild');
+  assert.equal(kernel.received.length, calls, 'Undo of a label also keeps the geometry');
 });
 
 test('the kernel receives the document without a copy: what the editor keeps and what it sends share their parts', async () => {
@@ -206,15 +206,15 @@ test('with freezing off nothing is frozen (production pays nothing)', async () =
   } finally { setStateFreezing(was); }
 });
 
-test('abort keeps the state object and its document exactly as they were, and publishes the unchanged document', async () => {
+test('aborting suppression keeps the state object and its document exactly as they were, and publishes the unchanged document', async () => {
   const published = [];
   const { editor, kernel } = setup((state) => published.push(state));
   for (const u of [0, 100]) await add(editor, box(u));
   const before = editor.state;
   kernel.hold = true;
-  const running = editor.renameFeature(0, 'First');
-  assert.equal(editor.state.operation, 'rename');
-  assert.equal(editor.abort(), 'rename');
+  const running = editor.setFeatureSuppressed(0, true);
+  assert.equal(editor.state.operation, 'suppress');
+  assert.equal(editor.abort(), 'suppress');
   assert.equal(await running, false);
   const after = editor.state;
   for (const key of ['features', 'metadata', 'documentId', 'timelinePosition', 'activeFeatures', 'featureStates', 'mesh', 'canUndo', 'canRedo']) assert.equal(after[key], before[key], key);
@@ -255,4 +255,38 @@ test('jsonEqual agrees with comparing JSON texts', () => {
     [{ d: new Date(0) }, { d: new Date(1) }], [[{ a: 1 }], [{ a: 1 }]], ['1', 1], [{ a: { b: { c: 1 } } }, { a: { b: { c: 1 } } }],
   ];
   for (const [a, b] of cases) assert.equal(jsonEqual(a, b), JSON.stringify(a) === JSON.stringify(b), `${JSON.stringify(a)} vs ${JSON.stringify(b)}`);
+});
+
+test('renaming changes only the label, also across Undo, Redo and later marker moves', async () => {
+  const { editor, kernel } = await threeBoxes();
+  const before = editor.state;
+  const calls = kernel.received.length;
+  const check = (name) => {
+    assert.equal(kernel.received.length, calls);
+    assert.equal(editor.state.mesh, before.mesh);
+    assert.equal(editor.state.activeFeatures[1], editor.state.features[1]);
+    assert.equal(editor.state.activeFeatures[1].name, name);
+    assert.equal(editor.state.featureStates, before.featureStates);
+  };
+  assert.ok(await editor.renameFeature(1, ' Middle ')); check('Middle');
+  assert.ok(await editor.undo()); check(undefined);
+  assert.ok(await editor.redo()); check('Middle');
+  assert.ok(await editor.setTimelinePosition(1));
+  assert.ok(await editor.undo());
+  assert.equal(editor.state.timelinePosition, 3);
+  assert.equal(editor.state.mesh.bodies.length, 3);
+  assert.ok(await editor.redo());
+  assert.equal(editor.state.timelinePosition, 1);
+  assert.equal(editor.state.mesh.bodies.length, 1);
+  const rolled = editor.state;
+  assert.ok(await editor.renameFeature(1, 'Future'));
+  assert.equal(editor.state.activeFeatures, rolled.activeFeatures);
+  assert.equal(editor.state.mesh, rolled.mesh);
+  assert.ok(await editor.setTimelinePosition(3));
+  assert.equal(editor.state.activeFeatures[1].name, 'Future');
+  assert.ok(await editor.setFeatureSuppressed(1, true));
+  const suppressed = editor.state;
+  assert.ok(await editor.renameFeature(1, 'Hidden'));
+  assert.equal(editor.state.activeFeatures, suppressed.activeFeatures);
+  assert.equal(editor.state.featureStates[1].status, 'suppressed');
 });

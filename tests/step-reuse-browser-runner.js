@@ -88,6 +88,8 @@ async function exercise(page) {
   await page.keyboard.press('Enter');
   await page.waitForFunction((index) => { const s = document.querySelector('#status'); return s.dataset.state === 'ready' && !s.dataset.previewFeature && JSON.parse(s.dataset.features)[index].diameter === 7; }, indexOf('c0a'), { timeout: 180000 });
   await shows(page, expected.edited);
+  assert.equal(await page.evaluate(() => globalThis.__kernelTimings.at(-1).reusedDisplay), true,
+    'the accepted edit reused the settled preview display after checking the complete model');
   await page.locator('#undo').click();
   await shows(page, expected.original);
   await page.locator('#redo').click();

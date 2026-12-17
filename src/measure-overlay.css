@@ -1,0 +1,12 @@
+/* Measure over an open edit (measure-overlay-ui.js). */
+.measure-source { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; align-items: center; margin: 0 0 4px; padding: 6px 8px; border-left: 3px solid #8a93a0; background: #ffffff0a; }
+.measure-source[data-source="preview"] { border-left-color: #e0a84f; background: #e0a84f14; }
+.measure-source-choices { display: flex; gap: 10px; flex-wrap: wrap; }
+.measure-source-choices label { display: inline-flex; gap: 4px; align-items: center; }
+.measure-source-choices label:has(input:disabled) { color: var(--muted); }
+.measure-source-text { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 11px; }
+.measure-source[data-source="preview"] .measure-source-text { color: #f1d4a6; }
+/* The paused edit: its panel stays readable but dimmed; its handles, dimension labels and typed handle fields are not shown. */
+#viewport[data-measure-overlay] #box-panel { opacity: .55; }
+#viewport[data-measure-overlay] :is(#dimensions, #gizmo, #face-gizmo, .gizmo-field) { display: none !important; }
+#viewport[data-measure-overlay="preview"] #measure-panel { border-color: #e0a84f; }

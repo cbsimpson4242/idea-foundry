@@ -13,6 +13,8 @@ export function featureReferences(feature) {
   function visit(value) {
     if (!value || typeof value !== 'object') return;
     for (const [key, item] of Object.entries(value)) {
+      // A mesh's numeric buffers cannot name steps. Still visit its links, placement and any other metadata.
+      if (value === feature && feature.type === 'mesh' && (key === 'vertices' || key === 'triangles')) continue;
       if (referenceKeys.has(key) && typeof item === 'string') refs.add(sourceId(item));
       else if (referenceLists.has(key) && Array.isArray(item)) {
         for (const id of item) if (typeof id === 'string') refs.add(sourceId(id));

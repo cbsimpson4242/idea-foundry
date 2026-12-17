@@ -1,0 +1,6 @@
+/* Temporary Isolate (isolation-ui.js): the banner that says what is isolated, and Browser rows hidden by Isolate alone. */
+#isolate-banner { position: absolute; z-index: 3; left: 50%; top: 44px; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; padding: 4px 6px 4px 10px; background: #16171aef; border: 1px solid #e0a84f; border-radius: 3px; box-shadow: 0 4px 14px #0007; font-size: 12px; color: var(--text); }
+#isolate-banner[hidden] { display: none; }
+#isolate-banner kbd { font: inherit; color: var(--muted); }
+#isolate-banner button { flex: none; padding: 1px 8px; font-size: 12px; }
+.body-row[data-isolation-hidden="true"] { opacity: .5; }

@@ -13,7 +13,7 @@ import { selectableEdges } from './selection.js';
 import { exactFacesOf } from './shell-session.js';
 import { container, inspectMenu, inspectMenuButton } from './app-elements.js';
 import { closeMenu } from './app-hooks.js';
-import { assembleUI, assetUI, bomUI, componentUI, createUI, editor, formUI, inspectUI, kernelState, libraryUI, meshGroupsOn, modifyUI, patternUI, pressPullArmed, setMeshGroupsOn, setNotice, setPressPullArmed, sketchUI, solidAnalysisUI, splitUI, threadUI, timelineUI, viewportError } from './app-state.js';
+import { assembleUI, assetUI, bomUI, componentUI, createUI, editor, formUI, inspectUI, kernelState, measureOverlay, libraryUI, meshGroupsOn, modifyUI, patternUI, pressPullArmed, setMeshGroupsOn, setNotice, setPressPullArmed, sketchUI, solidAnalysisUI, splitUI, threadUI, timelineUI, viewportError } from './app-state.js';
 import { selectedComponentIds, selectedEdgeKeys, selectedKeys, selectedPlaneId, selectedSketchKeys, selectedVertexKeys, selection, setSelectedEdgeKeys, setSelectedKeys, setSelectionList } from './selection-state.js';
 // ---- Delete on the canvas selection ---------------------------------------------
 // Delete (not Backspace) with nothing open: selected bodies are removed (Modify > Remove), selected faces deleted (Modify > Delete
@@ -135,13 +135,17 @@ function canStartMeasure() {
   const state = editor.state;
   return Boolean(inspectUI) && !viewportError && canStartCommand() && Boolean(state.mesh?.bodies.length || visibleSketchContent(state));
 }
+export const canStartMeasureOverEdit = () => Boolean(inspectUI && measureOverlay) && !viewportError && !measureOverlay.active && measureOverlay.eligibility().ok;
 // The editor's own selection is handed over as references (it is not changed): a selected face counts only when it is exactly
 // one B-rep face, an edge only when the worker finds exactly one match, and a selected Browser component (a linked part's row selects
 // all of its bodies) is one component rather than its first two bodies (see mapPreselection). The selection filter is never changed.
 export function startMeasure() {
   const invoker = document.activeElement; // read before the menu closes and takes its focus with it
   closeMenu();
-  if (inspectUI?.active || !canStartMeasure()) return;
+  if (inspectUI?.active) return;
+  // Over an open primitive edit Measure runs on top of it (measure-overlay-ui.js): the edit is paused, never applied or cancelled.
+  if (editor.state.draft) { if (canStartMeasureOverEdit()) measureOverlay.start(); return; }
+  if (!canStartMeasure()) return;
   const state = editor.state;
   const meshFaces = state.mesh?.faces ?? [];
   const faces = [];

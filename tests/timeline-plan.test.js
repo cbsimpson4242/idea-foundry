@@ -203,3 +203,10 @@ test('a step that fails after replacing earlier entries leaves the accepted step
   assert.equal(plan.states[9].status, 'error');
   assert.equal(plan.resolved.find((item) => item.id === 'f8').movedBy, undefined);
 });
+
+test('reference scan ignores bulk mesh buffers and keeps references in other fields', () => {
+  const numeric = new Proxy([0, 1, 2], { ownKeys() { assert.fail('enumerated a mesh buffer'); } });
+  const mesh = { type: 'mesh', id: 'f5', vertices: numeric, triangles: numeric, targets: ['f2'], placement: { body: 'f3.1' } };
+  assert.deepEqual(featureReferences(mesh), new Set(['f2', 'f3']));
+  assert.deepEqual(featureReferences({ type: 'other', vertices: [{ feature: 'f1' }] }), new Set(['f1']));
+});

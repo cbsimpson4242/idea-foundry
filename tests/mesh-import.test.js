@@ -35,3 +35,19 @@ test('angle threshold changes real connected groups while open and inconsistent 
  const open={vertices:[0,0,0,1,0,0,0,1,0],triangles:[0,1,2]};assert.equal(generateMeshFaceGroups(open).boundaryEdges,3);
  const reversed={vertices:[0,0,0,1,0,0,0,1,0,1,1,0],triangles:[0,1,2,1,2,3]};assert.equal(generateMeshFaceGroups(reversed).inconsistentEdges,1);
 });
+
+test('recipe-only mesh checks validate the same buffers without materializing a display mesh',()=>{
+ const valid=cube();
+ assert.equal(validateTriangleMesh(valid,{checkOnly:true}),undefined);
+ const full=validateTriangleMesh(valid);
+ assert.notEqual(valid.vertices,full.vertices);
+ assert.notEqual(valid.triangles,full.triangles);
+ assert.deepEqual(full.areas,Array(12).fill(0.5));
+ for(const checkOnly of [false,true]){
+  const sparse=cube();delete sparse.vertices[5];
+  assert.throws(()=>validateTriangleMesh(sparse,{checkOnly}),/finite/);
+  assert.throws(()=>validateTriangleMesh({...valid,triangles:[0,1,8]},{checkOnly}),/indexed/);
+  assert.throws(()=>validateTriangleMesh({...valid,triangles:[0,1,1]},{checkOnly}),/degenerate/);
+  assert.throws(()=>validateTriangleMesh(valid,{checkOnly,maxTriangles:11}),/budget/);
+ }
+});

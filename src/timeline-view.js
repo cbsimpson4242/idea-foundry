@@ -1,3 +1,4 @@
+import { tokenOf } from './geometry-token.js';
 import { extrudeBodies } from './extrude.js';
 import { multiBodyIds } from './face-ops.js';
 import { describeFeature, featureName, isExtrude, isFaceEdit, isMove } from './document.js';
@@ -30,18 +31,7 @@ export function timelinePositionOf(state) {
 // The features that built the model on screen (raw, in document order).
 export const geometryFeatures = (state) => state.activeFeatures ?? state.features ?? [];
 
-// Identity of the geometry behind the model on screen. Every query, pick, capture and retained analysis is valid for exactly
-// one such token: rolling the marker back, suppressing, deleting or breaking a step changes it even though the complete feature
-// list may not, and bringing the same geometry back (marker return, Undo) restores it. Labels are not geometry, so a rename
-// keeps it. Metadata (components) is not part of it either: it has its own key where it matters. The editor's feature lists are
-// immutable (editor.js), so the token of a list is computed once.
-const tokens = new WeakMap();
-export const geometryToken = (state) => {
-  const features = geometryFeatures(state);
-  let token = tokens.get(features);
-  if (token === undefined) { token = JSON.stringify(features.map(({ name, ...recipe }) => recipe)); tokens.set(features, token); }
-  return token;
-};
+export const geometryToken = (state) => tokenOf(geometryFeatures(state));
 
 const orderOf = (state) => new Map((state.features ?? []).map((feature, index) => [feature.id, index]));
 

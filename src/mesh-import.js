@@ -1,20 +1,30 @@
 
 export const STL_UNIT_TO_MM=Object.freeze({mm:1,cm:10,m:1000,in:25.4,ft:304.8});
 const UNITS=STL_UNIT_TO_MM;
-const vector=(a,b)=>a.map((x,i)=>x-b[i]);
-const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
 const dot=(a,b)=>a.reduce((n,x,i)=>n+x*b[i],0);
-export function validateTriangleMesh(input,{maxTriangles=250000}={}){
- const vertices=Array.from(input?.vertices??[]),triangles=Array.from(input?.triangles??[]);
- if(!vertices.length||vertices.length%3||vertices.some(x=>!Number.isFinite(x)))throw new Error('Mesh vertices must be finite XYZ coordinates.');
- if(!triangles.length||triangles.length%3||triangles.length/3>maxTriangles||triangles.some(i=>!Number.isInteger(i)||i<0||i>=vertices.length/3))throw new Error('Choose valid indexed triangles within the mesh budget.');
+// Recipe checks need the same geometric validation as import, but no copied buffers, normals or areas.
+// Index the buffers directly so even a sparse entry is checked, and keep the same cross product and tolerance.
+export function validateTriangleMesh(input,{maxTriangles=250000,checkOnly=false}={}){
+ const buffer=value=>checkOnly&&Array.isArray(value)?value:Array.from(value??[]);
+ const vertices=buffer(input?.vertices),triangles=buffer(input?.triangles);
+ const invalidVertices='Mesh vertices must be finite XYZ coordinates.',invalidTriangles='Choose valid indexed triangles within the mesh budget.';
+ if(!vertices.length||vertices.length%3)throw new Error(invalidVertices);
+ for(let i=0;i<vertices.length;i++)if(!Number.isFinite(vertices[i]))throw new Error(invalidVertices);
+ if(!triangles.length||triangles.length%3||triangles.length/3>maxTriangles)throw new Error(invalidTriangles);
+ for(let i=0;i<triangles.length;i++){
+  const index=triangles[i];
+  if(!Number.isInteger(index)||index<0||index>=vertices.length/3)throw new Error(invalidTriangles);
+ }
  const normals=[],areas=[];
  for(let at=0;at<triangles.length;at+=3){
-  const [a,b,c]=triangles.slice(at,at+3).map(i=>vertices.slice(i*3,i*3+3)),n=cross(vector(b,a),vector(c,a)),length=Math.hypot(...n);
+  const a=3*triangles[at],b=3*triangles[at+1],c=3*triangles[at+2];
+  const bx=vertices[b]-vertices[a],by=vertices[b+1]-vertices[a+1],bz=vertices[b+2]-vertices[a+2];
+  const cx=vertices[c]-vertices[a],cy=vertices[c+1]-vertices[a+1],cz=vertices[c+2]-vertices[a+2];
+  const x=by*cz-bz*cy,y=bz*cx-bx*cz,z=bx*cy-by*cx,length=Math.hypot(x,y,z);
   if(length<1e-15)throw new Error('The mesh contains a degenerate triangle at '+(at/3+1)+'.');
-  normals.push(n.map(x=>x/length));areas.push(length/2);
+  if(!checkOnly){normals.push([x/length,y/length,z/length]);areas.push(length/2);}
  }
- return {vertices,triangles,normals,areas};
+ if(!checkOnly)return {vertices,triangles,normals,areas};
 }
 export function parseSTL(data,{units='mm',maxTriangles=250000,maxBytes=100000000}={}){
  const scale=UNITS[units];if(!scale)throw new Error('Choose mm, cm, m, in or ft for the unitless STL.');

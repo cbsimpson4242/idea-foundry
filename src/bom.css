@@ -1,11 +1,12 @@
-/* Inspect > Bill of Materials (bom-ui.js): a non-modal panel over the canvas. */
-#bom-window { position: fixed; z-index: 40; top: 96px; right: 16px; display: flex; flex-direction: column; width: min(980px, calc(100vw - 32px)); max-height: calc(100vh - 140px); background: var(--panel); border: 1px solid var(--line-soft); border-radius: 5px; box-shadow: 0 10px 36px #000a; color: var(--text); font-size: 12px; }
+/* Inspect > Bill of Materials (bom-ui.js): a non-modal panel, docked beside the canvas (placed by bom-ui.js) or a full table over it. */
+#bom-window { position: fixed; z-index: 40; top: 96px; right: 16px; display: flex; flex-direction: column; width: min(980px, calc(100vw - 32px)); max-height: calc(100vh - 140px); box-sizing: border-box; background: var(--panel); border: 1px solid var(--line-soft); border-radius: 5px; box-shadow: 0 10px 36px #000a; color: var(--text); font-size: 12px; }
 #bom-window[hidden] { display: none; }
 #bom-window header { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: #1f2023; border-bottom: 1px solid var(--line); }
 #bom-window h2 { flex: 1; margin: 0; font-size: 14px; text-transform: none; letter-spacing: 0; }
 #bom-window .bom-scope { margin: 8px 12px; color: var(--muted); }
 #bom-window .bom-empty { margin: 8px 12px 12px; }
-#bom-window .bom-scroll { overflow: auto; min-height: 0; margin: 0 12px; }
+#bom-window .bom-scroll { flex: 1 1 auto; overflow: auto; min-height: 0; margin: 0 12px; overflow-anchor: none; }
+#bom-window .bom-scroll:focus-visible { outline: 1px solid var(--accent); }
 #bom-window table { width: 100%; border-collapse: collapse; }
 #bom-window caption { padding: 4px 0; color: var(--muted); text-align: left; caption-side: top; }
 #bom-window th, #bom-window td { padding: 4px 6px; border-bottom: 1px solid var(--line-soft); text-align: left; vertical-align: top; }
@@ -20,3 +21,35 @@
 #bom-window .bom-close { padding: 0 8px; }
 #bom-window .bom-fallback { display: flex; flex-direction: column; gap: 4px; margin: 0 12px 12px; }
 #bom-window .bom-fallback textarea { width: 100%; box-sizing: border-box; background: #0f0f11; color: var(--text); font: 11px monospace; }
+#bom-window header button.bom-mode { padding: 0 8px; }
+#bom-window header button.bom-mode[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+/* Docked: a column at the left of the canvas, as tall as the canvas allows; bom-ui.js sets left, top, width and height. */
+#bom-window[data-mode="dock"] { right: auto; max-height: none; min-width: 0; }
+#bom-window[data-mode="dock"] .bom-scope { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+#bom-window[data-mode="dock"] .bom-scope:hover, #bom-window[data-mode="dock"] .bom-scope:focus-within { -webkit-line-clamp: unset; }
+#bom-window[data-mode="dock"] footer { flex-wrap: wrap; }
+#bom-window[data-mode="dock"] .bom-status { flex-basis: 100%; }
+#bom-window .bom-compact th:nth-child(2) { width: 100%; }
+#bom-window .bom-name { display: block; width: 100%; padding: 0 0 0 14px; border: 0; background: transparent; color: var(--text); font: inherit; font-weight: 600; text-align: left; position: relative; overflow-wrap: anywhere; }
+#bom-window .bom-name::before { content: "▸"; position: absolute; left: 0; color: var(--muted); }
+#bom-window .bom-name[aria-expanded="true"]::before { content: "▾"; }
+#bom-window .bom-name:hover { background: transparent; color: #fff; }
+#bom-window tr.bom-row:hover, #bom-window tr.bom-row:focus-within, #bom-window tr.bom-row:focus { background: #1d2a38; }
+#bom-window tr.bom-row:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+#bom-window .bom-none { color: #f1c06a; font-weight: 400; }
+#bom-window tr.bom-detail td { padding: 2px 6px 8px 20px; background: #1a1b1e; }
+#bom-window tr.bom-detail dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; margin: 0 0 6px; }
+#bom-window tr.bom-detail dt { color: var(--muted); }
+#bom-window tr.bom-detail dd { margin: 0; overflow-wrap: anywhere; }
+#bom-window tr.bom-detail .bom-note { display: block; }
+#bom-window .bom-notes button[data-act="assign"] { display: block; margin-top: 4px; }
+#bom-window .bom-missing { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 12px 8px; padding: 6px 8px; border: 1px solid #6b5422; border-radius: 3px; background: #2a2416; color: #f1c06a; }
+#bom-window .bom-missing[hidden] { display: none; }
+#bom-window .bom-missing span { flex: 1 1 200px; }
+#bom-window .bom-incomplete td { border-top: 0; font-weight: 400; }
+/* The handle on the docked column's right edge (drag, or the arrow keys with it focused). */
+#bom-window .bom-resize { position: absolute; top: 0; right: -4px; bottom: 0; width: 8px; cursor: ew-resize; touch-action: none; }
+#bom-window .bom-resize[hidden], #bom-window[data-mode="full"] .bom-resize { display: none; }
+#bom-window .bom-resize::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; }
+#bom-window .bom-resize:hover::after, #bom-window .bom-resize:focus-visible::after { background: var(--accent); }
+#bom-window .bom-resize:focus-visible { outline: none; }

@@ -49,6 +49,8 @@ import { createAssetUI } from './asset-ui.js';
 import { createLibraryUI } from './library-ui.js';
 import { installRibbon } from './ribbon.js';
 import { installRibbonToggle } from './ribbon-toggle.js';
+import { installRibbonOverflow } from './ribbon-overflow-ui.js';
+import './ribbon-overflow.css';
 import { createCommandPalette, trackKeyboardFocus } from './command-palette.js';
 import { createModelReveal } from './model-reveal-ui.js';
 import './model-navigation.css';
@@ -120,7 +122,7 @@ import { activeDoc, createDocument, createHiddenDocument, documentList, kernel, 
 import { installMessageListeners, installSafetyNet, moduleNotify, refuse, projectNote } from './message-routing.js';
 import { drawingStatusChanged, installEngineStatus, stopOperation } from './engine-status.js';
 import { canStartCommand, installCommandFlow, openWork, radialFixedItems, runningCommands, sayBlocked } from './command-flow-ui.js';
-import { RIGHT_CLICK_PX, applyPicks, atEvent, bodyName, chooseAt, clearAllSelection, clearExtraSelection, commitSelection, onSelectBox, onSelectClick, pickingAllowed, preselectOther, referenceAt, selectOptions, selectUI, selectionAllowed, selectionCandidates, setPreselectOther, setSelectUI, shownBodyIds, updateHover } from './canvas-selection.js';
+import { RIGHT_CLICK_PX, applyPicks, atEvent, bodyName, chooseAt, clearAllSelection, clearExtraSelection, commitSelection, hoverBodies, onSelectBox, onSelectClick, pickingAllowed, preselectOther, referenceAt, selectOptions, selectUI, selectionAllowed, selectionCandidates, setPreselectOther, setSelectUI, shownBodyIds, updateHover } from './canvas-selection.js';
 import { installKeyboard } from './keyboard-shortcuts.js';
 import { base, canPositionFeature, candidate, current, endDrag, installPrimitiveFields, installPrimitiveHandles, isValid, loadPosition, positionOverlay, primitiveCommand, setBase, setPendingOperation, supportFromPick } from './primitive-ui.js';
 import { cancelAll, choosePlane, clearPlacement, commandOpen, confirmAndRefocus, editExisting, enterEdit, focusAfterEnd, focusSizing, startPrimitive, confirm } from './command-lifecycle.js';
@@ -873,7 +875,20 @@ setPartsUI(createPartsUI({
 }));
 storePanel.attachParts(partsUI.panelParts);
 // Inspect > Bill of Materials (bom-ui.js): reads the accepted model of the shown document.
-setBomUI(createBomUI({ state: () => editor.state, bodyName: (id) => bodyName(editor.state, id) }));
+// A row highlights its shown bodies as the Browser's hover does; Assign material selects the bodies without one (shown ones only:
+// visibility is left alone) and opens Modify > Physical Material, which assigns to the selection.
+setBomUI(createBomUI({
+  state: () => editor.state, bodyName: (id) => bodyName(editor.state, id), area: () => container.getBoundingClientRect(),
+  preview: (ids) => hoverBodies(ids),
+  assignMaterial: (ids) => {
+    if (!materialUI?.active && !canStartCommand()) return null;
+    const shown = new Set(shownBodyIds());
+    const visible = ids.filter((id) => shown.has(id));
+    commitSelection(applyPicks(visible.map((key) => ({ kind: 'body', key })), 'replace'));
+    if (!materialUI?.active) startMaterial(false);
+    return materialUI?.active ? { selected: visible.length, hidden: ids.length - visible.length } : null;
+  },
+}));
 projectUI.useStore(storeUI);
 void storeUI.detect().catch(() => {});
 void recoveryUI.start();
@@ -910,7 +925,10 @@ function wireMenuKeys(button, menu) {
 }
 
 analysisStore.subscribe(() => { if (editor) render(editor.state); });
+// The ribbon's More menu (ribbon-overflow-ui.js), installed with the ribbon below; it closes with the other ribbon menus.
+let ribbonMore = null;
 const closeMenu = () => {
+  ribbonMore?.close();
   selectMenu.hidden = true;
   selectMenuButton.setAttribute('aria-expanded', 'false');
   createMenu.hidden = true;
@@ -1045,6 +1063,8 @@ installRibbon({
   ribbon: $('#ribbon'), close: closeMenu,
   popups: [[selectMenuButton, selectMenu], [createMenuButton, createMenu], [modifyMenuButton, modifyMenu], [constructMenuButton, constructMenu], [inspectMenuButton, inspectMenu], [insertMenuButton, insertMenu], [assembleMenuButton, assembleMenu]].map(([button, menu]) => ({ button, menu })).concat(sketchUI?.popups ?? [], drawingUI?.popups ?? []),
 });
+// Ribbon groups the window cannot show are listed under MORE at the end of the ribbon's tab strip (only while they do not fit).
+ribbonMore = installRibbonOverflow({ ribbon: $('#ribbon'), closeMenus: closeMenu });
 // The ribbon can be hidden; its open menu closes with it, and the sketch palette's own Finish / Cancel stand in.
 const ribbonToggle = installRibbonToggle({ root: document.body, button: $('#ribbon-toggle'), storage: window.localStorage, onChange: () => closeMenu() });
 // The command palette lists what the ribbon menus offer and runs a command by clicking its menu button.

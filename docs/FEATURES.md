@@ -391,8 +391,15 @@ physical material, the exact unit volume, the unit and total mass, the placement
 sub-components are their own rows, never also counted in their parent's. Mass is the exact OCCT volume times the density of the
 material Center of Mass uses; a body without a material, a surface or a mesh body gives its row no mass (the note says why), and the
 total then says it is incomplete. The panel follows edits, Undo, Redo and the timeline marker while it is open, opens beside a
-running command, and changes nothing in the document. **Copy CSV** copies it (every cell quoted and escaped, formula-like text
-neutralised). Rules and limits: [BOM.md](BOM.md). Browser runner: `npm run test:browser:bom`.
+running command, and changes nothing in the document. It opens **docked** at the left of the canvas (a sheet along its bottom on a
+narrow screen) with a compact list of quantity, name and mass; a row's name expands its details (type, material, volume, unit mass,
+placements, notes). Drag its right edge, or focus it and use the arrow keys, Home and End, to resize it; **Full table** shows every
+column over the canvas instead. Both are remembered in this browser. A redraw keeps the row at the top of the list and the focused
+row by their identity, moving to the nearest row when one disappears. Pointing at or focusing a row highlights its visible bodies on
+the canvas (hidden ones stay hidden). Missing physical materials are said once above the list, with **Assign material to N bodies…**
+(and one per row), which selects the shown bodies without a material and opens **Modify ▸ Physical Material**, where choosing a
+material assigns it as usual. **Copy CSV** copies it (every cell quoted and escaped, formula-like text neutralised). Rules and
+limits: [BOM.md](BOM.md). Browser runner: `npm run test:browser:bom`.
 
 ## Linked parts (Insert Part, Get Latest, Save as Part)
 
@@ -1725,6 +1732,15 @@ The ribbon is optional: the app-bar button beside Undo/Redo, or **Ctrl+F1**, hid
 choice is remembered on this computer. The Timeline and Browser always stay. While the ribbon is hidden,
 commands are reached through the command palette or their keys, and the sketch palette shows its own
 **Finish Sketch** / **Cancel Sketch** (`src/ribbon-toggle.js`, `npm run test:browser:ribbon-toggle`).
+
+When the window is too narrow for every SOLID ribbon group (at 1024 px, say, or the same width reached by browser zoom),
+a **MORE** button appears at the right end of the ribbon's tab strip. Its menu (*More ribbon tools*) lists the groups that are off
+screen at either end of the ribbon, each with its tools and its own menu (*Inspect menu…*, *Insert menu…*, *Select menu…*). Every
+entry runs the real ribbon control: a tool entry clicks the ribbon button, with its enabled and pressed state copied (also while the
+menu is open), and a menu entry opens the group's real menu under its button, which the ribbon scrolls back into view. Down / Up on
+**MORE** open the menu; in it Down / Up (wrapping), Home / End and Enter work, Esc closes it and returns focus to **MORE**, and Tab
+closes it. While everything fits the button is not shown and the ribbon is laid out as before; it follows window resizes and zoom,
+and is not shown for the SKETCH tab (`src/ribbon-overflow.js`, `src/ribbon-overflow-ui.js`, `npm run test:browser:ribbon`).
 
 **Command palette.** **Space**, **Ctrl+K**, **S** outside a sketch (inside one S is the Select tool), or the
 magnifier in the app bar opens a search box over the workspace. Space keeps its usual meaning in a text field

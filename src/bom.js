@@ -60,7 +60,8 @@ function linkedItem(bases, records, features) {
 // Row = { item, key, kind: 'component' | 'part' | 'body', name, part?: { id, version, name }, quantity, bodiesPerUnit,
 //         placements: [{ component, name, bodies }], definition: the placement holding the definition bodies or null,
 //         instances: how many placements are instances, materials: [names], materialMissing: bodies per unit with none,
-//         unitVolume: mm³ | null, unitMass: g | null, totalMass: g | null, massProblem: text | null, notes: [text] }
+//         unitVolume: mm³ | null, unitMass: g | null, totalMass: g | null, massProblem: text | null,
+//         otherProblems: [the mass problems a material would not cure], missingBodies: [body ids of all placements whose mass wants only a physical material], notes: [text] }
 // totals = { items, quantity, bodies, mass (the sum of the rows that have one), complete, missing (rows without a mass) }
 export function billOfMaterials({ mesh, features = [], metadata = {}, bodyName = null } = {}) {
   const bodies = mesh?.bodies ?? [];
@@ -103,8 +104,9 @@ export function billOfMaterials({ mesh, features = [], metadata = {}, bodyName =
       if (record?.kind === 'mesh') problem = `${nameOf(id)} is a mesh body: it has no exact volume (convert it to a solid)`;
       else if (record?.kind === 'surface' || volume === null) problem = `${nameOf(id)} is not a closed solid: it has no volume`;
       else if (!assigned) problem = `${nameOf(id)} has no physical material (Modify > Physical Material)`;
+      const missing = Boolean(problem) && !assigned && record?.kind !== 'mesh' && record?.kind !== 'surface' && volume !== null;
       const mass = problem ? null : massGrams(volume, assigned.material.density);
-      return { base, id, material: assigned?.material ?? null, volume, mass, problem };
+      return { base, id, material: assigned?.material ?? null, volume, mass, problem, missing };
     });
     const materialKey = JSON.stringify(perBody.map((item) => item.material?.id ?? ''));
     const volume = perBody.every((item) => item.volume !== null) ? perBody.reduce((total, item) => total + item.volume, 0) : null;
@@ -194,6 +196,10 @@ function rowOf(identity, cluster, { materialSplit, volumeSplit, componentName, n
     unitMass: problems.length ? null : first.mass,
     totalMass,
     massProblem: problems.length ? problems.join('; ') : null,
+    // The bodies of every placement whose only want is a physical material (a mesh or open body needs more than one).
+    // The problems other than a missing material, which assigning one would not cure (a mesh body, an open surface).
+    otherProblems: [...new Set(cluster.flatMap((entry) => entry.perBody.filter((item) => item.problem && !item.missing).map((item) => item.problem)))],
+    missingBodies: cluster.flatMap((entry) => entry.perBody.filter((item) => item.missing).map((item) => item.id)),
     notes,
   };
 }

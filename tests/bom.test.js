@@ -177,3 +177,16 @@ test('two placements of one definition in a single component both count in the b
   assert.equal(mixed.rows[0].totalMass, null);
   assert.equal(mixed.totals.complete, false);
 });
+
+test('rows list the bodies that want only a material, and the problems a material would not cure', () => {
+  const mesh = { bodies: [body('a'), body('i:a'), body('m1', 400, { kind: 'mesh' }), body('s1', null, { kind: 'surface' }), body('x')], instances: [inst('i:a', 'a')] };
+  const metadata = meta([comp('d', 'Pin'), comp('mix', 'Mixed')], { d: ['a', 'i:a'], mix: ['m1', 's1', 'x'] }, { bodies: { x: 'pla' } });
+  const bill = billOfMaterials({ mesh, metadata });
+  assert.deepEqual(bill.rows.map((row) => [row.name, row.missingBodies, row.otherProblems.length]), [['Pin', ['a', 'i:a'], 0], ['Mixed', [], 2]]);
+  assert.match(bill.rows[1].otherProblems.join(' '), /mesh body.*not a closed solid|not a closed solid.*mesh body/);
+  // A mesh body without a material wants more than a material: it is not listed as missing one.
+  const bare = billOfMaterials({ mesh: { bodies: [body('m2', 400, { kind: 'mesh' })] }, metadata: meta([], {}) });
+  assert.deepEqual(bare.rows[0].missingBodies, []);
+  // The CSV is unchanged by these fields.
+  assert.ok(!bomCsv(bill).includes('missingBodies'));
+});

@@ -94,6 +94,7 @@ export function createModelReveal({ doc = document, note, browser }) {
     }
     const tint = plan.component ? { kind: 'component', key: plan.component } : plan.highlight?.length ? { kind: 'bodies', key: plan.highlight.join(','), keys: [...plan.highlight] } : null;
     if (tint && (!plan.component || entry.count)) {
+      tint.source = 'search';
       if (pickingAllowed(editor.state)) { hoverEntity(tint); ours = preselectOther === tint ? tint : null; }
       else notes.push('Finish the running command to see it highlighted.');
     }

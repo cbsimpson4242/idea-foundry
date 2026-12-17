@@ -153,6 +153,8 @@ function assertPlainData(value, path = 'project', depth = 0, seen = new Set()) {
   seen.add(value);
   if (Array.isArray(value)) {
     for (let i = 0; i < value.length; i++) {
+      // Dense mesh buffers have a million numbers. Build a diagnostic path only if needed.
+      if (depth < 200 && Number.isFinite(value[i])) continue;
       if (value[i] === undefined) throw new Error(`${path}[${i}] is undefined.`);
       assertPlainData(value[i], `${path}[${i}]`, depth + 1, seen);
     }
@@ -180,9 +182,9 @@ export const projectVersionFor = (features, metadata = {}) => usesComponentPatte
 
 const stepLabel = (feature, index) => `Step ${index + 1}${typeof feature?.type === 'string' ? ` (${feature.type})` : ''}`;
 
-// Validates a document and returns a normalized copy { features, metadata, timelinePosition }. Throws a message naming the first
-// problem. Per-feature rules are the editor's own (`validateFeature`), so a file can contain nothing the app could not have made.
-export function validateProjectDocument(input) {
+// The reader already owns fresh JSON. Check it with the exact same rules as a save without
+// encoding and parsing a second copy of the entire file, including any imported meshes.
+function checkedDocument(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('The project has no document.');
   const { features, metadata = {}, timelinePosition } = input;
   if (!Array.isArray(features)) throw new Error('The project has no list of steps.');
@@ -220,11 +222,12 @@ export function validateProjectDocument(input) {
   if (timelinePosition !== undefined && (!Number.isInteger(timelinePosition) || timelinePosition < 0 || timelinePosition > features.length)) {
     throw new Error('The timeline marker is outside the project.');
   }
-  return {
-    features: JSON.parse(JSON.stringify(features, typedArrayReplacer)),
-    metadata: JSON.parse(JSON.stringify(metadata, typedArrayReplacer)),
-    timelinePosition: timelinePosition ?? features.length,
-  };
+  return { features, metadata, timelinePosition: timelinePosition ?? features.length };
+}
+
+// External callers get an independent normalized copy, including ordinary arrays for typed buffers.
+export function validateProjectDocument(input) {
+  return JSON.parse(JSON.stringify(checkedDocument(input), typedArrayReplacer));
 }
 
 function typedArrayReplacer(_key, value) {
@@ -235,14 +238,16 @@ function typedArrayReplacer(_key, value) {
 // writing lets a Save As picker choose the name (which is stored in the file) after the expensive work is done, and means a document
 // that would not reopen is refused before any file is created.
 export function prepareProject({ features, metadata = {}, timelinePosition }, { app = 'Idea Foundry 3.0' } = {}) {
-  const document = validateProjectDocument({ features, metadata, timelinePosition });
-  const documentJson = JSON.stringify(document);
+  const document = checkedDocument({ features, metadata, timelinePosition });
+  const documentJson = JSON.stringify(document, typedArrayReplacer);
+  const version = projectVersionFor(document.features, document.metadata);
+  const steps = document.features.length;
   return {
-    steps: document.features.length,
+    steps,
     write(name, now = new Date()) {
-      return `{"format":${JSON.stringify(PROJECT_FORMAT)},"version":${projectVersionFor(document.features, document.metadata)},"app":${JSON.stringify(app)},`
+      return `{"format":${JSON.stringify(PROJECT_FORMAT)},"version":${version},"app":${JSON.stringify(app)},`
         + `"name":${JSON.stringify(cleanProjectName(name) || DEFAULT_PROJECT_NAME)},"savedAt":${JSON.stringify(now.toISOString())},`
-        + `"summary":{"steps":${document.features.length}},"document":${documentJson}}`;
+        + `"summary":{"steps":${steps}},"document":${documentJson}}`;
     },
   };
 }
@@ -265,7 +270,7 @@ export function parseProject(text) {
   }
   if (!Number.isInteger(project.version) || project.version < 1) throw new Error('This project file has no valid version.');
   if (project.version > PROJECT_VERSION) throw new Error(`This project was saved by a newer Idea Foundry (file version ${project.version}; this one reads up to ${PROJECT_VERSION}). Update the app to open it.`);
-  const document = validateProjectDocument(project.document);
+  const document = checkedDocument(project.document);
   return {
     name: cleanProjectName(project.name) || DEFAULT_PROJECT_NAME,
     savedAt: typeof project.savedAt === 'string' ? project.savedAt : null,

@@ -884,6 +884,7 @@ setBomUI(createBomUI({
     if (!materialUI?.active && !canStartCommand()) return null;
     const shown = new Set(shownBodyIds());
     const visible = ids.filter((id) => shown.has(id));
+    if (!visible.length) return { selected: 0, hidden: ids.length };
     commitSelection(applyPicks(visible.map((key) => ({ kind: 'body', key })), 'replace'));
     if (!materialUI?.active) startMaterial(false);
     return materialUI?.active ? { selected: visible.length, hidden: ids.length - visible.length } : null;

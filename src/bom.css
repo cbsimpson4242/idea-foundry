@@ -25,7 +25,7 @@
 #bom-window header button.bom-mode[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
 /* Docked: a column at the left of the canvas, as tall as the canvas allows; bom-ui.js sets left, top, width and height. */
 #bom-window[data-mode="dock"] { right: auto; max-height: none; min-width: 0; }
-#bom-window[data-mode="dock"] .bom-scope { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+#bom-window[data-mode="dock"] .bom-scope { flex-shrink: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 #bom-window[data-mode="dock"] .bom-scope:hover, #bom-window[data-mode="dock"] .bom-scope:focus-within { -webkit-line-clamp: unset; }
 #bom-window[data-mode="dock"] footer { flex-wrap: wrap; }
 #bom-window[data-mode="dock"] .bom-status { flex-basis: 100%; }

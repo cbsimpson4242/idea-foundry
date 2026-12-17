@@ -3,14 +3,14 @@
 // listeners used to be registered.
 import { appearanceOf, resolveAppearances } from './appearance.js';
 import { bodiesEye, bodyVisibilityAvailable, setBodiesHidden, setBodySelection, showAllBodies } from './body-rows.js';
-import { bodyName, clearExtraSelection, shownBodyIds } from './canvas-selection.js';
+import { bodyName, clearExtraSelection } from './canvas-selection.js';
 import { canStartCommand } from './command-flow-ui.js';
 import { assemblyOf, ownerOf as componentOfBody, componentRows } from './component-model.js';
 import { isBodyHidden } from './components.js';
 import { bodyDensity, bodyMaterial, formatMass, massGrams, materialAppearanceOfBody, materialAppearanceOfComponent, materialsOf } from './materials.js';
 import { displayName } from './timeline-view.js';
 import { closeMenu } from './app-hooks.js';
-import { alignUI, appearanceUI, editor, materialUI, modifyUI, propertiesBody, setPropertiesBody, timelineUI } from './app-state.js';
+import { alignUI, appearanceUI, editor, isolationUI, materialUI, modifyUI, propertiesBody, setPropertiesBody, timelineUI } from './app-state.js';
 import { selectedComponentIds, selection, setPreselectEdgeKey, setPreselectKey, setSelectedEdgeKeys, setSelectedKeys } from './selection-state.js';
 import { render } from './render.js';
 import { creatingStep, removeBodies } from './command-starters.js';
@@ -94,13 +94,13 @@ export function showBodyContext(event, id) {
   toggle.dataset.hide = String(hide);
   toggle.disabled = !bodyVisibilityAvailable();
   const showAll = bodyContext.querySelector('[data-body-action="show-all"]');
-  showAll.disabled = !bodyVisibilityAvailable() || !assembly.hiddenBodies;
-  // Isolate hides every other shown body; Edit Feature opens the step that made the body (as its timeline tile does); Remove is
-  // Modify > Remove of the clicked body, or of the whole body selection when the clicked body is part of it.
-  const others = shownBodyIds().filter((body) => !targets.includes(body));
+  showAll.disabled = !(bodyVisibilityAvailable() && assembly.hiddenBodies) && !isolationUI?.active;
+  // Isolate shows only these bodies for now (isolation-ui.js: no document change; Exit Isolate brings the others back); Edit Feature
+  // opens the step that made the body (as its timeline tile does); Remove is Modify > Remove of the clicked body, or of the whole
+  // body selection when the clicked body is part of it.
   const isolate = bodyContext.querySelector('[data-body-action="isolate"]');
   isolate.textContent = targets.length > 1 ? `Isolate ${targets.length} Bodies` : 'Isolate';
-  isolate.disabled = !bodyVisibilityAvailable() || !others.length;
+  isolate.disabled = !isolationUI?.canIsolate(targets);
   const edit = bodyContext.querySelector('[data-body-action="edit-feature"]');
   const step = creatingStep(editor.state, id);
   edit.dataset.step = step >= 0 ? editor.state.features[step].id : '';
@@ -133,9 +133,9 @@ export function installBodyProperties() {
     if (!action || !id) return;
     if (action === 'properties') { setPropertiesBody(id); render(editor.state); return; }
     if (action === 'visibility') { setBodiesHidden(selection.includes(id) ? selection : [id], event.target.closest('[data-body-action]').dataset.hide === 'true'); return; }
-    if (action === 'show-all') { showAllBodies(); return; }
+    if (action === 'show-all') { isolationUI?.exit(); showAllBodies(); return; }
     const targets = selection.includes(id) ? [...selection] : [id];
-    if (action === 'isolate') { setBodiesHidden(shownBodyIds().filter((body) => !targets.includes(body)), true); return; }
+    if (action === 'isolate') { isolationUI?.isolate(targets); return; }
     if (action === 'edit-feature') { const step = event.target.closest('[data-body-action]').dataset.step; if (step) void timelineUI?.edit(step); return; }
     if (action === 'remove') { void removeBodies(targets); return; }
     setBodySelection([id]);

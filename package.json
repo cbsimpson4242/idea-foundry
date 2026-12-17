@@ -36,6 +36,7 @@
     "test:browser:pattern-feature-pick": "node tests/pattern-feature-pick-runner.js",
     "test:browser:timeline": "node tests/timeline-browser-runner.js",
     "test:browser:inspect": "node tests/inspect-browser-runner.js",
+    "test:browser:measure-edit": "node tests/measure-edit-browser-runner.js",
     "test:browser:analysis": "node tests/solid-analysis-browser-runner.js",
     "test:browser:section-pick": "node tests/section-pick-browser-runner.js",
     "test:browser:section-wait": "node tests/section-wait-browser-runner.js",

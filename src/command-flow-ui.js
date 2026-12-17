@@ -13,7 +13,7 @@ import { moveButton } from './move-ui.js';
 import { roundButton, roundSetsOf } from './round-ui.js';
 import { assembleTools, canvasButton, measureButton, modifyAppearanceItem, pressPullButton, status, validateItem } from './app-elements.js';
 import { closeMenu } from './app-hooks.js';
-import { activeType, alignUI, appearanceUI, assembleUI, assetUI, combineSession, createUI, drawingUI, editor, extrudeSession, faceSession, formUI, insertUI, inspectUI, kernelDetail, kernelState, libraryUI, materialUI, modifyUI, moveSession, patternUI, planeSession, roundSession, shellSession, sketchUI, solidAnalysisUI, splitUI, threadUI, viewportError } from './app-state.js';
+import { activeType, alignUI, appearanceUI, assembleUI, assetUI, combineSession, createUI, drawingUI, editor, extrudeSession, faceSession, formUI, insertUI, inspectUI, measureOverlay, kernelDetail, kernelState, libraryUI, materialUI, modifyUI, moveSession, patternUI, planeSession, roundSession, shellSession, sketchUI, solidAnalysisUI, splitUI, threadUI, viewportError } from './app-state.js';
 import { selection } from './selection-state.js';
 import { editable } from './keyboard-shortcuts.js';
 import { current } from './primitive-ui.js';
@@ -88,7 +88,9 @@ const flowLabel = (button) => commandName(flowIdOf(button), (button.getAttribute
 // The open command: { kind, id, name, switchable, close, empty, error, panel }, or null with nothing open.
 export function openCommand(state = editor.state) {
   const kinds = runningCommands();
-  let kind = kinds.includes('jointDrag') ? 'jointDrag' : kinds[0] ?? (state.draft ? 'edit' : null);
+  // Measure open over an edit (measure-overlay-ui.js) is the open command until it closes; no other start ends it or the edit.
+  const overEdit = Boolean(measureOverlay?.active && kinds.includes('measure'));
+  let kind = overEdit ? 'measure' : kinds.includes('jointDrag') ? 'jointDrag' : kinds[0] ?? (state.draft ? 'edit' : null);
   if (!kind) return null;
   if (kind === 'sketch' && sketchUI?.extrudeOptions) kind = 'profile-extrude';
   const detail = { tool: activeType, edit: state.draft?.type, round: roundSession?.kind, modify: modifyUI?.type, form: formUI?.kind, create: createUI?.kind, plane: planeToolState.state?.method, pattern: patternUI?.session?.kind, insert: insertUI?.kind, assemble: assembleUI?.command }[kind] ?? '';
@@ -98,7 +100,7 @@ export function openCommand(state = editor.state) {
   const panel = FLOW_PANELS[kind] ? $(`#${FLOW_PANELS[kind]}-panel`) : null;
   const shown = panel && !panel.hidden ? panel : null;
   const error = close ? '' : (state.draft && state.error && plainFailure(state.error, { command: state.draft.type })) || (shown?.querySelector('input[aria-invalid="true"]') ? 'a value is not valid' : '');
-  return { kind, id, name, close, panel: shown, error, switchable: !FLOW_HOLDS.has(kind), empty: !close && flowEmpty(kind, state) };
+  return { kind, id, name, close, panel: shown, error, switchable: !FLOW_HOLDS.has(kind) && !overEdit, empty: !close && flowEmpty(kind, state) };
 }
 // Nothing to commit yet: no draft, or nothing picked for the command to work on. An unchanged edit or an identity Move needs no
 // test here: accepting it changes nothing (editor.apply), which is what cancelling would do.

@@ -82,6 +82,9 @@ export function createInspectUI({ viewport, container, kernel, getState, resolve
   let highlightMesh = null;
   let wasShown = false;
   let returnFocus = null;
+  // Measure opened over an open edit (measure-overlay-ui.js): { verify(topology) } says what is wrong when the worker's model is not
+  // the one on screen. Null for an ordinary Measure.
+  let temporary = null;
 
   const meshOf = () => lastState?.mesh ?? null;
   const names = () => ({ body: (id) => bodyName(lastState, id), sketch: (id) => sketchName(lastState, id) });
@@ -124,6 +127,8 @@ export function createInspectUI({ viewport, container, kernel, getState, resolve
       topologyState = 'error';
       topologyProblem = errorText(outcome.error);
     } else {
+      const mismatch = temporary?.verify?.(outcome.value) ?? '';
+      if (mismatch) { topologyState = 'error'; topologyProblem = mismatch; changed(); return; }
       rawTopology = outcome.value;
       topologyState = 'ready';
       viewSignature = '';
@@ -202,10 +207,11 @@ export function createInspectUI({ viewport, container, kernel, getState, resolve
     else $('#tool-measure')?.focus({ preventScroll: true });
   }
   // `preselect`: { faces, edges, bodies, skipped } from the editor's own selection (see mapPreselection). `invoker`: the
-  // element that had focus when the command was started (read before a menu closes).
-  function start({ preselect = null, invoker = document.activeElement } = {}) {
+  // element that had focus when the command was started (read before a menu closes). `temporary`: see above.
+  function start({ preselect = null, invoker = document.activeElement, temporary: over = null } = {}) {
     if (active) return false;
     active = true;
+    temporary = over;
     reset();
     mode = DEFAULT_MODE; // a filter chosen by hand in an earlier session does not carry over
     lastState = getState();
@@ -222,6 +228,7 @@ export function createInspectUI({ viewport, container, kernel, getState, resolve
   function close() {
     if (!active) return false;
     active = false;
+    temporary = null;
     reset();
     changed();
     restoreFocus();
@@ -234,6 +241,7 @@ export function createInspectUI({ viewport, container, kernel, getState, resolve
     const hasSketch = geometryFeatures(state).some((feature) => feature.type === 'sketch');
     if (unavailable || state.draft || state.pending || (!state.mesh && !hasSketch)) {
       active = false;
+      temporary = null;
       reset();
       restoreFocus();
       return;
@@ -655,6 +663,11 @@ export function createInspectUI({ viewport, container, kernel, getState, resolve
   function key(event) {
     if (!active) return false;
     if (event.key === 'Escape') { event.preventDefault(); close(); return true; }
+    // Over an open edit, Enter never reaches the edit (it would apply it): a focused control of the panel still takes it.
+    if (temporary && event.key === 'Enter') {
+      if (!(event.target instanceof Element && event.target.closest('#measure-panel button, #measure-panel select, #measure-panel input'))) event.preventDefault();
+      return true;
+    }
     return false;
   }
 
@@ -683,6 +696,7 @@ export function createInspectUI({ viewport, container, kernel, getState, resolve
 
   return {
     get active() { return active; },
+    get temporary() { return Boolean(temporary); },
     get mode() { return mode; },
     start, close, clear, sync, render, draw, key, selectedBodies,
     // Browser rows reach whole bodies and components whatever the filter (Fusion): a body row picks that body, a component row

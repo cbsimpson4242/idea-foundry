@@ -364,16 +364,24 @@ export async function exerciseViewAndSelectCommands(page) {
   assert.equal(other.length, 1);
   assert.notEqual(other[0], first[0]);
 
-  // Isolate hides the unselected body in one undoable step; Show All brings it back.
+  // Isolate shows only the selected body for now: the other is no longer drawn, the document's visibility is not written (no Undo
+  // step), and Show All Bodies ends it.
   const hiddenIds = async () => JSON.parse(await page.locator('#status').getAttribute('data-assembly') || '{}').hiddenBodies ?? [];
   const waitHidden = (count) => page.waitForFunction((want) => (JSON.parse(document.querySelector('#status').dataset.assembly || '{}').hiddenBodies ?? []).length === want, count, { timeout: 30000 });
+  const drawn = () => page.locator('#viewport').getAttribute('data-shown-bodies').then((text) => (text ? text.split(',') : []));
+  const undoEnabled = await page.locator('#undo').isEnabled();
   await run('isolate', 'Isolate Selected');
-  await waitHidden(1);
-  assert.deepEqual(await hiddenIds(), first, 'the unselected body is the hidden one');
-  state = await find(page, 'isolate');
-  assert.equal(state.rows[0].disabled, true, 'nothing left to isolate from');
+  await page.waitForFunction(() => document.querySelector('#viewport').dataset.isolated, null, { timeout: 30000 });
+  assert.deepEqual(await drawn(), other, 'only the isolated body is drawn');
+  assert.deepEqual(await hiddenIds(), [], 'Isolate writes no visibility to the document');
+  assert.equal(await page.locator('#undo').isEnabled(), undoEnabled, 'and adds no Undo step');
+  assert.equal(await page.locator('#isolate-banner').isVisible(), true, 'the banner says how to leave');
+  state = await find(page, 'show all');
+  assert.equal(state.rows[0].disabled, false, 'Show All Bodies ends Isolate');
   await page.keyboard.press('Escape');
   await run('show all', 'Show All Bodies');
+  await page.waitForFunction(() => !document.querySelector('#viewport').dataset.isolated, null, { timeout: 30000 });
+  assert.deepEqual((await drawn()).sort(), [...ids].sort(), 'every body is drawn again');
   await waitHidden(0);
   // Hide Selected is the V key's command.
   await page.locator('.body-row').first().click();

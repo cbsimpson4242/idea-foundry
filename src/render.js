@@ -53,7 +53,7 @@ import { describeShell, isShell, shellEqual } from './shell.js';
 import { displayName, featuresBefore, geometryFeatures, movedLater as movedLaterIn, timelinePositionOf, touchedLater } from './timeline-view.js';
 import { setGizmoFieldLater } from './typed-handles.js';
 import { POSITION, SLOTS, assembleItems, assembleTools, canvasButton, chamferButton, constructItems, constructMenuButton, container, cornerHandles, createButtons, createMenuItems, fitButton, formButtons, formMenuItems, heightHandle, insertItems, insertMenuItems, inspectMenu, labelInputs, labels, measureButton, modifyAlignItem, modifyAppearanceItem, modifyChamferItem, modifyCommandItems, modifyManageMaterialsItem, modifyMaterialItem, modifyMoveItem, modifyParametersItem, modifyPressPullItem, modifyRoundItem, modifySplitItem, okButton, operationSelect, overlay, panel, panelInputs, panelRows, panelTitle, partItems, patternButton, patternMenuItems, placementChip, placementClear, positionInputs, positionRows, pressPullButton, prompt, quickCommands, redoButton, selectButton, selectModeButtons, splitButton, status, undoButton, validateItem } from './app-elements.js';
-import { activeType, alignUI, appearanceUI, assembleBrowser, assembleUI, assetUI, bomUI, canvasNotice, combineSession, componentUI, createUI, displayedMesh, drag, drawingUI, editor, extrudeSession, faceSession, formUI, highlighted, insertUI, inspectMenuMeasure, inspectUI, kernelDetail, kernelError, kernelState, libraryUI, materialUI, meshGroupsOn, modifyUI, moveSession, notice, parametersUI, partsUI, patternSpeedupUI, patternUI, planeSession, pointer, positionDrag, positionTexts, positionable, pressPullArmed, projectUI, recoveryUI, roundSession, setCombineSession, setDisplayedMesh, setExtrudeSession, setFaceSession, setHighlighted, setHistoricalEdit, setMoveSession, setPlaneSession, setPositionable, setRoundSession, setShellSession, shellSession, sketchUI, solidAnalysisUI, splitUI, storeUI, threadUI, timelineUI, viewport, viewportError } from './app-state.js';
+import { activeType, alignUI, appearanceUI, assembleBrowser, assembleUI, assetUI, bomUI, canvasNotice, combineSession, componentUI, createUI, displayedMesh, drag, drawingUI, editor, extrudeSession, faceSession, formUI, highlighted, insertUI, inspectMenuMeasure, inspectUI, measureOverlay, isolationUI, kernelDetail, kernelError, kernelState, libraryUI, materialUI, meshGroupsOn, modifyUI, moveSession, notice, parametersUI, partsUI, patternSpeedupUI, patternUI, planeSession, pointer, positionDrag, positionTexts, positionable, pressPullArmed, projectUI, recoveryUI, roundSession, setCombineSession, setDisplayedMesh, setExtrudeSession, setFaceSession, setHighlighted, setHistoricalEdit, setMoveSession, setPlaneSession, setPositionable, setRoundSession, setShellSession, shellSession, sketchUI, solidAnalysisUI, splitUI, storeUI, threadUI, timelineUI, viewport, viewportError } from './app-state.js';
 import { assignPickableSelection, preselectEdgeKey, preselectKey, selectedComponentIds, selectedEdgeKeys, selectedKeys, selectedPlaneId, selectedSketchKeys, selectedVertexKeys, selection, selectionSignature, setPreselectEdgeKey, setPreselectKey, setSelectedComponentIds, setSelectedEdgeKeys, setSelectedKeys, setSelectedPlaneId, setSelectedSketchKeys, setSelectedVertexKeys, setSelectionList, setSelectionSignature } from './selection-state.js';
 import { fileErrorText } from './document-switching.js';
 import { partTargetComponent, startPressPull } from './command-starters.js';
@@ -97,7 +97,10 @@ export function render(state, { drag: dragging = false } = {}) {
   // Measure ends itself when the kernel is lost or the document changes under it; it never edits the document.
   // Component visibility is a display filter: hidden bodies are absent from the mesh the viewport and Measure see (drawn, hit-tested,
   // depth-tested and snapped to), and present in the accepted document and in analyses of it.
-  const assembly = assemblyOf(state.metadata);
+  // Temporary Isolate (isolation-ui.js) hides the other bodies the same way, without changing the document.
+  isolationUI?.sync(state);
+  const documentAssembly = assemblyOf(state.metadata);
+  const assembly = isolationUI ? isolationUI.assembly(documentAssembly) : documentAssembly;
   const acceptedIds = state.mesh?.bodies.map(({ id }) => id) ?? [];
   const acceptedHidden = hiddenBodySet(assembly, acceptedIds);
   const acceptedView = filterMeshBodies(state.mesh, acceptedHidden);
@@ -117,7 +120,9 @@ export function render(state, { drag: dragging = false } = {}) {
     if (libraryOpenPending && libraryUI && kernelState === 'ready' && !state.pending && !state.draft) { libraryOpenPending = false; void libraryUI.openFromUrl(new URLSearchParams(window.location.search)); }
     // Linked components need the library to say whether their source still exists.
     if (!libraryEnsured && libraryUI && kernelState === 'ready' && state.mesh?.bodies.some((body) => body.link && !body.link.kind)) { libraryEnsured = true; void libraryUI.ensure().catch(() => {}); }
-    inspectUI?.sync(viewOfState, { unavailable: kernelState !== 'ready' || Boolean(viewportError) });
+    // Measure over an open edit follows the model it measures (measure-overlay-ui.js): null once that edit has ended.
+    const measureView = measureOverlay ? measureOverlay.view(viewOfState, { hiddenMesh: (mesh) => filterMeshBodies(mesh, hiddenBodySet(assembly, mesh?.bodies.map(({ id }) => id) ?? [])) }) : viewOfState;
+    inspectUI?.sync(measureView ?? viewOfState, { unavailable: kernelState !== 'ready' || Boolean(viewportError) || measureView === null });
   }
   const measuring = Boolean(inspectUI?.active);
   const active = current();
@@ -213,10 +218,12 @@ export function render(state, { drag: dragging = false } = {}) {
   // An Extrude object field waiting for a pick shows the model before the extrude, the one its objects are picked on.
   const extrudePick = extrudePickSession();
   // An instant preview draws over the command's input (instant-preview.js); null leaves the picture as it always was.
-  const instant = rounding ? roundInstant(state) : facingEdit ? faceInstant(state) : extrudingEdit ? extrudeInstant(state) : editing ? primitiveInstant(state) : sketchDraft ? profileInstant(state) : shelling ? shellInstant(state) : creating ? holeInstant(state) : null;
+  // While Measure is open over an edit, the model it measures is drawn, never an instant picture of the edit.
+  const measuredMesh = measureOverlay?.displayMesh();
+  const instant = measuredMesh !== undefined ? null : rounding ? roundInstant(state) : facingEdit ? faceInstant(state) : extrudingEdit ? extrudeInstant(state) : editing ? primitiveInstant(state) : sketchDraft ? profileInstant(state) : shelling ? shellInstant(state) : creating ? holeInstant(state) : null;
   setProfileShown(instant?.kind === 'profile-extrude');
   if (!sketchDraft) profileCommand.end();
-  const mesh = instant ? instant.shown : extrudePick?.mesh ? extrudePick.mesh : modifying ? modifyView.mesh : splitting ? splitView.mesh : panelUI ? formView.mesh : shelling ? shellMesh : threading ? threadUI.visibleMesh() : combining ? (previewShown ? state.previewMesh : inputMesh) : pattering ? patternUI.visibleMesh() : (state.previewFeature ? state.previewMesh : state.mesh);
+  const mesh = measuredMesh !== undefined ? measuredMesh : instant ? instant.shown : extrudePick?.mesh ? extrudePick.mesh : modifying ? modifyView.mesh : splitting ? splitView.mesh : panelUI ? formView.mesh : shelling ? shellMesh : threading ? threadUI.visibleMesh() : combining ? (previewShown ? state.previewMesh : inputMesh) : pattering ? patternUI.visibleMesh() : (state.previewFeature ? state.previewMesh : state.mesh);
   const fx = planing ? planeEffects(state, mesh) : null;
   // On-canvas handles are drawn in the feature's own frame; a Move after it carries the body
   // elsewhere, so such a feature is edited from the panel fields alone.
@@ -253,7 +260,7 @@ export function render(state, { drag: dragging = false } = {}) {
   viewport?.setInstantPreview(instant && viewMesh ? instant.proxy : null);
   viewport?.setGhost(creating && createUI.kind === 'hole' ? createUI.ghost() : null);
   viewport?.setBodyPickMesh(bodyPickSource ?? null);
-  viewport?.setDraft(editing || movingEdit || facingEdit || extrudingEdit || rounding || combining || shelling || splitting || modifying || forming || creating || (aligning && Boolean(state.draft)) || (isAssemblyFeature(state.draft) && Boolean(state.previewFeature)));
+  viewport?.setDraft(measuredMesh !== undefined ? measureOverlay.source === 'preview' : editing || movingEdit || facingEdit || extrudingEdit || rounding || combining || shelling || splitting || modifying || forming || creating || (aligning && Boolean(state.draft)) || (isAssemblyFeature(state.draft) && Boolean(state.previewFeature)));
   viewport?.setSelectedBodies(aligning ? alignUI.selectedBodies() : assembling ? assembleUI.selectedBodies() : modifying ? modifyUI.targetBodies() : splitting ? splitUI.targetBodies() : combining ? [combineSession.target].filter(Boolean) : pattering ? patternUI.selectedBodies() : creating ? createUI.selectedBodies() : measuring ? inspectUI.selectedBodies() : solidAnalysisUI?.active ? solidAnalysisUI.selectedBodies() : libraryUI?.active ? libraryUI.selectedBodies() : selection, splitting ? splitUI.toolBodies() : combining ? combineSession.tools : []);
   viewport?.setPlanePicking(Boolean(insertUI?.planePicking()) || Boolean(extrudePick) || phase === 'plane' || Boolean(sketchUI?.planePicking) || (planing && planeToolState.wantsAny().includes('plane')) || (splitting && splitUI.planePicking()) || (modifying && modifyUI.planePicking()) || (panelUI && panelUI.planePicking()) || Boolean(solidAnalysisUI?.planePicking()));
   // Highlight the support: an origin plane, or the picked flat face while the mesh is the
@@ -317,7 +324,7 @@ export function render(state, { drag: dragging = false } = {}) {
   const roundTint = rounding ? (viewMesh?.faces ?? []).filter((face) => face.round && face.round === state.draft.id) : [];
   const tinted = threading ? threadUI.selectedFaces(viewMesh) : roundTint.length ? roundTint : shownSelection;
   const tintShown = fx ? fx.tint : tinted;
-  const componentBodyMap = new Map(componentRows(assembly, bodyIds).map((row) => [row.id, row.bodies]));
+  const componentBodyMap = new Map(componentRows(documentAssembly, bodyIds).map((row) => [row.id, row.bodies]));
   // Shell tints its exact faces and the one under the pointer on the frozen model (the preview has already removed them).
   const shellTint = shelling ? shellFaceRecords(shellSession) : [];
   const shellHover = shelling ? shellHoverRecord(shellSession) : null;
@@ -460,9 +467,10 @@ export function render(state, { drag: dragging = false } = {}) {
     modifyManageMaterialsItem.disabled = unavailable || state.pending || (held && !(materialUI?.active && !toolOn && !state.draft));
     // The Parameters dialog opens at any time; it refuses edits while a command is open.
     modifyParametersItem.disabled = unavailable;
-    // Measure is read-only, so it never touches a pending edit: while one is open the command is simply unavailable.
-    // Fusion runs Measure inside another command; here it cannot, so it never ends one: unavailable while another command is open.
-    const cannotMeasure = unavailable || !(bodyIds.length || visibleSketchContent(state) || measuring) || state.pending || toolOn || Boolean(state.draft) || ((moving || extrudeWaiting) && !measuring);
+    // Measure is read-only, so it never touches a pending edit. Over a primitive's edit it opens on top of it (measure-overlay-ui.js);
+    // while any other command is open it is unavailable (Fusion runs Measure inside every command; here it never ends one).
+    const overEdit = !measuring && Boolean(state.draft) && Boolean(measureOverlay?.eligibility(state).ok);
+    const cannotMeasure = unavailable || !(bodyIds.length || visibleSketchContent(state) || measuring || overEdit) || state.pending || (!measuring && !overEdit && (toolOn || Boolean(state.draft) || moving || extrudeWaiting));
     measureButton.disabled = cannotMeasure;
     inspectMenuMeasure.disabled = cannotMeasure;
     for(const item of inspectMenu.querySelectorAll('[data-analysis]')) {
@@ -582,7 +590,7 @@ export function render(state, { drag: dragging = false } = {}) {
       // Pattern > Features turns the tiles into pick targets instead of selectable steps.
       picker: patternUI?.active ? { canPick: (index) => patternUI.canPickFeature(index), picked: (index) => patternUI.featurePicked(index), pick: (index) => { patternUI.pickFeature(index); render(editor.state); } } : createUI?.featurePicker() ?? null,
       // One swatch per owning component, from the accepted bodies (view only, never part of history).
-      owners: state.features.map((feature) => featureOwners(feature, assembly, acceptedIds)),
+      owners: state.features.map((feature) => featureOwners(feature, documentAssembly, acceptedIds)),
     });
     // Which step an open re-edit edits, by its custom name and step number (edit-context.js).
     renderEditContext(state, editContextElement);
@@ -621,9 +629,11 @@ export function render(state, { drag: dragging = false } = {}) {
       { panel: $('#modify-panel'), bodies: modifying ? modifyUI.editedBodies() : [], meshes: [modifyUI?.pickMesh(), state.mesh] },
     ]);
     inspectUI?.render(viewOfState);
+    measureOverlay?.sync();
     renderAnalysis();
     componentUI?.render({ unavailable });
     placeBodyRows();
+    isolationUI?.render(state);
     alignUI?.render(state, { unavailable });
     assembleUI?.render(state, { unavailable });
     assembleBrowser?.render();
@@ -795,7 +805,7 @@ export function render(state, { drag: dragging = false } = {}) {
   setData('measuring', measuring ? 'true' : null);
   setData('componentColors', componentUI?.colors ? 'true' : null);
   setData('meshGroups', meshGroupsOn ? 'true' : null);
-  setData('assembly', JSON.stringify({ components: assembly.components.map(({ id, name, parent, hidden, color, grounded }) => ({ id, name, parent, hidden, color, ...(grounded ? { grounded } : {}) })), owners: assembly.owners, ...(assembly.hiddenBodies ? { hiddenBodies: assembly.hiddenBodies } : {}) }));
+  setData('assembly', JSON.stringify({ components: documentAssembly.components.map(({ id, name, parent, hidden, color, grounded }) => ({ id, name, parent, hidden, color, ...(grounded ? { grounded } : {}) })), owners: documentAssembly.owners, ...(documentAssembly.hiddenBodies ? { hiddenBodies: documentAssembly.hiddenBodies } : {}) }));
   setData('forming', forming ? formUI.kind : null);
   setData('formDraft', forming ? JSON.stringify(formUI.dataset().draft) : null);
   setData('formField', forming ? formUI.dataset().field ?? '' : null);
@@ -871,8 +881,8 @@ export function render(state, { drag: dragging = false } = {}) {
     quickCommands.invert.disabled = !picking || !shown;
     quickCommands.none.disabled = !picking || !selectedCount;
     quickCommands.hide.disabled = !picking || !visibility || !selection.length;
-    quickCommands.isolate.disabled = !picking || !visibility || !selection.length || selection.length >= shown;
-    quickCommands.showAll.disabled = !visibility || !assemblyOf(state.metadata).hiddenBodies;
+    quickCommands.isolate.disabled = !picking || !selection.length || !isolationUI?.canIsolate(selection);
+    quickCommands.showAll.disabled = !(visibility && assemblyOf(state.metadata).hiddenBodies) && !isolationUI?.active;
   }
   for (const button of selectModeButtons) {
     button.disabled = !picking;

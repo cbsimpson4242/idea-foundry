@@ -32,8 +32,38 @@ Sources (Autodesk Fusion help, read when this was written):
 - **Open** from the ribbon (INSPECT group), **INSPECT ▾ > Measure**, or **I** (ignored while typing in any field). **Close** with **Esc**,
   the panel's × or Close, the Measure button again, or the **Select** tool. Focus moves into the panel on open and returns to what opened
   it (ribbon button or Inspect menu button) on close; the Inspect menu supports Up/Down/Home/End/Esc/Tab and opens with Down.
-- Measure is unavailable (it never interrupts) while any edit is pending or a draft exists; while it is open, Undo/Redo and every other
-  command are disabled. It needs a solid **or a shown finished sketch with content** - sketch-only documents work.
+- Measure never interrupts: while an operation is pending it is unavailable, and while a command is open it is unavailable except over
+  the parameter edit of a primitive (below). While it is open, Undo/Redo and every other command are disabled. It needs a solid **or a
+  shown finished sketch with content** - sketch-only documents work.
+
+### Measure during a primitive edit
+
+While a **Box, Cylinder, Sphere, Torus or Coil** is being created (its size typed or dragged, before OK) or a step of one is reopened
+(timeline tile, Browser **Edit Feature**), the Measure button, **INSPECT ▾ > Measure** and **I** (when no field has the focus; in a field
+**I** is typed) open Measure **on top of the edit** (`src/measure-overlay.js` rules, `src/measure-overlay-ui.js` DOM side):
+
+- The edit is **paused, never applied or cancelled**: its panel is inert and dimmed, its handles, dimension labels and typed handle fields
+  are put away, other commands cannot start (they say *Finish or cancel Measure first*), and **Enter** does not apply it. The draft, the
+  text typed in its fields (valid or not, with its `aria-invalid` mark), the editor's selection and the history are left untouched; Measure
+  adds no Undo step.
+- The panel's **Model** row names the model measured, and that model is the one drawn and picked while Measure is open, so a pick, the
+  worker's answer and the picture always agree:
+  - **Edit preview**: the exact OCCT preview of the edit (*Measuring the preview of Cylinder 1 (not applied yet).*). It can be chosen only
+    while that preview is the result of the current values: built, not superseded, without an error and with no field holding text that
+    is not a valid value. The worker rebuilds it from the active steps with the draft in place, and Measure refuses it (*could not be
+    rebuilt exactly*) rather than measure a model whose bodies differ from the ones on screen.
+  - **Committed**: the accepted model the edit started from (*Measuring the committed model: Cylinder 1 is not included.*, plus why the
+    preview is not available). Not offered when the committed model has nothing to measure (the first body of a document).
+  - Switching models clears the measurement: a pick of one model never carries over to the other. Measure opens on the preview when it is
+    valid, else on the committed model; a new primitive whose preview is still being built and whose document is otherwise empty has
+    nothing to measure yet.
+- **Esc**, Close, × or the Measure button close Measure and return to the edit: its panel is live again and the field that had the focus
+  (or was used last) is focused with its text selection as it was. Switching document tabs closes Measure first and then leaves the edit
+  as any open command.
+- **Limits**: only primitive edits take part. Other commands (Extrude, Fillet, Shell, Move, Pattern, sketches…) have their own canvas
+  picks, gizmos and keys that Measure cannot pause safely, so Measure stays unavailable during them, as before. The existing editor
+  selection is not handed over as a first measurement over an edit. Instant (proxy) pictures of the edit are not measured: they are not
+  exact geometry.
 - **Selection Filter**: *Faces, Edges and Vertices* (the **most specific visible** thing under the pointer: vertex, then edge, then face - a
   sketch profile is a face; never a body), *Bodies* (whole solids only) or *Components* (the exact compound of a component's solid bodies,
   picked from the canvas or the Browser; see [COMPONENT_INSPECT.md](COMPONENT_INSPECT.md)).

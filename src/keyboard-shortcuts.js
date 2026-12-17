@@ -13,7 +13,7 @@ import { isRibbonToggleKey } from './ribbon-toggle.js';
 import { armedEdges, dismissArmedFillet, roundKey } from './round-ui.js';
 import { selectModeForKey, selectionSize } from './selection.js';
 import { container, labelInputs } from './app-elements.js';
-import { alignUI, appearanceUI, assembleBrowser, assembleUI, assetUI, combineSession, componentUI, displayStyleBeforeXray, drawingUI, editor, insertUI, inspectUI, kernelState, lastPointer, libraryUI, materialUI, moveSession, notice, parametersUI, patternSpeedupUI, patternUI, planeSession, roundSession, setPropertiesBody, sketchUI, solidAnalysisUI, timelineUI, viewport } from './app-state.js';
+import { alignUI, appearanceUI, assembleBrowser, assembleUI, assetUI, combineSession, componentUI, displayStyleBeforeXray, drawingUI, editor, insertUI, inspectUI, isolationUI, kernelState, lastPointer, libraryUI, materialUI, moveSession, notice, parametersUI, patternSpeedupUI, patternUI, planeSession, roundSession, setPropertiesBody, sketchUI, solidAnalysisUI, timelineUI, viewport } from './app-state.js';
 import { selectedPlaneId, selection } from './selection-state.js';
 import { render } from './render.js';
 export const editable = (target) => target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"]');
@@ -147,6 +147,8 @@ export function installKeyboard({ createMenu, selectMenuButton, selectMenu, asse
       clearAllSelection();
       return;
     }
+    // Esc with nothing else to close or clear ends a temporary Isolate (isolation-ui.js).
+    if (event.key === 'Escape' && phase === 'idle' && !state.draft && isolationUI?.key(event, { escape: true })) return;
     if (editable(event.target)) return;
     // Delete removes what is selected on the canvas (not Backspace); a timeline tile, a Browser row or a field keeps its own Delete.
     if (event.key === 'Delete' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && deleteTargetsViewport(event)) {
@@ -172,6 +174,8 @@ export function installKeyboard({ createMenu, selectMenuButton, selectMenu, asse
       hideSelectedBodies();
       return;
     }
+    // Shift+I isolates the selected bodies for now, or ends Isolate.
+    if (isolationUI?.key(event, { selection: phase === 'idle' && !state.draft ? [...selection] : [] })) return;
     const viewShortcut = event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat && kernelState === 'ready' ? commandForShiftShortcut(event.key) : null;
     if (viewShortcut) { event.preventDefault(); startAnalysis(viewShortcut.id); return; }
     // Fusion's command keys (F Fillet, M Move, E Extrude, Q Press Pull, A Appearance, I Measure, J Joint, Shift+J As-built Joint)

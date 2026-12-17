@@ -313,6 +313,15 @@ centre and maximum distances where supported. Hover a result to highlight it, or
 The panel remembers precision and secondary display units. Measure never adds a modeling-history
 step, and closing it restores the editor selection.
 
+**During a primitive edit.** While a Box, Cylinder, Sphere, Torus or Coil is being created or a step of one is
+reopened, the Measure button, Inspect > Measure and **I** (outside a field) open Measure on top of the edit. The edit
+is paused, never applied or cancelled: its panel is inert, its handles are put away, Enter does nothing and no other
+command starts. The panel's **Model** row says which model is measured, the edit's valid **preview** or the
+**committed** model, and that model is the one drawn and picked; the preview can be chosen only while it is the
+exact result of the current values (no error, no invalid text in a field, not still building). Esc, Close or the
+Measure button return to the edit with its draft, typed text (valid or not), selection and focused field as they
+were. Other commands keep Measure unavailable. Details and limits: [INSPECT.md](INSPECT.md).
+
 The Inspect menu also provides **Section Analysis**, **Interference**, **Center of Mass**, **Curvature Comb**, **Curvature Map**, **Environment Map**, **Isocurve**, **Zebra**, **Draft Analysis**, **Accessibility Analysis**, **Minimum Radius Analysis** and **Design Advice**. Section, Center of Mass, surface analyses and manufacturing maps retain Browser items with visibility, Edit and Delete; Interference and Design Advice are transient. Design Advice takes its thresholds (wall thickness, variation, draft, knife-edge gap) from fields in its panel, prefilled with editable starting values and then with the last values used in this browser. A finished Design Advice review stays open during modeling and requires explicit Reanalyze after changes. Center of Mass is volume-weighted (uniform density, no mass) or, when chosen, mass-weighted by each body's physical-material density (a body with none is named and refused). These analyses run in their own worker, which takes the modeling engine's exact bodies instead of rebuilding the model. Opening a panel starts that preparation. While it waits, the panel says which of three steps it is on (start the engine, prepare the exact model, compute) and how far it has got. Offset, Angle, Flip and OK reuse the prepared model, and Cancel computation stops the work. Section cuts only the bodies that are shown. Each exact section cap is checked against the body's section curves; a body whose cap fails (a body that is not one sound solid) is never shown partly capped: its cut is filled from the displayed mesh, it is named in the panel and the status bar, and it is left out of the area (SOLID_ANALYSIS.md). See [INSPECT.md](INSPECT.md), [SURFACE_ANALYSIS.md](SURFACE_ANALYSIS.md) and [MANUFACTURING_ANALYSIS.md](MANUFACTURING_ANALYSIS.md) for controls, geometry contracts, display composition and limits.
 
 ## Components, imports, hardware and the local library
@@ -1792,8 +1801,9 @@ that fails in the geometry engine puts "Fillet can't be applied: <reason>. Fix i
 line (and in the panel's note line where it has one). Starting the open command itself again changes nothing
 (Measure's button still closes Measure, a joint tool still toggles its command). Read-only and metadata commands
 (Measure, an Inspect analysis, Appearance, Physical Material) are closed, keeping an analysis whose OK is
-available. Measure itself never ends an open command: Fusion runs Measure inside the command, which this app cannot,
-so Measure stays unavailable (and says so) until the open command ends. Not ended this way: a sketch (finish or cancel it; its profile Extrude does take part), a joint being
+available. Measure itself never ends an open command: Fusion runs Measure inside the command. Here it runs on top of
+the parameter edit of a primitive (Box, Cylinder, Sphere, Torus, Coil), which it pauses until it closes (Inspect >
+Measure); during any other command it stays unavailable (and says so) until that command ends. Not ended this way: a sketch (finish or cancel it; its profile Extrude does take part), a joint being
 dragged, the Component Library and anything while the engine is busy (an Undo, a timeline marker move, an Open, an
 Apply: "Wait for Undo to finish (Esc stops it)"). The Insert menu keeps its old rule (its file pickers need the
 click itself), and view, file and selection commands are never affected. A command that cannot start says why
@@ -1860,7 +1870,7 @@ timeline step and one Undo. Edges, vertices and sketch curves have no Delete of 
 so; a component is deleted from its Browser row. A focused timeline tile, Browser row or field keeps its own Delete.
 
 **Browser body menu.** Right-click a body row: **Properties**, **Physical Material…**, **Appearance…**, **Hide
-Body**, **Show All Bodies**, **Isolate** (hides every other body, one Undo step; Show All Bodies brings them back),
+Body**, **Show All Bodies**, **Isolate** (shows only these bodies for now, see *Temporary Isolate* below),
 **Edit Feature** (opens the timeline step that made the body, as activating its tile does; a pattern or mirror copy
 opens its pattern or mirror) and **Remove** (Modify ▸ Remove of that body, or of the whole body selection when the
 row is part of it). Each acts on the selected bodies when the clicked row is one of them.
@@ -1914,10 +1924,23 @@ applies to all of them. The style is remembered on this computer
 each can be given a key like any other: **Front / Back / Right / Left / Top / Bottom View** (numpad **1**, **3**
 and **7**, with **Ctrl** for the opposite side; these are the ViewCube's face views) and **Home View** (numpad
 **0**); **Select All Bodies**, **Invert Selection** and **Deselect All**; **Hide Selected** (the V key's command),
-**Isolate Selected** (hides every other body, one Undo step) and **Show All Bodies**. The selection and
+**Isolate Selected** (**Shift+I**; shows only the selected bodies for now) and **Show All Bodies**. The selection and
 visibility commands are available while clicking selects, when there is something to act on.
 
-**Hidden bodies are not pickable.** A body hidden by its Browser eye, **V**, the body menu, Isolate or a hidden
+**Temporary Isolate.** Isolate and Isolate Selected show only the chosen bodies without changing the document: the
+other bodies shown at that moment are hidden from the canvas (drawn, hovered, picked and snapped to, as a hidden body
+is) and dimmed in the Browser, whose eyes keep showing the document's own visibility. Nothing is written to the
+project, there is no Undo step and no unsaved change. A banner at the top of the canvas names what is isolated and has
+**Exit Isolate**; **Shift+I** again, or **Esc** once nothing else is left to close or clear (a first Esc clears the
+selection), also ends it. Ending it shows exactly what was shown before: a body the document hid stays hidden, a body
+added meanwhile was never hidden. Isolate ends by itself, saying why in the status line, when every isolated body is
+deleted or hidden, or another document tab is shown; Undo of such a change does not bring it back. **Show All Bodies**
+ends Isolate and, as before, shows every body the document hides (one Undo step when it hides any). Isolate is a view
+of the canvas only: exports, the Bill of Materials and the Inspect analyses (Section Analysis caps included) follow the
+document's visibility, so a Section shown during Isolate can still cap a body Isolate hides (`src/isolation.js`,
+`src/isolation-ui.js`).
+
+**Hidden bodies are not pickable.** A body hidden by its Browser eye, **V**, the body menu, temporary Isolate or a hidden
 component is treated as if it were not in the viewport by every pick: click, hover, window and crossing boxes,
 double-click, the canvas menu, Measure, Section Analysis and the picks of every command (Extrude / Press Pull,
 Fillet / Chamfer, Shell, Combine, Pattern, Split, the Modify commands, Move, Thread, Hole, joints, sketch on face).

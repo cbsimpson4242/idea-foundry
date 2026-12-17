@@ -250,12 +250,14 @@ export async function exerciseCommandFlow(page, { shot = async () => {} } = {}) 
   await menu.waitFor({ state: 'visible' });
   for (const label of ['Isolate', 'Edit Feature', 'Remove']) assert.equal(await menu.getByRole('menuitem', { name: label, exact: true }).isEnabled(), true, `${label} is offered`);
   await shot('browser-body-menu');
+  // Isolate is temporary: the other body is dimmed in the Browser and not drawn, but the document does not hide it.
   await menu.getByRole('menuitem', { name: 'Isolate', exact: true }).click();
-  await page.waitForFunction(() => document.querySelectorAll('.body-row[data-hidden="true"]').length === 1, null, { timeout: 30000 });
-  assert.equal(await page.locator('.body-row').first().getAttribute('data-hidden'), 'false', 'the body itself stays shown');
+  await page.waitForFunction(() => document.querySelectorAll('.body-row[data-isolation-hidden="true"]').length === 1, null, { timeout: 30000 });
+  assert.equal(await page.locator('.body-row').first().getAttribute('data-isolation-hidden'), null, 'the body itself stays shown');
+  assert.equal(await page.locator('.body-row[data-hidden="true"]').count(), 0, 'no body is hidden in the document');
   await page.locator('.body-row').first().click({ button: 'right' });
   await menu.getByRole('menuitem', { name: 'Show All Bodies', exact: true }).click();
-  await page.waitForFunction(() => !document.querySelector('.body-row[data-hidden="true"]'), null, { timeout: 30000 });
+  await page.waitForFunction(() => !document.querySelector('.body-row[data-isolation-hidden="true"]') && !document.querySelector('#viewport').dataset.isolated, null, { timeout: 30000 });
   await page.locator('.body-row').first().click({ button: 'right' });
   await menu.getByRole('menuitem', { name: 'Edit Feature', exact: true }).click();
   await page.locator('#box-panel').waitFor({ state: 'visible' });

@@ -40,6 +40,10 @@ import { createPatternUI } from './pattern-ui.js';
 import { createPatternSpeedupUI } from './pattern-speedup-ui.js';
 import { createSolidAnalysisUI } from './solid-analysis-ui.js';
 import { createInspectUI } from './inspect-ui.js';
+import { createMeasureOverlay } from './measure-overlay-ui.js';
+import './measure-overlay.css';
+import { createIsolationUI } from './isolation-ui.js';
+import './isolation.css';
 import { analysisMenuCommands, isViewCommand } from './analysis.js';
 import { assemblyOf, componentRows, hiddenBodySet, ownerOf as componentOfBody } from './component-model.js';
 import { createComponentUI } from './component-ui.js';
@@ -105,7 +109,7 @@ import { createCanvasNotice, fieldOf } from './messages.js';
 import { createBrowserPanel } from './browser-panel-ui.js';
 import './panels.css';
 import { analysisStore, installBrowserFolders } from './browser-folders.js';
-import { setBomUI, setSolidAnalysisUI, solidAnalysisUI, editor, extrudeSession, faceSession, kernelState, moveSession, planeSession, positionDrag, roundSession, setEditor, setKernelState, setPositionDrag, shellSession, assetUI, combineSession, gizmoField, inspectUI, lastPointer, libraryUI, modifyUI, setAssetUI, setGizmoField, setHighlighted, setInspectUI, setLibraryUI, setModifyUI, setNotice, setPressPullArmed, setSketchUI, setSplitUI, setViewport, setViewportError, sketchUI, splitUI, viewportError, viewport, createUI, displayedMesh, formUI, insertUI, patternUI, setCreateUI, setFormUI, setInsertUI, setPatternUI, faceGizmo, setFaceGizmo, gizmo, setGizmo, alignUI, assembleUI, setAlignUI, setAssembleUI, supportPlane, historicalEdit, patternSpeedupUI, projectUI, recoveryUI, setKernelDetail, setKernelError, setPatternSpeedupUI, setProjectUI, setRecoveryUI, setStoreUI, storeUI, appearanceUI, drawingUI, materialUI, setAppearanceUI, setDrawingUI, setMaterialUI, setThreadUI, threadUI, setEdgeLayer, componentUI, parametersUI, setAssembleBrowser, setComponentUI, setDisplayStyleBeforeXray, setParametersUI, setTimelineUI, timelineUI, setCenterMarker, setCentreMarkers, setViewCube, viewCube, canvasNotice, partsUI, pointer, setCanvasNotice, setInspectMenuMeasure, setPartsUI, setPointer } from './app-state.js';
+import { setBomUI, setSolidAnalysisUI, solidAnalysisUI, editor, extrudeSession, faceSession, kernelState, moveSession, planeSession, positionDrag, roundSession, setEditor, setKernelState, setPositionDrag, shellSession, assetUI, combineSession, gizmoField, inspectUI, lastPointer, libraryUI, modifyUI, setAssetUI, setGizmoField, setHighlighted, setInspectUI, setLibraryUI, setModifyUI, setNotice, setPressPullArmed, setSketchUI, setSplitUI, setViewport, setViewportError, sketchUI, splitUI, viewportError, viewport, createUI, displayedMesh, formUI, insertUI, patternUI, setCreateUI, setFormUI, setInsertUI, setPatternUI, faceGizmo, setFaceGizmo, gizmo, setGizmo, alignUI, assembleUI, setAlignUI, setAssembleUI, supportPlane, historicalEdit, patternSpeedupUI, projectUI, recoveryUI, setKernelDetail, setKernelError, setPatternSpeedupUI, setProjectUI, setRecoveryUI, setStoreUI, storeUI, appearanceUI, drawingUI, materialUI, setAppearanceUI, setDrawingUI, setMaterialUI, setThreadUI, threadUI, setEdgeLayer, componentUI, parametersUI, setAssembleBrowser, setComponentUI, setDisplayStyleBeforeXray, setParametersUI, setTimelineUI, timelineUI, setCenterMarker, setCentreMarkers, setViewCube, viewCube, canvasNotice, partsUI, pointer, setCanvasNotice, setInspectMenuMeasure, setPartsUI, setPointer, measureOverlay, setMeasureOverlay, isolationUI, setIsolationUI, drag as handleDrag } from './app-state.js';
 import { provideHooks } from './app-hooks.js';
 import { DRAG_SETTLE_MS, scheduleDragRender, setDragPreviewTimer, setProfileDragging, stopDragPreviewTimer } from './drag-frames.js';
 import { viewPreferences } from './remembered-values.js';
@@ -126,7 +130,7 @@ import { RIGHT_CLICK_PX, applyPicks, atEvent, bodyName, chooseAt, clearAllSelect
 import { installKeyboard } from './keyboard-shortcuts.js';
 import { base, canPositionFeature, candidate, current, endDrag, installPrimitiveFields, installPrimitiveHandles, isValid, loadPosition, positionOverlay, primitiveCommand, setBase, setPendingOperation, supportFromPick } from './primitive-ui.js';
 import { cancelAll, choosePlane, clearPlacement, commandOpen, confirmAndRefocus, editExisting, enterEdit, focusAfterEnd, focusSizing, startPrimitive, confirm } from './command-lifecycle.js';
-import { hideSelectedBodies, selectComponentBodies, setBodiesHidden, setBodySelection, showAllBodies } from './body-rows.js';
+import { hideSelectedBodies, selectComponentBodies, setBodySelection, showAllBodies } from './body-rows.js';
 import { anchorSignature, cornerSnap, dragTargets, renderAnchorCentres, setCornerSnap, showAnchorCentresAt, shownAnchorCentres } from './centre-snap-ui.js';
 import { densityOfBody, designAppearances, exactVolumeOf, inspectMass, installBodyProperties, ownerChainOf, propertiesPanel, startAlign, startAppearance, startMaterial } from './body-properties.js';
 import { holeCommand, profileCommand, profileShown } from './instant-previews.js';
@@ -693,11 +697,16 @@ if (viewport) {
   setInspectUI(createInspectUI({
     viewport, container, kernel, getState: () => editor.state, bodyName, sketchName,
     sketchHidden: (id) => Boolean(sketchUI?.isHidden(id)),
-    resolveDocument: activeDocument, changed: () => render(editor.state), mass: inspectMass,
+    resolveDocument: () => measureOverlay?.resolveDocument() ?? activeDocument(), changed: () => render(editor.state), mass: inspectMass,
     components: {
       byId(id) { const row = componentRows(assemblyOf(editor.state.metadata), editor.state.mesh?.bodies.map((body) => body.id) ?? []).find((item) => item.id === id); return row ? { id, name: row.name, bodies: row.bodies } : null; },
       ownerOf(body) { const assembly = assemblyOf(editor.state.metadata); const id = componentOfBody(assembly, body).id; return this.byId(id); },
     },
+  }));
+  setMeasureOverlay(createMeasureOverlay({
+    container, getState: () => editor.state, inspect: () => inspectUI, changed: () => render(editor.state), resolve: resolveFeatures,
+    canvasState: () => ({ phase: current().state.phase, running: runningCommands(), ready: kernelState === 'ready' && !viewportError, dragging: Boolean(handleDrag || positionDrag) }),
+    nameOf: (state) => (state.draft ? displayName(state.draftIndex === null ? [...state.features, state.draft] : state.features, state.draft.id) : 'the edit'),
   }));
 
 }
@@ -1152,13 +1161,19 @@ for (const [name, button] of viewFaceButtons) {
     viewport.orient(VIEW_FACES.find((face) => face.name === name).normal);
   });
 }
+// Temporary Isolate (isolation-ui.js): a display filter over the document's own visibility, never a document change.
+setIsolationUI(createIsolationUI({
+  container, getState: () => editor.state, assemblyOf, bodyName, changed: () => render(editor.state), say: (text) => setNotice(text),
+  visibleBodyIds: (assembly, ids) => { const hidden = hiddenBodySet(assembly, ids); return ids.filter((id) => !hidden.has(id)); },
+}));
 const selectBodies = (ids) => { if (pickingAllowed(editor.state)) commitSelection({ ...emptySelection(), body: ids }); };
 quickCommands.all.addEventListener('click', () => selectBodies(shownBodyIds()));
 quickCommands.invert.addEventListener('click', () => selectBodies(shownBodyIds().filter((id) => !selection.includes(id))));
 quickCommands.none.addEventListener('click', () => { if (pickingAllowed(editor.state)) clearAllSelection(); });
 quickCommands.hide.addEventListener('click', () => { hideSelectedBodies(); });
-quickCommands.isolate.addEventListener('click', () => { if (selection.length) setBodiesHidden(shownBodyIds().filter((id) => !selection.includes(id)), true); });
-quickCommands.showAll.addEventListener('click', () => { showAllBodies(); });
+quickCommands.isolate.addEventListener('click', () => { if (selection.length) isolationUI.isolate([...selection]); });
+// Show All Bodies ends Isolate too, then shows every body the document hides (one Undo step, as before) when it hides any.
+quickCommands.showAll.addEventListener('click', () => { isolationUI.exit(); showAllBodies(); });
 // Selection modes: the strip in the corner of the canvas and the keys 1 to 5 set what a click takes; Shift mixes kinds.
 const setSelectMode = (id, mix = false) => {
   if (!selectUI || !pickingAllowed(editor.state)) return false;

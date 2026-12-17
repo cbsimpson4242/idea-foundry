@@ -71,6 +71,7 @@ const SUITES = [
   ['pattern', 'tests/pattern-browser-runner.js'],
   ['timeline', 'tests/timeline-browser-runner.js'],
   ['inspect', 'tests/inspect-browser-runner.js'],
+  ['measure-edit', 'tests/measure-edit-browser-runner.js'],
   ['analysis', 'tests/solid-analysis-browser-runner.js'],
   ['section-pick', 'tests/section-pick-browser-runner.js'],
   ['section-wait', 'tests/section-wait-browser-runner.js'],

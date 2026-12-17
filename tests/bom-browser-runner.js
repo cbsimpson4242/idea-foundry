@@ -246,13 +246,52 @@ async function exerciseDocked(page) {
   assert.equal(await panel.locator('.bom-missing').isHidden(), true);
   assert.equal((await features(page)).length, steps, 'the material is metadata: no timeline step');
   // The narrow window: the docked view becomes a sheet along the bottom of the canvas, and Esc still closes it.
+  assert.equal(await panel.getAttribute('data-narrow'), 'false', 'starts docked beside the canvas');
   await page.setViewportSize({ width: 600, height: 720 });
-  await page.waitForFunction(() => document.querySelector('#bom-window').dataset.narrow === 'true', null, { timeout: 5000 });
-  const sheet = await page.evaluate(() => { const p = document.querySelector('#bom-window').getBoundingClientRect(); return { left: p.left, right: p.right, width: innerWidth, docWidth: document.scrollingElement.scrollWidth }; });
-  assert.ok(sheet.left >= 0 && sheet.right <= sheet.width && sheet.docWidth <= sheet.width, `the sheet fits the window: ${JSON.stringify(sheet)}`);
+  // The material change can still be rendering the selection when the viewport changes.
+  // Wait for the visible sheet without depending on the next animation frame.
+  const sheet = page.locator('#bom-window[data-mode="dock"][data-narrow="true"]');
+  await sheet.waitFor({ state: 'visible', timeout: 30000 });
+  const bounds = await sheet.evaluate((el) => {
+    const { left, right } = el.getBoundingClientRect();
+    return { left, right, width: innerWidth, docWidth: document.scrollingElement.scrollWidth };
+  });
+  assert.equal(bounds.width, 600);
+  assert.ok(bounds.left >= 0 && bounds.right <= bounds.width && bounds.docWidth <= bounds.width, `the sheet fits the window: ${JSON.stringify(bounds)}`);
   await panel.locator('[data-act="copy"]').focus();
   await page.keyboard.press('Escape');
   await panel.waitFor({ state: 'hidden' });
+}
+
+// Each scenario gets a fresh profile (the view is remembered) and releases its 3D canvas before the next one starts.
+async function runScenario(browser, url, mode, viewport, scenario) {
+  const context = await browser.newContext({ viewport });
+  try {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
+    const page = await context.newPage();
+    await page.addInitScript(() => { delete window.showSaveFilePicker; delete window.showOpenFilePicker; });
+    const errors = [];
+    page.on('pageerror', (error) => { errors.push(error.message); console.error('PAGE ERROR', error.stack); });
+    page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
+    try {
+      await page.goto(url);
+      await page.waitForSelector('#status[data-state="ready"]', { timeout: 120000 });
+      await scenario(page);
+      if (errors.length) throw new Error(errors.join('\n'));
+    } catch (error) {
+      console.error(`FAILED ${mode} ${scenario.name}:`, error.stack || error);
+      const state = await page.evaluate(() => {
+        const panel = document.querySelector('#bom-window');
+        return {
+          state: document.querySelector('#status')?.dataset.state, width: innerWidth, canvas: document.querySelector('#viewport')?.clientWidth,
+          mode: panel?.dataset.mode, narrow: panel?.dataset.narrow, hidden: panel?.hidden, bounds: panel?.getBoundingClientRect().toJSON(),
+        };
+      }).catch(() => null);
+      console.error('STATUS', JSON.stringify(state));
+      await page.screenshot({ path: `.cache/bom-${mode}-${scenario.name}-failure.png`, timeout: 10000 }).catch(() => {});
+      throw error;
+    }
+  } finally { await context.close(); }
 }
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium', chromiumSandbox: true, headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
@@ -264,37 +303,12 @@ try {
       ? await createServer({ optimizeDeps: { include: ['replicad', 'replicad-opencascadejs'] }, server: { host: '127.0.0.1', port: 0, hmr: false } })
       : await preview({ preview: { host: '127.0.0.1', port: 0 } });
     if (mode === 'development') await server.listen();
-    const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-    await context.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
-    const page = await context.newPage();
-    await page.addInitScript(() => { delete window.showSaveFilePicker; delete window.showOpenFilePicker; });
-    const errors = [];
-    page.on('pageerror', (error) => { errors.push(error.message); console.error('PAGE ERROR', error.stack); });
-    page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
     try {
-      await page.goto(`http://127.0.0.1:${server.httpServer.address().port}`);
-      await page.waitForSelector('#status[data-state="ready"]', { timeout: 120000 });
-      await exercise(page);
-      // A fresh browser profile (the view is remembered per browser) at a laptop size.
-      const docked = await browser.newContext({ viewport: { width: 1280, height: 720 } });
-      try {
-        const second = await docked.newPage();
-        await second.addInitScript(() => { delete window.showSaveFilePicker; delete window.showOpenFilePicker; });
-        second.on('pageerror', (error) => { errors.push(error.message); console.error('PAGE ERROR', error.stack); });
-        second.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
-        await second.goto(page.url());
-        await second.waitForSelector('#status[data-state="ready"]', { timeout: 120000 });
-        await exerciseDocked(second).catch(async (error) => { await second.screenshot({ path: `.cache/bom-${mode}-docked-failure.png`, timeout: 10000 }).catch(() => {}); throw error; });
-      } finally { await docked.close(); }
-      if (errors.length) throw new Error(errors.join('\n'));
+      const url = server.resolvedUrls.local[0];
+      await runScenario(browser, url, mode, { width: 1400, height: 900 }, exercise);
+      await runScenario(browser, url, mode, { width: 1280, height: 720 }, exerciseDocked);
       console.log(`PASS ${mode}: Bill of Materials opens docked beside the canvas (compact rows that expand, resizable, row highlight, Full table), keeps its place and focus across marker moves, groups missing materials and assigns them, opens from Inspect with an accessible table, counts a pasted instance in its definition's row, lists Paste New on its own, follows Undo / Redo, copies escaped CSV and closes on Esc`);
-    } catch (error) {
-      console.error(`FAILED ${mode}:`, error.stack || error);
-      try { console.error('STATUS', JSON.stringify(await status(page))); } catch { /* the page is stuck */ }
-      await page.screenshot({ path: `.cache/bom-${mode}-failure.png`, timeout: 10000 }).catch(() => {});
-      throw error;
     } finally {
-      await context.close();
       if (mode === 'development') await server.close();
       else await new Promise((resolve, reject) => server.httpServer.close((error) => error ? reject(error) : resolve()));
     }

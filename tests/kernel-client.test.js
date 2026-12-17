@@ -539,3 +539,26 @@ test('only the user\'s Stop counts against a fetched entry it interrupts: the pa
   assert.ok(has(told().stopped, stopped) && !has(told().closed, stopped));
   client.dispose();
 });
+
+test('preview buffers stay on the client on an exact Apply and an ordinary full reply takes precedence', async () => {
+  const { client, worker } = ready();
+  const preview = client.evaluate([], { preview: true });
+  const ask = worker.sent.at(-1);
+  const vertices = new Float32Array([5, 0, 0]);
+  worker.reply({ id: ask.id, mesh: { vertices, timing: { stale: true }, patternBooleans: {} } });
+  const shown = await preview;
+  const accepted = client.evaluate([], { accepted: true }, { shown });
+  const apply = worker.sent.at(-1);
+  assert.ok(ask.options.displayId);
+  assert.equal(apply.options.reuseDisplay, ask.options.displayId);
+  assert.equal('shown' in apply, false);
+  worker.reply({ id: apply.id, mesh: { reusedDisplay: ask.options.displayId, timing: { totalMs: 1 } } });
+  const result = await accepted;
+  assert.equal(result.vertices, vertices);
+  assert.deepEqual(result.timing, { totalMs: 1 });
+  assert.equal(result.patternBooleans, undefined);
+  assert.ok(shown.patternBooleans);
+  const fallback = client.evaluate([], { accepted: true }, { shown });
+  worker.reply({ id: worker.sent.at(-1).id, mesh: { volume: 6 } });
+  assert.deepEqual(await fallback, { volume: 6 });
+});

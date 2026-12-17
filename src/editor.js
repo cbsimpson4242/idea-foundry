@@ -224,7 +224,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
   // have no feature id and leave the accepted document and model untouched.
   const stepLabel = (document, id) => { const feature = document.find((item) => item.id === id); return feature ? feature.name || featureName(document, id) : ''; };
   // `retry()`: whether a failed later step may be left out and the build run again (a superseded preview does not).
-  async function rebuild(document, position, { requiredId = null, options, request = revision, current = () => request === revision, retry = () => true, failures: seed = null } = {}) {
+  async function rebuild(document, position, { requiredId = null, options, request = revision, current = () => request === revision, retry = () => true, failures: seed = null, shownDisplay = null } = {}) {
     const failures = new Map(seed ?? []);
     // `unused`: { why, suspect } when the project store had shapes for the document that were not used (geometry-share.js); said
     // once, by the first evaluation of an opening, so it is kept across the evaluations of this rebuild.
@@ -248,7 +248,10 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
             if (update.phase === 'kept') { kept = update.steps; keptFrom = update.from ?? null; }
             onProgress(update.featureId ? { ...update, label: stepLabel(document, update.featureId) } : update);
           } } : undefined;
-        const result = plan.active.length ? await kernel.evaluate(plan.resolved, options, progress) : null;
+        // A settled preview is only an offer to reuse display buffers. The kernel still validates the
+        // final recipe, checks strict rounds, pins the accepted result and decides whether it matches.
+        const delivery = shownDisplay ? { ...progress, shown: shownDisplay } : progress;
+        const result = plan.active.length ? await kernel.evaluate(plan.resolved, options, delivery) : null;
         if (!current()) return null;
         return { ...plan, result, mesh: options?.inferProfileOperation ? result?.mesh ?? null : result, kept, keptFrom, unused };
       } catch (cause) {
@@ -308,6 +311,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
   // document's expressions into its features and keeps its model parameter names (parameters.js settleNames). `strict` (a
   // parameter change) refuses the whole change when any step that builds now would fail, naming it.
   async function evaluate(document, nextCursor, position, requiredId = null, nextMetadata = metadataHistory[cursor], { strict = false, options, operation: kind = nextCursor === 'view' ? 'marker' : 'change' } = {}) {
+    const shownDisplay = kind === 'apply' && !previewPending && shownRevision === revision && !error ? previewMesh : null;
     const request = supersede();
     clearQueuedPreview();
     activePreview = null;
@@ -327,7 +331,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
       if (strict) refuseNewParameterErrors(nextMetadata, document);
       // The kernel pins the result of an accepted document (`accepted`) until the next one: Inspect and Export ask about it while
       // previews come and go (kernel.js createDocumentEvaluator).
-      const built = await rebuild(document, position, { requiredId, request, failures: ready.failures, options: { ...options, accepted: true } });
+      const built = await rebuild(document, position, { requiredId, request, failures: ready.failures, shownDisplay, options: { ...options, accepted: true } });
       if (!built || request !== revision) return false;
       if (strict) {
         const before = new Map(features().map((feature, index) => [feature.id, featureStates[index]?.status]));

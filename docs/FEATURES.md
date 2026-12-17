@@ -1601,6 +1601,16 @@ the target's body id. Changed target faces use fixed placement planes.
 
 ## Modeling timeline
 
+Renaming a regular step keeps the accepted geometry, including on Undo and Redo at the same marker.
+Assets that name their bodies and documents with failed steps are re-evaluated to update names and messages.
+Large imported meshes still undergo validation on open. Their coordinate and index buffers are skipped when
+looking for named dependencies.
+
+OK validates the final inputs and keeps the resulting exact bodies available for inspection and export.
+When the engine confirms that the complete result matches the displayed preview, it can reuse the display
+buffers. An unfinished preview, a different operation or a provisional display carried through a Move
+cannot substitute for the final result.
+
 Click a tile to select it. Double-click or right-click **Edit Feature** to open its editor.
 Use the beginning/back/forward/end controls, drag the amber marker, or focus the marker and
 press the arrow keys or Home/End to view earlier model stages. Future tiles remain dimmed;

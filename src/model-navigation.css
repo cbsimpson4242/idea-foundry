@@ -1,0 +1,31 @@
+/* Search ▸ This model (model-reveal-ui.js), the revealed marks on timeline tiles and Browser rows, and the edit context
+   (edit-context-ui.js). */
+#command-palette-list li.cp-heading { display: block; height: auto; padding: 6px 14px 3px; color: var(--muted); font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase; cursor: default; }
+#command-palette-list li.cp-heading + li.cp-heading { display: none; }
+#command-palette-list li.cp-model .cp-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; }
+#command-palette-list li.cp-model .cp-detail { max-width: 230px; overflow: hidden; text-overflow: ellipsis; text-transform: none; letter-spacing: 0; font-size: 11.5px; }
+#command-palette-list li.cp-model .cp-same { color: var(--muted); font-size: 11.5px; }
+#command-palette-list li.cp-model[data-status="error"] .cp-detail { color: var(--error); }
+#command-palette-list li.cp-model:is([data-status="suppressed"], [data-status="future"], [data-status="hidden"]) .cp-label { opacity: 0.62; }
+#command-palette-list li.cp-model[data-status="suppressed"] .cp-label { text-decoration: line-through; }
+#command-palette-list .cp-edit { min-width: 30px; padding: 1px 6px; border: 1px solid transparent; border-radius: 3px; color: var(--muted); font-size: 11px; text-align: center; }
+#command-palette-list .cp-edit[data-available="true"] { border-color: var(--line-soft); }
+#command-palette-list li[aria-selected="true"] .cp-edit[data-available="true"] { border-color: var(--accent); color: var(--text); }
+#command-palette-list .cp-edit[data-available="true"]:hover { background: var(--accent-soft); color: var(--text); }
+
+.timeline-feature[data-revealed="true"] { outline: 2px solid var(--accent); outline-offset: 2px; animation: model-revealed 0.9s ease-out 2; }
+#browser .tree-row[data-revealed="true"] { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); animation: model-revealed 0.9s ease-out 2; }
+@keyframes model-revealed { from { outline-color: #fff; } }
+@media (prefers-reduced-motion: reduce) { .timeline-feature[data-revealed="true"], #browser .tree-row[data-revealed="true"] { animation: none; } }
+
+#model-reveal-note { position: absolute; left: 50%; top: 6px; z-index: 3; transform: translateX(-50%); max-width: min(560px, calc(100% - 24px)); margin: 0; padding: 5px 12px; border: 1px solid var(--line-soft); border-radius: 4px; background: #151618ee; color: var(--text); font-size: 12px; pointer-events: none; }
+#model-reveal-note[hidden] { display: none; }
+/* Under the document banner and the edit context when they show (the three sit at the top centre of the canvas). */
+#doc-banner:not([hidden]) ~ #model-reveal-note, #edit-context:not([hidden]) ~ #model-reveal-note { top: 36px; }
+#doc-banner:not([hidden]) + #edit-context:not([hidden]) ~ #model-reveal-note { top: 66px; }
+
+#edit-context { position: absolute; top: 6px; left: 50%; z-index: 2; transform: translateX(-50%); display: flex; gap: 8px; align-items: baseline; max-width: calc(100% - 24px); padding: 3px 12px; border: 1px solid var(--accent); border-radius: 3px; background: #151618e8; color: var(--text); font-size: 12px; pointer-events: none; white-space: nowrap; }
+#edit-context[hidden] { display: none; }
+#doc-banner:not([hidden]) + #edit-context { top: 36px; }
+#edit-context .edit-context-name { overflow: hidden; text-overflow: ellipsis; min-width: 0; font-weight: 600; }
+#edit-context .edit-context-detail { color: var(--muted); }

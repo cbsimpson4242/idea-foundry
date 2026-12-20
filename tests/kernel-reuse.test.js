@@ -8,6 +8,7 @@ import { readFile } from 'node:fs/promises';
 import { makeBox } from 'replicad';
 import * as kernel from '../src/kernel.js';
 import { resolveFeatures } from '../src/document.js';
+import { createDisplayExchange } from '../src/preview-display.js';
 import { createEditor } from '../src/editor.js';
 import { cubeTriangles } from './asset-fixtures.js';
 
@@ -352,5 +353,48 @@ test('a pattern whose source cannot be repeated fails the same way resumed as co
       assert.deepEqual(count.take(), {}, 'nothing before the pattern was built again');
     } finally { count.restore(); }
     same(evaluator.evaluate(resolveFeatures(document.slice(0, 4))), document.slice(0, 4));
+  } finally { evaluator.dispose(); }
+});
+
+test('only the checked exact preview may supply display buffers and the accepted shape stays pinned', () => {
+  const evaluator = kernel.createDocumentEvaluator({ retainedCount: 0 });
+  const exchange = createDisplayExchange();
+  const doc = [plate, hole(0)];
+  const show = (steps, options = {}) => {
+    const io = exchange({ ...options, preview: true });
+    return io.finish(evaluator.evaluate(resolveFeatures(steps), io.options));
+  };
+  const accept = (steps, shown, options = {}) => {
+    const io = exchange({ ...options, accepted: true }, shown);
+    const reply = evaluator.evaluate(resolveFeatures(steps), io.options);
+    const mesh = io.finish(reply);
+    same(mesh, steps);
+    return { mesh, reply };
+  };
+  try {
+    const preview = show(doc);
+    const { mesh, reply } = accept(doc, preview);
+    assert.ok(reply.reusedDisplay);
+    assert.equal(reply.vertices, undefined, 'no arrays transferred twice');
+    assert.equal(mesh.vertices, preview.vertices);
+    const count = counting();
+    try {
+      show([plate, hole(0, { diameter: 6 })]);
+      count.take();
+      evaluator.inspect(resolveFeatures(doc), { op: 'topology' });
+      assert.deepEqual(count.take(), {}, 'accepted geometry is pinned');
+    } finally { count.restore(); }
+    assert.equal(accept([plate, hole(0, { diameter: 8 })], show(doc)).reply.reusedDisplay, undefined);
+    const prior = show(doc);
+    show(doc);
+    assert.equal(accept(doc, prior).reply.reusedDisplay, undefined, 'superseded preview');
+    const cancelled = { session: { id: 'old', before: 'f2' } };
+    const discarded = show(doc, cancelled);
+    evaluator.endSession('old');
+    assert.equal(accept(doc, discarded, cancelled).reply.reusedDisplay, undefined, 'ended session');
+    const editing = show(doc, { session: { id: 'e1', before: 'f2' } });
+    assert.equal(accept(doc, editing, { session: { id: 'e2', before: 'f2' } }).reply.reusedDisplay, undefined);
+    const moved = [...doc, { id: 'f3', type: 'move', bodies: ['f1'], t: [5, 10, 0], r: [0, 0, 25], pivot: [0, 0, 0] }];
+    assert.equal(accept(moved, show(moved)).reply.reusedDisplay, undefined, 'provisional Move');
   } finally { evaluator.dispose(); }
 });

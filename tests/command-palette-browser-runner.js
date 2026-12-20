@@ -1,6 +1,7 @@
 import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
 import { exerciseCommandPalette, exercisePaletteWithoutRibbon } from './command-palette-browser.js';
+import { exerciseModelSearch } from './model-navigation-browser.js';
 import { browserModes } from './browser-modes.js';
 
 // The command palette, in the development server and (unless RIBBON_DEV_ONLY is set) the production build.
@@ -28,8 +29,16 @@ try {
       await page.screenshot({ path: `.cache/command-palette-${mode}.png` });
       await page.keyboard.press('Escape');
       await exercisePaletteWithoutRibbon(page);
+      // Search ▸ This model: steps, bodies and statuses, revealed without changing the model or the view; Alt+Enter edits.
+      await page.goto(`http://127.0.0.1:${server.httpServer.address().port}`);
+      await ready();
+      await exerciseModelSearch(page);
+      await page.keyboard.press('Control+k');
+      await page.keyboard.type('bracket');
+      await page.screenshot({ path: `.cache/command-palette-model-${mode}.png` });
+      await page.keyboard.press('Escape');
       if (errors.length) throw new Error(errors.join('\n'));
-      console.log(`PASS ${mode}: command palette lists the ribbon commands, runs them by name, and works with the ribbon hidden`);
+      console.log(`PASS ${mode}: command palette lists the ribbon commands, runs them by name, works with the ribbon hidden, and finds and reveals parts of the model`);
     } catch (error) {
       await page.screenshot({ path: `.cache/command-palette-${mode}-failure.png` }).catch(() => {});
       throw error;

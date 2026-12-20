@@ -25,6 +25,7 @@ import { MessageChannel } from 'node:worker_threads';
 import { cast, getOC } from 'replicad';
 import * as kernel from '../src/kernel.js';
 import { resolveFeatures } from '../src/document.js';
+import { createDisplayExchange } from '../src/preview-display.js';
 import { createEditor } from '../src/editor.js';
 import { parseProject } from '../src/project.js';
 import { readSTEP } from '../src/imported-brep.js';
@@ -80,7 +81,7 @@ function stages(timing) {
     lastStepMs: r1(Object.values(timing.steps ?? {}).at(-1)),
     ...Object.fromEntries(MESH_PARTS.map((key) => [key, r1(phases[key] ?? 0)])),
     meshJoin: r1(meshJoin), checkpoint: r1(phases.checkpoint ?? 0), unattributed: r1(Math.max(0, timing.totalMs - known)),
-    rebuiltBodies: timing.rebuilt?.length ?? 0, triangles: timing.triangles,
+    rebuiltBodies: timing.rebuilt?.length ?? 0, triangles: timing.triangles, reusedDisplay: Boolean(timing.reusedDisplay),
     // The evaluator's records of unchanged faces and edges (edge-table-kernel.js createRecordCache): hits and misses by kind.
     ...(timing.records ? { records: timing.records } : {}),
   };
@@ -135,15 +136,18 @@ for (const model of models) {
   try { project = await model.load(); } catch (error) { record.error = `could not load: ${error.message}`; console.log(record.error); continue; }
   const evaluator = kernel.createDocumentEvaluator();
   let last = null;
+  const exchange = createDisplayExchange();
   const editor = createEditor({
-    evaluate(resolved, options) {
+    evaluate(resolved, options, delivery) {
       try {
         const cloneStarted = now();
         const request = structuredClone(resolved);
         const requestClone = now() - cloneStarted;
-        const mesh = evaluator.evaluate(request, { ...options, timing: true });
+        const display = exchange(options, delivery?.shown);
+        const reply = evaluator.evaluate(request, { ...(display?.options ?? options), timing: true });
+        const mesh = display ? display.finish(reply) : reply;
         const shown = mesh?.mesh ?? mesh;
-        last = { resolved, requestClone, mesh: shown, timing: shown?.timing ?? null };
+        last = { resolved, requestClone, mesh: shown, reply: reply?.mesh ?? reply, timing: shown?.timing ?? null };
         return Promise.resolve(mesh);
       } catch (error) { last = { resolved, error: error.message }; return Promise.reject(error); }
     },
@@ -158,7 +162,7 @@ for (const model of models) {
     const ok = await run();
     const wall = now() - started;
     const kernelStages = stages(last?.timing);
-    const replyMs = last?.mesh ? await replyTrip(last.mesh) : null;
+    const replyMs = last?.reply ? await replyTrip(last.reply, !last.reply.reusedDisplay) : null;
     const requestClone = last?.requestClone ?? null;
     return { ok: ok === true || ok?.ok === true, wallMs: r1(wall), requestClone: r1(requestClone), replyMs: r1(replyMs),
       editorMs: r1(kernelStages ? wall - kernelStages.totalMs - (requestClone ?? 0) : null), ...(kernelStages ?? {}), ...(last?.error ? { error: last.error } : {}) };

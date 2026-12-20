@@ -24,6 +24,9 @@ export function createSolidAnalysisUI({viewport,container,kernel,store,getState,
   const $=s=>panel.querySelector(s),fields=$('#solid-analysis-fields'),results=$('#solid-analysis-results'),message=$('#solid-analysis-message');
   const handles=document.createElement('div');handles.id='section-handles';handles.hidden=true;container.append(handles);
   handles.innerHTML='<button type="button" data-axis="offset" aria-label="Drag section offset">↕</button><button type="button" data-axis="tilt0" aria-label="Drag section first angle">↶</button><button type="button" data-axis="tilt1" aria-label="Drag section second angle">↷</button>';
+  // sync advances this serial and clears the cache whenever the full geometry token changes.
+  // Do not re-encode that token (potentially millions of mesh coordinates) on each display check.
+  let geometryRevision=0;
   let assemblyState='';
   let session=null,sessionSerial=0,documentKey='',revisionKey='',requestKey='',requestSerial=0,display=null,displayKey='',provisional=null,busy=false,problem='',scheduled=false,inSync=false,press=null,hoverAt=null,drag=null,progress='',shownKey='null';
   const geometryCache=new Map();let topology=null,topologySerial=0;
@@ -125,7 +128,7 @@ export function createSolidAnalysisUI({viewport,container,kernel,store,getState,
     }
     return {styles,packets:[...packetsByFace.values()],curveResults};
   };
-  const desiredKey=()=>JSON.stringify([documentKey,assemblyKey(),sectionShown(),retained().map(i=>[i.id,i.revision]),session&&[session.command,sessionSerial,session.refs,session.params,session.computed],editing(),review&&[review.document,review.stale]]);
+  const desiredKey=()=>JSON.stringify([geometryRevision,assemblyKey(),sectionShown(),retained().map(i=>[i.id,i.revision]),session&&[session.command,sessionSerial,session.refs,session.params,session.computed],editing(),review&&[review.document,review.stale]]);
   const clearAnalyses=()=>{viewport.setAnalyses();delete container.dataset.stacks;};
   // What the viewport shows: the exact answer for what is asked now, else (while a section's exact cut is computed) the
   // provisional picture made the moment it was asked (recompute): the new planes, which the viewport fills itself, and every
@@ -188,7 +191,7 @@ export function createSolidAnalysisUI({viewport,container,kernel,store,getState,
       if(!queries.length){display={};displayKey=key;publish();render();notify();return;}
       const cached=[],missing=[];
       for(const query of queries){
-        const {id,...geometry}=query,cacheKey=JSON.stringify([documentKey,geometry]);
+        const {id,...geometry}=query,cacheKey=JSON.stringify(geometry);
         if(geometryCache.has(cacheKey))cached.push({id,result:geometryCache.get(cacheKey)});
         else missing.push(query);
       }
@@ -214,7 +217,7 @@ export function createSolidAnalysisUI({viewport,container,kernel,store,getState,
       for(const answerItem of answer.results){
         if(answerItem.error)continue;
         const {id,...geometry}=missing.find(q=>q.id===answerItem.id);
-        geometryCache.set(JSON.stringify([documentKey,geometry]),answerItem.result);if(geometryCache.size>32)geometryCache.delete(geometryCache.keys().next().value);
+        geometryCache.set(JSON.stringify(geometry),answerItem.result);if(geometryCache.size>32)geometryCache.delete(geometryCache.keys().next().value);
       }
       display={};
       for(const item of [...cached,...answer.results]){
@@ -350,7 +353,7 @@ export function createSolidAnalysisUI({viewport,container,kernel,store,getState,
         if(session){session.refs=session.refs.filter(r=>resolve(r).status==='ok');session.computed=false;sessionSerial++;renderFields();}schedule();
       }
       if(key!==documentKey){
-        documentKey=key;assemblyState=aKey;if(review&&review.document!==key){review.stale=true;review.result={...review.result,packets:[]};}geometryCache.clear();topology=null;topologySerial++;requestKey='';displayKey='';display=null;++requestSerial;
+        geometryRevision++;documentKey=key;assemblyState=aKey;if(review&&review.document!==key){review.stale=true;review.result={...review.result,packets:[]};}geometryCache.clear();topology=null;topologySerial++;requestKey='';displayKey='';display=null;++requestSerial;
         store.reconcile(key+'|'+aKey,resolve);
         if(session){session.refs=session.refs.filter(r=>resolve(r).status==='ok');session.computed=false;sessionSerial++;renderFields();}schedule();
       }

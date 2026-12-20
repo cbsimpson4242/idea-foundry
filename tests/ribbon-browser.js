@@ -209,3 +209,116 @@ export async function exerciseRibbonShort(page) {
   await closed(page, 'inspect');
   await page.setViewportSize({ width: 1200, height: 1030 });
 }
+
+// The MORE button (ribbon-overflow-ui.js): absent while the groups fit; at 1024 px it lists the off-screen groups (Inspect, Insert,
+// Select among them) as stand-ins for the real controls, with their states, keyboard navigation and Esc; it follows resize and zoom.
+export async function exerciseRibbonMore(page) {
+  const more = page.locator('#ribbon-more');
+  const menu = page.locator('#ribbon-more-menu');
+  const state = () => page.evaluate(() => {
+    const body = document.querySelector('#ribbon .ribbon-body'), ribbon = document.querySelector('#ribbon');
+    const ids = [...document.querySelectorAll('[id]')].map((el) => el.id);
+    return {
+      shown: !document.querySelector('.ribbon-more').hidden, display: getComputedStyle(document.querySelector('.ribbon-more')).display,
+      overflowing: body.scrollWidth > body.clientWidth + 1, bodyRight: body.getBoundingClientRect().right, ribbonRight: ribbon.getBoundingClientRect().right,
+      duplicates: ids.filter((id, at) => ids.indexOf(id) !== at), groups: JSON.parse(document.querySelector('#ribbon-more-menu').dataset.groups ?? '[]'),
+      inRibbon: document.querySelectorAll('#ribbon [data-entry]').length, focused: document.activeElement?.id || document.activeElement?.textContent?.trim(),
+    };
+  });
+  // Wide: everything fits, the button takes no space.
+  await page.setViewportSize({ width: 1920, height: 1030 });
+  await frames(page);
+  let now = await state();
+  const duplicatesBefore = now.duplicates; // ids the page repeats elsewhere, unrelated to the ribbon
+  assert.equal(now.overflowing, false, 'the ribbon fits at 1920 px');
+  assert.deepEqual([now.shown, now.display], [false, 'none'], 'no MORE button while everything fits');
+  assert.ok(Math.abs(now.bodyRight - now.ribbonRight) <= 1, 'the ribbon body reaches the ribbon end as before');
+  // 1024 px: the button appears, labelled.
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.waitForFunction(() => !document.querySelector('.ribbon-more').hidden, undefined, { timeout: 5000 });
+  assert.equal(await page.getByRole('button', { name: 'More ribbon tools' }).count(), 1);
+  assert.equal(await more.getAttribute('aria-expanded'), 'false');
+  // Down opens it with focus on the first entry; the off-screen groups are listed.
+  await more.focus();
+  await page.keyboard.press('ArrowDown');
+  await menu.waitFor({ state: 'visible' });
+  now = await state();
+  assert.equal(await more.getAttribute('aria-expanded'), 'true');
+  for (const name of ['Inspect', 'Insert', 'Select']) assert.ok(now.groups.includes(name), `${name} is listed: ${JSON.stringify(now.groups)}`);
+  assert.deepEqual(now.duplicates, duplicatesBefore, 'the menu adds no duplicated ids');
+  assert.equal(await menu.locator('[id]').count(), 0, 'its entries carry no ids');
+  assert.equal(now.inRibbon, 0, 'the stand-ins are not inside the ribbon (the command palette reads its menus)');
+  assert.ok(await menu.evaluate((el) => el.contains(document.activeElement) && document.activeElement.matches('[role^="menuitem"]')), 'focus is on an entry');
+  const box = await menu.boundingBox();
+  assert.ok(box.y + box.height <= 768 && box.x >= 0 && box.x + box.width <= 1024, 'the menu fits the window');
+  // Entries mirror their sources: Measure's disabled state, Select's pressed state; a change while open is followed.
+  const entry = (label) => menu.locator('[data-entry]', { hasText: new RegExp(`^${label}$`) });
+  assert.equal(await entry('Measure').isDisabled(), await page.locator('#tool-measure').isDisabled());
+  assert.equal(await entry('Select').getAttribute('role'), 'menuitemcheckbox');
+  assert.equal(await entry('Select').getAttribute('aria-checked'), await page.locator('#select-tool').getAttribute('aria-pressed'));
+  const was = await page.locator('#tool-measure').isDisabled();
+  await page.evaluate((off) => { document.querySelector('#tool-measure').disabled = off; }, !was);
+  await page.waitForFunction((off) => [...document.querySelectorAll('#ribbon-more-menu [data-entry]')].find((e) => e.textContent === 'Measure')?.disabled === off, !was, { timeout: 3000 });
+  await page.evaluate((off) => { document.querySelector('#tool-measure').disabled = off; }, was);
+  // Home / End and wrapping arrows; Esc closes and returns focus to MORE.
+  await page.keyboard.press('End');
+  const last = await page.evaluate(() => document.activeElement.textContent);
+  await page.keyboard.press('ArrowDown');
+  const first = await page.evaluate(() => document.activeElement.textContent);
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), last, 'Up from the first entry wraps to the last');
+  await page.keyboard.press('Home');
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), first);
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'hidden' });
+  assert.equal((await state()).focused, 'ribbon-more', 'Esc returns focus to MORE');
+  // An entry runs the real control: the Select tool's own click.
+  await page.evaluate(() => { window.__selectClicks = 0; document.querySelector('#select-tool').addEventListener('click', () => { window.__selectClicks += 1; }); });
+  await page.keyboard.press('Enter');
+  await menu.waitFor({ state: 'visible' });
+  await entry('Select').click();
+  await menu.waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(() => window.__selectClicks), 1);
+  // A group's menu entry opens the real menu under its button, which comes back into the ribbon, with focus in it.
+  await more.focus();
+  await page.keyboard.press('ArrowDown');
+  await entry('Inspect menu…').focus();
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => {
+    const m = document.querySelector('#inspect-menu'), b = document.querySelector('#inspect-menu-button').getBoundingClientRect(), r = document.querySelector('#ribbon .ribbon-body').getBoundingClientRect();
+    return !m.hidden && b.left >= r.left - 1 && b.right <= r.right + 1 && m.contains(document.activeElement);
+  }, undefined, { timeout: 5000 });
+  assert.equal(await menu.isHidden(), true, 'MORE closed when the group menu opened');
+  await page.keyboard.press('Escape');
+  await closed(page, 'inspect');
+  assert.equal((await state()).focused, 'inspect-menu-button');
+  await page.evaluate(() => { document.querySelector('#ribbon .ribbon-body').scrollLeft = 0; });
+  // Opening another ribbon menu closes MORE, and so does a click outside.
+  await more.click();
+  await menu.waitFor({ state: 'visible' });
+  await open(page, 'create');
+  assert.equal(await menu.isHidden(), true, 'one ribbon menu at a time');
+  await page.keyboard.press('Escape');
+  await more.click();
+  await menu.waitFor({ state: 'visible' });
+  await page.mouse.click(600, 500);
+  await menu.waitFor({ state: 'hidden' });
+  // Browser zoom: at 1920 px and 200 % zoom the layout is 960 CSS px wide, and MORE appears; back at 100 % it goes.
+  await page.setViewportSize({ width: 1920, height: 1030 });
+  await page.waitForFunction(() => document.querySelector('.ribbon-more').hidden, undefined, { timeout: 5000 });
+  const session = await page.context().newCDPSession(page);
+  await session.send('Emulation.setDeviceMetricsOverride', { width: 960, height: 515, deviceScaleFactor: 2, mobile: false });
+  await page.waitForFunction(() => !document.querySelector('.ribbon-more').hidden, undefined, { timeout: 5000 });
+  await session.send('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1030, deviceScaleFactor: 1, mobile: false });
+  await page.waitForFunction(() => document.querySelector('.ribbon-more').hidden, undefined, { timeout: 5000 });
+  await session.send('Emulation.clearDeviceMetricsOverride');
+  await session.detach();
+  // The Sketch tab replaces the SOLID groups: no MORE for them (checked by hiding them as the sketch does).
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.waitForFunction(() => !document.querySelector('.ribbon-more').hidden, undefined, { timeout: 5000 });
+  await page.evaluate(() => { document.querySelector('#solid-ribbon').hidden = true; });
+  await page.waitForFunction(() => document.querySelector('.ribbon-more').hidden, undefined, { timeout: 5000 });
+  await page.evaluate(() => { document.querySelector('#solid-ribbon').hidden = false; });
+  await page.waitForFunction(() => !document.querySelector('.ribbon-more').hidden, undefined, { timeout: 5000 });
+  await page.setViewportSize({ width: 1200, height: 1030 });
+}

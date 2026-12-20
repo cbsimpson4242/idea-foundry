@@ -25,7 +25,7 @@ import { render } from './render.js';
 // press that may become a selection click (a drag past a few pixels is not a click).
 // The other selectable kinds (selectedKeys are faces, selectedEdgeKeys edges, `selection` bodies): vertices by key, components by
 // id (their bodies are also in `selection`), sketch curves by `sketch|entity`. `preselectOther` is the vertex, body, component or
-// sketch curve under the pointer or a Browser row; `cycleMemory` remembers a select-through step; `selectView` is what picks read.
+// sketch curve under the pointer or a Browser row (or the bodies of a Bill of Materials row); `cycleMemory` remembers a select-through step; `selectView` is what picks read.
 export let preselectOther = null;
 export function setPreselectOther(value) { preselectOther = value; }
 // What the last render worked out that hover does not change (see renderHover), or null before the first render.
@@ -233,9 +233,17 @@ export function onSelectBox(rect, info) {
   if (!picks.length) return; // a box that takes nothing leaves the selection as it is
   commitSelection(applyPicks(picks, info.toggle ? 'toggle' : info.additive ? 'add' : 'replace'));
 }
-// Pointing at a Browser row previews that entity in the viewport, and the other way round.
+// The parts list and model search share the Browser's multi-body tint. Each clears only
+// its own highlight, even when both have pointed at the same set of bodies.
+export function hoverBodies(ids) {
+  const shown = new Set(shownBodyIds());
+  const visible = ids.filter((id) => shown.has(id));
+  if (!visible.length && preselectOther?.source !== 'bom') return visible;
+  hoverEntity(visible.length ? { kind: 'bodies', source: 'bom', key: visible.join(','), keys: visible } : null);
+  return visible;
+}
 export function hoverEntity(entity) {
-  if (!pickingAllowed(editor.state) || (preselectOther?.kind === entity?.kind && preselectOther?.key === entity?.key)) return;
+  if (!pickingAllowed(editor.state) || (preselectOther?.kind === entity?.kind && preselectOther?.key === entity?.key && preselectOther?.source === entity?.source)) return;
   preselectOther = entity;
   updateHover();
 }
@@ -252,7 +260,7 @@ export function renderHover({ fromRender = true } = {}) {
   if (!fromRender) tally('hoverUpdates');
   const { state, selecting, picking, meshFaces, acceptedView, componentBodyMap, fx, tintShown, edgeByKey, vertexByKey, edgeBase, extrudeWaiting } = context;
   const preselectFace = (selecting || extrudeWaiting) && preselectKey ? resolveSelection([preselectKey], meshFaces)[0] ?? null : null;
-  const preBodies = selecting && preselectOther ? (preselectOther.kind === 'body' ? [preselectOther.key] : preselectOther.kind === 'component' ? componentBodyMap.get(preselectOther.key) ?? [] : []) : [];
+  const preBodies = selecting && preselectOther ? (preselectOther.kind === 'body' ? [preselectOther.key] : preselectOther.kind === 'bodies' ? preselectOther.keys ?? [] : preselectOther.kind === 'component' ? componentBodyMap.get(preselectOther.key) ?? [] : []) : [];
   const preShown = fx ? fx.hoverFace : preBodies.length ? facesOfBodies(acceptedView, preBodies) : preselectFace;
   if (context.idleTint) {
     const signature = JSON.stringify([tintShown.map(faceKey), Array.isArray(preShown) ? preShown.map(faceKey) : faceKey(preShown)]);
@@ -284,7 +292,7 @@ export function renderHover({ fromRender = true } = {}) {
 }
 // Browser body rows under a hovered body or component (or the row the pointer is on).
 function renderRowHover() {
-  const bodies = preselectOther?.kind === 'body' ? [preselectOther.key] : preselectOther?.kind === 'component' ? bodiesOfComponent(preselectOther.key) : [];
+  const bodies = preselectOther?.kind === 'body' ? [preselectOther.key] : preselectOther?.kind === 'bodies' ? preselectOther.keys ?? [] : preselectOther?.kind === 'component' ? bodiesOfComponent(preselectOther.key) : [];
   document.querySelectorAll('.body-row').forEach((row) => {
     const hover = String(bodies.includes(row.dataset.body));
     if (row.dataset.hover !== hover) row.dataset.hover = hover;

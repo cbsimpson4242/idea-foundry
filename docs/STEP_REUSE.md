@@ -17,6 +17,19 @@ map lookups and new handles on shapes the recording holds. The result is exactly
 is a deterministic function of what it reads. The whole difficulty is knowing what it reads, and the rule is: a step is reused
 only when it is shown to read nothing that changed. Anything that cannot be shown replays.
 
+## Accepting a settled preview
+
+On Apply the editor offers the last settled display to the worker by number. The client owns the transferred
+buffers. The evaluator checks the final recipe as usual, including stricter checks for edited rounds, then
+compares the complete ordered checkpoint keys, session and preview number. A match lets it pin the exact
+accepted bodies for Inspect and Export and acknowledge the existing display without assembling or sending
+a second copy of its arrays and face records. Only that next evaluation can use the number.
+
+Inference, refreshed face references and provisional displays carried through a Move require a full display.
+The client discards preview-only pattern verdicts and replaces preview timing with the final evaluation's timing.
+If a worker restarts, it has no matching checkpoint and builds the display normally. The interaction benchmark
+records this path as `reusedDisplay` and measures how long the reply takes to reach the editor.
+
 ## What a step reads
 
 - **Its own resolved feature**: its step key (kernel.js `stepKey`), the same key checkpoints use.

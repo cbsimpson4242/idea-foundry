@@ -3,7 +3,8 @@ import { isRound, sameRoundStep } from './round.js';
 import { dropOverriddenExpressions, evaluateParameters, modelNames, prepareParameters, settleNames } from './parameters.js';
 import { isIdentityFaceEdit } from './face-edit.js';
 import { isIdentityMove } from './move-math.js';
-import { assetNameRequired } from './asset-features.js';
+import { shareLabelToken } from './geometry-token.js';
+import { assetNameRequired, isAssetFeature } from './asset-features.js';
 import { deletionImpact, timelinePlan } from './timeline.js';
 import { deepFreeze, jsonEqual, stateFreezing } from './immutable.js';
 import { nameBodies } from './body-mention.js';
@@ -114,17 +115,39 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
     const text = JSON.stringify(value); if (text.length > 10000000) throw new Error('Document metadata exceeds its byte budget.');
     return JSON.parse(text);
   };
+  // Only pairs created by renameFeature can share their accepted geometry. Keep the exact arrays as
+  // witnesses, so a face refresh, an unrelated edit or a different marker falls back to evaluation.
+  const labels = new WeakMap();
+  const relabel = (document, index) => {
+    const feature = document[index];
+    const at = activeFeatures.findIndex((step) => step.id === feature.id);
+    if (at < 0) return; // suppressed or after the marker
+    const next = activeFeatures.with(at, feature);
+    shareLabelToken(activeFeatures, next);
+    activeFeatures = next;
+  };
+  const canRelabel = () => !featureStates.some((state) => state.status === 'error');
+  const commitEntry = (document, metadata) => {
+    positions[cursor] = timelinePosition;
+    history = [...history.slice(0, cursor + 1), deepFreeze(document)];
+    positions = [...positions.slice(0, cursor + 1), timelinePosition];
+    metadataHistory = [...metadataHistory.slice(0, cursor + 1), metadata];
+    entryIds = [...entryIds.slice(0, cursor + 1), ++entrySerial];
+    cursor++;
+    supersede(); error = ''; publish();
+  };
   const commitMetadata = value => {
     const next = deepFreeze(metadataCopy(value));
     if (JSON.stringify(next) === JSON.stringify(metadataHistory[cursor])) return false;
-    positions[cursor]=timelinePosition;
-    history = [...history.slice(0,cursor+1),features()];
-    positions = [...positions.slice(0,cursor+1),timelinePosition];
-    metadataHistory = [...metadataHistory.slice(0,cursor+1),next]; entryIds = [...entryIds.slice(0,cursor+1),++entrySerial]; cursor++;
-    supersede(); error=''; publish(); return true;
+    commitEntry(features(), next);
+    return true;
   };
   const moveHistory = nextCursor => {
-    if (!jsonEqual(history[nextCursor], history[cursor]) || positions[nextCursor] !== timelinePosition) return evaluate(history[nextCursor], nextCursor, positions[nextCursor], null, metadataHistory[nextCursor], { operation: nextCursor < cursor ? 'undo' : 'redo' });
+    const [before, after] = nextCursor < cursor ? [history[nextCursor], features()] : [features(), history[nextCursor]];
+    const label = labels.get(after);
+    if (label?.before === before && positions[nextCursor] === timelinePosition && canRelabel()) {
+      relabel(history[nextCursor], label.index);
+    } else if (positions[nextCursor] !== timelinePosition || !jsonEqual(history[nextCursor], history[cursor])) return evaluate(history[nextCursor], nextCursor, positions[nextCursor], null, metadataHistory[nextCursor], { operation: nextCursor < cursor ? 'undo' : 'redo' });
     positions[cursor]=timelinePosition;
     cursor=nextCursor; supersede(); error=''; publish(); return Promise.resolve(true);
   };
@@ -167,11 +190,12 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
       mesh, draft: draft?.feature ?? null, draftIndex: draft ? draft.index : null,
       draftResolved: draft?.resolved ?? null, pending, exporting, operation: pending ? operation : '', error,
       previewMesh, previewFeature, previewPending, previewStates: namedStates(previewStates),
+      previewActiveFeatures: shownKey?.active ?? null,
       canUndo: cursor > 0 && !pending && !draft,
       canRedo: cursor < history.length - 1 && !pending && !draft,
     };
     if (shown && Object.keys(next).every((key) => next[key] === shown[key])) return shown;
-    for (const key of ['features', 'metadata', 'activeFeatures', 'featureStates', 'draft', 'draftResolved', 'previewFeature', 'previewStates']) deepFreeze(next[key]);
+    for (const key of ['features', 'metadata', 'activeFeatures', 'featureStates', 'draft', 'draftResolved', 'previewFeature', 'previewStates', 'previewActiveFeatures']) deepFreeze(next[key]);
     shown = stateFreezing() ? Object.freeze(next) : next;
     return shown;
   };
@@ -201,7 +225,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
   // have no feature id and leave the accepted document and model untouched.
   const stepLabel = (document, id) => { const feature = document.find((item) => item.id === id); return feature ? feature.name || featureName(document, id) : ''; };
   // `retry()`: whether a failed later step may be left out and the build run again (a superseded preview does not).
-  async function rebuild(document, position, { requiredId = null, options, request = revision, current = () => request === revision, retry = () => true, failures: seed = null } = {}) {
+  async function rebuild(document, position, { requiredId = null, options, request = revision, current = () => request === revision, retry = () => true, failures: seed = null, shownDisplay = null } = {}) {
     const failures = new Map(seed ?? []);
     // `unused`: { why, suspect } when the project store had shapes for the document that were not used (geometry-share.js); said
     // once, by the first evaluation of an opening, so it is kept across the evaluations of this rebuild.
@@ -225,7 +249,10 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
             if (update.phase === 'kept') { kept = update.steps; keptFrom = update.from ?? null; }
             onProgress(update.featureId ? { ...update, label: stepLabel(document, update.featureId) } : update);
           } } : undefined;
-        const result = plan.active.length ? await kernel.evaluate(plan.resolved, options, progress) : null;
+        // A settled preview is only an offer to reuse display buffers. The kernel still validates the
+        // final recipe, checks strict rounds, pins the accepted result and decides whether it matches.
+        const delivery = shownDisplay ? { ...progress, shown: shownDisplay } : progress;
+        const result = plan.active.length ? await kernel.evaluate(plan.resolved, options, delivery) : null;
         if (!current()) return null;
         return { ...plan, result, mesh: options?.inferProfileOperation ? result?.mesh ?? null : result, kept, keptFrom, unused };
       } catch (cause) {
@@ -261,7 +288,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
         previewFeature = !job.options?.inferProfileOperation ? job.shown
           : built.result.targets ? withTargets({ ...job.shown, operation: built.result.operation }, built.result.targets) : { ...job.shown, operation: built.result.operation };
         shownRevision = job.revision;
-        shownKey = { request: job.request, resolved: job.shown };
+        shownKey = { request: job.request, resolved: job.shown, active: built.active };
         success = true;
       }
     } catch (cause) {
@@ -285,6 +312,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
   // document's expressions into its features and keeps its model parameter names (parameters.js settleNames). `strict` (a
   // parameter change) refuses the whole change when any step that builds now would fail, naming it.
   async function evaluate(document, nextCursor, position, requiredId = null, nextMetadata = metadataHistory[cursor], { strict = false, options, operation: kind = nextCursor === 'view' ? 'marker' : 'change' } = {}) {
+    const shownDisplay = kind === 'apply' && !previewPending && shownRevision === revision && !error ? previewMesh : null;
     const request = supersede();
     clearQueuedPreview();
     activePreview = null;
@@ -304,7 +332,7 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
       if (strict) refuseNewParameterErrors(nextMetadata, document);
       // The kernel pins the result of an accepted document (`accepted`) until the next one: Inspect and Export ask about it while
       // previews come and go (kernel.js createDocumentEvaluator).
-      const built = await rebuild(document, position, { requiredId, request, failures: ready.failures, options: { ...options, accepted: true } });
+      const built = await rebuild(document, position, { requiredId, request, failures: ready.failures, shownDisplay, options: { ...options, accepted: true } });
       if (!built || request !== revision) return false;
       if (strict) {
         const before = new Map(features().map((feature, index) => [feature.id, featureStates[index]?.status]));
@@ -701,6 +729,13 @@ export function createEditor(kernel, onChange = () => {}, { onProgress = null } 
       const renamed = { ...features()[index] };
       if (normalized) renamed.name = normalized; else delete renamed.name;
       const document = features().with(index, renamed);
+      // Asset names can feed body names. Failed steps may include labels in diagnostics.
+      if (!isAssetFeature(renamed) && canRelabel()) {
+        labels.set(document, { before: features(), index });
+        relabel(document, index);
+        commitEntry(document, metadataHistory[cursor]);
+        return Promise.resolve(true);
+      }
       return evaluate(document, null, timelinePosition, null, metadataHistory[cursor], { operation: 'rename' });
     },
     setFeatureSuppressed(index, suppressed) { return this.setFeaturesSuppressed([index], suppressed); },

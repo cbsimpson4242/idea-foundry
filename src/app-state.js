@@ -80,6 +80,11 @@ export function setCreateUI(value) { createUI = value; }
 // Inspect > Measure: a read-only command with its own selection; see inspect-ui.js.
 export let inspectUI;
 export function setInspectUI(value) { inspectUI = value; }
+// Measure opened over an open parameter edit (measure-overlay-ui.js), and temporary Isolate (isolation-ui.js).
+export let measureOverlay;
+export function setMeasureOverlay(value) { measureOverlay = value; }
+export let isolationUI;
+export function setIsolationUI(value) { isolationUI = value; }
 export let solidAnalysisUI;
 export function setSolidAnalysisUI(value) { solidAnalysisUI = value; }
 export let componentUI;

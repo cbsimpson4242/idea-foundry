@@ -145,3 +145,21 @@ test('validateProjectDocument returns an independent copy', () => {
   assert.equal(input.features[0].length, 20);
   assert.equal(input.metadata.a.b, 1);
 });
+
+test('a prepared save keeps its checked mesh, version and metadata while the picker is open', () => {
+  const mesh = { id: 'f1', type: 'mesh', name: 'Scan', vertices: new Float64Array([0,0,0, 1,0,0, 0,1,0]), triangles: [0,1,2] };
+  const input = { features: [mesh], metadata: { note: 'before' } };
+  const writer = prepareProject(input);
+  const first = writer.write('Part', NOW);
+  mesh.vertices[3] = 0;
+  input.features.length = 0;
+  input.metadata.note = 'after';
+  assert.equal(writer.write('Part', NOW), first);
+  const a = parseProject(first), b = parseProject(first);
+  assert.equal(a.metadata.note, 'before');
+  assert.equal(a.features[0].vertices[3], 1);
+  a.features[0].vertices[3] = 5;
+  assert.equal(b.features[0].vertices[3], 1);
+  assert.throws(() => parseProject(first.replace('[0,1,2]', '[0,1,9]')), /indexed/);
+  assert.throws(() => parseProject(first.replace('[0,1,2]', '[0,1,1e999]')), /not finite/);
+});

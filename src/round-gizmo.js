@@ -83,12 +83,18 @@ export function createRoundGizmo(host, viewport, { onStart = () => true, onChang
   }
   const usable = (handle) => Boolean(handle?.anchor && handle?.dir);
 
+  // Drag frames re-place the same SVG every frame: write an attribute, flag or text only when it changes, so unchanged parts
+  // do not dirty style and layout.
+  const attr = (element, name, value) => { const text = String(value); if (element.getAttribute(name) !== text) element.setAttribute(name, text); };
+  const flag = (element, name, on) => { if (element.hasAttribute(name) !== on) element.toggleAttribute(name, on); };
+  const data = (element, key, value) => { if (element.dataset[key] !== value) element.dataset[key] = value; };
+  const words = (element, value) => { if (element.textContent !== value) element.textContent = value; };
   function update(next = {}) {
     state = { ...state, ...next };
     const shown = state.handles.filter(usable);
-    host.toggleAttribute('hidden', !shown.length);
-    host.toggleAttribute('data-disabled', state.disabled);
-    host.dataset.kind = state.kind;
+    flag(host, 'hidden', !shown.length);
+    flag(host, 'data-disabled', Boolean(state.disabled));
+    data(host, 'kind', String(state.kind));
     const placed = new Map();
     spots = {};
     boxes = [];
@@ -116,36 +122,36 @@ export function createRoundGizmo(host, viewport, { onStart = () => true, onChang
     for (const [id, entry] of parts) {
       const handle = live(id);
       const spot = placed.get(id);
-      for (const element of [entry.guide, entry.anchorDot, entry.handle, entry.text]) element.toggleAttribute('hidden', !spot);
+      for (const element of [entry.guide, entry.anchorDot, entry.handle, entry.text]) flag(element, 'hidden', !spot);
       if (!spot) continue;
       const { origin, unit, at } = spot;
-      entry.handle.dataset.size = String(handle.value ?? 0);
+      data(entry.handle, 'size', String(handle.value ?? 0));
       // Read-only hooks: the handle's anchor on its edge and its line (world), so a test can measure the pointer-true scale there.
-      entry.handle.dataset.anchor = JSON.stringify(handle.anchor);
-      entry.handle.dataset.dir = JSON.stringify(handle.dir);
-      entry.handle.toggleAttribute('data-single', Boolean(handle.single));
-      entry.handle.toggleAttribute('data-held', Boolean(handle.held));
-      entry.letter.textContent = handle.single ? '' : id.toUpperCase();
-      entry.handle.setAttribute('aria-label', handle.single ? 'Drag out for a fillet, back past the edge for a chamfer' : `Drag to size side ${id.toUpperCase()}; back past the edge for a chamfer`);
-      entry.guide.setAttribute('x1', origin.x); entry.guide.setAttribute('y1', origin.y);
-      entry.guide.setAttribute('x2', at.x); entry.guide.setAttribute('y2', at.y);
-      entry.anchorDot.setAttribute('cx', origin.x); entry.anchorDot.setAttribute('cy', origin.y);
-      for (const circle of [entry.hit, entry.disc]) { circle.setAttribute('cx', at.x); circle.setAttribute('cy', at.y); }
-      entry.letter.setAttribute('x', at.x);
-      entry.letter.setAttribute('y', at.y + 3.5);
+      data(entry.handle, 'anchor', JSON.stringify(handle.anchor));
+      data(entry.handle, 'dir', JSON.stringify(handle.dir));
+      flag(entry.handle, 'data-single', Boolean(handle.single));
+      flag(entry.handle, 'data-held', Boolean(handle.held));
+      words(entry.letter, handle.single ? '' : id.toUpperCase());
+      attr(entry.handle, 'aria-label', handle.single ? 'Drag out for a fillet, back past the edge for a chamfer' : `Drag to size side ${id.toUpperCase()}; back past the edge for a chamfer`);
+      attr(entry.guide, 'x1', origin.x); attr(entry.guide, 'y1', origin.y);
+      attr(entry.guide, 'x2', at.x); attr(entry.guide, 'y2', at.y);
+      attr(entry.anchorDot, 'cx', origin.x); attr(entry.anchorDot, 'cy', origin.y);
+      for (const circle of [entry.hit, entry.disc]) { attr(circle, 'cx', at.x); attr(circle, 'cy', at.y); }
+      attr(entry.letter, 'x', at.x);
+      attr(entry.letter, 'y', at.y + 3.5);
       // Two small chevrons beside the disc, pointing along the line both ways.
       const tip = (sign, offset) => ({ x: at.x + unit.x * sign * offset, y: at.y + unit.y * sign * offset });
       const wing = (centre, sign) => {
         const back = { x: centre.x - unit.x * sign * 3.2, y: centre.y - unit.y * sign * 3.2 };
         return `M${(back.x - unit.y * 3.2).toFixed(1)},${(back.y + unit.x * 3.2).toFixed(1)}L${centre.x.toFixed(1)},${centre.y.toFixed(1)}L${(back.x + unit.y * 3.2).toFixed(1)},${(back.y - unit.x * 3.2).toFixed(1)}`;
       };
-      entry.arrows.setAttribute('d', wing(tip(1, 13), 1) + wing(tip(-1, 13), -1));
-      entry.text.textContent = handle.label ?? '';
-      entry.text.setAttribute('x', at.x + 16);
-      entry.text.setAttribute('y', at.y + 4);
+      attr(entry.arrows, 'd', wing(tip(1, 13), 1) + wing(tip(-1, 13), -1));
+      words(entry.text, String(handle.label ?? ''));
+      attr(entry.text, 'x', at.x + 16);
+      attr(entry.text, 'y', at.y + 4);
       // The typed field at this handle shows its value instead of the label (`fieldAt`).
       const labelled = Boolean(handle.label) && state.fieldAt !== id;
-      entry.text.toggleAttribute('hidden', !labelled);
+      flag(entry.text, 'hidden', !labelled);
       spots[id] = { x: at.x, y: at.y, away: unit };
       boxes.push({ left: at.x - 18, top: at.y - 18, width: 36, height: 36 }, { left: origin.x - 6, top: origin.y - 6, width: 12, height: 12 });
       for (const f of [0.33, 0.66]) boxes.push({ left: origin.x + (at.x - origin.x) * f - 5, top: origin.y + (at.y - origin.y) * f - 5, width: 10, height: 10 });

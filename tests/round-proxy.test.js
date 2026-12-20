@@ -236,3 +236,25 @@ test('what the proxy cannot draw falls back (null reason): variable radius, too 
   // An edge that is not on the model.
   assert.match(buildRoundProxy(mesh, round([{ a: [1, 2, 3], m: [1, 2, 4], b: [1, 2, 5] }])).reason, /not found/);
 });
+
+test('a cached selection follows new sizes, kind, edge grouping and input mesh', () => {
+  const mesh = run([box]);
+  const [first, second] = mesh.edges;
+  const feature = round([first], { sets: [{ edges: [ref(second)], size: 3 }] });
+  const old = buildRoundProxy(mesh, feature);
+  const saved = structuredClone(old);
+  assert.equal(old.count, 2);
+  for (const change of [
+    { size: 4, sets: [{ edges: [ref(second)], size: 1 }] },
+    { kind: 'chamfer', size: 3, size2: 1 },
+    { edges: [ref(second)], sets: [{ edges: [ref(first)], size: 3 }] },
+    { edges: [ref(second), ref(first)], sets: [] },
+  ]) {
+    Object.assign(feature, change);
+    const next = buildRoundProxy(mesh, feature);
+    assert.equal(next.count, 2);
+    assert.deepEqual(next, buildRoundProxy(structuredClone(mesh), feature));
+    assert.deepEqual(old, saved);
+  }
+  assert.match(buildRoundProxy(run([cylinder]), feature).reason, /not found/);
+});

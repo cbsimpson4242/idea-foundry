@@ -99,6 +99,12 @@ export function createGizmoField(container, { onInput = () => {}, onTab = () => 
   });
 
   const letGo = () => { if (root.contains(document.activeElement)) document.activeElement.blur(); };
+  // Live drag frames repeat the same slots with new values: write only what changed, so an unchanged pill does not dirty style
+  // and layout. Read the current pill size with the container so changes to font metrics are reflected too.
+  const data = (element, key, value) => { if (value == null) { if (key in element.dataset) delete element.dataset[key]; } else if (element.dataset[key] !== value) element.dataset[key] = value; };
+  const words = (element, value) => { if (element.textContent !== value) element.textContent = value; };
+  const attr = (element, name, value) => { if (element.getAttribute(name) !== value) element.setAttribute(name, value); };
+  const width = (input) => { const value = `${fieldWidth(input.value)}ch`; if (input.style.width !== value) input.style.width = value; };
   function update(next) {
     const was = state?.key ?? null;
     state = next && next.anchor && next.slots?.length ? next : null;
@@ -111,30 +117,32 @@ export function createGizmoField(container, { onInput = () => {}, onTab = () => 
       return;
     }
     const live = state.mode === 'live';
-    root.dataset.mode = live ? 'live' : 'edit';
-    root.dataset.key = state.key ?? '';
+    data(root, 'mode', live ? 'live' : 'edit');
+    data(root, 'key', String(state.key ?? ''));
     if (live) letGo();
     state.slots.forEach((spec, index) => {
       const entry = slot(index);
       const { input } = entry;
-      entry.label.hidden = false;
-      entry.letter.textContent = spec.letter ?? '';
-      if ([0, 1, 2].includes(spec.axis)) entry.letter.dataset.axis = String(spec.axis); else delete entry.letter.dataset.axis;
-      entry.unit.textContent = unitSuffix(spec.unit);
-      input.dataset.unit = spec.unit ?? '';
+      if (entry.label.hidden) entry.label.hidden = false;
+      words(entry.letter, String(spec.letter ?? ''));
+      data(entry.letter, 'axis', [0, 1, 2].includes(spec.axis) ? String(spec.axis) : null);
+      words(entry.unit, unitSuffix(spec.unit));
+      data(input, 'unit', String(spec.unit ?? ''));
       const text = spec.text ?? '';
       // Never fight keystrokes: while the field is being typed in, what was typed is what the panel was given.
       if (!(document.activeElement === input && entry.dirty) && input.value !== text) input.value = text;
-      input.style.width = `${fieldWidth(input.value)}ch`;
-      input.readOnly = live || Boolean(spec.readOnly);
-      input.tabIndex = live ? -1 : 0;
-      input.setAttribute('aria-label', spec.label ?? 'Value');
-      input.setAttribute('aria-invalid', String(Boolean(spec.invalid)));
+      width(input);
+      const readOnly = live || Boolean(spec.readOnly);
+      if (input.readOnly !== readOnly) input.readOnly = readOnly;
+      const tab = live ? -1 : 0;
+      if (input.tabIndex !== tab) input.tabIndex = tab;
+      attr(input, 'aria-label', String(spec.label ?? 'Value'));
+      attr(input, 'aria-invalid', String(Boolean(spec.invalid)));
       // A locked value (typed while drawing a sketch: sketch-ui.js) holds while the pointer steers the others.
-      if (spec.locked) entry.label.dataset.locked = 'true'; else delete entry.label.dataset.locked;
+      data(entry.label, 'locked', spec.locked ? 'true' : null);
     });
-    for (let index = state.slots.length; index < slots.length; index++) slots[index].label.hidden = true;
-    root.hidden = false;
+    for (let index = state.slots.length; index < slots.length; index++) if (!slots[index].label.hidden) slots[index].label.hidden = true;
+    if (root.hidden) root.hidden = false;
     const area = { width: container.clientWidth, height: container.clientHeight };
     const size = { width: root.offsetWidth, height: root.offsetHeight };
     const box = container.getBoundingClientRect();
@@ -143,8 +151,9 @@ export function createGizmoField(container, { onInput = () => {}, onTab = () => 
       return { left: rect.left - box.left, top: rect.top - box.top, width: rect.width, height: rect.height };
     }).filter((rect) => rect.width > 0 && rect.height > 0) : [];
     const spot = placeLabel(state.anchor, pillOffsets(state.anchor.away, size), area.width, area.height, [...(state.avoid ?? []), ...overlays], { size });
-    root.style.left = `${Math.round(spot.left)}px`;
-    root.style.top = `${Math.round(spot.top)}px`;
+    const left = `${Math.round(spot.left)}px`, top = `${Math.round(spot.top)}px`;
+    if (root.style.left !== left) root.style.left = left;
+    if (root.style.top !== top) root.style.top = top;
   }
 
   function focus(index = 0) {

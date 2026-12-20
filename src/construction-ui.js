@@ -515,6 +515,9 @@ export function renderPlane(state, { unavailable, fx, items }) {
 // Names float over their planes; picked and hovered vertices get a dot. Reused elements, no churn.
 export function placePlaneLabels() {
   const { labels, dots } = planeLabelState;
+  // Nothing to float and nothing left from before (every frame outside the plane command, a round drag's included): no queries,
+  // no layout reads.
+  if (!labels.length && !dots.length && !planeLabelHost.firstElementChild) return;
   const area = { width: container.clientWidth, height: container.clientHeight };
   const sync = (selector, wanted, build) => {
     const existing = [...planeLabelHost.querySelectorAll(selector)];

@@ -23,7 +23,7 @@
 // else (a variable radius, another surface, more than MAX_PROXY_REGIONS edges after the tangent chain) gives null with a reason:
 // the session then previews as before, exactly only.
 import { chamferTypeOf, edgeMatches, radiusTypeOf, roundSets } from './round.js';
-import { add, conicPoint, cross, dot, length, scale, sectionConic, sub, unit } from './round-section.js';
+import { add, conicPoint, cross, dot, length, rimSection, scale, sectionConic, sub, unit } from './round-section.js';
 import { tangentChain } from './edge-chain.js';
 import { MAX_INSTANT_REGIONS, REGION_TYPE, packRegions } from './instant-preview.js';
 
@@ -34,18 +34,36 @@ const TWO_PI = Math.PI * 2;
 const FACE_TOLERANCE = 0.15;
 const LINE_SEGMENTS_PER_TURN = 192;
 
-// One strip triangle, wound counter-clockwise seen from where its normals point (three.js draws front faces only).
-function pushTriangle(strip, points, normals) {
-  const [p0, p1, p2] = points;
-  const facing = dot(cross(sub(p1, p0), sub(p2, p0)), add(add(normals[0], normals[1]), normals[2]));
-  const order = facing < 0 ? [0, 2, 1] : [0, 1, 2];
-  for (const at of order) { strip.positions.push(...points[at]); strip.normals.push(...normals[at]); }
+// A strip has two triangles per quad, plus a fan at each open concave end.
+// Allocate it once and emit directly in the winding Three.js expects.
+function makeStrip(quads, caps, own) {
+  const size = (2 * quads + caps) * 9;
+  return { positions: new Float32Array(size), normals: new Float32Array(size), offset: 0, own, lines: [] };
 }
-// A quad of the strip from section sample i to i + 1 between two rails or rings.
-const pushQuad = (strip, [a0, b0, b1, a1], [n0, m0, m1, n1]) => {
-  pushTriangle(strip, [a0, b0, b1], [n0, m0, m1]);
-  pushTriangle(strip, [a0, b1, a1], [n0, m1, n1]);
-};
+
+function vertex(strip, point, normal) {
+  const i = strip.offset;
+  strip.positions[i] = point[0]; strip.positions[i + 1] = point[1]; strip.positions[i + 2] = point[2];
+  strip.normals[i] = normal[0]; strip.normals[i + 1] = normal[1]; strip.normals[i + 2] = normal[2];
+  strip.offset += 3;
+}
+
+function pushTriangle(strip, a, b, c, na, nb, nc) {
+  // dot(cross(b - a, c - a), na + nb + nc), without scratch vectors for every triangle.
+  const x = b[0] - a[0], y = b[1] - a[1], z = b[2] - a[2];
+  const u = c[0] - a[0], v = c[1] - a[1], w = c[2] - a[2];
+  const facing = (y * w - z * v) * (na[0] + nb[0] + nc[0])
+    + (z * u - x * w) * (na[1] + nb[1] + nc[1])
+    + (x * v - y * u) * (na[2] + nb[2] + nc[2]);
+  vertex(strip, a, na);
+  if (facing < 0) { vertex(strip, c, nc); vertex(strip, b, nb); }
+  else { vertex(strip, b, nb); vertex(strip, c, nc); }
+}
+
+function pushQuad(strip, a, b, c, d, na, nb, nc, nd) {
+  pushTriangle(strip, a, b, c, na, nb, nc);
+  pushTriangle(strip, a, c, d, na, nc, nd);
+}
 const perpendicular = (vector, axis) => sub(vector, scale(axis, dot(vector, axis)));
 
 // The two setbacks of one edge for a set's sizes. `alpha` is the wedge between the faces, `k` the fillet setback factor.
@@ -101,7 +119,7 @@ function endPlane(mesh, body, vertex, outward, skip) {
 
 // The section curve of a round from T1 to T2 in the section plane spanned by u1 and u2 (vectors from the corner), with its normals
 // pointing out of the material (towards the corner). -> { points, normals } (arrays of 3-vectors).
-export function sectionCurve(kind, u1, u2, s1, s2) {
+export function sectionCurve(kind, u1, u2, s1, s2, weight = 1) {
   const t1 = scale(u1, s1), t2 = scale(u2, s2);
   if (kind === 'chamfer') {
     const run = sub(t2, t1);
@@ -110,7 +128,7 @@ export function sectionCurve(kind, u1, u2, s1, s2) {
     if (dot(normal, scale(t1, -1)) < 0) normal = scale(normal, -1);
     return { points: [t1, t2], normals: [normal, normal] };
   }
-  const conic = sectionConic(u1, u2, s1, s2);
+  const conic = sectionConic(u1, u2, s1, s2, weight);
   const plane = unit(cross(conic.major, conic.minor));
   const segments = Math.max(4, Math.min(24, Math.ceil(conic.theta / (Math.PI / 32))));
   const points = [], normals = [];
@@ -137,26 +155,27 @@ function dualRows(u1, u2, s1, s2) {
 // A fan of triangles closing the section at one end of a concave round (corner first, then the section's points), all with the
 // normal `normal` (out of the added material).
 function pushCap(strip, corner, points, normal) {
-  for (let i = 0; i + 1 < points.length; i++) pushTriangle(strip, [corner, points[i], points[i + 1]], [normal, normal, normal]);
+  for (let i = 0; i + 1 < points.length; i++) pushTriangle(strip, corner, points[i], points[i + 1], normal, normal, normal);
 }
 
 // One edge's region and strip. -> { region, strip } or { reason }. `own` is the region's number (1-based) that the strip is not
 // cut by; a concave edge has no region (region null) and its strip is cut by every region of the round (own 0).
-function edgeProxy(mesh, record, round, set, own, circles) {
+function edgeProxy(mesh, record, round, set, own, prepared) {
   if (typeof record.convex !== 'boolean') return { reason: 'edge without a side' };
   const concave = !record.convex;
   if (!Array.isArray(record.u) || record.u.length !== 2) return { reason: 'edge without face directions' };
-  const faces = (record.faces ?? []).map((at) => mesh.faces.find((face) => face.body === record.body && face.index === at));
+  const { faces, circle } = prepared;
   if (faces.length !== 2 || faces.some((face) => !face)) return { reason: 'edge faces not found' };
   const [uA, uB] = record.u.map(unit);
   const alpha = Math.acos(Math.max(-1, Math.min(1, dot(uA, uB))));
   if (!(Math.sin(alpha) > 1e-3)) return { reason: 'faces meet tangentially' };
   const setbacks = roundSetbacks(round, set, { alpha, k: record.k });
   if (!setbacks || !setbacks.every((value) => Number.isFinite(value) && value > 0)) return { reason: 'sizes this preview cannot draw' };
-  const [sA, sB] = setbacks;
-  // A two-size fillet on an inside edge is the kernel's exact elliptical fill (round-elliptic.js), fused on rather than cut: this
-  // preview does not draw it, so it previews exactly (every finished build shown while a handle is dragged).
-  if (concave && round.kind === 'fillet' && Math.abs(sA - sB) > 1e-9 * Math.max(sA, sB)) return { reason: 'two sizes on an inside edge' };
+  const rim = concave && round.kind === 'fillet' && radiusTypeOf(round) === 'constant' && record.rimRoom;
+  const held = rim ? rimSection(rim, ...setbacks) : null;
+  const [sA, sB] = held ? [held.a, held.b] : setbacks;
+  // Without measured rims a two-size inside blend still needs exact trimming.
+  if (!rim && concave && round.kind === 'fillet' && Math.abs(sA - sB) > 1e-9 * Math.max(sA, sB)) return { reason: 'two sizes on an inside edge' };
   const conicWeight = round.kind === 'fillet' ? 2 * (1 - Math.cos(alpha)) : 0; // 4 sin²(alpha/2)
   const tolerance = Math.max(FACE_TOLERANCE, 0.02 * Math.max(sA, sB));
   const e0 = tolerance / (sA * Math.sin(alpha));
@@ -169,9 +188,11 @@ function edgeProxy(mesh, record, round, set, own, circles) {
     const tangent = unit(sub(record.b, record.a));
     const middle = scale(add(record.a, record.b), 0.5);
     const { g0, g2 } = dualRows(uA, uB, sA, sB);
-    const skip = new Set(record.faces);
-    const start = endPlane(mesh, record.body, record.a, scale(tangent, -1), skip);
-    const end = endPlane(mesh, record.body, record.b, tangent, skip);
+    if (!prepared.ends) {
+      const skip = new Set(record.faces);
+      prepared.ends = [endPlane(mesh, record.body, record.a, scale(tangent, -1), skip), endPlane(mesh, record.body, record.b, tangent, skip)];
+    }
+    const [start, end] = prepared.ends;
     const span = length(sub(record.b, record.a));
     const section = outward(sectionCurve(round.kind, uA, uB, sA, sB));
     const region = {
@@ -182,11 +203,12 @@ function edgeProxy(mesh, record, round, set, own, circles) {
     // Each section point runs along the edge from the start plane to the end plane.
     const reachOf = (plane, point) => { const facing = dot(plane.normal, tangent); return Math.abs(facing) < 1e-9 ? 0 : (plane.offset - dot(plane.normal, point)) / facing; };
     const rails = section.points.map((offset) => { const point = add(middle, offset); return [add(point, scale(tangent, reachOf(start, point))), add(point, scale(tangent, reachOf(end, point)))]; });
-    const strip = { positions: [], normals: [], own, lines: [] };
+    const openEnds = concave ? Number(!start.wall) + Number(!end.wall) : 0;
+    const strip = makeStrip(rails.length - 1, openEnds * (rails.length - 1), own);
     for (let i = 0; i + 1 < rails.length; i++) {
       const [a0, a1] = rails[i], [b0, b1] = rails[i + 1];
       const [n0, n1] = [section.normals[i], section.normals[i + 1]];
-      pushQuad(strip, [a0, b0, b1, a1], [n0, n1, n1, n0]);
+      pushQuad(strip, a0, b0, b1, a1, n0, n1, n1, n0);
     }
     const last = rails.length - 1;
     strip.lines.push(...rails[0][0], ...rails[0][1], ...rails[last][0], ...rails[last][1]);
@@ -202,7 +224,6 @@ function edgeProxy(mesh, record, round, set, own, circles) {
   }
   if (record.curve !== 'CIRCLE') return { reason: 'edge that is neither straight nor circular' };
   if (!faces.every((face) => ['PLANE', 'CYLINDRE', 'CONE'].includes(face.surface ?? (face.plane ? 'PLANE' : null)))) return { reason: 'circular edge on a face that is not flat, cylindrical or conical' };
-  const circle = circles.get(record.key) ?? fitCircle(record.points ?? []);
   if (!circle || !(circle.radius > 1e-6)) return { reason: 'circle not found' };
   const centre = circle.center;
   const axis = unit(circle.axis);
@@ -219,7 +240,7 @@ function edgeProxy(mesh, record, round, set, own, circles) {
   const in2d = (vector) => [dot(vector, radialMid), dot(vector, axis), 0];
   const [a2, b2] = [in2d(uA), in2d(uB)];
   if (Math.abs(length(a2) - 1) > 1e-3 || Math.abs(length(b2) - 1) > 1e-3) return { reason: 'faces do not run in the section plane' };
-  const section = outward(sectionCurve(round.kind, unit(a2), unit(b2), sA, sB));
+  const section = outward(sectionCurve(round.kind, unit(a2), unit(b2), sA, sB, held?.weight));
   // A revolved section must stay on the near side of the axis it turns about (round-elliptic.js refuses it too).
   if (section.points.some((point) => R + point[0] <= 1e-6 * R)) return { reason: 'the round reaches the axis of the edge' };
   const { g0, g2 } = dualRows(unit(a2), unit(b2), sA, sB);
@@ -246,37 +267,50 @@ function edgeProxy(mesh, record, round, set, own, circles) {
   const outer = R + Math.max(0, ...section.points.map((point) => point[0]));
   const perTurn = Math.min(LINE_SEGMENTS_PER_TURN * 2, Math.max(48, Math.ceil(Math.PI / Math.sqrt((2 * 0.005) / outer))));
   const stations = Math.max(2, Math.ceil((perTurn * sweep) / TWO_PI));
-  const placed = (step) => {
-    const angle = closed ? (TWO_PI * step) / stations : (sweep * step) / stations;
-    const radial = add(scale(xd, Math.cos(angle)), scale(yd, Math.sin(angle)));
-    return {
-      points: section.points.map(([x, y]) => add(centre, add(scale(radial, R + x), scale(axis, y)))),
-      normals: section.normals.map(([x, y]) => unit(add(scale(radial, x), scale(axis, y)))),
-    };
-  };
-  const rings = [];
-  for (let step = 0; step <= stations; step++) rings.push(placed(step));
-  const strip = { positions: [], normals: [], own, lines: [] };
+  // Reuse two ring buffers while sweeping the section. Only the end caps need the first ring.
   const lastSample = section.points.length - 1;
+  const strip = makeStrip(stations * lastSample, concave && !closed ? 2 * lastSample : 0, own);
+  const ring = () => ({ points: section.points.map(() => [0, 0, 0]), normals: section.normals.map(() => [0, 0, 0]) });
+  function place(target, step) {
+    const angle = (sweep * step) / stations;
+    const radial = add(scale(xd, Math.cos(angle)), scale(yd, Math.sin(angle)));
+    for (let i = 0; i <= lastSample; i++) {
+      const p = target.points[i], n = target.normals[i];
+      const point = section.points[i], normal = section.normals[i];
+      for (let k = 0; k < 3; k++) {
+        p[k] = centre[k] + (radial[k] * (R + point[0]) + axis[k] * point[1]);
+        n[k] = radial[k] * normal[0] + axis[k] * normal[1];
+      }
+      const factor = 1 / length(n);
+      for (let k = 0; k < 3; k++) n[k] *= factor;
+    }
+    return target;
+  }
+  const firstRing = place(ring(), 0);
+  let here = firstRing, next = ring();
   for (let step = 0; step < stations; step++) {
-    const here = rings[step], next = rings[step + 1];
+    place(next, step + 1);
     for (let i = 0; i < lastSample; i++) {
-      pushQuad(strip, [here.points[i], next.points[i], next.points[i + 1], here.points[i + 1]], [here.normals[i], next.normals[i], next.normals[i + 1], here.normals[i + 1]]);
+      pushQuad(strip, here.points[i], next.points[i], next.points[i + 1], here.points[i + 1],
+        here.normals[i], next.normals[i], next.normals[i + 1], here.normals[i + 1]);
     }
     strip.lines.push(...here.points[0], ...next.points[0], ...here.points[lastSample], ...next.points[lastSample]);
+    const spare = here;
+    here = next;
+    next = !closed && step === 0 ? ring() : spare;
   }
   if (!closed) {
-    for (const ring of [rings[0], rings[stations]]) for (let i = 0; i < lastSample; i++) strip.lines.push(...ring.points[i], ...ring.points[i + 1]);
+    for (const ring of [firstRing, here]) for (let i = 0; i < lastSample; i++) strip.lines.push(...ring.points[i], ...ring.points[i + 1]);
   }
   if (concave) {
     if (!closed) {
       // The ends of an arc: the section closed in the radial half-plane at each end, facing along the arc away from it.
       const at = (angle) => add(centre, add(scale(xd, R * Math.cos(angle)), scale(yd, R * Math.sin(angle))));
       const along = (angle) => add(scale(xd, -Math.sin(angle)), scale(yd, Math.cos(angle)));
-      pushCap(strip, at(0), rings[0].points, scale(along(0), -1));
-      pushCap(strip, at(sweep), rings[stations].points, along(sweep));
+      pushCap(strip, at(0), firstRing.points, scale(along(0), -1));
+      pushCap(strip, at(sweep), here.points, along(sweep));
     }
-    return { region: null, strip };
+    return { region: null, strip, held };
   }
   return { region, strip };
 }
@@ -284,12 +318,18 @@ function edgeProxy(mesh, record, round, set, own, circles) {
 // The edge records a round's sets name on the model before it, with each edge's tangent chain when Tangent Chain is on
 // (OpenCascade rounds the whole chain), each with the set it takes its sizes from. -> { edges: [{ record, set }] } or { reason }.
 export function roundEdges(mesh, round) {
+  const sets = roundSets(round);
+  const found = resolveEdges(mesh, round, sets);
+  return found.reason ? found : { edges: found.edges.map(({ record, index }) => ({ record, set: sets[index] })) };
+}
+
+function resolveEdges(mesh, round, sets) {
   const records = (mesh?.edges ?? []).filter((edge) => edge.body === round.body);
   const chainSource = (mesh?.selectionEdges?.length ? mesh.selectionEdges : mesh?.edges ?? []).filter((edge) => edge.body === round.body);
   const byKey = new Map(records.map((edge) => [edge.key, edge]));
   const taken = new Set();
   const edges = [];
-  for (const set of roundSets(round)) {
+  for (const [index, set] of sets.entries()) {
     for (const reference of set.edges ?? []) {
       const matches = records.filter((edge) => edgeMatches(edge, reference));
       if (matches.length !== 1) return { reason: 'edge not found on the model' };
@@ -299,38 +339,76 @@ export function roundEdges(mesh, round) {
         const record = byKey.get(key);
         if (!record) return { reason: 'the tangent chain runs over an edge that cannot be rounded' };
         taken.add(key);
-        edges.push({ record, set });
+        edges.push({ record, index });
       }
     }
   }
   return { edges };
 }
 
+// A kernel mesh is immutable. Keep only the most recent selection on it, including the
+// grouping and order of its sets. Sizes, angles and the round kind stay live on every call.
+const selections = new WeakMap();
+function prepareSelection(mesh, round, sets) {
+  const key = JSON.stringify([round.body, round.chain !== false, sets.map((set) => set.edges)]);
+  const previous = selections.get(mesh);
+  if (previous?.key === key) return previous.value;
+  const value = resolveEdges(mesh, round, sets);
+  if (!value.reason) {
+    if (!value.edges.length) value.reason = 'no edges';
+    else if (value.edges.length > MAX_PROXY_REGIONS) value.reason = `more than ${MAX_PROXY_REGIONS} edges`;
+    else {
+      const circles = new Map((mesh.selectionEdges ?? []).filter((edge) => edge.body === round.body && edge.circle).map((edge) => [edge.key, edge.circle]));
+      for (const item of value.edges) {
+        const { record } = item;
+        item.faces = (record.faces ?? []).map((at) => mesh.faces.find((face) => face.body === record.body && face.index === at));
+        if (record.curve === 'CIRCLE') item.circle = circles.get(record.key) ?? fitCircle(record.points ?? []);
+      }
+    }
+  }
+  selections.set(mesh, { key, value });
+  return value;
+}
+
+// Copy directly to the final buffers. A curved fillet can have tens of thousands
+// of coordinates per frame. Avoid flattening them into temporary JS arrays.
+function packStrips(strips, key) {
+  const length = strips.reduce((total, strip) => total + strip[key].length, 0);
+  const positions = new Float32Array(length);
+  const normals = key === 'positions' ? new Float32Array(length) : null;
+  const own = new Float32Array(length / 3);
+  let offset = 0;
+  for (const strip of strips) {
+    positions.set(strip[key], offset);
+    if (normals) normals.set(strip.normals, offset);
+    own.fill(strip.own, offset / 3, (offset + strip[key].length) / 3);
+    offset += strip[key].length;
+  }
+  return normals ? { positions, normals, own } : { positions, own };
+}
+
 // The instant preview of `round` on `mesh` (the model before it). -> { kind: 'round', body, count, regions: Float32Array,
 // surface: { positions, normals, own }, lines: { positions, own } } or { reason } when it cannot be drawn.
 export function buildRoundProxy(mesh, round) {
   if (!mesh?.faces?.length || !round || !['fillet', 'chamfer'].includes(round.kind)) return { reason: 'nothing to round' };
-  const found = roundEdges(mesh, round);
-  if (found.reason) return found;
-  if (!found.edges.length) return { reason: 'no edges' };
-  if (found.edges.length > MAX_PROXY_REGIONS) return { reason: `more than ${MAX_PROXY_REGIONS} edges` };
-  const circles = new Map((mesh.selectionEdges ?? []).filter((edge) => edge.body === round.body && edge.circle).map((edge) => [edge.key, edge.circle]));
+  const sets = roundSets(round);
+  const found = prepareSelection(mesh, round, sets);
+  if (found.reason) return { reason: found.reason };
   const regions = [];
   const strips = [];
-  for (const { record, set } of found.edges) {
-    const made = edgeProxy(mesh, record, round, set, regions.length + 1, circles);
+  let rimHeld = false;
+  for (const item of found.edges) {
+    const made = edgeProxy(mesh, item.record, round, sets[item.index], regions.length + 1, item);
     if (made.reason) return { reason: made.reason };
     if (made.region) regions.push(made.region);
     strips.push(made.strip);
+    if (made.held) rimHeld = true;
   }
-  const join = (key) => Float32Array.from(strips.flatMap((strip) => strip[key]));
-  const surfaceOwn = Float32Array.from(strips.flatMap((strip) => new Array(strip.positions.length / 3).fill(strip.own)));
-  const lineOwn = Float32Array.from(strips.flatMap((strip) => new Array(strip.lines.length / 3).fill(strip.own)));
   return {
     // The round session tints the faces a round made (render.js roundTint); the proxy's new faces are tinted the same.
-    kind: 'round', body: round.body, count: regions.length, regions: packRegions(regions), shapes: regions, tint: true,
-    surface: { positions: join('positions'), normals: join('normals'), own: surfaceOwn },
-    lines: { positions: join('lines'), own: lineOwn },
+    kind: 'round', ...(rimHeld ? { rimHeld } : {}), body: round.body, count: regions.length, regions: packRegions(regions), shapes: regions, tint: true,
+    surface: packStrips(strips, 'positions'),
+    lines: packStrips(strips, 'lines'),
   };
 }
 

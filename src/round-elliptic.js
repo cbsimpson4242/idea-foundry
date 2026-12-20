@@ -13,7 +13,7 @@
 // and the kernel fuses it to the body. Its two flat sides lie exactly on the two faces of the edge, so the
 // fuse leaves the faces trimmed back to where the ellipse touches them.
 import { DistanceQuery, Vector, assembleWire, basicFaceExtrusion, makeEllipseArc, makeFace, makeLine, makePolygon, makeVertex, revolution } from 'replicad';
-import { add, conicPoint, cross, dot, length, scale, sectionConic, sub, unit } from './round-section.js';
+import { add, conicPoint, cross, dot, length, rimSection, scale, sectionConic, sub, unit } from './round-section.js';
 
 const TWO_PI = Math.PI * 2;
 const REACH_TOLERANCE = 1e-5;
@@ -177,7 +177,9 @@ export function reachMessage(over, sizes, k = 1, crowd = 'this edge', reason = '
 // one (cut it); the caller frees `tool`.
 export function buildEllipticTool(frame, s1, s2, ends = []) {
   const [u1, u2] = frame.u;
-  const conic = sectionConic(u1, u2, s1, s2);
+  const held = rimSection(frame.rimRoom, s1, s2);
+  if (held) { s1 = held.a; s2 = held.b; }
+  const conic = sectionConic(u1, u2, s1, s2, held?.weight);
   // Where the blend touches each face must lie on that face: a size that runs off the face is refused, saying which side (0: A along
   // face A, 1: B along face B) and the largest setback along it that stays on the face (reachRefusal).
   // At a slanted end of an inside edge the fill stops on the end plane, so the touch point is slid along the edge onto it.
@@ -213,7 +215,7 @@ export function buildEllipticTool(frame, s1, s2, ends = []) {
     const radial = unit(sub(frame.middle, centre));
     const across = (vector) => dot(add(sub(frame.middle, centre), vector), radial);
     const clear = (first, second) => {
-      const section = sectionConic(u1, u2, first, second);
+      const section = sectionConic(u1, u2, first, second, held?.weight);
       const points = [section.t1, section.t2];
       for (let step = 0; step <= 16; step++) points.push(conicPoint(section, section.start + (section.end - section.start) * step / 16));
       return points.every((vector) => across(vector) >= 1e-6 * radius);
@@ -237,7 +239,7 @@ export function buildEllipticTool(frame, s1, s2, ends = []) {
   };
   if (!frame.convex) {
     const tool = fillTool(frame, conic, size, ends);
-    return { tool, blend: nearest(tool, add(frame.middle, conicPoint(conic, (conic.start + conic.end) / 2))), area: conic.area, conic, fill: true };
+    return { tool, blend: nearest(tool, add(frame.middle, conicPoint(conic, (conic.start + conic.end) / 2))), area: conic.area, conic, fill: true, held };
   }
   const margin = frame.kind === 'CIRCLE' ? Math.min(0.5 * size + 0.05, 0.5 * frame.circle.radius) : 0.5 * size + 0.05;
   const origin = frame.kind === 'LINE' ? sub(frame.a, scale(frame.tangent, size + 0.1)) : frame.middle;

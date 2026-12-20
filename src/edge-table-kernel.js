@@ -167,6 +167,45 @@ function edgeFrame(tangent, sides) {
   return { faces: [first.face, second.face], u: [first.u, second.u], n: [first.n, second.n], convex: dot3(first.u, second.n) < 0, k: setbackFactor(first.u, second.u) };
 }
 
+// For a stem meeting a flat annulus, both faces have an unambiguous opposite
+// rim. Measure the trimmed faces outside the surface cache: a later cut can change
+// a rim without changing the underlying cylinder, plane or shared edge.
+function rimFrame(frame, indices, faceAt) {
+  const result = { ...frame, faces: frame.faces.map((side) => indices[side]) };
+  if (frame.convex || !frame.circle?.closed) return result;
+  const { centre, axis, radius } = frame.circle;
+  const radial = unit3(frame.middle.map((v, i) => v - centre[i]));
+  const room = [];
+  for (const [side, index] of result.faces.entries()) {
+    const face = faceAt(index);
+    const flat = face.geomType === 'PLANE';
+    if (flat ? dot3(frame.u[side], radial) < 1 - 1e-8
+      : face.geomType !== 'CYLINDRE' || Math.abs(dot3(frame.u[side], axis)) < 1 - 1e-8) return result;
+    const edges = shapeEdges(face);
+    try {
+      let count = 0;
+      for (const edge of edges) {
+        const curve = curveOf(edge);
+        try {
+          if (!flat && curve.kind === 'LINE') continue; // cylinder seam
+          if (curve.kind !== 'CIRCLE') return result;
+          const rim = circleOfCurve(curve);
+          if (!rim.closed || Math.abs(dot3(rim.axis, axis)) < 1 - 1e-8) return result;
+          const delta = rim.centre.map((v, i) => v - centre[i]);
+          const span = flat ? rim.radius - radius : dot3(delta, frame.u[side]);
+          const off = flat ? delta : delta.map((v, i) => v - span * frame.u[side][i]);
+          if (Math.hypot(...off) > 1e-6 || (!flat && Math.abs(rim.radius - radius) > 1e-6)) return result;
+          if (span > 1e-6) room[side] = span;
+          count++;
+        } finally { curve.delete(); }
+      }
+      if (count !== 2 || !room[side]) return result;
+    } finally { free(edges); }
+  }
+  if (Math.abs(dot3(...frame.u)) < 1e-8) result.rimRoom = room;
+  return result;
+}
+
 // How one edge meets its two faces, or null when it cannot be rounded (a curve OpenCascade cannot round, or faces that meet flat).
 // `sides`: the two faces [{ face, props, local }] in body face order (`local`: the edge as it occurs in that face's boundary). The
 // frame's `faces` are sides (0, 1), A first; computeEdgeTable turns them into the body's face indices.
@@ -261,7 +300,7 @@ export function computeEdgeTable(shape, options = {}) {
         const index = edgeIndex(edge);
         if (index < 0) throw new Error('an edge of a face is not an edge of its body');
         isRoundable.add(index);
-        roundable.push({ ...found, edge: index, faceIndices: indices, frame: { ...found.frame, faces: found.frame.faces.map((side) => indices[side]) } });
+        roundable.push({ ...found, edge: index, faceIndices: indices, frame: rimFrame(found.frame, indices, (i) => faces[i]) });
       }
     }
     const all = edges.map((edge, index) => {
@@ -370,7 +409,7 @@ function tablePart(shape, only, { stats = null, cache = null } = {}) {
         () => roundableEdge(edge, indices.map((index, side) => ({ face: faceAt(index), props: () => faceProps(index), local: local[side] })), stats));
       if (!found) continue;
       isRoundable.add(entry.index);
-      roundable.push({ ...found, edge: entry.index, faceIndices: indices, frame: { ...found.frame, faces: found.frame.faces.map((side) => indices[side]) } });
+      roundable.push({ ...found, edge: entry.index, faceIndices: indices, frame: rimFrame(found.frame, indices, faceAt) });
     }
     const rows = new Array(edgeList.length);
     for (const index of new Set([...isRoundable, ...rowsWanted])) {

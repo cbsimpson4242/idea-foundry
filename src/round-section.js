@@ -48,18 +48,29 @@ export function orderFaces(u1, u2) {
   return true;
 }
 
+// Once the contact points reach the rim, reduce the rational quadratic's
+// corner weight. The arc fills more of the triangle while retaining both end
+// tangents. The weight is continuous at first contact and stays positive.
+export function rimSection(room, a, b) {
+  if (!room || (a <= room[0] && b <= room[1])) return null;
+  const ratio = Math.min(1, room[0] / a) * Math.min(1, room[1] / b);
+  return { a: Math.min(room[0], a), b: Math.min(room[1], b), weight: ratio };
+}
+
 // -> { alpha, theta, t1, t2, centre, a, b, major, minor, start, end, circular, area }, all in the
 // frame of the edge point P = 0: t1, t2, centre are vectors from P; `major` and `minor` are
 // orthonormal; the arc is centre + a·cos(w)·major + b·sin(w)·minor for w from `start` to `end`.
-export function sectionConic(u1, u2, s1, s2) {
+export function sectionConic(u1, u2, s1, s2, weight = 1) {
   const cosine = clamp(dot(u1, u2), -1, 1);
   const alpha = Math.acos(cosine);
-  const theta = Math.PI - alpha;
+  // cos(theta/2) is the conic weight. At 1x use the original ellipse exactly.
+  const shape = weight === 1 ? cosine : 1 - (1 - cosine) * weight * weight;
+  const theta = Math.PI - Math.acos(shape);
   const sine = Math.sin(alpha);
   if (!(sine > 1e-6) || !(s1 > 0) || !(s2 > 0)) throw new Error('The faces do not meet at an angle that can be rounded.');
   const t1 = scale(u1, s1);
   const t2 = scale(u2, s2);
-  const centre = scale(add(t1, t2), 1 / (1 + cosine));
+  const centre = scale(add(t1, t2), 1 / (1 + shape));
   const A = sub(t1, centre);
   const B = scale(sub(sub(t2, centre), scale(A, Math.cos(theta))), 1 / Math.sin(theta));
   // The parameter at which |A cos + B sin| is largest is the major axis.

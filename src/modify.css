@@ -39,3 +39,15 @@
 .round-sets { display: flex; flex-wrap: wrap; gap: 2px; }
 .round-sets button, #round-add-set { min-width: 26px; height: 20px; padding: 0 5px; border-color: var(--line-soft); background: #0f0f11; font-size: 11px; }
 .round-sets button[aria-pressed="true"] { border-color: var(--accent); background: #17314b; color: #bfe0ff; }
+/* Radius A/B link: a compact chain on the seam between the A and B rows, at the end of the label column, so it takes no
+   width from the fields. Pressed = linked (whole chain), not pressed = independent (broken chain). */
+#round-panel .round-link-row { position: relative; }
+#round-link { position: absolute; z-index: 1; top: calc(100% - 9px); left: 76px; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border-color: var(--line-soft); border-radius: 50%; background: #0f0f11; color: var(--muted); }
+#round-link[hidden] { display: none; }
+#round-link svg { width: 12px; height: 12px; }
+#round-link[aria-pressed="true"] { border-color: var(--accent); background: #17314b; color: #bfe0ff; }
+#round-link[aria-pressed="true"] .round-link-off, #round-link:not([aria-pressed="true"]) .round-link-on { display: none; }
+#round-link:hover:not(:disabled) { background: #2b2c31; color: var(--text); }
+#round-link[aria-pressed="true"]:hover:not(:disabled) { background: #1d3c5b; }
+#round-link:disabled { opacity: 0.5; }
+#round-panel:has(#round-link:not([hidden])) :is(#round-size-label, #round-size2-label) { padding-right: 16px; }

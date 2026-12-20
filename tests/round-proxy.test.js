@@ -258,3 +258,31 @@ test('a cached selection follows new sizes, kind, edge grouping and input mesh',
   }
   assert.match(buildRoundProxy(run([cylinder]), feature).reason, /not found/);
 });
+
+test('a circular inside fillet fills out continuously beyond the rim and keeps both contacts', () => {
+  const base = [{ ...cylinder, diameter: 180, height: 15 },
+    { ...cylinder, id: 'f2', operation: 'join', diameter: 5, height: 40, lift: 15 }];
+  const mesh = run(base);
+  const foot = mesh.edges.find((edge) => !edge.convex && edge.curve === 'CIRCLE');
+  assert.ok(close(foot.rimRoom[0], 87.5) && close(foot.rimRoom[1], 40));
+  let previous = 0;
+  for (const size of [87.5, 87.6, 100, 120, 180]) {
+    const feature = round([foot], { size, size2: 40 });
+    const exact = run([...base, feature]);
+    assert.ok(exact.volume > previous);
+    previous = exact.volume;
+    assert.equal(exact.bodies.length, 1);
+    const proxy = buildRoundProxy(mesh, feature);
+    assert.equal(Boolean(proxy.rimHeld), size > 87.5);
+    assert.equal(Boolean(exact.roundNotes?.f9?.includes('rim')), size > 87.5);
+    const strip = points(proxy.surface.positions);
+    assert.ok(strip.every(([x, y, z]) => Math.hypot(x, y) <= 90.00001 && z <= 55.00001 && z >= 14.99999));
+    assert.ok(strip.some(([x, y, z]) => close(Math.hypot(x, y), 90) && close(z, 15)));
+    assert.ok(strip.some(([x, y, z]) => close(Math.hypot(x, y), 2.5) && close(z, 55)));
+    const face = exact.faces.find((f) => f.round === 'f9');
+    assert.ok(close(face.bounds.max[2], 55));
+    assert.ok(Math.max(face.bounds.max[0], -face.bounds.min[0]) > 89.9);
+  }
+  const linked = run([...base, round([foot], { size: 100 })]);
+  assert.deepEqual(linked.roundNotes.f9, ['rim']);
+});

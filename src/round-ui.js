@@ -47,6 +47,7 @@ export const roundSize2 = $('#round-size2');
 const roundOk = $('#round-ok');
 const roundCancel = $('#round-cancel');
 const roundKindButtons = [...roundPanel.querySelectorAll('[data-round-kind]')];
+const roundLink = $('#round-link');
 const roundSize2Row = $('#round-size2-row');
 export const roundEnd = $('#round-end');
 const roundEndRow = $('#round-end-row');
@@ -255,6 +256,14 @@ export function renderRound(state, { unavailable, rounding, shownEdges }) {
   roundPanel.dataset.kind = kind;
   const fields = [['a', roundSizeLabel, roundSize], ['b', roundSizeLabel2, roundSize2]];
   const locked = !session || state.pending || unavailable;
+  roundLink.hidden = !session || kind !== 'fillet' || session.radiusType !== 'constant';
+  if (!roundLink.hidden) {
+    const linked = !activeRoundSet(session).touched.b;
+    roundLink.disabled = locked || Boolean(session.drag);
+    roundLink.setAttribute('aria-pressed', String(linked));
+    roundLink.setAttribute('aria-label', 'Link fillet radii');
+    roundLink.title = linked ? 'Unlink radii to adjust A and B independently' : 'Link radii using Radius A';
+  }
   if (session) {
     const set = activeRoundSet(session);
     roundTitle.textContent = kind === 'chamfer' ? 'CHAMFER' : 'FILLET';
@@ -309,9 +318,12 @@ export function renderRound(state, { unavailable, rounding, shownEdges }) {
   // The exact result on screen is a fillet run past a face beside its edge (round-sweep.js): it ends there at a sharp edge, where a
   // rolling ball would roll on over the next face. Said while that result is shown, never for an instant picture or an error.
   const onScreen = state.previewFeature ? state.previewMesh : state.mesh;
-  const cliff = rounding && !state.error && !state.previewPending && !roundInstant(state) && Boolean(onScreen?.roundNotes?.[state.draft?.id]?.includes('cliff'));
-  roundRemark.hidden = !cliff;
-  roundRemark.textContent = cliff ? 'Past the end of a face beside the edge, this fillet ends in a sharp edge (it does not roll on over the next face).' : '';
+  const instant = rounding ? roundInstant(state) : null;
+  const notes = rounding && !state.error && !state.previewPending && !instant ? onScreen?.roundNotes?.[state.draft?.id] : null;
+  const cliff = notes?.includes('cliff');
+  const rim = instant?.proxy.rimHeld || notes?.includes('rim');
+  roundRemark.hidden = !cliff && !rim;
+  roundRemark.textContent = rim ? 'Rim held · increasing the radius fills out the blend without moving past the edge.' : cliff ? 'Past the end of a face beside the edge, this fillet ends in a sharp edge (it does not roll on over the next face).' : '';
   // The handles: by the first edge of the active set of the open session, or of the idle edge selection; where that edge was
   // clicked when it was (as in Plasticity), else at its midpoint.
   const idle = rounding ? null : idleRoundEdges(shownEdges);
@@ -529,7 +541,7 @@ function roundFollow(mode) {
     return;
   }
   // One size for both sides: B follows A again (a Two Distances chamfer becomes Equal Distance; a Distance and Angle one keeps its angle).
-  for (const item of roundSetsOf(roundSession)) { item.texts.b = item.texts.a; item.touched.b = false; }
+  for (const item of roundSetsOf(roundSession)) { item.texts.b = item.texts.a; item.touched.b = false; item.lockRadii = false; }
   roundSession.fieldHandle = 'a';
   if (mode === 'chamfer') Object.assign(roundSession, { kind: 'chamfer', chamferType: roundSession.chamferType === 'angle' ? 'angle' : 'equal' });
   else roundSession.kind = 'fillet';
@@ -585,6 +597,12 @@ function refreshRound() {
 export function setRoundSize(id, text, { live = false, both = false } = {}) {
   if (!roundSession || !editor.state.draft || editor.state.pending) return;
   const set = activeRoundSet(roundSession);
+  // Direct B entry still splits a fresh fillet. After an explicit link either
+  // field drives both until the chain is opened again.
+  if (roundSession.kind === 'fillet' && roundSession.radiusType === 'constant' && set.lockRadii && !set.touched.b) {
+    if (id === 'b') id = 'a';
+    both = true;
+  }
   // B follows A until set on its own; A keeps its size when B is set (round-start.js changedRoundTexts).
   Object.assign(set, changedRoundTexts(set.texts, set.touched, id, text, { both: both || !roundShowsB(roundSession), valid: (value) => Number.isFinite(toNumber(value)) }));
   if (id !== 'angle') set.auto = false;
@@ -749,6 +767,19 @@ export function installRoundUI() {
   // Cancel of an armed Fillet puts it away and keeps the selection, as Esc does.
   roundCancel.addEventListener('click', () => { if (!roundSession && armedEdges) { dismissArmedFillet(); return; } cancelAll(); });
   // With the one bisector handle shown (equal sizes), Radius / Distance A is the size of both sides, as the handle is.
+  roundLink.addEventListener('click', () => {
+    if (!roundLive() || roundSession.drag || roundLink.hidden) return;
+    const set = activeRoundSet(roundSession);
+    const link = set.touched.b;
+    set.touched.b = !link;
+    set.lockRadii = link;
+    if (link) set.texts.b = set.texts.a;
+    roundSession.fieldHandle = 'a';
+    roundSession.limit = null;
+    roundPacer.cancel();
+    refreshRound();
+    render(editor.state);
+  });
   roundSize.addEventListener('input', () => typedRoundSize('a', roundSize));
   roundSize2.addEventListener('input', () => typedRoundSize('b', roundSize2));
   // The typing is over: a minus typed stays a chamfer.

@@ -40,6 +40,14 @@ const MODELS = {
     ],
     at: (t) => [150 * Math.cos(-0.3 - 1.2 * t), 150 * Math.sin(-0.3 - 1.2 * t), 20], on: (p) => Math.abs(p[2] - 20) < 1e-4 && Math.abs(Math.hypot(p[0], p[1]) - 150) < 1e-3,
   },
+  stem: {
+    features: [
+      { id: 'f1', type: 'cylinder', operation: 'new', placement: { origin: 'XY' }, u: 0, v: 0, diameter: 220, height: 15 },
+      { id: 'f2', type: 'cylinder', operation: 'join', placement: { origin: 'XY' }, u: 0, v: 0, diameter: 45, height: 40, lift: 15 },
+    ],
+    at: (t) => [22.5 * Math.cos(-0.3 - 1.2 * t), 22.5 * Math.sin(-0.3 - 1.2 * t), 15],
+    on: (p) => Math.abs(p[2] - 15) < 1e-4 && Math.abs(Math.hypot(p[0], p[1]) - 22.5) < 1e-3,
+  },
 };
 
 export async function twoRadiusProjects() {
@@ -210,7 +218,46 @@ async function exerciseModel(page, name, project, { a, b }) {
   await commitTwoSizes(page, project, 1, dragged[1]);
 }
 
+export async function exerciseRim(page, project) {
+  await open(page, project);
+  await clickEdge(page, project);
+  await page.keyboard.press('f');
+  await previewOf(page, 1, undefined);
+  const link = page.getByRole('button', { name: 'Link fillet radii' });
+  assert.equal(await link.getAttribute('aria-pressed'), 'true');
+  await link.click();
+  assert.equal(await handles(page), 'a,b');
+  await page.locator('#round-size').fill('12');
+  await previewOf(page, 12, 1);
+  await link.click();
+  await previewOf(page, 12, undefined);
+  assert.equal(await handles(page), 'a');
+  await page.locator('#round-size2').fill('15');
+  await previewOf(page, 15, undefined);
+  await link.click();
+  await page.locator('#round-size2').fill('40');
+  await page.locator('#round-size').fill('87.5');
+  await previewOf(page, 87.5, 40);
+  const volume = Number(await status(page).getAttribute('data-preview-volume'));
+  const handle = await grip(page, 'a');
+  await page.mouse.move(handle.x, handle.y);
+  await page.mouse.down();
+  for (const step of [4, 10, 16]) await page.mouse.move(handle.x + handle.dx * step, handle.y + handle.dy * step);
+  await page.mouse.up();
+  await settled(page);
+  const dragged = Number(await page.locator('#round-size').inputValue());
+  assert.ok(dragged > 87.5, 'the handle continues beyond the rim');
+  await previewOf(page, dragged, 40);
+  await page.locator('#round-size').fill('120');
+  await previewOf(page, 120, 40);
+  assert.ok(Number(await status(page).getAttribute('data-preview-volume')) > volume);
+  assert.match(await page.locator('#round-remark').innerText(), /Rim held/);
+  assert.equal(await link.getAttribute('aria-pressed'), 'false');
+  await commitTwoSizes(page, project, 120, 40);
+}
+
 export async function exerciseRoundTwoRadius(page, { projects }) {
+  await exerciseRim(page, projects.stem);
   await exerciseModel(page, 'outside edge', projects.box, { a: 6, b: 3 });
   await exerciseModel(page, 'inside edge', projects.inside, { a: 6, b: 3 });
   await exerciseModel(page, 'circular edge', projects.ring, { a: 84, b: 45 });

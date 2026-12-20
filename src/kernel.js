@@ -1513,7 +1513,7 @@ function selectionEdgeRecords(body, table, roundable) {
 // The records' arrays are copies: the table (whose values may be shared with the record cache, frozen) stays as it was made.
 function edgeRecords(body, table) {
   return table.roundable.map(({ a, m, b, d, frame, faceIndices, points }) => (
-    { key: edgeKey(body.id, a, m, b), body: body.id, a: [...a], m: [...m], b: [...b], d: [...d], u: frame.u.map((side) => [...side]), k: frame.k, convex: frame.convex, points: [...points], moved: Boolean(body.moved), faces: [...faceIndices], curve: frame.kind }));
+    { key: edgeKey(body.id, a, m, b), body: body.id, a: [...a], m: [...m], b: [...b], d: [...d], u: frame.u.map((side) => [...side]), k: frame.k, convex: frame.convex, ...(frame.rimRoom ? { rimRoom: [...frame.rimRoom] } : {}), points: [...points], moved: Boolean(body.moved), faces: [...faceIndices], curve: frame.kind }));
 }
 
 // Reads the faces the builder made from `shape` (or from `edge`) and marks them as this round's.
@@ -1642,6 +1642,7 @@ function ellipticRound(feature, target, picked) {
     current.delete();
     throw failure(feature, 'The elliptical blend was not created; use smaller sizes.');
   }
+  if (tools.some((tool) => tool.held)) marks.push({ type: 'round-note', round: feature.id, note: 'rim', center: picked[0].m });
   return { shape: current, marks };
 }
 
@@ -1706,7 +1707,8 @@ function roundBodies(feature, bodies) {
   if (!target) throw failure(feature, `Body ${feature.body} no longer exists.`);
   const word = roundWord(feature);
   const sets = roundSets(feature);
-  const elliptic = (set) => feature.kind === 'fillet' && set.size2 !== undefined && set.size2 !== set.size;
+  const extended = new Set();
+  const elliptic = (set) => feature.kind === 'fillet' && (extended.has(set) || (set.size2 !== undefined && set.size2 !== set.size));
   const frames = [];
   const marks = [];
   let shape = target.shape;
@@ -1722,6 +1724,15 @@ function roundBodies(feature, bodies) {
     faceNames = namesOf(target);
     if (faceNames && faceNames.length !== table.faceCount) faceNames = null;
     const all = pickRoundEdges(feature, found, sets, frames, 0, faceNames);
+    // A linked fillet crossing a rim also needs the constrained section. Keep
+    // normal equal-radius chains on the native rolling-ball builder.
+    if (feature.kind === 'fillet' && radiusTypeOf(feature) === 'constant') {
+      for (const { set, picked } of all) {
+        if (picked.length !== 1) continue;
+        const { rimRoom, k } = picked[0].frame;
+        if (rimRoom && set.size * k > Math.min(...rimRoom) + 1e-7) extended.add(set);
+      }
+    }
     const plain = all.filter((group) => !elliptic(group.set));
     const total = all.reduce((sum, group) => sum + group.picked.length, 0);
     const crowd = total === 1 ? 'this edge' : 'these edges';
@@ -1731,7 +1742,7 @@ function roundBodies(feature, bodies) {
     if (feature.kind === 'fillet' && radiusTypeOf(feature) !== 'variable') {
       const sized = all.flatMap(({ set, picked }) => picked.map((item) => {
         const r = radiusTypeOf(feature) === 'chord' ? chordRadius(feature, item, set.size) : set.size;
-        const r2 = elliptic(set) ? set.size2 : r;
+        const r2 = elliptic(set) ? set.size2 ?? r : r;
         return { item, radius: r, plain: !elliptic(set), setbacks: [r * item.frame.k, r2 * item.frame.k], per: [item.frame.k, item.frame.k * r2 / r] };
       }));
       // Plain sets only: two-size fillets are cut one set at a time by ellipticRound, which can make a sound body where their
@@ -1871,7 +1882,7 @@ function roundBodies(feature, bodies) {
     // Two-size fillets are cut one set at a time from what the plain sets left, finding their edges again by position.
     for (const group of all.filter((item) => elliptic(item.set))) {
       const again = owned ? pickRoundEdges(feature, bind(computeEdgeTable(shape), shape), [group.set], [], 0, faceNames)[0].picked : group.picked;
-      const result = ellipticRound({ ...feature, size: group.set.size, size2: group.set.size2 }, { shape }, again);
+      const result = ellipticRound({ ...feature, size: group.set.size, size2: group.set.size2 ?? group.set.size }, { shape }, again);
       if (owned) shape.delete();
       shape = result.shape;
       owned = true;

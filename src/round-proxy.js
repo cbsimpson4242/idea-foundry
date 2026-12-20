@@ -23,7 +23,7 @@
 // else (a variable radius, another surface, more than MAX_PROXY_REGIONS edges after the tangent chain) gives null with a reason:
 // the session then previews as before, exactly only.
 import { chamferTypeOf, edgeMatches, radiusTypeOf, roundSets } from './round.js';
-import { add, conicPoint, cross, dot, length, scale, sectionConic, sub, unit } from './round-section.js';
+import { add, conicPoint, cross, dot, length, rimSection, scale, sectionConic, sub, unit } from './round-section.js';
 import { tangentChain } from './edge-chain.js';
 import { MAX_INSTANT_REGIONS, REGION_TYPE, packRegions } from './instant-preview.js';
 
@@ -119,7 +119,7 @@ function endPlane(mesh, body, vertex, outward, skip) {
 
 // The section curve of a round from T1 to T2 in the section plane spanned by u1 and u2 (vectors from the corner), with its normals
 // pointing out of the material (towards the corner). -> { points, normals } (arrays of 3-vectors).
-export function sectionCurve(kind, u1, u2, s1, s2) {
+export function sectionCurve(kind, u1, u2, s1, s2, weight = 1) {
   const t1 = scale(u1, s1), t2 = scale(u2, s2);
   if (kind === 'chamfer') {
     const run = sub(t2, t1);
@@ -128,7 +128,7 @@ export function sectionCurve(kind, u1, u2, s1, s2) {
     if (dot(normal, scale(t1, -1)) < 0) normal = scale(normal, -1);
     return { points: [t1, t2], normals: [normal, normal] };
   }
-  const conic = sectionConic(u1, u2, s1, s2);
+  const conic = sectionConic(u1, u2, s1, s2, weight);
   const plane = unit(cross(conic.major, conic.minor));
   const segments = Math.max(4, Math.min(24, Math.ceil(conic.theta / (Math.PI / 32))));
   const points = [], normals = [];
@@ -171,10 +171,11 @@ function edgeProxy(mesh, record, round, set, own, prepared) {
   if (!(Math.sin(alpha) > 1e-3)) return { reason: 'faces meet tangentially' };
   const setbacks = roundSetbacks(round, set, { alpha, k: record.k });
   if (!setbacks || !setbacks.every((value) => Number.isFinite(value) && value > 0)) return { reason: 'sizes this preview cannot draw' };
-  const [sA, sB] = setbacks;
-  // A two-size fillet on an inside edge is the kernel's exact elliptical fill (round-elliptic.js), fused on rather than cut: this
-  // preview does not draw it, so it previews exactly (every finished build shown while a handle is dragged).
-  if (concave && round.kind === 'fillet' && Math.abs(sA - sB) > 1e-9 * Math.max(sA, sB)) return { reason: 'two sizes on an inside edge' };
+  const rim = concave && round.kind === 'fillet' && radiusTypeOf(round) === 'constant' && record.rimRoom;
+  const held = rim ? rimSection(rim, ...setbacks) : null;
+  const [sA, sB] = held ? [held.a, held.b] : setbacks;
+  // Without measured rims a two-size inside blend still needs exact trimming.
+  if (!rim && concave && round.kind === 'fillet' && Math.abs(sA - sB) > 1e-9 * Math.max(sA, sB)) return { reason: 'two sizes on an inside edge' };
   const conicWeight = round.kind === 'fillet' ? 2 * (1 - Math.cos(alpha)) : 0; // 4 sin²(alpha/2)
   const tolerance = Math.max(FACE_TOLERANCE, 0.02 * Math.max(sA, sB));
   const e0 = tolerance / (sA * Math.sin(alpha));
@@ -239,7 +240,7 @@ function edgeProxy(mesh, record, round, set, own, prepared) {
   const in2d = (vector) => [dot(vector, radialMid), dot(vector, axis), 0];
   const [a2, b2] = [in2d(uA), in2d(uB)];
   if (Math.abs(length(a2) - 1) > 1e-3 || Math.abs(length(b2) - 1) > 1e-3) return { reason: 'faces do not run in the section plane' };
-  const section = outward(sectionCurve(round.kind, unit(a2), unit(b2), sA, sB));
+  const section = outward(sectionCurve(round.kind, unit(a2), unit(b2), sA, sB, held?.weight));
   // A revolved section must stay on the near side of the axis it turns about (round-elliptic.js refuses it too).
   if (section.points.some((point) => R + point[0] <= 1e-6 * R)) return { reason: 'the round reaches the axis of the edge' };
   const { g0, g2 } = dualRows(unit(a2), unit(b2), sA, sB);
@@ -309,7 +310,7 @@ function edgeProxy(mesh, record, round, set, own, prepared) {
       pushCap(strip, at(0), firstRing.points, scale(along(0), -1));
       pushCap(strip, at(sweep), here.points, along(sweep));
     }
-    return { region: null, strip };
+    return { region: null, strip, held };
   }
   return { region, strip };
 }
@@ -395,15 +396,17 @@ export function buildRoundProxy(mesh, round) {
   if (found.reason) return { reason: found.reason };
   const regions = [];
   const strips = [];
+  let rimHeld = false;
   for (const item of found.edges) {
     const made = edgeProxy(mesh, item.record, round, sets[item.index], regions.length + 1, item);
     if (made.reason) return { reason: made.reason };
     if (made.region) regions.push(made.region);
     strips.push(made.strip);
+    if (made.held) rimHeld = true;
   }
   return {
     // The round session tints the faces a round made (render.js roundTint); the proxy's new faces are tinted the same.
-    kind: 'round', body: round.body, count: regions.length, regions: packRegions(regions), shapes: regions, tint: true,
+    kind: 'round', ...(rimHeld ? { rimHeld } : {}), body: round.body, count: regions.length, regions: packRegions(regions), shapes: regions, tint: true,
     surface: packStrips(strips, 'positions'),
     lines: packStrips(strips, 'lines'),
   };
